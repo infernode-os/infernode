@@ -1056,7 +1056,7 @@ jobs:
               refadt_zero_test sdl3_keyboard_test
               secstore_e2e_test secstored_test
               security_check_test serve_llm_smoke_test llmsrv_remote_mount_test speechmodel_test lucibridge_speak_test stale_dis_test
-              strcat_test task_provisioning_test tcpseq_test themefs_test
+              strcat_test task_provisioning_test tcpseq_test themefs_test webgrab_test
               tls_malformed_server_test tools9p_activity_ns_test
               tools9p_basics_test tools9p_write_exec_view_test
               write_capability_test xenith_build_test werc_test charon_werc_test charon_remote_test charon_hostile_test charon_formbench_test charon_gate_test charon_signin_test charon_hidden_test csfilter_test charon_upload_test

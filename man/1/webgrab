@@ -25,7 +25,7 @@ If the page is written in HTML,
 reads it to build a list of sub-component pages (eg, frames) and images.
 It fetches those, saving the content in separate files.
 It adds a comment to the end of each HTML file giving the time, and the file's origin.
-It automatically follows redirections offered by the server.
+It automatically follows redirections offered by the server, up to ten.
 .PP
 The
 .I stem
@@ -67,12 +67,11 @@ uses the
 Given a
 .IR stem ,
 the initial page is stored in
-.IB stem . suffix
-where
-.I suffix
-is the suffix (eg,
-.BR .html )
-of the name of the original page.
+.IB stem .html
+if it is HTML and
+.B -r
+was not given, and otherwise in
+.IR stem .
 Subordinate pages are saved in a similar way in files named
 .IB stem _1. suffix1,
 .IB stem _2. suffix2,
@@ -103,7 +102,11 @@ instead of
 .BR GET ,
 posting
 .I body
-as the data
+as the data.
+It is sent to
+.I url
+alone: subcomponents, and the address a redirection gives, are fetched with
+.B GET
 .PP
 .I Webgrab
 reads the
@@ -126,6 +129,13 @@ needs to be already running.
 .B /services/webget/config
 .SH SOURCE
 .B /appl/cmd/webgrab.b
+.SH DIAGNOSTICS
+If the page cannot be fetched, or any file cannot be written or arrives
+shorter than the server said it was,
+.I webgrab
+says so and its exit status is
+.BR fail:error .
+A subcomponent that the server refuses is reported and left out.
 .SH BUGS
 It should read the proxy name from the
 .IR charon (1)
@@ -134,7 +144,8 @@ configuration file and not the
 configuration file.
 .br
 It cannot do `secure' transfers
-.RB ( https ).
+.RB ( https ),
+and refuses them.
 .br
 Its HTML parsing is naive, but on the other hand, it is less likely to trip over HTML novelties.
 .SH "SEE ALSO"

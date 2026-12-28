@@ -43,6 +43,11 @@ Webgrab: module
 
 stderr: ref FD;
 verbose := 0;
+bad := 0;	# something could not be saved whole
+
+Maxhdr: con 64*1024;	# of a response
+Maxhtml: con 32*1024*1024;	# of a page searched for its pictures
+
 postbody : string;
 
 httpproxy: ref Url->ParsedUrl;
@@ -93,6 +98,8 @@ init(nil: ref Draw->Context, args: list of string)
 		stem = getstem(u);
 	readconfig();
 	grab(u, stem, rawflag);
+	if(bad)
+		raise "fail:error";
 }
 
 readconfig()
@@ -117,6 +124,8 @@ readconfig()
 					continue;
 				# val should be host or host:port
 				httpproxy = U->makeurl("http://" + val);
+				if(httpproxy.port == "")
+					httpproxy.port = "80";
 				if(verbose)
 					sys->fprint(stderr, "Using http proxy %s\n", httpproxy.tostring());
 			"noproxy" or
@@ -163,31 +172,45 @@ getstem(u: ref ParsedUrl) : string
 
 grab(u: ref ParsedUrl, stem: string, rawflag: int)
 {
-	(err, contents, fd, actual) := httpget(u);
+	(err, contents, fd, clen, actual) := httpget(u);
 	if(err != "")
 		error_exit(err);
+	postbody = nil;	# it was for u, not for the pictures in what u gave
 	ish := is_html(contents);
-	if(ish)
+	if(ish) {
+		(contents, fd) = readbytes(fd, contents, Maxhtml);
+		if(fd != nil)
+			error_exit("page too large");
+		if(big len contents < clen)
+			short(stem, big len contents, clen);
 		contents = addfetchcomment(contents, u, actual);
+		clen = big -1;
+	}
 	if(rawflag || !ish) {
-		writebytes(stem, contents, fd);
+		writebytes(stem, contents, fd, clen);
 		return;
 	}
 	# get subordinates, modify contents
 	subs : list of (string, string);
 	(contents, subs)  = subfix(contents, stem);
-	writebytes(stem + ".html", contents, fd);
+	writebytes(stem + ".html", contents, nil, clen);
 	for(l := subs; l != nil; l = tl l) {
 		(fname, suburl) := hd l;
 		subu := U->makeurl(suburl);
 		subu.makeabsolute(actual);
-		(suberr, subcontents, subfd, nil) := httpget(subu);
+		(suberr, subcontents, subfd, sublen, nil) := httpget(subu);
 		if(suberr != "") {
 			sys->fprint(stderr, "webgrab: can't fetch subordinate %s from %s: %s\n", fname, subu.tostring(), suberr);
 			continue;
 		}
-		writebytes(fname, subcontents, subfd);
+		writebytes(fname, subcontents, subfd, sublen);
 	}
+}
+
+short(f: string, n, clen: big)
+{
+	sys->fprint(stderr, "webgrab: %s is cut short: %bd bytes of %bd\n", f, n, clen);
+	bad = 1;
 }
 
 # Fix the html in array a so that referenced subordinate files (SRC= or BACKGROUND= fields of tags)
@@ -262,10 +285,12 @@ subfix(a: array of byte, stem: string) : (array of byte, list of (string, string
 						f = stem + "_" + string nsubs + getsuff(v);
 						subs = (f, v) :: subs;
 					}
-					# should check for newa too small
+					xa := array of byte f;
+					# room for this, and for what is left of a
+					if((need := newai + len xa + alen-j + 1) > len newa)
+						newa = (array[2*need] of byte)[0:] = newa[0:newai];
 					newa[newai:] = a[j:eqi+1];
 					newai += eqi+1-j;
-					xa := array of byte f;
 					newa[newai:] = xa;
 					newai += len xa;
 					j = k;
@@ -351,14 +376,44 @@ addfetchcomment(a: array of byte, u, actu: ref ParsedUrl) : array of byte
 	return newa;
 }
 
-# Get u, return (error string, body, actual url of source, after redirection)
-httpget(u: ref ParsedUrl) : (string, array of byte, ref Sys->FD, ref ParsedUrl)
+# a path or query as a request can carry it: a blank would end it, and a
+# line break begin a header
+escape(s: string): string
 {
+	r := "";
+	for(i := 0; i < len s; i++)
+		if(s[i] <= ' ' || s[i] >= 16r7f) {
+			b := array of byte s[i:i+1];
+			for(j := 0; j < len b; j++)
+				r += sys->sprint("%%%.2X", int b[j]);
+		} else
+			r[len r] = s[i];
+	return r;
+}
+
+endofhdr(a: array of byte): int
+{
+	for(i := 0; i+3 < len a; i++)
+		if(a[i] == byte '\r' && a[i+1] == byte '\n' && a[i+2] == byte '\r' && a[i+3] == byte '\n')
+			return 1;
+	return 0;
+}
+
+# Get u, return (error string, start of body, fd for the rest of it,
+# its length or -1 if not told, actual url of source, after redirection)
+httpget(u: ref ParsedUrl) : (string, array of byte, ref Sys->FD, big, ref ParsedUrl)
+{
+	clen: big;
 	ans, body : array of byte;
 	restfd: ref Sys->FD;
 	req : string;
 	
-	for(redir := 0; redir < 10; redir++) {
+	for(redir := 0;; redir++) {
+		if(redir >= 10)
+			return ("too many redirections", nil, nil, big -1, nil);
+		if(u.scheme != Url->HTTP && u.scheme != Url->NOSCHEME)
+			return ("can only fetch http: " + u.tostring(), nil, nil, big -1, nil);
+		clen = big -1;
 		if(u.port == "")
 			u.port = "80";	# default IP port for HTTP
 		if(verbose)
@@ -376,53 +431,48 @@ httpget(u: ref ParsedUrl) : (string, array of byte, ref Sys->FD, ref ParsedUrl)
 		dest := D->netmkaddr(dialhost, "tcp", port);
 		net := D->dial(dest, nil);
 		if(net == nil)
-			return (sys->sprint("can't dial %s: %r", dest), nil, nil, nil);
+			return (sys->sprint("can't dial %s: %r", dest), nil, nil, big -1, nil);
 			
 		# prepare request
-		if(u.query != ""){
-			u.query = "?" + u.query;
-		}
+		path := "/" + escape(u.path);
+		if(u.query != "")
+			path += "?" + escape(u.query);
+		if(httpproxy != nil && need_proxy(u.host))
+			path = "http://" + u.host + ":" + u.port + path;
 
-		if (postbody == nil){
-			if(httpproxy == nil || !need_proxy(u.host)){
-				req = sys->sprint("GET /%s%s HTTP/1.0\r\n"+
-						"Host: %s\r\n"+
-						"User-agent: Inferno/webgrab\r\n"+
-						"Cache-Control: no-cache\r\n"+
-						"Pragma: no-cache\r\n\r\n",
-						u.path, u.query, u.host);
-			}else{
-				req = sys->sprint("GET http:///%s%s HTTP/1.0\r\n"+
-						"Host: %s\r\n"+
-						"User-agent: Inferno/webgrab\r\n"+
-						"Cache-Control: no-cache\r\n"+
-						"Pragma: no-cache\r\n\r\n",
-						u.host, u.path, u.host);
-			}
-		}else{
-				req = sys->sprint("POST /%s HTTP/1.0\r\n"+
-						"Host: %s\r\n"+
-						"Content-type: application/x-www-form-urlencoded\r\n"+
-						"Content-length: %d\r\n"+
-						"User-agent: Inferno/webgrab\r\n"+
-						"\r\n"+"%s",
-						u.path, u.host, len postbody, postbody);
-
-		}
+		if (postbody == nil)
+			req = sys->sprint("GET %s HTTP/1.0\r\n"+
+					"Host: %s\r\n"+
+					"User-agent: Inferno/webgrab\r\n"+
+					"Cache-Control: no-cache\r\n"+
+					"Pragma: no-cache\r\n\r\n",
+					path, u.host);
+		else
+			req = sys->sprint("POST %s HTTP/1.0\r\n"+
+					"Host: %s\r\n"+
+					"Content-type: application/x-www-form-urlencoded\r\n"+
+					"Content-length: %d\r\n"+
+					"User-agent: Inferno/webgrab\r\n"+
+					"\r\n"+"%s",
+					path, u.host, len array of byte postbody, postbody);
 
 		if(verbose)
 			sys->fprint(stderr, "writing request: %s\n", req);
 		areq := array of byte req;
 		n := sys->write(net.dfd, areq, len areq);
 		if(n != len areq)
-			return (sys->sprint("write problem: %r"), nil, nil, nil);
-		(ans, restfd) = readbytes(net.dfd);
+			return (sys->sprint("write problem: %r"), nil, nil, big -1, nil);
+		(ans, restfd) = readbytes(net.dfd, nil, Sys->ATOMICIO);
+		if(!endofhdr(ans) && restfd != nil)
+			(ans, restfd) = readbytes(restfd, ans, Maxhdr);
 		(status, rest) := stripline(ans);
 		if(verbose)
 			sys->fprint(stderr, "response: %s\n", status);
 		(vers, statusrest) := S->splitl(status, " ");
 		if(!S->prefix("HTTP/", vers))
-			return ("bad reply status: " + status, rest, restfd, nil);
+			return ("bad reply status: " + status, rest, restfd, big -1, nil);
+		if(!endofhdr(ans))
+			return ("bad reply: no end to its headers", nil, nil, big -1, nil);
 		code := int statusrest;
 		location := "";
 		body = rest;
@@ -441,6 +491,8 @@ httpget(u: ref ParsedUrl) : (string, array of byte, ref Sys->FD, ref ParsedUrl)
 					hval = S->take(hval, "^ \t");
 					if(hname == "location")
 						location = hval;
+					else if(hname == "content-length" && hval != "")
+						clen = big hval;
 				}
 			}
 		}
@@ -449,14 +501,17 @@ httpget(u: ref ParsedUrl) : (string, array of byte, ref Sys->FD, ref ParsedUrl)
 				# MultipleChoices, MovedPerm, or MovedTemp
 				if(verbose)
 					sys->fprint(stderr, "redirect to %s\n", location);
-				u = U->makeurl(location);
+				nu := U->makeurl(location);
+				nu.makeabsolute(u);
+				u = nu;
+				postbody = nil;	# not to be sent on to where it says
 				continue; 
 			}
-			return ("status not ok: " + status, rest, restfd, u);
+			return ("status not ok: " + status, rest, restfd, big -1, u);
 		}
 		break;
 	}
-	return ("", body, restfd, u);
+	return ("", body, restfd, clen, u);
 }
 
 
@@ -467,7 +522,8 @@ need_proxy(h: string) : int
 		return 1;		# all domains need proxy
 
 	lh := len h;
-	for(dom := hd doml; doml != nil; doml = tl doml) {
+	for(; doml != nil; doml = tl doml) {
+		dom := hd doml;
 		ld := len dom;
 		if(lh >= ld && h[lh-ld:] == dom)
 			return 0;	# domain is on the noproxy list
@@ -487,24 +543,31 @@ is_html(a: array of byte) : int
 	return 0;
 }
 
-readbytes(fd: ref Sys->FD) : (array of byte, ref Sys->FD)
+# read more after a, to max bytes in all; the fd returned is nil at the end
+readbytes(fd: ref Sys->FD, a: array of byte, max: int) : (array of byte, ref Sys->FD)
 {
-	buf := array[Sys->ATOMICIO] of byte;
-	i := 0;
-	avail := len buf;
-	while (avail > 0) {
-		n := sys->read(fd, buf[i:], avail);
-		if(n <= 0) {
-			fd = nil;
-			break;
+	i := len a;
+	buf := a;
+	while(fd != nil && i < max) {
+		if(i >= len buf) {
+			nb := 2*i;
+			if(nb < Sys->ATOMICIO)
+				nb = Sys->ATOMICIO;
+			if(nb > max)
+				nb = max;
+			buf = (array[nb] of byte)[0:] = buf[0:i];
 		}
-		i += n;
-		avail -= n;
+		n := sys->read(fd, buf[i:], len buf-i);
+		if(n <= 0)
+			fd = nil;
+		else
+			i += n;
 	}
 	return (buf[0:i], fd);
 }
 
-writebytes(f: string, a: array of byte, fd: ref Sys->FD)
+# clen is the length there should be, or -1
+writebytes(f: string, a: array of byte, fd: ref Sys->FD, clen: big)
 {
 	ofd: ref Sys->FD;
 	if (f == "-")
@@ -513,34 +576,37 @@ writebytes(f: string, a: array of byte, fd: ref Sys->FD)
 		ofd = sys->create(f, Sys->OWRITE, 8r666);
 	if(ofd == nil) {
 		sys->fprint(stderr, "webgrab: can't create %s: %r\n", f);
+		bad = 1;
 		return;
 	}
-	i := 0;
-	clen := len a;
-	while(i < clen) {
-		n := sys->write(ofd, a[i:], clen-i);
-		if(n < 0) {
-			sys->fprint(stderr, "webgrab: write error: %r\n");
-			return;
-		}
-		i += n;
+	if(len a > 0 && sys->write(ofd, a, len a) != len a) {
+		sys->fprint(stderr, "webgrab: write error: %r\n");
+		bad = 1;
+		return;
 	}
+	total := big len a;
 	if(fd != nil) {
 		buf := array[Sys->ATOMICIO] of byte;
 		while((n := sys->read(fd, buf, len buf)) > 0) {
 			if(sys->write(ofd, buf, n) != n) {
 				sys->fprint(stderr, "webgrab: write error: %r\n");
+				bad = 1;
 				return;
 			}
+			total += big n;
 		}
 		if(n < 0) {
 			sys->fprint(stderr, "webgrab: read error: %r\n");
+			bad = 1;
 			return;
 		}
-		clen += n;
+	}
+	if(total < clen) {
+		short(f, total, clen);
+		return;
 	}
 	if (f != "-")
-		sys->fprint(stderr, "created %s, %d bytes\n", f, clen);
+		sys->fprint(stderr, "created %s, %bd bytes\n", f, total);
 }
 
 stripline(b: array of byte) : (string, array of byte)

@@ -101,6 +101,7 @@ slow or deep (`bigparse`).
 | `url` | web, git | fuzzed against urlsplit and urljoin |
 | `mailparse` `rfc822` | mail | fuzzed |
 | `readgif` `readpng` `pngload` `readxbitmap` `readpicfile` `imgload` (PPM) | web, mail, documents | fuzzed: files written from pixels in every form of the format must come back as them |
+| `webgrab` | `webgrab_test.sh`, a server that misleads it |
 | `readjpg` `readwebp` | the same | fuzzed against Pillow's decoders |
 | `readavif` `readsvg` | the same | fuzzed for crashes (AVIF's pixels are not decoded) |
 | `brotli` | web | fuzzed against Python's |
@@ -159,6 +160,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `adict` | a match chosen by its number opened the one after; Next at the last entry left the window on nothing; on macOS it ran Acme's `Dict` for `dict` and found nothing |
 | `json` | `set` of a member there already removed it |
 | `readgif` | an interlaced picture below the screen's top was an array bounds error; a transparent colour went on to the next picture; a bad file left a process |
+| `webgrab` | a form's password sent again to every picture in the answer; https fetched in clear; a line break in a picture's name a header; a page over 8K damaged; a long name an exception; the proxy never worked; success when cut short |
 | `readpng` | a stream cut into small IDATs died or waited for good; a transparent grey of two or four bits cleared another; small interlaced images lost their alpha |
 | `pngload` | a large image cut short waited for good |
 | `readpicfile` | a size past memory was never answered |

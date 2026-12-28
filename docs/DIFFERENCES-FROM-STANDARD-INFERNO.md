@@ -3,8 +3,18 @@
 **Purpose:** Document how InferNode differs from canonical Inferno® OS
 
 **Reference:** https://github.com/inferno-os/inferno-os (standard Inferno®).
-The upstream import this tree started from is commit `46439007c`
-("20060303-partial") in this repository's history.
+This repository is a fork of it and contains all of its history up to
+`c7ebd2813` (13 August 2025), the last upstream commit here. **Compare with
+that commit** to see what InferNode has changed. The history begins with
+`46439007c` ("20060303-partial"), the first import, nineteen years older.
+
+The working files are not all from August 2025. The migration commit
+`e3914b1c7` (21 January 2026) copied in a tree whose version stamp is 28
+September 2012, over the fork. In `appl`, `module`, `lib9`, `libinterp`,
+`emu/port`, `libdraw`, `limbo` and `man`, 499 of the files it left had been
+changed upstream since 2006: 301 of them were still the 2025 version after it,
+75 were back at the 2006 one, and 123 were neither. Upstream fixes lost that
+way are being restored one at a time.
 
 ## High-Level Differences
 
@@ -27,9 +37,9 @@ The upstream import this tree started from is commit `46439007c`
 
 ## Directory Structure Differences
 
-### Present in the upstream import, absent here
+### Present upstream, absent here
 
-**Application categories:** `appl/alphabet/`, `appl/collab/`, `appl/demo/`,
+**Application categories:** `appl/collab/`, `appl/demo/`,
 `appl/ebook/`, `appl/spree/`, `appl/tiny/`
 
 **Libraries:** `libprefab/`, `libfreetype/`, `liblogfs/`, `libnandfs/`,
@@ -58,7 +68,7 @@ The upstream import this tree started from is commit `46439007c`
 - `formal-verification/` — TLA+, SPIN and CBMC models
 - `docs/`, `tests/` — documentation and the test suites
 
-The upstream import also tracked compiled bytecode in `dis/`. Here `dis/` is a
+Upstream also tracks compiled bytecode in `dis/`. Here `dis/` is a
 build product and is not tracked; see [QUICKSTART.md](../QUICKSTART.md).
 
 ## lib/sh/profile

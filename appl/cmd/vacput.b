@@ -187,6 +187,8 @@ readpaths(): ref Strhash[string]
 			s = s[:len s-1];
 		t.add(s, s);
 	}
+	if(b.flush() == Bufio->ERROR)
+		fail(sprint("reading paths: %r"));
 	return t;
 }
 

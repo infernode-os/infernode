@@ -246,6 +246,10 @@ dump(path : string, title : int)
 			break;
 		}
 	}
+	if(input.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "xd: read error: %r\n");
+		raise "fail:read error";
+	}
 	if(output.flush() == Bufio->ERROR){
 		sys->fprint(sys->fildes(2), "xd: write error: %r\n");
 		raise "fail:write error";

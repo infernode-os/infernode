@@ -104,6 +104,10 @@ copy(ibuf: ref Iobuf, lbuf: string, n: int)
 getline(b: ref Iobuf): string
 {
 	s := b.gets('\n');
+	if(s == nil && b.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "comm: read error: %r\n");
+		raise "fail:read error";
+	}
 	if(s != nil && s[len s-1] != '\n')
 		s[len s] = '\n';
 	return s;

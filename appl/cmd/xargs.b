@@ -67,6 +67,10 @@ init(ctxt: ref Draw->Context, args: list of string)
 			rargs = append(cmd :: args, rargs);
 		sh->init(ctxt, rargs);		# BUG: process environment?
 	}
+	if(b.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "xargs: read error: %r\n");
+		raise "fail:read error";
+	}
 }
 
 reverse[T](l: list of T): list of T

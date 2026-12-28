@@ -26,6 +26,7 @@ nword, tnword, pword: int;
 nchar, tnchar, pchar: int;
 nbadr, tnbadr, pbadr: int;
 nbyte, tnbyte, pbyte: int;
+failed: int;
 
 init(nil: ref Draw->Context, argv: list of string)
 {
@@ -52,7 +53,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(pline+pword+pchar+pbadr+pbyte == 0)
 		pline = pword = pchar = 1;
 	argc := len argv;
-	failed := 0;
+	failed = 0;
 	if(argc == 0)
 		count(sys->fildes(0), "");
 	else{
@@ -346,7 +347,9 @@ count(f: ref Sys->FD, name: string)
 	}
 	if(state!=statesp && state!=statewd)
 		nbadr++;
-	if(n < 0)
+	if(n < 0){
 		sys->fprint(stderr, "wc: error reading %s: %r\n", name);
+		failed = 1;
+	}
 	report(nline, nword, nchar, nbadr, nbyte, name);
 }

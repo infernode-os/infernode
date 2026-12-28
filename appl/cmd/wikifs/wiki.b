@@ -341,7 +341,7 @@ Brdwhist(b: ref Iobuf): ref Whist
 	comment = nil;
 	conflict = 0;
 	current = 0;
-	while((c = b.getc()) != Bufio->EOF){
+	while((c = b.getc()) >= 0){
 		if(c != '#'){
 			p = b.gets('\n');
 			if(p == nil)

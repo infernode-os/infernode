@@ -58,6 +58,11 @@ rdproto(proto : string, root : string, pcmod : Protocaller) : int
 	file := ref File;
 	file.mode = 0;
 	mkfs(file, -1);
+	if(b.flush() == Bufio->ERROR){
+		cmod->protoerr(FATAL, lineno, sys->sprint("error reading %s: %r", proto));
+		b.close();
+		return -1;
+	}
 	b.close();
 	return 0;
 }

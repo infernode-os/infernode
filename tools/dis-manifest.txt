@@ -1248,6 +1248,7 @@ dis/tests/publicnet_host_test.dis
 dis/tests/publicnet_test.dis
 dis/tests/random_fail_test.dis
 dis/tests/rcpu_tree_test.dis
+dis/tests/readfault.dis
 dis/tests/readjpg_test.dis
 dis/tests/readwebp_test.dis
 dis/tests/realconv_test.dis

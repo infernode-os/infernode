@@ -113,6 +113,10 @@ page(fd: ref Sys->FD)
 		}
 	}
 	outb.flush();   
+	if(inb.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "%s: read error: %r\n", progname);
+		raise "fail:read error";
+	}
 }
 
 pause()

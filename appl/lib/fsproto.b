@@ -60,6 +60,8 @@ readprotofile(proto: string, root: string, entries: chan of Direntry, warnings: 
 	if(b == nil)
 		return sys->sprint("%r");
 	rdproto(b, root, entries, warnings);
+	if(b.flush() == Bufio->ERROR)
+		return sys->sprint("%r");
 	return nil;
 }
 

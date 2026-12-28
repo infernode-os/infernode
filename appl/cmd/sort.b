@@ -74,6 +74,10 @@ init(nil : ref Draw->Context, args : list of string)
 			s = s[0:len s-1];
 		a[n++] = s;
 	}
+	if(bio.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "sort: read error: %r\n");
+		raise "fail:read error";
+	}
 	# keys, not the lines, are compared; -n's are 64 bits, as a size or
 	# a time in ms is
 	key: array of big;

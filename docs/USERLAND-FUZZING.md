@@ -278,6 +278,21 @@ documents' by `pdf_hostile_test`, `mermaid_charts_test` and
 by CI. That one is `brotli`: it needs Python's `brotli` module, and
 makes no case where there is none, as in CI.
 
+### Reads that fail
+
+Each command below was run with each of its reads, writes and opens failing in
+turn. Many took a read that failed for the end of the file, and reported
+success with part of the answer; `tests/host/read_error_test.sh` has them.
+
+| Command | What a failed read did |
+|---|---|
+| `sh`, `mk`, `localcron` | the part of a line read so far was taken for the whole: a script's `rm -r /x/old`, cut there, was `rm -r /x` |
+| `gzip` `gunzip` `yacc` `getcsv` | never returned |
+| `sort` `uniq` `cut` `fmt` `tr` `xd` `mc` `m4` `sed` `awk` `grep` `strings` `diff` `comm` `getlines` `xargs` and others | success, with part of the output |
+| `sendmail` | sent the part of the message it had read |
+| `ed` | a file that could not be opened was emptied by the next `w` |
+| `look` | looped for ever on any served file, which has no length |
+
 ### Programs with a window
 
 Each has a fuzzer of its own, run under `wm/wm` with the SDL dummy

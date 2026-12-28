@@ -186,6 +186,8 @@ init(nil: ref Draw->Context, args: list of string){
 			if(file[len file-1]=='\n') file = file[0:len file-1];
 			tar(file);
 		}
+		if(stdin.flush() == Bufio->ERROR)
+			Error("can't read the names");
 	}
 	else {
 		for (args = tl args; args != nil; args = tl args)

@@ -108,7 +108,8 @@ gunzip(bin, bout: ref Iobuf, fin, fout: string): int
 				m.buf[0:] = rest[0:n];
 				rest = rest[n:];
 			} else
-				n = bin.read(m.buf, len m.buf);
+				if ((n = bin.read(m.buf, len m.buf)) < 0)
+					n = -1;		# bufio(2)'s ERROR is another number
 			m.reply <-= n;
 			if (n == -1) {
 				sys->fprint(stderr, "%s: %s: read error: %r\n", argv0, fin);

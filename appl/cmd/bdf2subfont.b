@@ -298,8 +298,13 @@ parsebdf(inp: ref Iobuf, start, end: int): array of ref Glyph
 
 	for(;;) {
 		s := inp.gets('\n');
-		if(s == nil)
+		if(s == nil){
+			if(inp.flush() == Bufio->ERROR){
+				sys->fprint(sys->fildes(2), "bdf2subfont: read error: %r\n");
+				raise "fail:read error";
+			}
 			break;
+		}
 
 		s = trimright(s);
 		if(len s == 0)

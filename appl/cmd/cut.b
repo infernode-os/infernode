@@ -236,6 +236,10 @@ process(f: ref Iobuf, ob: ref Iobuf)
 		if(hasnl && emitted)
 			ob.putc('\n');
 	}
+	if(f.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "cut: read error: %r\n");
+		raise "fail:read error";
+	}
 }
 
 cutchars(line: string, ob: ref Iobuf)

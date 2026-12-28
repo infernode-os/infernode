@@ -108,6 +108,8 @@ init(nil: ref Draw->Context, args: list of string)
 		else
 			translit();
 	}
+	if(ib.flush() == Bufio->ERROR)
+		error(sys->sprint("read error: %r"));
 	if(ob.flush() == Bufio->ERROR)
 		error(sys->sprint("write error: %r"));
 }

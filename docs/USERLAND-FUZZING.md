@@ -47,6 +47,7 @@ says so.
 | `sh-file2chan` | tests, scripts | fuzzed against a model |
 | `sh-tk` | scripts that draw | read; its commands given wrong arguments, with windows and without; windows made and deleted by four scripts at once |
 | `getline` `zeros` `xargs` `date` | scripts, disk images | fuzzed against Python's |
+| `cal` `history` `cddb` `cprof` `mprof` `prof` | people | 612 months against another calendar; a made-up dump; a server that misleads; programs that are not there: nothing to fix |
 | `sleep` `kill` `time` `stream` `env` `ns` `ps` `broke` | scripts | read, by hand |
 | `dd` | few | fuzzed against a model |
 | `ed` | scripts, `diff -e` | fuzzed against a model |
@@ -81,6 +82,7 @@ says so.
 | `yacc` | both, in C and in Limbo, against each other: `tools/yaccfuzz` |
 | `crypt` | `crypt_test`; files cut and changed at random |
 | `os` | `os_test` |
+| `iostats` | `iostats_test.sh`, against a file of known delay |
 | `limbo` | fuzzed with broken source, both compilers against each other: `tools/limbofuzz`; `limbo_refuse_test.sh` |
 | `mk` `yacc` `troff` | later: they read the user's own files |
 
@@ -191,6 +193,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `date` `sleep` | a time too large for an int was another time |
 | `xargs` `time` `stream` | a command or file that was not found was success |
 | `daytime` | a date's year was counted to: ten seconds for a cookie or a mail with a year of ten digits; one past 2038 was in the past, and its cookie deleted; `06` was 1906; an `Expires` of 1970, how a site deletes a cookie, was taken for none |
+| `iostats` | every time a thousandth of what it was, every rate a thousandfold; a new file's writes given to its directory; 1099511 ms for a request refused |
 | `sh-std` | `rescue` caught everything, whatever its pattern; an exception raised in its handler was replaced by the first |
 | `ar` | `x` made a member wherever its name said (`../up`); a size below nothing was read for ever; a member over 1MB could not be read in (`r` `d` `m` died), nor an empty archive; one cut short was listed as whole |
 | `archfs` | a length below nothing went round the archive for ever; a name with `/` last ended it; it could not read a name `mkfs` had quoted; a read at an absurd offset or count ended the server |

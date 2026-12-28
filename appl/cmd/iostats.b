@@ -27,7 +27,7 @@ Iostats: module
 };
 
 Maxmsg: con 128*1024+Styx->IOHDRSZ;
-Ns2ms: con big 1000000;
+Us2ms: con big 1000;	# /dev/time is in microseconds
 
 Rpc: adt
 {
@@ -93,23 +93,6 @@ dbg := 0;
 
 stats: Stats;
 frecs:	list of ref Frec;
-
-replymap := array[tagof Rmsg.Stat+1] of {
-	tagof Rmsg.Version => tagof Tmsg.Version,
-	tagof Rmsg.Auth => tagof Tmsg.Auth,
-	tagof Rmsg.Attach => tagof Tmsg.Attach,
-	tagof Rmsg.Flush => tagof Tmsg.Flush,
-	tagof Rmsg.Clunk => tagof Tmsg.Clunk,
-	tagof Rmsg.Remove => tagof Tmsg.Remove,
-	tagof Rmsg.Wstat => tagof Tmsg.Wstat,
-	tagof Rmsg.Walk => tagof Tmsg.Walk,
-	tagof Rmsg.Create => tagof Tmsg.Create,
-	tagof Rmsg.Open => tagof Tmsg.Open,
-	tagof Rmsg.Read => tagof Tmsg.Read,
-	tagof Rmsg.Write => tagof Tmsg.Write,
-	tagof Rmsg.Stat => tagof Tmsg.Stat,
-	* => -1,
-};
 
 init(ctxt: ref Draw->Context, args: list of string)
 {
@@ -232,7 +215,7 @@ Run:
 			break Run;	# TO DO?
 		if(dbg)
 			sys->fprint(stderr, "->%s\n", t.text());
-		tag := newtag(t, nsec(timefd));
+		tag := newtag(t, usec(timefd));
 		stats.nrpc++;
 		stats.nproto += n;
 		rpc := stats.rpc[tagof t];
@@ -275,8 +258,8 @@ Run:
 		tag := findtag(r.tag, 1);
 		if(tag == nil)
 			continue;	# client or server error TO DO: account for flush
-		if(tagof r < len replymap && (tt := replymap[tagof r]) >= 0 && (rpc := stats.rpc[tt]) != nil){
-			update(rpc, nsec(timefd)-tag.stime);
+		if((rpc := stats.rpc[tagof tag.m]) != nil){	# an Error too is an answer to it
+			update(rpc, usec(timefd)-tag.stime);
 			rpc.bout += big n;
 		}
 		fid := tag.fid;
@@ -327,10 +310,17 @@ Run:
 						fid.path = ref Path(fid.path, m.names[i]);
 				}
 			}
-		Open or
-		Create =>
+		Open =>
 			if(fid != nil)
 				fid.qid = pr.qid;
+		Create =>
+			if(fid != nil){
+				fid.qid = pr.qid;
+				pick m := tag.m {
+				Create =>
+					fid.path = ref Path(fid.path, m.name);
+				}
+			}
 		Read =>
 			fid.nread++;
 			nr := big len pr.data;
@@ -364,20 +354,22 @@ results()
 {
 	stderr := sys->fildes(2);
 	rpc := stats.rpc[tagof Tmsg.Read];
-	brpsec := real stats.totread / ((real rpc.time/1.0e9)+.000001);
+	brpsec := real stats.totread / ((real rpc.time/1.0e6)+.000001);
 
 	rpc = stats.rpc[tagof Tmsg.Write];
-	bwpsec := real stats.totwrite / ((real rpc.time/1.0e9)+.000001);
+	bwpsec := real stats.totwrite / ((real rpc.time/1.0e6)+.000001);
 
 	ttime := big 0;
 	for(n := 0; n < len stats.rpc; n++){
 		rpc = stats.rpc[n];
 		if(rpc == nil || rpc.count == big 0)
 			continue;
+		if(rpc.lo > rpc.hi)
+			rpc.lo = rpc.hi;	# none was answered
 		ttime += rpc.time;
 	}
 
-	bppsec := real stats.nproto / ((real ttime/1.0e9)+.000001);
+	bppsec := real stats.nproto / ((real ttime/1.0e6)+.000001);
 
 	sys->fprint(stderr, "\nread      %bud bytes, %g Kb/sec\n", stats.totread, brpsec/1024.0);
 	sys->fprint(stderr, "write     %bud bytes, %g Kb/sec\n", stats.totwrite, bwpsec/1024.0);
@@ -394,10 +386,10 @@ results()
 		sys->fprint(stderr, "%-10s %5bud %5bud %5bud %5bud %5bud ms %8bud %8bud bytes\n", 
 			rpc.name, 
 			rpc.count,
-			rpc.lo/Ns2ms,
-			rpc.hi/Ns2ms,
-			rpc.time/Ns2ms,
-			rpc.time/Ns2ms/rpc.count,
+			rpc.lo/Us2ms,
+			rpc.hi/Us2ms,
+			rpc.time/Us2ms,
+			rpc.time/Us2ms/rpc.count,
 			rpc.bin,
 			rpc.bout);
 	}
@@ -537,7 +529,7 @@ fatal(s: string)
 	raise "fatal:error";
 }
 
-nsec(fd: ref Sys->FD): big
+usec(fd: ref Sys->FD): big
 {
 	buf := array[100] of byte;
 	n := sys->pread(fd, buf, len buf, big 0);

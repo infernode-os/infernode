@@ -289,6 +289,7 @@ Enotg: con "wstat -- not in group";
 Enotl: con "wstat -- attempt to change length";
 Enotm: con "wstat -- unknown type/mode";
 Enotu: con "wstat -- not owner";
+Eio: con "i/o error on the disk";
 Eoffset: con "read/write -- offset negative";
 Eopen: con "read/write -- on non open fid";
 Ephase: con "phase error -- cannot happen";
@@ -373,6 +374,7 @@ mainlock: ref Lock;
 pids: list of int;
 
 noqid: Qid;
+ioerr := 0;	# getblk or getblk1 gave nil for a block it could not read, not for one that is not there
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -1098,6 +1100,8 @@ walkname(file: ref File, wname: string): (string, Qid)
 					return (e, noqid);
 			}
 			p1 := d.getblk1(addr, 0);
+			if(p1 == nil && ioerr)
+				return (Eio, noqid);
 			if(p1 == nil || p1.checktag(Tdir, int d.qid.path)){
 				if(p1 != nil)
 					p1.put();
@@ -1343,6 +1347,8 @@ rcreate(cp: ref Chan, f: ref Tmsg.Create): ref Rmsg
 	slot1 := 0;
 	for(addr := 0; ; addr++){
 		if((p1 := d.getblk(addr, 0)) == nil){
+			if(ioerr)
+				return ferr(f, Eio, file, p);
 			if(addr1 != 0)
 				break;
 			p1 = d.getblk(addr, Tdir);
@@ -1501,6 +1507,8 @@ Dread:
 				return ferr(f, e, file, nil);
 		}
 		p1 = d.getblk1(addr, 0);
+		if(p1 == nil && ioerr)
+			return ferr(f, Eio, file, nil);
 		if(p1 == nil)
 			break;
 		if(p1.checktag(Tdir, QPNONE))
@@ -1602,7 +1610,9 @@ rread(cp: ref Chan, f: ref Tmsg.Read): ref Rmsg
 			}
 			data[nread:] = p1.iobuf[o:o+n];
 			p1.put();
-		}else
+		}else if(ioerr)
+			return ferr(f, Eio, file, nil);
+		else
 			data[nread:] = emptyblock[0:n];
 		count -= n;
 		nread += n;
@@ -1730,6 +1740,10 @@ doremove(f: ref File, iscon: int): string
 			return Eempty;
 		}
 		p1.put();
+	}
+	if(d.mode & DDIR && ioerr){
+		d.put();
+		return Eio;
 	}
 
 	#
@@ -1955,8 +1969,11 @@ rwstat(cp: ref Chan, f: ref Tmsg.Wstat): ref Rmsg
 
 
 		for(addr := 0; ; addr++){
-			if((p := d1.getblk(addr, 0)) == nil)
+			if((p := d1.getblk(addr, 0)) == nil){
+				if(ioerr)
+					return ferr(f, Eio, file, p1);
 				break;
+			}
 			if(p.checktag(Tdir, int d1.qid.path)){
 				p.put();
 				continue;
@@ -2348,6 +2365,7 @@ Dentry.release(d: self ref Dentry)
 
 Dentry.getblk(d: self ref Dentry, a: int, tag: int): ref Iobuf
 {
+	ioerr = 0;
 	addr := d.rel2abs(a, tag, 0);
 	if(addr == 0)
 		return nil;
@@ -2360,6 +2378,7 @@ Dentry.getblk(d: self ref Dentry, a: int, tag: int): ref Iobuf
 #
 Dentry.getblk1(d: self ref Dentry, a: int, tag: int): ref Iobuf
 {
+	ioerr = 0;
 	addr := d.rel2abs(a, tag, 1);
 	if(addr == 0)
 		return nil;
@@ -2742,6 +2761,7 @@ Search:
 	if(flags & Bread){
 		if(wrenread(dev.fd, addr, p.iobuf)){
 			eprint(sys->sprint("error reading block %ud: %r", addr));
+			ioerr = 1;
 			p.flags = 0;
 			p.dev = devnone;
 			p.addr = -1;

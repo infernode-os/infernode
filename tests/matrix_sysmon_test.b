@@ -20,6 +20,8 @@ include "sys.m";
 	sys: Sys;
 
 include "draw.m";
+	draw: Draw;
+	Display, Font, Image: import draw;
 
 include "matrix.m";
 
@@ -242,9 +244,127 @@ testServiceEndToEnd(t: ref T)
 	t.log("service shut down");
 }
 
+# The cpu figures, from a /prog of the test's own: a process that takes
+# half of the time, one that waits and has taken an hour, and one in a
+# system call.  Time is minutes:seconds.tenths (prog(3)); it was read as
+# a number, which is the minutes, so every figure was 0, and every
+# process was counted busy.
+PROGDIR: con "/tmp/sysmon-test-prog";
+CPUOUT: con "/tmp/sysmon-test-cpu";
+
+progstat(pid, tenths: int, state: string)
+{
+	mkdir(PROGDIR + "/" + string pid);
+	fd := sys->create(PROGDIR + "/" + string pid + "/status", Sys->OWRITE, 8r666);
+	sys->fprint(fd, "%8d %8d %10s %4d:%2.2d.%d %10s %5dK %s", pid, pid, "inferno",
+		tenths/600, tenths/10%60, tenths%10, state, 10, "Mod");
+}
+
+mkdir(path: string)
+{
+	sys->create(path, Sys->OREAD, Sys->DMDIR|8r777);
+}
+
+cpusvc(m: MatrixService, ready: chan of string)
+{
+	sys->pctl(Sys->FORKNS, nil);
+	if(sys->bind(PROGDIR, "/prog", Sys->MREPL) < 0) {
+		ready <-= sys->sprint("bind: %r");
+		return;
+	}
+	ready <-= m->init("/", CPUOUT);
+	m->run();
+	ready <-= nil;
+}
+
+testCpu(t: ref T)
+{
+	mkdir(PROGDIR);
+	mkdir(CPUOUT);
+	progstat(11, 595, "ready");	# to 0:59.5: it passes a minute below
+	progstat(12, 36000, "recv");
+	progstat(13, 7, "release");
+	m := load MatrixService "/dis/matrix/sysmon-svc.dis";
+	if(m == nil)
+		t.fatal(sys->sprint("cannot load sysmon-svc: %r"));
+	ready := chan[1] of string;
+	spawn cpusvc(m, ready);
+	if((e := <-ready) != nil)
+		t.fatal(e);
+	t0 := sys->millisec();
+	for(i := 0; i < 40; i++) {
+		sys->sleep(100);
+		progstat(11, 595 + (sys->millisec()-t0)/200, "ready");
+	}
+	(nil, toks) := sys->tokenize(readfile(CPUOUT + "/cpu/current"), " \t\n");
+	if(len toks != 3)
+		t.fatal("cpu/current is not three fields");
+	pct := int hd toks;
+	t.assert(pct >= 25 && pct <= 75, sys->sprint("a process taking half the time: %d%%", pct));
+	t.assertseq(hd tl toks, "1", "one process runs");
+	t.assertseq(hd tl tl toks, "3", "of three");
+	for(l := lines(readfile(CPUOUT + "/proc/cpurates")); l != nil; l = tl l) {
+		(nil, f) := sys->tokenize(hd l, " ");
+		p := int hd tl f;
+		if(hd f == "11")
+			t.assert(p >= 25 && p <= 75, sys->sprint("its own rate: %d%%", p));
+		else
+			t.asserteq(p, 0, "the rate of one that waits");
+	}
+	m->shutdown();
+	<-ready;
+}
+
+# A plot shows its file's newest samples however long the file is: it
+# read the first 16K, and stopped moving when the file passed that.
+testPlots(t: ref T)
+{
+	display := Display.allocate(nil);
+	if(display == nil)
+		t.skip(sys->sprint("no display: %r"));
+	font := Font.open(display, "*default*");
+	file := OUTDIR + "/longlog";
+	for(l := "line-plot" :: "sparkline" :: nil; l != nil; l = tl l) {
+		fd := sys->create(file, Sys->OWRITE, 8r666);
+		for(i := 0; i < 3000; i++)
+			sys->fprint(fd, "%d %d\n", 1000000+i, i%7);
+		m := load MatrixDisplay "/dis/matrix/" + hd l + ".dis";
+		if(m == nil)
+			t.fatal(sys->sprint("cannot load %s: %r", hd l));
+		t.assertnil(m->init(display, font, file), hd l + " init");
+		m->resize(((0, 0), (200, 100)));
+		m->update();
+		t.asserteq(m->update(), 0, hd l + ": nothing new, nothing to draw");
+		before := picture(display, m);
+		sys->fprint(fd, "2000000 5000\n");
+		t.asserteq(m->update(), 1, hd l + ": a sample added to a long file");
+		t.assert(differ(before, picture(display, m)), hd l + ": is drawn");
+		m->shutdown();
+	}
+	sys->remove(file);
+}
+
+picture(display: ref Display, m: MatrixDisplay): array of byte
+{
+	img := display.newimage(((0, 0), (200, 100)), Draw->RGB24, 0, Draw->Black);
+	m->draw(img);
+	b := array[200*100*3] of byte;
+	img.readpixels(img.r, b);
+	return b;
+}
+
+differ(a, b: array of byte): int
+{
+	for(i := 0; i < len a; i++)
+		if(a[i] != b[i])
+			return 1;
+	return 0;
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
+	draw = load Draw Draw->PATH;
 	testing = load Testing Testing->PATH;
 	if(testing == nil) {
 		sys->fprint(sys->fildes(2), "cannot load testing module: %r\n");
@@ -259,6 +379,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LoadDisplays", testLoadDisplays);
 	run("LoadService", testLoadService);
 	run("ServiceEndToEnd", testServiceEndToEnd);
+	run("Cpu", testCpu);
+	run("Plots", testPlots);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

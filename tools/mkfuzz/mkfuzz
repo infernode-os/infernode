@@ -309,6 +309,18 @@ CASES = {
     'an error after many commands': ([], ''.join('A%d=`{echo %d}\n' % (i, i) for i in range(150)) + 'nonsense\n', 1, 'syntax error'),
 }
 
+def noshell():
+    """a shell that cannot be loaded: the recipe is not run, and mk must fail"""
+    top = tempfile.mkdtemp(prefix='mkfuzz', dir=ROOT + '/tmp')
+    d = '/tmp/' + os.path.basename(top)
+    open(top + '/mkfile', 'w').write('x:V:\n\techo made it\n')
+    open(top + '/run', 'w').write("cd %s\nbind mkfile /dis/sh.dis\nmk\necho 'status='^$\"status\necho halt > '#c/sysctl'\n" % d)
+    try: out = subprocess.run([HOSTED, '-c1', '-r' + ROOT, '/dis/sh.dis', d + '/run'], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).stdout.decode('utf8', 'replace')
+    finally: shutil.rmtree(top)
+    if 'status=error' in out: return 0
+    print('/dis/mk.dis: no shell: said nothing was wrong: %r' % out[-100:])
+    return 1
+
 def kept():
     cs = [Case('case', m, {'src0': 1, 'src1': 1}, a) for a, m, st, out in CASES.values()]
     bad = 0
@@ -317,6 +329,7 @@ def kept():
             if x is None: continue
             w = x[0] or (x[1] != st and 'status %d, not %d' % (x[1], st)) or (out not in '\n' + x[2] and 'did not say %r' % out[:60])
             if w: bad += 1; print('%s: %s: %s: %r' % (who, name, w, x[2][-100:]))
+    if HOSTED: bad += noshell()
     print('mkfuzz: %d kept cases, %d faults' % (len(cs), bad))
     sys.exit(bool(bad))
 

@@ -9,7 +9,7 @@ implement CharonBatch;
 # the page's box tree on stderr too (to compare a page laid out after
 # others with the same page alone), or "url outimg -s" to load it in a
 # browser session with its scripts run: painted once it has loaded and
-# its root has no class reftest-wait (WPT's signal), or after 3 s;
+# its root has no class reftest-wait (WPT's signal), or after 9 s;
 # what it asks of the user's hand meanwhile (WPT's test_driver, by
 # tools/ref/testdriver-vendor.js) is done to it; "-p" and "-sp" are the
 # same for print, the image its pages one under another (WPT's paper, 5
@@ -228,9 +228,11 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, paged:
 			sys->sleep(10);
 		if(last[1] == 0)
 			sys->fprint(sys->fildes(2), "charonbatch: %s: no load event in 15 s\n", url);
-		# WPT's reftest-wait: the test says when it is ready
+		# WPT's reftest-wait: the test says when it is ready (and is
+		# given ten seconds in all by WPT too: one of 26 workers takes
+		# eight)
 		handled := 0;
-		for(t = 0; t < 4500; t += 20) {
+		for(t = 0; t < 9000; t += 20) {
 			p := s.pg;
 			if(p == nil || p.doc == nil)
 				break;
@@ -264,8 +266,9 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, paged:
 			at := Point(s.scrollx, viewy(s, img.r.dy()));
 			s.advance(img.r.addpt(at));	# (pictures that move)
 			painted = s.paint(img, at);
+			late := s.fetching > 0;	# (asked before the sleep: one that comes in it was not painted)
 			sys->sleep(20);
-			if(painted && s.fetching > 0) {
+			if(painted && (late || s.fetching > 0)) {
 				# painting laid out what the scripts had changed, and
 				# that shows images not yet sent for (a canvas's drawing)
 				for(t1 := 0; s.fetching > 0 && t1 < 5000; t1 += 20)

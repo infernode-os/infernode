@@ -47,7 +47,7 @@ test('values as they are written', () => {
 test('values as computed', () => {
 	for (const [p, v, w] of [
 		['contain-intrinsic-size', 'auto 10px 15px', 'auto 10px auto 15px'.slice(0, 9) + ' 15px'],
-		['width', 'calc-size(auto, size)', document.body.clientWidth + 'px'], ['stroke-dasharray', '1em 5', '16px, 5'],
+		['width', 'calc-size(auto, size)', document.body.clientWidth + 'px'], ['stroke-dasharray', '1em 5', '16px, 5px'],
 		['font-variant-numeric', 'tabular-nums', 'tabular-nums'], ['resize', 'both', 'both']])
 		check('computed ' + p + ': ' + v, comp(p, v), w);
 	check('a textarea resizes', getComputedStyle(document.createElement('textarea')).resize, '');
@@ -75,8 +75,8 @@ test('what is part way', () => {
 	for (const [p, a, b, q, w] of [
 		['opacity', '0', '1', 0.25, '0.25'], ['width', '100px', '200px', 0.5, '150px'], ['visibility', 'visible', 'hidden', 0.9, 'visible'],
 		['fontStyle', 'normal', 'oblique 10deg', 0.5, 'oblique 5deg'], ['zoom', '1', '3', 0.5, '2'], ['orphans', '10', '1', 0.5, '6'],
-		['aspectRatio', '1 / 2', '2 / 1', 0.5, '1 / 1'], ['borderSpacing', '0px', '10px', 0.5, '5px 5px'],
-		['strokeDasharray', '5', '15 20 25', 0, '5, 5, 5'], ['containIntrinsicSize', '0px 0px', '10px', 0.6, '6px'],
+		['aspectRatio', '1 / 2', '2 / 1', 0.5, '1 / 1'], ['borderSpacing', '0px', '10px', 0.5, '5px'],
+		['strokeDasharray', '5', '15 20 25', 0, '5px, 5px, 5px'], ['containIntrinsicSize', '0px 0px', '10px', 0.6, '6px'],
 		['color', 'color(srgb 0 0 0)', 'color(srgb 1 1 1)', 1, 'oklab(1 0 0)'], ['transform', 'none', 'translateX(10px)', 0.5, 'matrix(1, 0, 0, 1, 5, 0)'],
 		['gridTemplateColumns', '1fr', '3fr', 0.5, '2fr'], ['animationName', 'a', 'b', 0.5, 'none']])
 		check('half of ' + p, at(p, a, b, q), w);

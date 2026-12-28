@@ -329,6 +329,26 @@ tosrgb(p: array of byte): ref Xform
 	return x;
 }
 
+# linear sRGB to linear Display P3
+TOP3 := array[] of {
+	0.8224619687, 0.1775380313, 0.0,
+	0.0331941989, 0.9668058011, 0.0,
+	0.0170826307, 0.0723974407, 0.9105199286,
+};
+
+top3(x: ref Xform): ref Xform
+{
+	m := array[9] of int;
+	for(r := 0; r < 3; r++)
+		for(c := 0; c < 3; c++) {
+			v := 0.0;
+			for(k := 0; k < 3; k++)
+				v += TOP3[r*3 + k] * real x.m[k*3 + c];
+			m[r*3 + c] = int v;
+		}
+	return ref Xform(x.lin, m);
+}
+
 # whether nothing changes by more than a level or two
 same(x: ref Xform): int
 {

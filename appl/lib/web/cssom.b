@@ -316,7 +316,11 @@ toks(v: array of ref Css->Tok, none: string): string
 {
 	if(len v == 0)
 		return none;
-	return css->tostring(v);
+	s := "";
+	for(i := 0; i < len v; i++)
+		if(v[i].kind != Css->Kws)
+			s += " " + css->tostring(v[i:i+1]);	# (a name and its number apart, whether the blank was kept or not)
+	return s[1:];
 }
 
 small(s: string): string
@@ -359,6 +363,37 @@ family(st: ref St): string
 	return s;
 }
 
+# a URL, and what css.b's reqmods put after it, in the order they are said
+urltext(s: string): string
+{
+	u, c, i, r: string;
+	(u, s) = cutmod(s);
+	while(s != nil) {
+		m: string;
+		(m, s) = cutmod(s[1:]);
+		(k, v) := (m, "");
+		for(j := 0; j < len m; j++)
+			if(m[j] == '=') {
+				(k, v) = (m[0:j], m[j+1:]);
+				break;
+			}
+		case k {
+		"cors" =>	c = " cross-origin(" + v + ")";
+		"integrity" =>	i = " integrity(\"" + v + "\")";
+		"referrer" =>	r = " referrer-policy(" + v + ")";
+		}
+	}
+	return "url(\"" + u + "\"" + c + i + r + ")";
+}
+
+cutmod(s: string): (string, string)
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == 1)
+			return (s[0:i], s[i:]);
+	return (s, nil);
+}
+
 # an image: its url, or its function with the colours in it computed
 image(st: ref St, t: ref Css->Tok): string
 {
@@ -376,9 +411,16 @@ image(st: ref St, t: ref Css->Tok): string
 		return r + ")";
 	}
 	if(t.kind == Css->Kurl)
-		return "url(\"" + t.s + "\")";
+		return urltext(t.s);
 	if(t.kind != Css->Kfunction)
 		return css->tostring(array[] of {t});
+	if(t.s == "linear-gradient" && t.n == 2.0) {	# (style's plainimage)
+		for(i := 0; i < len t.kids && t.kids[i].kind != Css->Kcomma; i++)
+			;
+		(ok, c) := style->color(t.kids[0:i]);
+		if(ok)
+			return "image(" + colour(st, c) + ")";
+	}
 	s := "";
 	for(i := 0; i < len t.kids; i++) {
 		k := t.kids[i];
@@ -397,12 +439,25 @@ image(st: ref St, t: ref Css->Tok): string
 				s += colour(st, c);
 			else
 				s += image(st, k);
+		Css->Kdimension =>
+			case k.s {	# (an angle in degrees)
+			"turn" =>	k = ref Css->Tok(k.kind, "deg", k.n * 360.0, 0, nil);
+			"grad" =>	k = ref Css->Tok(k.kind, "deg", k.n * 0.9, 0, nil);
+			"rad" =>	k = ref Css->Tok(k.kind, "deg", k.n * 180.0 / Math->Pi, 0, nil);
+			}
+			if(k.s == "deg")
+				s += num(k.n) + "deg";
+			else
+				s += css->tostring(array[] of {k});
 		* =>
 			s += css->tostring(array[] of {k});
 		}
 	}
 	if(len t.s > 9 && t.s[len t.s - 9:] == "-gradient" && t.s[0] != '-')
 		s = css->gradienttext(atplace(s));
+	if(len s > 9 && s[0:9] == "from 0deg" && (s[9] == ' ' || s[9] == ','))
+		for(s = s[10:]; s != "" && s[0] == ' '; )
+			s = s[1:];
 	return t.s + "(" + s + ")";
 }
 
@@ -599,7 +654,12 @@ shadows(st: ref St, a: array of ref Style->Shadow, box: int): string
 	for(i := 0; i < len a; i++) {
 		if(i > 0)
 			s += ", ";
-		s += colour(st, a[i].color) + " " + length(a[i].x) + " " + length(a[i].y) + " " + length(a[i].blur);
+		c := "";
+		if(a[i].exact != nil)
+			c = style->exacttext(a[i].exact);
+		if(c == "")
+			c = colour(st, a[i].color);
+		s += c + " " + length(a[i].x) + " " + length(a[i].y) + " " + length(a[i].blur);
 		if(box)
 			s += " " + length(a[i].spread);
 		if(a[i].inset)
@@ -638,6 +698,17 @@ matrix(st: ref St, w, h: int): string
 		m[i] /= dpr;
 	for(i = 3; i < 12; i += 4)
 		m[i] *= dpr;
+	if(deep) {	# (one that says nothing of the third dimension is of two)
+		flat := 1;
+		for(l := list of {2, 3, 6, 7, 8, 9, 11, 14}; l != nil; l = tl l)
+			if(m[hd l] > 1e-9 || m[hd l] < -1e-9)
+				flat = 0;
+		for(l = list of {10, 15}; l != nil; l = tl l)
+			if(m[hd l] - 1.0 > 1e-9 || m[hd l] - 1.0 < -1e-9)
+				flat = 0;
+		if(flat)
+			deep = 0;
+	}
 	ix := array[] of {0, 1, 4, 5, 12, 13};
 	s := "matrix(";
 	if(deep) {
@@ -848,6 +919,8 @@ shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 	Style->SHimage or Style->SHurl =>
 		if(sh.img.kind == Css->Kurl)
 			s = "url(\"" + sh.img.s + "\")";
+		else if(sh.kind == Style->SHimage && len sh.img.s > 9 && sh.img.s[len sh.img.s - 9:] == "-gradient")
+			s = image(st, sh.img);
 		else
 			return nil;	# (an image written back: not kept)
 	Style->SHcmds =>
@@ -858,6 +931,15 @@ shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 	if(b != "")
 		s += " " + b;
 	return s;
+}
+
+# overflow on one axis, o the other's: visible only beside visible or
+# clip (Overflow 3 3.1)
+overflowed(v, o: int): int
+{
+	if(v != Style->Ovisible || o == Style->Ovisible || o == Style->Oclip)
+		return v;
+	return Style->Oauto;
 }
 
 filters(st: ref St, fl: array of Style->Filt): string
@@ -926,6 +1008,12 @@ decoline(d: int): string
 		s += " overline";
 	if(d & Style->TDthrough)
 		s += " line-through";
+	if(d & Style->TDblink)
+		s += " blink";
+	if(d & Style->TDspelling)
+		s += " spelling-error";
+	if(d & Style->TDgrammar)
+		s += " grammar-error";
 	if(s == "")
 		return "none";
 	return s[1:];
@@ -1103,7 +1191,10 @@ rulevals(st: ref St, i, kind: int): string
 		for(k := 0; k < len l[j].v; k++) {
 			if(k > 0)
 				t += ", ";
-			t += ruleval(st, kind, l[j].v[k]);
+			if(kind == 2 && len l == 1 && len l[j].v == 1)
+				t += colourof(st, (array[] of {"column-rule-color", "row-rule-color"})[i], l[j].v[k]);
+			else
+				t += ruleval(st, kind, l[j].v[k]);
 		}
 		if(l[j].n == 0)
 			t = "repeat(auto, " + t + ")";
@@ -1170,9 +1261,31 @@ insettext(st: ref St, i: int): string
 {
 	c := two(ruleinset(st, i, 0), ruleinset(st, i, 1));
 	j := two(ruleinset(st, i, 2), ruleinset(st, i, 3));
-	if(c == j)
+	if(c == j && ruleinset(st, i, 0) == ruleinset(st, i, 1))
 		return c;
-	return c + " / " + j;
+	return ruleinset(st, i, 0) + " " + ruleinset(st, i, 1) + " / " + ruleinset(st, i, 2) + " " + ruleinset(st, i, 3);
+}
+
+# a ray() (Motion 1 2.1.1), its angle in degrees and its place computed
+raytext(m: ref Style->Motion): string
+{
+	s := "ray(" + num(real sys->sprint("%.6g", m.angle * 180.0 / Math->Pi)) + "deg";
+	case m.ray {
+	Style->MRfarthest =>	s += " farthest-side";
+	Style->MRclosestcorner =>	s += " closest-corner";
+	Style->MRfarthestcorner =>	s += " farthest-corner";
+	Style->MRsides =>	s += " sides";
+	}
+	if(m.contain)
+		s += " contain";
+	if(m.at)
+		s += " at " + lenstr(m.atx) + " " + lenstr(m.aty);
+	s += ")";
+	for(i := len m.src - 1; i > 0 && m.src[i] != ' ' && m.src[i] != ')'; i--)
+		;
+	if(i > 0 && m.src[i] == ' ' && m.src[len m.src - 1] != ')')
+		s += m.src[i:];	# (the box it is of)
+	return s;
 }
 
 same(a, b: string): string
@@ -1380,7 +1493,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.collapse)
 			return "collapse";
 		return "separate";
-	"border-spacing" =>	return length(st.spacingx) + " " + length(st.spacingy);
+	"border-spacing" =>	return two(length(st.spacingx), length(st.spacingy));
 	"border-image-source" =>
 		if(st.bimage == nil || st.bimage.src == nil)
 			return "none";
@@ -1422,9 +1535,17 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.zauto)
 			return "auto";
 		return string st.z;
-	"overflow-x" =>	return pick1(overflows, st.overflowx);
-	"overflow-y" =>	return pick1(overflows, st.overflowy);
-	"overflow-clip-margin" =>	return length(real st.clipmargin);
+	"overflow-x" =>	return pick1(overflows, overflowed(st.overflowx, st.overflowy));
+	"overflow-y" =>	return pick1(overflows, overflowed(st.overflowy, st.overflowx));
+	"overflow-clip-margin" =>
+		if(st.clipbox == Style->CBpadding)
+			return length(real st.clipmargin);
+		s := "content-box";
+		if(st.clipbox == Style->CBborder)
+			s = "border-box";
+		if(st.clipmargin == 0)
+			return s;
+		return s + " " + length(real st.clipmargin);
 	"visibility" =>	return pick1(visibilities, st.visibility);
 	"opacity" =>	return num(st.opacity);
 	"color" =>	return colourof(st, "color", st.color);
@@ -1440,7 +1561,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return length(real st.outlineoff);
 	"font-family" =>	return family(st);
 	"font-size" =>	return length(st.fontsize);
-	"font-weight" =>	return string st.weight;
+	"font-weight" =>	return num(real st.weight + st.wfrac);
 	"font-style" =>
 		if(st.fontstyle == Style->FSoblique && st.slant != 14.0)
 			return "oblique " + num(st.slant) + "deg";
@@ -1461,10 +1582,15 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"font-language-override" =>
 		if(st.langover == nil)
 			return "normal";
-		return "\"" + st.langover + "\"";
+		s := st.langover;
+		while(s != "" && s[len s - 1] == ' ')
+			s = s[0:len s - 1];
+		return "\"" + s + "\"";
 	"font-variant-caps" =>
 		if(st.fvcaps == nil && !st.smallcaps)
 			return "normal";
+		if(st.smallcaps && allsmall(st))
+			return "all-small-caps";
 		if(st.smallcaps)
 			return "small-caps";
 		return nil;
@@ -1515,10 +1641,15 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			s = s[1:];
 		return s;
 	"letter-spacing" =>
+		if(st.lspct != 0.0)
+			return lenstr(Len(Style->Lpx, st.lsabs, st.lspct * 100.0, nil));
 		if(st.letterspacing == 0.0)
 			return "normal";
 		return length(st.letterspacing);
-	"word-spacing" =>	return length(st.wordspacing);
+	"word-spacing" =>
+		if(st.wspct != 0.0)
+			return lenstr(Len(Style->Lpx, st.wsabs, st.wspct * 100.0, nil));
+		return length(st.wordspacing);
 	"white-space" =>
 		if(st.wstrim) {
 			s := pick1(array[] of {"", "preserve nowrap", "nowrap", "preserve", "preserve-breaks", "break-spaces"}, st.whitespace);
@@ -1541,7 +1672,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"word-break" =>
 		if(st.breakall == 1)
 			return "break-all";
-		return pick1(array[] of {"normal", "keep-all", "manual"}, st.keepall & 7);
+		return pick1(array[] of {"normal", "keep-all", "manual", "auto-phrase", "break-word"}, st.keepall & 7);
 	"overflow-wrap" =>	return pick1(array[] of {"normal", "break-word", "anywhere"}, st.keepall >> 3);
 	"line-break" =>
 		if(st.breakall == 2)
@@ -1688,7 +1819,15 @@ value(st: ref St, prop: string, w, h, ps: int): string
 				return "none";
 			return "normal";
 		}
-		return css->tostring(st.content);
+		s := "";
+		for(i := 0; i < len st.content; i++) {
+			k := st.content[i];
+			if(k.kind == Css->Kurl || k.kind == Css->Kfunction && len k.s > 8 && k.s[len k.s-8:] == "gradient")
+				s += image(st, k);
+			else
+				s += css->tostring(array[] of {k});
+		}
+		return s;
 	"quotes" =>
 		if(st.quotes == nil)
 			return "auto";
@@ -1741,9 +1880,9 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"position-area" =>	return posarea(st.posarea);
 	"position-visibility" =>
 		if(st.posvis == 0)
-			return "anchors-visible";
+			return "anchor-visible";
 		r := "";
-		vn := array[] of {"anchors-valid", "anchors-visible", "no-overflow", "always"};
+		vn := array[] of {"anchor-valid", "anchor-visible", "no-overflow", "always"};
 		for(i := 0; i < len vn; i++)
 			if(st.posvis & 1<<i)
 				r += " " + vn[i];
@@ -1902,10 +2041,14 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"break-before" =>
 		if(st.brkcol & 1)
 			return "column";
+		if(st.brkcol & 4)
+			return "avoid";
 		return "auto";
 	"break-after" =>
 		if(st.brkcol & 2)
 			return "column";
+		if(st.brkcol & 8)
+			return "avoid";
 		return "auto";
 	"box-decoration-break" =>
 		if(st.wbox & Style->WBclone)
@@ -2020,9 +2163,11 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "none";
 		if(st.motion.path != nil)
 			case st.motion.path.kind {
-			Style->SHinset or Style->SHrect or Style->SHxywh or Style->SHcmds =>
+			Style->SHinset or Style->SHrect or Style->SHxywh or Style->SHcmds or Style->SHellipse or Style->SHpolygon =>
 				return bshapestr(st, st.motion.path, Style->SBborder);
 			}
+		if(st.motion.ray != Style->MRnone && len st.motion.src > 4 && st.motion.src[0:4] == "ray(")
+			return raytext(st.motion);
 		return st.motion.src;
 	"hyphenate-limit-chars" =>
 		if(st.hyphlim == nil)
@@ -2113,6 +2258,18 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return colour(st, st.color);
 		if(len c == 7 && c[0] == '#')
 			return sys->sprint("rgb(%d, %d, %d)", hex(c[1:3]), hex(c[3:5]), hex(c[5:7]));
+		if(len c > 5 && c[0:4] == "url(") {
+			for(i := 4; i < len c && c[i] != ')'; i++)
+				;
+			if(i < len c) {
+				after := c[i+1:];
+				if(after == " currentcolor")
+					after = " " + colour(st, st.color);
+				else if(len after == 8 && after[1] == '#')
+					after = sys->sprint(" rgb(%d, %d, %d)", hex(after[2:4]), hex(after[4:6]), hex(after[6:8]));
+				return "url(\"" + c[4:i] + "\")" + after;
+			}
+		}
 		return c;
 	"math-depth" =>	return string st.mathdepth;
 	"math-shift" =>
@@ -2253,13 +2410,15 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 	"text-emphasis" =>
 		return value(st, "text-emphasis-style", w, h, ps) + " " + value(st, "text-emphasis-color", w, h, ps);
 	"text-wrap" =>
-		if(st.textwrap == 0 || value(st, "text-wrap-mode", w, h, ps) == "nowrap")
+		if(st.textwrap == 0)
 			return value(st, "text-wrap-mode", w, h, ps);
+		if(value(st, "text-wrap-mode", w, h, ps) == "nowrap")
+			return "nowrap " + value(st, "text-wrap-style", w, h, ps);
 		return value(st, "text-wrap-style", w, h, ps);
 	"font-variant" =>
 		if(st.fvlig == nil && st.fvcaps == nil && st.fvnum == nil && st.fvea == nil && st.fvpos == nil && st.fvalt == nil && !st.smallcaps)
 			return "normal";
-		if(st.smallcaps)
+		if(st.smallcaps && !allsmall(st))
 			return "small-caps";
 		return nil;
 	"font" =>
@@ -2276,6 +2435,11 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 		}
 		if(st.fontstyle != 0)
 			s += value(st, "font-style", w, h, ps) + " ";
+		# what the shorthand resets and cannot say
+		if(st.fvlig != nil || st.fvnum != nil || st.fvea != nil || st.fvpos != nil || st.fvalt != nil ||
+		   st.ffs != nil || st.langover != nil || st.noopsz || st.nokern || st.fsadjkind >= 0 || st.fontvars != nil ||
+		   st.fvcaps != nil && (tl st.fvcaps != nil || (hd st.fvcaps).t0 != "smcp"))
+			return "";
 		if(st.smallcaps)
 			s += "small-caps ";
 		if(st.weight != 400)
@@ -2386,4 +2550,12 @@ wstrims(t: int): string
 	if(t & Style->WTinner)
 		s += " discard-inner";
 	return s[1:];
+}
+
+allsmall(st: ref St): int
+{
+	for(l := st.fvcaps; l != nil; l = tl l)
+		if((hd l).t0 == "c2sc")
+			return 1;
+	return 0;
 }

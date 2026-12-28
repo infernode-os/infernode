@@ -37,6 +37,7 @@ Layout: module
 	# decoded images to paint, by absolute URL
 	bgurl:	fn(t: ref Css->Tok): string;	# a url token's address, nil for another
 	hlcolours:	fn(st: ref Style->St, nm: string): (int, int, ref Style->St);	# highlight nm's background, colour (Ccurrent: the text's) and style
+	imgstyles:	fn(d: ref Dom->Doc, c: ref Style->Computed);	# d's styles, by which imgsrc has the width of an img of sizes=auto
 	imgchosen:	fn(d: ref Dom->Doc, n: int, env: ref Style->Env): string;	# the address of the image the img n shows, as written
 	videourl:	fn(d: ref Dom->Doc, n: int): string;	# the address of the video n shows, nil if none it can
 	imgdensity:	fn(d: ref Dom->Doc, n: int): real;	# of imgsrc's image: its pixels to the px
@@ -202,6 +203,7 @@ Layout: module
 		lbase:	cyclic ref Box;	# a grid or flex container: the item its last baseline is its
 		zw, zh:	real;	# the border box calc-size() last came to, unrounded
 		ogen:	int;	# a shell's inner box: which layout laid it out (layout.b's own)
+		tried:	int;	# which of its position-try-fallbacks it was placed by, from 1; 0, none
 	};
 
 	# what a formula's box is besides its children
@@ -306,6 +308,7 @@ Layout: module
 	setsel:	fn(root: ref Box, d: ref Dom->Doc, l: list of (string, array of (int, int, int)));	# what is highlighted, the lowest first: "highlight(name)", "target-text", "selection", each with its text
 	scrolledto:	fn(p: Draw->Point, w, h: int);	# where the document is scrolled to and how much shows, for boxat, until it is next painted
 	boxat:	fn(root: ref Box, p: Draw->Point): (int, ref Box);	# node and box under p
+	passhit:	fn(on: int);	# boxat passes over what it last gave, and what it was told to before (0: over nothing)
 	hitoff:	fn(): Draw->Point;	# where the last replaced box boxat found has the point, from its border box's corner
 	boxes:	fn(root: ref Box, n: int): list of ref Box;	# the boxes node n generated
 	scrollkey:	fn(b: ref Box): int;	# what setscrolls names b by: its node, or below 0 for a pseudo-element's
@@ -332,15 +335,24 @@ Layout: module
 	setpins:	fn(l: list of (int, int));	# scrollers (scrollkey; 0 the viewport) last scrolled to show a node, or column -1-n: its marker is the current one
 	markeract:	fn(root: ref Box, c: ref Style->Computed, b: ref Box, vx, vy: int): (int, ref Box, int, int, int);	# what a click on b does, if it is a scroll marker or a scroll button (1): scrolls box (nil: the page) to x, y, for setpins' node (0: a button)
 	scrollto:	fn(b: ref Box, x, y: int): (int, int);
+	fsaspect:	fn(st: ref Style->St): real;	# font-size-adjust's number, of its font where it is from-font
+	anchframe:	fn();	# a frame has been shown: the fallbacks its boxes fitted by are the ones they keep to (Anchor Position 1)
+	anchtries:	fn(): int;	# whether any box of the last layout has fallbacks
+	isfixedcb:	fn(st: ref Style->St): int;	# whether a box of it holds the fixed boxes in it
+	markersize:	fn(b: ref Box): (int, int);	# what an outside marker takes, -1 where it is nothing
 	widthfrac:	fn(b: ref Box): real;	# the fraction of a pixel b's width was rounded by
 	areaof:	fn(b: ref Box): (int, int, int, int);	# any box's client size (its padding box) and scroll size (that and what overflows it)
+	pagematrix:	fn(b: ref Box): array of real;	# from b's border box to the page as the transforms on it and around it have it: a b c d e f, or nil
 	seenrect:	fn(b: ref Box): (int, Draw->Rect);	# b's border box on the page as the transforms on it and around it show it; 0: there are none
+	clockwise:	fn(b: ref Box): int;	# whether b, a vertical flow's own box (orth), is painted turned clockwise (all but sideways-lr's)
 	toframe:	fn(b: ref Box, x, y, back: int): (int, int);	# a scroll offset on the page as b's frame has it (a vertical flow's is turned); back: the other way
 	scrollof:	fn(b: ref Box): (int, int, int, int, int, int);
 	# state only a layout knows, by node, for Style->setstate: current
 	# scroll targets, the ways a scroller with buttons can be scrolled
+	snapping:	fn(on: int);	# whether a layout leaves its scrollers at their snap positions: not one made while they are being scrolled
 	snapto:	fn(b: ref Box, x, y, dx, dy: int): (int, int);	# where a scroller scrolled to x, y comes to rest (Scroll Snap 1): scrolled there; dx, dy the way a person was scrolling it, 0 for none
-	snapview:	fn(root: ref Box, x, y, w, h: int): (int, int);	# where the window, w by h, scrolled to x, y comes to rest
+	snapview:	fn(root: ref Box, x, y, w, h, stay: int): (int, int);	# where the window, w by h, scrolled to x, y comes to rest; stay: it was there, and goes with what it was snapped to
+	snaptargets:	fn(d: ref Dom->Doc): list of (int, int, int);	# what each scroller of d's is snapped to, across and down: scrollkeys, 0 the viewport or nothing
 	snapfor:	fn(b, k: ref Box, x, y: int): (int, int);	# the same, scrolled to show k, which it snaps to if k has a snap position
 	scrollmargins:	fn(b: ref Box): (int, int, int, int);	# scroll-margin: top, right, bottom, left
 	scrollpads:	fn(st: ref Style->St, w, h: int): (int, int, int, int);	# scroll-padding of a scrollport w by h, the same
@@ -351,7 +363,7 @@ Layout: module
 	# if nowhere), the range asked for in it, and the subject's offsets
 	timelineof:	fn(root: ref Box, ask: ref Style->Tlask, vx, vy: int): string;
 	timelines:	fn(root: ref Box, asks: list of ref Style->Tlask, vx, vy: int): list of ref Style->Tltime;
-	scrollstate:	fn(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int;	# the page scrolled to vx, vy in the window
+	scrollstate:	fn(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int;	# the page scrolled to vx, vy in the window: by node, then again by node what @container asks of a box (Style->CSstuck ...)
 	# a grid's grid-template-columns (cols) or -rows as getComputedStyle
 	# gives it, in CSS px at dpr device px each; nil for no grid laid out
 	gridlisting:	fn(b: ref Box, cols: int, dpr: real): string;

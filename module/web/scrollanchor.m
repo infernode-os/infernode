@@ -17,16 +17,16 @@ Scrollanchor: module
 	Held: adt {
 		scroller:	int;	# Layout->scrollkey; 0 the viewport
 		node:	int;	# the anchor's element, or a line's text node
-		at:	int;	# where its top was in the view
+		at:	int;	# where the edge its blocks begin at was in the view
 		path:	list of (int, ref Style->St);	# it, and what it is in up to the scroller, as styled then
 	};
 
 	init:	fn(l: Layout);	# the layout module whose boxes these are
 
-	# vy, vh: how far the page is scrolled in its window, and that
-	# window's height
-	choice:	fn(root: ref Layout->Box, vy, vh: int): list of ref Held;
+	# v: what the page's window shows of it
+	choice:	fn(root: ref Layout->Box, v: Draw->Rect): list of ref Held;
+	# across and down
 	# 0 too where the anchor is gone, or one of its path was itself
 	# moved or resized by its style (2.3's suppression triggers)
-	moved:	fn(root: ref Layout->Box, vy: int, h: ref Held): int;
+	moved:	fn(root: ref Layout->Box, v: Draw->Rect, h: ref Held): (int, int);
 };

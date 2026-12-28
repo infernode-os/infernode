@@ -89,8 +89,10 @@
 <path()> = path( [ [ nonzero~ | evenodd ] , ]? <path-string> )
 <shape()> = shape( [ nonzero~ | evenodd ]? from <coord> , <shape-command># )
 <coord> = <position> | <lp> <lp>
-<shape-command> = move <to-point> | line <to-point> | [ hline | vline ] [ to [ <lp> | <hv-key> ] | by <lp> ] | curve [ to <coord> with <control> [ / <control> ]? | by <lp>{2} with <rcontrol> [ / <rcontrol> ]? ] | smooth [ to <coord> [ with <control> ]? | by <lp>{2} [ with <rcontrol> ]? ] | arc <to-point> of <lp>{1,2} [ [ cw | ccw~ ] || [ large | small~ ] || [ rotate <angle> ]~rotate~0deg ]? | close
+<shape-command> = move <to-point> | line <to-point> | hline [ to [ <lp> | <h-key> ] | by <lp> ] | vline [ to [ <lp> | <v-key> ] | by <lp> ] | curve [ to <coord> with <control> [ / <control> ]? | by <lp>{2} with <rcontrol> [ / <rcontrol> ]? ] | smooth [ to <coord> [ with <control> ]? | by <lp>{2} [ with <rcontrol> ]? ] | arc <to-point> of <lp>{1,2} [ [ cw | ccw~ ] || [ large | small~ ] || [ rotate <angle> ]~rotate~0deg ]? | close
 <to-point> = to <coord> | by <lp>{2}
+<h-key> = left | center | right | x-start | x-end
+<v-key> = top | center | bottom | y-start | y-end
 <hv-key> = left | center | right | top | bottom | x-start | x-end | y-start | y-end
 <control> = <coord> [ from [ start | end | origin ] ]?~from~origin | <lp>{2} [ from [ start | end | origin ] ]?~from~origin
 <rcontrol> = <lp>{2} [ from [ start | end | origin ] ]?~from~start
@@ -114,11 +116,11 @@
 <auto-track-list> = [ <names0> [ <fixed-size> | <fixed-repeat> ] ]* <names0> <auto-repeat> [ <names0> [ <fixed-size> | <fixed-repeat> ] ]* <names0>
 <name-repeat> = repeat( [ <integer[1]> | auto-fill ] , [ <empty-names> | <line-names> ]+ )
 <tracks> = none | <track-list> | <auto-track-list> | subgrid [ <empty-names> | <line-names> | <name-repeat> ]* | masonry
-<grid-line> = auto | <grid-ident> | <integer!0> && <grid-ident>? | span && [ <integer[1]>~1 || <grid-ident> ]
+<grid-line> = auto | <grid-ident> | <integer!0> && <grid-ident>? | span && [ [ <integer[1]>~1 && <grid-ident> ] | <integer[1]> | <grid-ident> ]
 
 <counter-name> = <custom-ident-not-none>
 <counter()> = counter( <counter-name> [ , <counter-style>~decimal ]? ) | counters( <counter-name> , <string> [ , <counter-style>~decimal ]? )
-<counter-style> = <counter-style-name> | symbols( [ cyclic | numeric | alphabetic | symbolic~ | fixed ]? [ <string> | <image> ]+ )
+<counter-style> = <counter-style-name> | symbols( [ cyclic | symbolic~ | fixed ]? [ <string> | <image> ]+ ) | symbols( [ numeric | alphabetic ] [ <string> | <image> ] [ <string> | <image> ]+ )
 <content-item> = <string> | <counter()> | <quote> | <image> | contents | leader( [ dotted | solid | space | <string> ] ) | attr( <any> ) | target-counter( <any> ) | target-text( <any> ) | target-counters( <any> )
 <quote> = open-quote | close-quote | no-open-quote | no-close-quote
 
@@ -184,7 +186,7 @@ padding-inline := padding-inline-start padding-inline-end | box | <lp0>{1,2}=
 inset := top right bottom left | box | <inset>{1,4}=
 inset-block := inset-block-start inset-block-end | box | <inset>{1,2}=
 inset-inline := inset-inline-start inset-inline-end | box | <inset>{1,2}=
-margin-trim | none | none | [ block || inline ]! | [ block-start || inline-start || block-end || inline-end ]
+margin-trim | none | none | block-start~ && block-end>block | block | block-start | block-end
 box-sizing | content-box | content-box | border-box
 aspect-ratio | auto | auto || <ratio>
 box-decoration-break | slice | slice | clone
@@ -213,13 +215,13 @@ object-fit | fill | fill | none | contain | cover | scale-down | contain~ && sca
 object-position | 50% 50% | <position>
 object-view-box | none | none | <inset()> | xywh( <lp>{2} <lp0>{2} <rounded>? ) | rect( [ <lp> | auto ]{4} <rounded>? )
 image-orientation | i from-image | from-image | none
-image-rendering | i auto | auto | smooth | high-quality | pixelated | crisp-edges | -webkit-optimize-contrast
+image-rendering | i auto | auto | smooth | high-quality | optimizeSpeed | optimizeQuality | pixelated | crisp-edges | -webkit-optimize-contrast
 opacity | 1 | <pnum>
 mix-blend-mode | normal | <blend-mode> | plus-lighter | plus-darker
 field-sizing | fixed | content | fixed
 interpolate-size | i numeric-only | numeric-only | allow-keywords
 interactivity | i auto | auto | inert
-appearance | none | none | auto | base | base-select | menulist-button | textfield | button | checkbox | radio | listbox | menulist | meter | progress-bar | searchfield | textarea | push-button | square-button | slider-horizontal | slider-vertical | sliderthumb-horizontal | sliderthumb-vertical | media-slider | media-sliderthumb | media-volume-slider | media-volume-sliderthumb | inner-spin-button | searchfield-cancel-button | slider-vertical
+appearance | none | none | auto | base | base-select | menulist-button | textfield | button | checkbox | radio | listbox | menulist | meter | progress-bar | searchfield | textarea
 frame-sizing | auto | auto | content-width | content-height | content-inline-size | content-block-size
 
 contain | none | none | strict | content | [ [ size | inline-size ] || layout || style || paint ]
@@ -372,15 +374,15 @@ mask-clip | border-box | [ <geometry-box> | no-clip ]#
 mask-origin | border-box | <geometry-box>#
 mask-size | auto | <bg-size2>#
 mask-composite | add | [ add | subtract | intersect | exclude ]#
-mask := mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode | mask | <mask-layer>#
+mask := mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode mask-border-source mask-border-slice mask-border-width mask-border-outset mask-border-repeat | mask | <mask-layer>#
 <mask-layer> = <'mask-image:1'>~none || <mask-position1> || <'mask-repeat:1'>~repeat || <'mask-origin:1'> || <maskclip1> || <'mask-composite:1'>~add || <'mask-mode:1'>~match-source
 <mask-position1> = <'mask-position:1'>~0%~0% [ / <'mask-size:1'>~auto ]?
 <maskclip1> = <'mask-clip:1'>
 mask-type | luminance | luminance | alpha
 mask-border-source | none | none | <image>
 mask-border-slice | 0 | <npct[0]>{1,4}= && fill?
-mask-border-width | auto | [ <lp0> | <number[0]> | auto ]{1,4}=
-mask-border-outset | 0 | [ <length[0]> | <number[0]> ]{1,4}=
+mask-border-width | auto | [ <number[0]> | <lp0> | auto ]{1,4}=
+mask-border-outset | 0 | [ <number[0]> | <length[0]> ]{1,4}=
 mask-border-repeat | stretch | [ stretch | repeat | round | space ]{1,2}=
 mask-border-mode | alpha | luminance | alpha
 clip-path | none | none | <url> | <basic-shape> || <geometry-box>~border-box | <geometry-box>
@@ -681,7 +683,7 @@ position-area | none | none | <position-area>
 position-try-order | normal | normal | most-width | most-height | most-block-size | most-inline-size
 position-try-fallbacks | none | none | [ <dashed-ident> || <try-tactic> | <position-area> ]#
 position-try := position-try-order position-try-fallbacks | each | <'position-try-order'>~normal? <'position-try-fallbacks'>
-position-visibility | anchors-visible | always | [ [ anchors-valid | anchor-valid ] || [ anchors-visible | anchor-visible ] || no-overflow ]
+position-visibility | anchor-visible | always | [ [ anchors-valid | anchor-valid ] || [ anchors-visible | anchor-visible ] || no-overflow ]
 
 # ---- transforms, motion, animation ----
 
@@ -825,13 +827,13 @@ marker-start | i none | none | <url>
 marker-mid | i none | none | <url>
 marker-end | i none | none | <url>
 marker := marker-start marker-mid marker-end | same | none | <url>
-cx | 0px | <lp> | <number>
-cy | 0px | <lp> | <number>
-r | 0px | <lp0> | <number[0]>
-rx | auto | auto | <lp0> | <number[0]>
-ry | auto | auto | <lp0> | <number[0]>
-x | 0px | <lp> | <number>
-y | 0px | <lp> | <number>
+cx | 0px | <lp>
+cy | 0px | <lp>
+r | 0px | <lp0>
+rx | auto | auto | <lp0>
+ry | auto | auto | <lp0>
+x | 0px | <lp>
+y | 0px | <lp>
 d | none | none | path( <path-string> )
 buffered-rendering | auto | auto | dynamic | static
 

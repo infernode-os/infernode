@@ -66,7 +66,7 @@ Browser: module
 		url:	string;
 		title:	string;
 		status:	string;	# "", "loading <url>", "loading images <url>", "done", "error <msg>"
-		back, fwd:	list of (string, Draw->Point);	# the pages before and after, each with where its view was
+		back, fwd:	list of (string, Draw->Point, int, string);	# the pages before and after, each with where its view was, its document and its script's state
 		width, height:	int;
 		scroll:	int;	# where the last navigation asks the view to be (a #fragment, or where Back left it)
 		scrollx:	int;	# and across
@@ -93,6 +93,10 @@ Browser: module
 		pressed:	int;	# the select press dropped the list of, the click of it still to come
 		held:	ref Grip;	# the resize corner the button went down on, until it comes up
 		clicked:	ref Draw->Point;	# where on the page the click under way is; nil: the node's own corner
+		docid:	int;	# the document shown, in back and fwd; what its scripts left with its entry, and how far they had counted (Js's history)
+		state:	string;
+		hseq:	int;
+		manual:	int;	# scrollRestoration
 	# what each process's command carries while it runs: pid, approval, the person's own act
 
 		new:	fn(width, height: int): ref Session;

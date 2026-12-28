@@ -91,7 +91,7 @@ Style: module
 	TTkana: con 8;	# full-size-kana
 	TTmath: con 16;	# math-auto
 	TTcase: con 3;	# the case's bits
-	TDunder, TDover, TDthrough: con 1<<iota;			# text-decoration-line bits
+	TDunder, TDover, TDthrough, TDblink, TDspelling, TDgrammar: con 1<<iota;			# text-decoration-line bits
 	VAbaseline, VAtop, VAmiddle, VAbottom, VAtexttop, VAtextbottom, VAsub, VAsuper, VAlen: con iota;
 	# unicode-bidi
 	UBnormal, UBembed, UBisolate, UBoverride, UBisolateoverride, UBplaintext: con iota;
@@ -111,6 +111,7 @@ Style: module
 		x, y, blur, spread:	real;
 		color:	int;
 		inset:	int;
+		exact:	ref Pcol;	# the colour, where its pixel does not say it
 	};
 
 	Oinset:	con -(1<<30);	# outline-offset: inset (St.outlineoff)
@@ -435,7 +436,7 @@ Style: module
 		bkeep:	array of int;	# the border widths and colours as computed (bt br bb bl bct bcr bcb bcl), where style none zeroed a width or currentcolor was resolved: what inherit takes; nil when they are the used ones
 		fsadjkind:	int;	# font-size-adjust's metric: FAex, FAcap, FAch, FAicw, FAich; -1 for none (inherited)
 		fsadj:	real;	# its value: the aspect wanted, or -1.0 for from-font
-		framesizing:	int;	# frame-sizing: 0 auto, 1 content-width, 2 content-height (an iframe sized by its document, if it agrees)
+		framesizing:	int;	# frame-sizing: 0 auto, 1 content-width, 2 content-height (an iframe sized by its document, if it agrees); and 4, field-sizing: content (Fieldcontent)
 		smgroup:	int;	# scroll-marker-group: 0 none, 1 before, 2 after
 		wmode:	int;	# writing-mode (inherited): WMhtb, WMvrl, WMvlr, WMsrl, WMslr
 		torient:	int;	# text-orientation (inherited): 0 mixed, 1 upright, 2 sideways
@@ -544,6 +545,9 @@ Style: module
 		trimspace:	int;	# text-spacing-trim: 0 normal and auto, 1 space-all, 2 space-first, 3 trim-start, 4 trim-both, 5 trim-all
 		interest:	(real, real);	# interest-delay-start and -end, seconds; -1 normal
 		kept:	list of (string, string);	# properties nothing here is made of, where declared or inherited: the value's text
+		tftoks:	array of ref Css->Tok;	# transform's functions as they were given, or mixed
+		wfrac:	real;	# font-weight: what of it weight has not (150.25)
+		trysig:	string;	# what tries was made of: position-try-order and -fallbacks, with the @position-try rules they name
 	};
 
 	# Scroll-driven animations (Scroll-driven Animations 1): the
@@ -667,6 +671,7 @@ Style: module
 		hasup:	int;	# a rule's subject is a :has() alone that looks down: any ancestor of a change may be its element
 		sibs:	int;	# how rules depend on siblings: Sibafter, Sibnext, Sibbefore bits (restyle)
 		props:	list of ref Prop;	# @property registrations, the last first
+		fns:	list of ref Fn;	# @function rules, the one that wins first
 		parts:	list of ref Entry;	# ::part() rules, which are for elements of other trees
 		keyframes:	list of (string, list of (real, array of ref Css->Decl));	# @keyframes by name, the last first; each keyframe's offset and declarations
 		hovers:	list of array of ref Css->Simple;	# what an element must match for a rule's :hover to be asked of it (its compound, less that)
@@ -685,6 +690,20 @@ Style: module
 		boxes:	list of (string, array of ref Css->Decl);
 	};
 	# what they make of one page
+	# an @function rule
+	Fn: adt {
+		name:	string;
+		params:	list of ref Fnparam;
+		ret:	string;	# the type of its result, "" any
+		decls:	list of (string, array of ref Css->Tok);	# its locals and result, the last first
+		tier:	int;	# its cascade layer
+		cqs:	list of list of (string, array of ref Css->Tok);	# the @container blocks each of decls is in; nil for none in any
+	};
+	Fnparam: adt {
+		name, syntax:	string;
+		def:	array of ref Css->Tok;
+		hasdef:	int;
+	};
 	Paper: adt {
 		st:	ref St;
 		w, h:	real;		# its size (px); 0: the paper's
@@ -751,7 +770,7 @@ Style: module
 	# that names name leave of a property St has no place for: the
 	# declaration's name and its value, var() and lengths worked out;
 	# nil if none, or if it is the initial value
-	declared:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int, names: list of string, inh: int): (string, string);
+	declared:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, n: int, pse: string, names: list of string, inh: int): (string, string);
 	# the elements whose styles may differ, or others' by them, once the
 	# pointer is over node new and not over old (Env.hover; 0: none)
 	instance:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, c: ref Computed, n: int, up: ref St, use: int): ref Computed;	# c, with n and what is in it styled as a copy of them in a tree of its own is, in <use> use of style up (SVG 2 5.6); nil: as they are
@@ -774,6 +793,7 @@ Style: module
 	moved:	fn(d: ref Dom->Doc): list of string;
 	motion:	fn(): int;
 	playing:	fn(): int;	# whether an animation was given its time here since last asked
+	beneath:	fn(d: ref Dom->Doc, n: int, pse, pn: string): string;	# what n has beneath its animations, "" when not known
 	refused:	fn(d: ref Dom->Doc, n: int, what: string);	# the scripts make no transition of it: its pseudo-element's name, \u001f, the property, \u001f, to what
 	unmoved:	fn(d: ref Dom->Doc);	# d is shown no more
 	mixes:	fn(prop, a, b: string): int;
@@ -786,6 +806,7 @@ Style: module
 	xmllang:	fn(d: ref Dom->Doc, n: int): string;	# its xml:lang, where that names a language: not one written in HTML
 	holds:	fn(cond: string): int;	# whether a <supports-condition>, or a declaration alone, holds
 	exactcolour:	fn(t: ref Css->Tok, cur: int): ref Pcol;	# nil: no colour
+	fnprelude:	fn(v: array of ref Css->Tok): string;	# an @function's, "name\u0001returns\u0001a\u0001type\u0001d(default)|-..."; nil if it is none
 	property:	fn(prelude, blk: array of ref Css->Tok): ref Prop;	# @property's: nil if it is not a valid one
 	custom:	fn(s: ref Styles, st: ref St, name: string, what: int): string;	# Pg.custom's
 	exactof:	fn(st: ref St, nm: string): ref Pcol;	# nil: its pixel says it
@@ -808,6 +829,7 @@ Style: module
 	# a length (or number) as an attribute of an element st styles has
 	# it, in its own px; 0 for a percentage or what is none
 	attrlength:	fn(v: string, st, root: ref St, env: ref Env): (int, real);
+	cqfor:	fn(d: ref Dom->Doc, n: int, c: ref Computed);	# whose containers attrcalc's cq units are of; nil, 0, nil when done
 	attrcalc:	fn(v: string, st, root: ref St, env: ref Env): (int, real, real);
 	absurl:	fn(v: array of ref Css->Tok, base: string): array of ref Css->Tok;	# a value with its URLs whole
 	resolveurl:	fn(base, rel: string): string;	# RFC 3986 reference resolution
@@ -824,13 +846,18 @@ Style: module
 	setcontainers:	fn(sizes: array of (int, int));
 	setcqasked:	fn();	# as if one was (the pass before did not answer it)
 	cisautos:	fn(): int;	# whether any style made has had contain-intrinsic-size: auto
+	transformtext:	fn(st: ref St): string;	# transform's functions, lengths in px, "" where they are mixed as a matrix
 	keptof:	fn(st: ref St, prop: string): string;	# one of St.kept, or its initial value
 	containersasked:	fn(): int;	# whether a condition was evaluated since the last call
 	# state only a layout knows, by node (Layout->scrollstate): a scroll
 	# target that is current, the ways a scroller can be scrolled
 	Stcurrent, Stbs, Stis, Stie, Stbe:	con 1 << iota;
+	# a box's own, for scroll-state() and anchored(): sides (top 1, right 2,
+	# bottom 4, left 8) at each of these places, the axes it is snapped on
+	# (across 1, down 2), and its fallback in use, from 1
+	CSstuck, CSscrollable, CSscrolled, CSsnapped, CSfallback:	con iota * 4;
 	setstate:	fn(a: array of int);
-	stateasked:	fn(): int;	# whether a style asked for one since the last call
+	stateasked:	fn(): int;	# whether a style asked for one since the last call: 1 one of the first half, 2 one of the second (@container scroll-state())
 	paper:	fn(s: ref Styles, env: ref Env, root: ref St, name: string, pseudo: int, ua: string): ref Paper;	# root: the root element's style, which it inherits; ua: declarations under them all
 	tracklen:	fn(t: ref Css->Tok): (int, Len);	# a calc(), min(), max() or clamp() kept in a track list, as a Len against the grid's width
 };

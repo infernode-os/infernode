@@ -52,7 +52,12 @@
 	};
 	T.get_computed_role = (elem) => ask('role', elem);
 	T.get_computed_label = (elem) => ask('label', elem);
-	T.action_sequence = async (sources) => {
+	// one sequence after another, as WebDriver performs them: a test that is
+	// done at its drop has its last release still to come, which would end the
+	// next test's drag
+	let last = Promise.resolve();
+	T.action_sequence = (sources) => last = last.catch(() => {}).then(() => performed(sources));
+	const performed = async (sources) => {
 		const ticks = Math.max(0, ...sources.map((s) => s.actions.length));
 		let x = 0, y = 0, down = false;
 		const where = (a) => {	// from the viewport, the pointer or an element's middle

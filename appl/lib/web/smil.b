@@ -90,7 +90,74 @@ apply(d: ref Doc, now: real, settled: int)
 		if(ok)
 			vals = (a.target, a.attr, v) :: rest;
 	}
-	d.overlay(vals);
+	d.overlay(motioned(d, vals));
+}
+
+MOTION: con "\u0000motion";
+
+# where elements are moved along paths: before their own transforms
+motioned(d: ref Doc, vals: list of (int, string, string)): list of (int, string, string)
+{
+	r: list of (int, string, string);
+	for(l := vals; l != nil; l = tl l) {
+		(n, k, v) := hd l;
+		if(k == MOTION) {
+			own := d.own(n, "transform").t1;
+			for(m := vals; m != nil; m = tl m)
+				if((hd m).t0 == n && (hd m).t1 == "transform")
+					own = (hd m).t2;
+			r = (n, "transform", v + " " + own) :: r;
+		} else {
+			if(k == "transform") {
+				for(m := vals; m != nil; m = tl m)
+					if((hd m).t0 == n && (hd m).t1 == MOTION)
+						break;
+				if(m != nil)
+					continue;
+			}
+			r = hd l :: r;
+		}
+	}
+	return r;
+}
+
+valueat(d: ref Doc, n: int, attr: string, now: real): (int, string)
+{
+	on: list of ref Anim;
+	for(i := 1; i < d.n; i++) {
+		nd := d.nodes[i];
+		if(nd == nil || nd.kind != Dom->Element || nd.ns != Dom->SVG || !animates(nd.name))
+			continue;
+		if((a := active(d, i, now, 0)) != nil && a.target == n && a.attr == attr)
+			on = insert(a, on);
+	}
+	(got, cur) := (0, d.own(n, attr).t1);
+	for(; on != nil; on = tl on) {
+		(ok, v) := value(d, hd on, cur);
+		if(ok)
+			(got, cur) = (1, v);
+	}
+	return (got, cur);
+}
+
+# now by the clock of the svg n is in, which its script may have set
+# (to the time \0svgtime gives) or set and left to run (T@when)
+clockof(d: ref Doc, n: int, now: real, settled: int): (real, int)
+{
+	for(p := n; p != 0; p = d.nodes[p].parent)
+		if(d.nodes[p].ns == Dom->SVG && d.nodes[p].name == "svg" && (v := d.attr(p, "\u0000svgtime")) != "") {
+			at := -1.0;
+			for(i := 0; i < len v; i++)
+				if(v[i] == '@') {
+					at = real v[i+1:];
+					v = v[0:i];
+				}
+			(t, was) := (real v, settled);
+			if(at >= 0.0 && !was && now > at)
+				t += now - at;
+			(now, settled) = (t, 0);
+		}
+	return (now, settled);
 }
 
 # in the order they began, and of the document
@@ -153,10 +220,20 @@ clock(s: string): (int, real)
 		s = trim(s[1:]);
 	}
 	if((l := split(s, ':')) != nil && tl l != nil) {
+		# [hours:]minutes:seconds[.fraction], two digits each but the hours
 		t := 0.0;
-		for(; l != nil; l = tl l) {
-			(ok, v) := number(hd l);
-			if(!ok)
+		if(len l > 3)
+			return (0, 0.0);
+		for(first := len l == 3; l != nil; (l, first) = (tl l, 0)) {
+			p := hd l;
+			n := len p;
+			for(i := 0; i < len p; i++)
+				if(p[i] == '.' && tl l == nil && i + 1 < len p && n == len p)
+					n = i;
+				else if(p[i] < '0' || p[i] > '9')
+					return (0, 0.0);
+			(ok, v) := number(p);
+			if(!ok || n == 0 || !first && (n != 2 || v >= 60.0))
 				return (0, 0.0);
 			t = t * 60.0 + v;
 		}
@@ -319,7 +396,7 @@ active(d: ref Doc, n: int, now: real, settled: int): ref Anim
 		return nil;
 	attr := d.attr(n, "attributeName");
 	if(nd.name == "animateMotion")
-		attr = "transform";
+		attr = MOTION;
 	if(attr == "" || attr == "id" || nd.name == "animateTransform" && attr != "transform" && attr != "gradientTransform" && attr != "patternTransform")
 		return nil;
 	if(attr == "href" || attr == "xlink:href") {
@@ -329,12 +406,16 @@ active(d: ref Doc, n: int, now: real, settled: int): ref Anim
 		if(!d.hasattr(target, "href") && d.hasattr(target, "xlink:href"))
 			attr = "xlink:href";
 	}
-	for(p := n; p != 0; p = d.nodes[p].parent)
-		if(d.nodes[p].ns == Dom->SVG && d.nodes[p].name == "svg" && (v := d.attr(p, "\u0000svgtime")) != "")
-			(now, settled) = (real v, 0);
+	(now, settled) = clockof(d, n, now, settled);
 	if(!switched(d, n))
 		return nil;
 	(begun, dur, end) := times(d, n, now, 0);
+	if((iv := d.attr(n, "\u0000iv")) != "") {	# (as its script engine has it: lib/js/smil.js)
+		(nil, w) := sys->tokenize(iv, " ");
+		if(len w != 2 || real hd w > now + 1.0e-6)
+			return nil;
+		(begun, end) = (real hd w, real hd tl w);
+	}
 	if(begun == FOREVER)
 		return nil;
 	if(settled && end == FOREVER && dur < FOREVER)
@@ -361,74 +442,291 @@ active(d: ref Doc, n: int, now: real, settled: int): ref Anim
 	return a;
 }
 
+# a list of times or of key points, or nil and not ok
+reals(s: string): (int, array of real)
+{
+	l := split(s, ';');
+	if((r := rev(l)) != nil && hd r == "" && tl r != nil)
+		l = rev(tl r);
+	a := array[len l] of real;
+	for(i := 0; l != nil; l = tl l) {
+		(ok, v) := number(hd l);
+		if(!ok || v < 0.0 || v > 1.0)
+			return (0, nil);
+		a[i++] = v;
+	}
+	return (1, a);
+}
+
+# whether what a says of the pace of its n values, or key points, fits
+# them (SVG 2 �19.2.10); an animation it does not is none
+fits(d: ref Doc, a: ref Anim, n: int, mode: string): int
+{
+	points := d.nodes[a.n].name == "animateMotion" && d.hasattr(a.n, "keyPoints");
+	if(mode == "paced" && !points)
+		return 1;
+	if(points) {
+		(ok, kp) := reals(d.attr(a.n, "keyPoints"));
+		if(!ok || !d.hasattr(a.n, "keyTimes"))
+			return 0;
+		n = len kp;
+	}
+	if(d.hasattr(a.n, "keyTimes")) {
+		(ok, kt) := reals(d.attr(a.n, "keyTimes"));
+		if(!ok || len kt != n || kt[0] != 0.0 || mode != "discrete" && n > 1 && kt[n-1] != 1.0)
+			return 0;
+		for(i := 1; i < n; i++)
+			if(kt[i] < kt[i-1])
+				return 0;
+	}
+	if(mode == "spline") {
+		l := split(d.attr(a.n, "keySplines"), ';');
+		if((r := rev(l)) != nil && hd r == "" && tl r != nil)
+			l = tl r;
+		if(len l != n - 1)
+			return 0;
+		for(; l != nil; l = tl l) {
+			v := numbers(hd l);
+			if(len v != 4)
+				return 0;
+			for(i := 0; i < 4; i++)
+				if(v[i] < 0.0 || v[i] > 1.0)
+					return 0;
+		}
+	}
+	return 1;
+}
+
+# whether v is a value attr takes: those whose animation Charon would
+# else show of something that is none
+# whether v is numbers, with units or without them
+measures(v: string, units: int): int
+{
+	if(len (v = trim(v)) > 5 && v[0:5] == "calc(")
+		return units;
+	(nil, l) := sys->tokenize(v, " ,\t\r\n");
+	for(; l != nil; l = tl l) {
+		s := hd l;
+		k := len s;
+		while(k > 0 && (s[k-1] >= 'a' && s[k-1] <= 'z' || s[k-1] >= 'A' && s[k-1] <= 'Z' || s[k-1] == '%'))
+			k--;
+		if(k == 0 || k < len s && !units)
+			return 0;
+		for(k--; k >= 0; k--)
+			if(!(s[k] >= '0' && s[k] <= '9' || s[k] == '.' || s[k] == '-' || s[k] == '+' || s[k] == 'e' || s[k] == 'E'))
+				return 0;
+	}
+	return 1;
+}
+
+taken(attr, v: string): int
+{
+	case attr {
+	"fill" or "stroke" or "color" or "stop-color" or "flood-color" or "lighting-color" or
+	"opacity" or "fill-opacity" or "stroke-opacity" or "stop-opacity" or "flood-opacity" or
+	"visibility" or "display" or "fill-rule" or "clip-rule" =>
+		return v == "" || style->holds(attr + ": " + v);
+	"width" or "height" or "cx" or "cy" or "r" or "rx" or "ry" or "x1" or "y1" or "x2" or "y2" =>
+		# a number and its unit, or calc()
+		v = trim(v);
+		if(v == "" || len v > 5 && v[0:5] == "calc(")
+			return 1;
+		(w, n) := pieces(v);
+		if(len n != 1 || hd w != "")
+			return 0;
+		for(i := 0; i < len v; i++)
+			if(v[i] == ' ' || v[i] == '\t' || v[i] == '\n')
+				return 0;
+		case hd tl w {
+		"" or "px" or "cm" or "mm" or "in" or "pt" or "pc" or "em" or "ex" or "%" or "rem" or "vw" or "vh" or "ch" or "q" or "Q" or "vmin" or "vmax" =>
+			return 1;
+		}
+		return 0;
+	"d" =>
+		return trim(v) == "" || trim(v) == "none" || trim(v) == "inherit" || pathsegs(v).t0;
+	"points" or "rotate" or "order" or "stdDeviation" or "baseFrequency" or "radius" or "kernelMatrix" or "tableValues" or
+	"k1" or "k2" or "k3" or "k4" or "scale" or "seed" or "bias" or "divisor" or "numOctaves" or "azimuth" or "elevation" or
+	"pathLength" or "surfaceScale" or "specularConstant" or "specularExponent" or "diffuseConstant" =>
+		return measures(v, 0);
+	"x" or "y" or "dx" or "dy" =>
+		return measures(v, 1);
+	}
+	return 1;
+}
+
 value(d: ref Doc, a: ref Anim, cur: string): (int, string)
 {
 	nd := d.nodes[a.n];
 	if(nd.name == "set")
-		return (d.hasattr(a.n, "to"), d.attr(a.n, "to"));
+		return (d.hasattr(a.n, "to") && taken(a.attr, d.attr(a.n, "to")), d.attr(a.n, "to"));
 	sum := d.attr(a.n, "additive") == "sum";
+	ty := "";
+	if(nd.name == "animateTransform") {
+		ty = trim(d.attr(a.n, "type"));
+		if(ty == "")
+			ty = "translate";
+	}
+	if(a.attr == "orient" && cur == "")
+		cur = "0";
 	vals: array of string;
+	toed := 0;
 	if(d.hasattr(a.n, "values")) {
-		l := split(d.attr(a.n, "values"), ';');
-		vals = array_(l);
+		vals = array_(split(d.attr(a.n, "values"), ';'));
 		if(len vals > 1 && vals[len vals - 1] == "")
 			vals = vals[0:len vals - 1];
 	} else if(d.hasattr(a.n, "to")) {
 		from := cur;
 		if(d.hasattr(a.n, "from"))
 			from = trim(d.attr(a.n, "from"));
-		else if(nd.name == "animateTransform" || nd.name == "animateMotion")
+		else if(ty != "" || nd.name == "animateMotion")
 			from = "0";
+		else
+			toed = 1;
 		vals = array[] of {from, trim(d.attr(a.n, "to"))};
+		if(toed) {
+			sum = 0;
+			if(a.attr == "d" && trim(from) == "")
+				return (a.f > 0.5 && taken("d", vals[1]), vals[1]);
+		}
 	} else if(d.hasattr(a.n, "by")) {
-		by := trim(d.attr(a.n, "by"));
-		if(d.hasattr(a.n, "from"))
-			vals = array[] of {trim(d.attr(a.n, "from")), added(trim(d.attr(a.n, "from")), by)};
-		else if(nd.name == "animateTransform" || nd.name == "animateMotion") {
-			vals = array[] of {"0", by};
+		b := trim(d.attr(a.n, "by"));
+		if(d.hasattr(a.n, "from")) {
+			from := trim(d.attr(a.n, "from"));
+			if(a.attr == "d" && (from == "" || b == ""))
+				return (0, nil);
+			(ok, v) := adds(d, a, from, b);
+			if(!ok)
+				return (0, nil);
+			vals = array[] of {from, v};
+		} else {
+			if(b == "" || ty == "" && nd.name != "animateMotion" && (!adds(d, a, cur, b).t0 || !blend(d, a, b, b, 1.0, 1.0, 0.0).t0))
+				return (0, nil);
+			vals = array[] of {zero(b), b};
+			if(nd.name == "animateMotion")
+				vals[0] = "0";
 			sum = 1;
-		} else
-			vals = array[] of {cur, added(cur, by)};
-	} else if(nd.name != "animateMotion" || !d.hasattr(a.n, "from"))
-		if(nd.name != "animateMotion")
-			return (0, nil);
-	mode := d.attr(a.n, "calcMode");
-	if(mode == "" && nd.name == "animateMotion")
-		mode = "paced";
-	if(nd.name == "animateMotion")
-		return motion(d, a, vals, mode, cur);
-	if(len vals == 0)
+		}
+	} else if(nd.name != "animateMotion")
 		return (0, nil);
-	(i, f) := place(d, a, len vals, mode);
-	v := vals[i];
-	if(i + 1 < len vals && f > 0.0)
-		v = between(vals[i], vals[i+1], f);
-	if(nd.name == "animateTransform") {
-		ty := d.attr(a.n, "type");
-		if(ty == "")
-			ty = "translate";
+	mode := trim(d.attr(a.n, "calcMode"));
+	case mode {
+	"discrete" or "paced" or "spline" or "linear" =>	;
+	* =>
+		mode = "linear";
+		if(nd.name == "animateMotion")
+			mode = "paced";
+	}
+	if(nd.name == "animateMotion")
+		return motion(d, a, vals, mode, sum, cur);
+	if(len vals == 0 || !fits(d, a, len vals, mode))
+		return (0, nil);
+	for(i := 0; i < len vals; i++)
+		if(!taken(a.attr, vals[i]) || ty != "" && !measures(vals[i], 0))
+			return (0, nil);
+	for(i = 0; i < len vals; i++)
+		if(cmp("inherit", vals[i]))
+			vals[i] = inherited(d, a);
+	last := vals[len vals - 1];
+	if(ty != "") {
+		for(i = 0; i < len vals; i++)
+			vals[i] = padded(ty, vals[i]);
+		last = vals[len vals - 1];
+	}
+	# what goes from no value to another in steps does so at each its turn
+	if(mode != "discrete")
+		for(i = 0; i + 1 < len vals; i++)
+			if(!blend(d, a, vals[i], vals[i+1], 1.0, 0.0, 0.0).t0) {
+				if(toed && a.attr != "display" && a.attr != "visibility")
+					return (1, last);
+				if(len vals == 2) {
+					if(a.f > 0.5 || a.f == 0.5 && len numbers(last) > 0)
+						return (1, last);
+					return (1, vals[0]);
+				}
+				mode = "discrete";
+				break;
+			}
+	(j, f) := place(d, a, vals, mode);
+	v := vals[j];
+	if(j + 1 < len vals && f > 0.0)
+		(nil, v) = blend(d, a, vals[j], vals[j+1], 1.0 - f, f, f);
+	if(a.loops > 0 && !toed && trim(d.attr(a.n, "accumulate")) == "sum") {
+		(ok, w) := blend(d, a, v, last, 1.0, real a.loops, 0.0);
+		if(ok)
+			v = w;
+	}
+	if(ty != "") {
 		v = ty + "(" + v + ")";
 		if(sum && cur != "")
 			v = cur + " " + v;
-	} else if(sum)
-		v = added(cur, v);
+	} else if(sum && trim(cur) != "") {
+		(ok, w) := adds(d, a, cur, v);
+		if(ok)
+			v = w;
+		else if(a.attr == "d")
+			return (0, nil);
+	}
+	case a.attr {
+	"targetX" or "targetY" or "numOctaves" or "order" =>
+		w := numbers(v);
+		v = "";
+		for(i = 0; i < len w; i++)
+			v += sys->sprint(" %d", int w[i]);
+		v = trim(v);
+	}
 	return (1, v);
 }
 
-# which of its n values the animation is at, and how far to the next
-place(d: ref Doc, a: ref Anim, n: int, mode: string): (int, real)
+# what a's target would have from what it is in
+inherited(d: ref Doc, a: ref Anim): string
 {
+	for(n := d.nodes[a.target].parent; n != 0; n = d.nodes[n].parent) {
+		if(d.nodes[n].kind != Dom->Element)
+			continue;
+		if(a.attr == "d")
+			return pathof(d, n);	# (not inherited: its parent's)
+		v := prop(d.attr(n, "style"), a.attr);
+		if(v == "")
+			v = d.own(n, a.attr).t1;
+		if(v != "" && !cmp("inherit", v))
+			return v;
+	}
+	return "";
+}
+
+# a transform's numbers, all of them
+padded(ty, s: string): string
+{
+	v := numbers(s);
+	n := len v;
+	if(n == 0)
+		return s;
+	case ty {
+	"translate" =>
+		if(n == 1)
+			return sys->sprint("%g 0", v[0]);
+	"scale" =>
+		if(n == 1)
+			return sys->sprint("%g %g", v[0], v[0]);
+	"rotate" =>
+		if(n == 1)
+			return sys->sprint("%g 0 0", v[0]);
+	}
+	return s;
+}
+
+# which of its n values the animation is at, and how far to the next
+place(d: ref Doc, a: ref Anim, vals: array of string, mode: string): (int, real)
+{
+	n := len vals;
 	kt: array of real;
 	if(mode != "paced" && d.hasattr(a.n, "keyTimes")) {
-		l := split(d.attr(a.n, "keyTimes"), ';');
-		if(len l > n && hd rev(l) == "")
-			l = rev(tl rev(l));
-		if(len l == n) {
-			kt = array[n] of real;
-			for(i := 0; l != nil; l = tl l)
-				kt[i++] = real hd l;
-		}
+		(nil, kt) = reals(d.attr(a.n, "keyTimes"));
+		if(len kt != n)
+			kt = nil;
 	}
+	if(mode == "paced" && n > 2)
+		kt = paces(d, a, vals);
 	if(mode == "discrete") {
 		if(kt == nil) {
 			i := int math->floor(a.f * real n);
@@ -475,6 +773,32 @@ rev(l: list of string): list of string
 	for(; l != nil; l = tl l)
 		r = hd l :: r;
 	return r;
+}
+
+# when a goes from each of its values to the next at one speed; nil if
+# there is no distance between them
+paces(d: ref Doc, a: ref Anim, vals: array of string): array of real
+{
+	n := len vals;
+	t := array[n] of { * => 0.0};
+	for(i := 1; i < n; i++) {
+		(x, y) := (numbers(vals[i-1]), numbers(vals[i]));
+		(ok, p) := colour(d, a.target, vals[i-1]);
+		(ok2, q) := colour(d, a.target, vals[i]);
+		w := 0.0;
+		if(ok && ok2) {
+			for(k := 0; k < 3; k++)
+				w += (q[k] - p[k]) * (q[k] - p[k]);
+		} else if(len x == len y)
+			for(k := 0; k < len x; k++)
+				w += (y[k] - x[k]) * (y[k] - x[k]);
+		t[i] = t[i-1] + math->sqrt(w);
+	}
+	if(t[n-1] <= 0.0)
+		return nil;
+	for(i = 1; i < n; i++)
+		t[i] /= t[n-1];
+	return t;
 }
 
 # y of the timing curve from 0,0 to 1,1 with control points p, at x
@@ -555,91 +879,472 @@ numbers(s: string): array of real
 	return a;
 }
 
-colour(s: string): (int, int)
+# s as a colour of n's: red, green, blue and alpha
+colour(d: ref Doc, n: int, s: string): (int, array of real)
 {
 	for(i := 0; i < len s && (s[i] == ' ' || s[i] >= '0' && s[i] <= '9' || s[i] == '.' || s[i] == '-'); i++)
 		;
 	if(i == len s)
-		return (0, 0);
-	return style->colorin(css->tokenize(s), 16rFF);
+		return (0, nil);
+	if(len s > 5 && s[0:5] == "rgba(" && len (w := numbers(s)) == 4)
+		return (1, array[] of {w[0], w[1], w[2], w[3] * 255.0});
+	(ok, c) := style->colorin(css->tokenize(s), 16rFF);
+	if(!ok)
+		return (0, nil);
+	if(cmp("currentcolor", unescaped(s)))
+		c = colourof(d, n);
+	v := array[4] of real;
+	for(i = 0; i < 4; i++)
+		v[i] = real ((c >> (24 - 8*i)) & 16rFF);
+	return (1, v);
 }
 
-rgba(r, g, b, al: real): string
+cmp(a, b: string): int
 {
-	return sys->sprint("rgba(%d,%d,%d,%g)", int r, int g, int b, al / 255.0);
+	b = trim(b);
+	if(len a != len b)
+		return 0;
+	for(i := 0; i < len a; i++) {
+		c := b[i];
+		if(c >= 'A' && c <= 'Z')
+			c += 'a' - 'A';
+		if(c != a[i])
+			return 0;
+	}
+	return 1;
 }
 
-# a value f of the way from a to b: colours, or numbers with the same
-# round them; else one or the other
-between(a, b: string, f: real): string
+unescaped(s: string): string
 {
-	(ok, ca) := colour(a);
-	(ok2, cb) := colour(b);
+	r := "";
+	for(i := 0; i < len s; i++)
+		if(s[i] != '\\')
+			r[len r] = s[i];
+	return r;
+}
+
+# n's color, as its attribute or style, or those of what it is in, say
+colourof(d: ref Doc, n: int): int
+{
+	for(; n != 0; n = d.nodes[n].parent) {
+		if(d.nodes[n].kind != Dom->Element)
+			continue;
+		v := prop(d.attr(n, "style"), "color");
+		if(v == "")
+			v = d.own(n, "color").t1;
+		if(v != "" && !cmp("currentcolor", v) && !cmp("inherit", v)) {
+			(ok, c) := style->colorin(css->tokenize(v), 16rFF);
+			if(ok)
+				return c;
+		}
+	}
+	return 16rFF;
+}
+
+# what a style attribute gives a property
+prop(st, name: string): string
+{
+	r := "";
+	for(l := split(st, ';'); l != nil; l = tl l) {
+		w := hd l;
+		for(i := 0; i < len w && w[i] != ':'; i++)
+			;
+		if(i < len w && trim(w[0:i]) == name)
+			r = trim(w[i+1:]);
+	}
+	return r;
+}
+
+rgba(v: array of real): string
+{
+	for(i := 0; i < 4; i++)
+		if(v[i] > 255.0)
+			v[i] = 255.0;
+		else if(v[i] < 0.0)
+			v[i] = 0.0;
+	return sys->sprint("rgba(%.6g,%.6g,%.6g,%.6g)", v[0], v[1], v[2], v[3] / 255.0);
+}
+
+# nothing of what v is some of: what a by animation begins from
+zero(v: string): string
+{
+	(ok, segs) := pathsegs(v);
+	if(ok && segs != nil) {
+		for(l := segs; l != nil; l = tl l)
+			for(i := 0; i < len (hd l).t1; i++)
+				(hd l).t1[i] = 0.0;
+		return pathtext(segs);
+	}
+	(ok2, w) := mixed(nil, nil, v, v, 0.0, 0.0, 0.0);
+	if(ok2)
+		return w;
+	return "rgba(0,0,0,0)";
+}
+
+adds(d: ref Doc, a: ref Anim, x, y: string): (int, string)
+{
+	if(trim(x) == "")
+		return (a.attr != "d", y);
+	return blend(d, a, x, y, 1.0, 1.0, 0.0);
+}
+
+# kx of x with ky of y, f of the way from one to the other: colours,
+# paths of the same commands, or numbers with the same round them; not
+# ok if they are not alike
+blend(d: ref Doc, a: ref Anim, x, y: string, kx, ky, f: real): (int, string)
+{
+	(ok, cx) := colour(d, a.target, x);
+	(ok2, cy) := colour(d, a.target, y);
 	if(ok && ok2) {
 		v := array[4] of real;
-		for(i := 0; i < 4; i++) {
-			sh := 24 - 8*i;
-			(x, y) := (real ((ca >> sh) & 16rFF), real ((cb >> sh) & 16rFF));
-			v[i] = x + (y - x)*f;
-		}
-		return rgba(v[0], v[1], v[2], v[3]);
+		for(i := 0; i < 4; i++)
+			v[i] = kx*cx[i] + ky*cy[i];
+		return (1, rgba(v));
 	}
-	(ok, a) = mixed(a, b, 1.0 - f, f);
-	if(ok)
-		return a;
-	if(f < 0.5)
-		return a;
-	return b;
+	if(ok || ok2)
+		return (0, x);
+	if(a.attr == "d") {
+		(px, sx) := pathsegs(x);
+		(py, sy) := pathsegs(y);
+		if(!px || !py || sx == nil || len sx != len sy)
+			return (0, x);
+		return pathmix(sx, sy, kx, ky, f);
+	}
+	case a.attr {
+	"stdDeviation" or "radius" or "baseFrequency" or "order" or "kernelUnitLength" =>
+		(vx, vy) := (numbers(x), numbers(y));
+		if(len vx == 1 && len vy == 2)
+			x = sys->sprint("%g %g", vx[0], vx[0]);
+		else if(len vx == 2 && len vy == 1)
+			y = sys->sprint("%g %g", vy[0], vy[0]);
+	}
+	return mixed(d, a, x, y, kx, ky, f);
 }
 
-added(a, b: string): string
+# how many pixels, or degrees, one of a unit is; 0 for what is no unit
+per(d: ref Doc, a: ref Anim, u: string): real
 {
-	(ok, ca) := colour(a);
-	(ok2, cb) := colour(b);
-	if(ok && ok2) {
-		v := array[4] of {* => 255.0};
-		for(i := 0; i < 3; i++) {
-			sh := 24 - 8*i;
-			v[i] = real ((ca >> sh) & 16rFF) + real ((cb >> sh) & 16rFF);
-			if(v[i] > 255.0)
-				v[i] = 255.0;
-		}
-		return rgba(v[0], v[1], v[2], v[3]);
+	case u {
+	"" or " " or "px" or "deg" =>	return 1.0;
+	"cm" =>	return 96.0 / 2.54;
+	"mm" =>	return 96.0 / 25.4;
+	"in" =>	return 96.0;
+	"pt" =>	return 4.0 / 3.0;
+	"pc" =>	return 16.0;
+	"rad" =>	return 180.0 / Math->Pi;
+	"grad" =>	return 0.9;
+	"turn" =>	return 360.0;
 	}
-	if(trim(a) == "")
-		return b;
-	(ok, a) = mixed(a, b, 1.0, 1.0);
-	if(ok)
-		return a;
-	return b;
+	if(d == nil || a == nil)
+		return 0.0;
+	case u {
+	"em" =>	return fontsize(d, a.target);
+	"ex" =>	return fontsize(d, a.target) / 2.0;
+	"%" =>
+		(w, h) := port(d, a.target);
+		case a.attr {
+		"x" or "cx" or "rx" or "fx" or "width" or "x1" or "x2" or "dx" or "startOffset" or "textLength" or "markerWidth" or "refX" =>
+			return w / 100.0;
+		"y" or "cy" or "ry" or "fy" or "height" or "y1" or "y2" or "dy" or "markerHeight" or "refY" =>
+			return h / 100.0;
+		}
+		return math->sqrt((w*w + h*h) / 2.0) / 100.0;
+	}
+	return 0.0;
+}
+
+fontsize(d: ref Doc, n: int): real
+{
+	for(; n != 0; n = d.nodes[n].parent)
+		if(d.nodes[n].kind == Dom->Element) {
+			v := prop(d.attr(n, "style"), "font-size");
+			if(v == "")
+				v = d.attr(n, "font-size");
+			if(len (w := numbers(v)) == 1 && w[0] > 0.0 && (len v < 2 || v[len v - 1] != '%' && v[len v - 1] != 'm'))
+				return w[0];
+		}
+	return 16.0;
+}
+
+# the size of what a percentage of n's is of
+port(d: ref Doc, n: int): (real, real)
+{
+	for(n = d.nodes[n].parent; n != 0; n = d.nodes[n].parent)
+		if(d.nodes[n].ns == Dom->SVG && d.nodes[n].name == "svg") {
+			v := numbers(d.attr(n, "viewBox"));
+			if(len v == 4 && v[2] > 0.0 && v[3] > 0.0)
+				return (v[2], v[3]);
+			(w, h) := (300.0, 150.0);
+			(x, y) := (d.attr(n, "width"), d.attr(n, "height"));
+			if(len (v = numbers(x)) == 1 && x[len x - 1] != '%')
+				w = v[0];
+			if(len (v = numbers(y)) == 1 && y[len y - 1] != '%')
+				h = v[0];
+			return (w, h);
+		}
+	return (300.0, 150.0);
+}
+
+# calc() of a sum of lengths, in pixels
+summed(d: ref Doc, a: ref Anim, s: string): string
+{
+	s = trim(s);
+	if(len s < 7 || s[0:5] != "calc(" || s[len s - 1] != ')')
+		return s;
+	(w, v) := pieces(s[5:len s - 1]);
+	t := 0.0;
+	k := 1.0;
+	if(w != nil)
+		w = tl w;
+	for(; v != nil; (v, w) = (tl v, tl w)) {
+		u := hd w;
+		nk := 1.0;
+		if(len u > 1 && (u[len u - 1] == '+' || u[len u - 1] == '-')) {
+			if(u[len u - 1] == '-')
+				nk = -1.0;
+			u = trim(u[0:len u - 1]);
+		}
+		if((p := per(d, a, u)) == 0.0)
+			return s;
+		t += k * hd v * p;
+		k = nk;
+	}
+	return sys->sprint("%g", t);
 }
 
 # ka of a's numbers with kb of b's; not ok, and a, if they are not alike
-mixed(a, b: string, ka, kb: real): (int, string)
+mixed(d: ref Doc, an: ref Anim, a, b: string, ka, kb, f: real): (int, string)
 {
+	(a, b) = (summed(d, an, a), summed(d, an, b));
 	(wa, va) := pieces(a);
 	(wb, vb) := pieces(b);
 	if(va == nil || len va != len vb)
 		return (0, a);
-	r := "";
-	for(; wa != nil; (wa, wb) = (tl wa, tl wb)) {
-		(x, y) := (hd wa, hd wb);
+	(x, y) := (hd wa, hd wb);
+	if(x != y)
+		return (0, a);
+	r := x;
+	for((wa, wb) = (tl wa, tl wb); wa != nil; (wa, wb, va, vb) = (tl wa, tl wb, tl va, tl vb)) {
+		(x, y) = (hd wa, hd wb);
+		(p, q) := (hd va, hd vb);
+		u := x;
 		if(x != y) {
-			# a unit one has and the other, 0 or a bare number, has not
-			if(x == "" || x == " ")
-				x = y;
-			else if(y != "" && y != " ")
+			# in one unit or the other
+			(px, py) := (per(d, an, trim(x)), per(d, an, trim(y)));
+			if(px == 0.0 || py == 0.0)
 				return (0, a);
+			if(f < 0.5)
+				q *= py / px;
+			else {
+				p *= px / py;
+				u = y;
+				if(trim(y) == "" && x != "" && x[len x - 1] == ' ')
+					u = y + " ";
+			}
 		}
-		r += x;
-		if(va != nil) {
-			if(r != "" && r[len r - 1] >= '0' && r[len r - 1] <= '9')
-				r += " ";
-			r += sys->sprint("%g", ka * hd va + kb * hd vb);
-			(va, vb) = (tl va, tl vb);
-		}
+		if(r != "" && r[len r - 1] >= '0' && r[len r - 1] <= '9')
+			r += " ";
+		r += sys->sprint("%.9g", ka * p + kb * q) + u;
+		if(u != "" && u[len u - 1] != ' ' && tl wa != nil && u[len u - 1] != '(')
+			r += " ";
 	}
 	return (1, r);
+}
+
+Seg: type (int, array of real);
+
+# how many numbers a path's command takes
+takes(c: int): int
+{
+	case c {
+	'M' or 'm' or 'L' or 'l' or 'T' or 't' =>	return 2;
+	'H' or 'h' or 'V' or 'v' =>	return 1;
+	'C' or 'c' =>	return 6;
+	'S' or 's' or 'Q' or 'q' =>	return 4;
+	'A' or 'a' =>	return 7;
+	'Z' or 'z' =>	return 0;
+	}
+	return -1;
+}
+
+# a path's data as its commands, each with its own numbers; not ok if it
+# is not all a path's
+turnround(r: list of Seg): list of Seg
+{
+	l: list of Seg;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return l;
+}
+
+# (one cut short by an error: 0, and what comes before it)
+pathsegs(s: string): (int, list of Seg)
+{
+	r: list of Seg;
+	i := 0;
+	c := 0;
+	first := 1;
+	for(;;) {
+		while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == ',' && !first))
+			i++;
+		if(i >= len s)
+			break;
+		if(takes(s[i]) >= 0)
+			c = s[i++];
+		else if(c == 0 || takes(c) == 0)
+			return (0, turnround(r));
+		else if(c == 'M')
+			c = 'L';
+		else if(c == 'm')
+			c = 'l';
+		if(first && c != 'M' && c != 'm')
+			return (0, turnround(r));
+		first = 0;
+		v := array[takes(c)] of real;
+		for(k := 0; k < len v; k++) {
+			while(i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == ','))
+				i++;
+			j := i;
+			if((c == 'A' || c == 'a') && (k == 3 || k == 4)) {	# a flag: one figure
+				if(i >= len s || s[i] != '0' && s[i] != '1')
+					return (0, turnround(r));
+				v[k] = real (s[i++] - '0');
+				continue;
+			}
+			if(j < len s && (s[j] == '-' || s[j] == '+'))
+				j++;
+			m := j;
+			dot := 0;
+			while(j < len s && (s[j] >= '0' && s[j] <= '9' || s[j] == '.' && !dot))
+				if(s[j++] == '.')
+					dot = 1;
+			if(j - m - dot < 1 || s[j-1] == '.')
+				return (0, turnround(r));
+			if(j + 1 < len s && (s[j] == 'e' || s[j] == 'E') && (s[j+1] >= '0' && s[j+1] <= '9' || j + 2 < len s && (s[j+1] == '-' || s[j+1] == '+') && s[j+2] >= '0' && s[j+2] <= '9'))
+				for(j += 2; j < len s && s[j] >= '0' && s[j] <= '9'; j++)
+					;
+			v[k] = real s[i:j];
+			i = j;
+		}
+		r = (c, v) :: r;
+	}
+	l: list of Seg;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return (1, l);
+}
+
+pathtext(l: list of Seg): string
+{
+	r := "";
+	for(; l != nil; l = tl l) {
+		(c, v) := hd l;
+		if(r != "")
+			r += " ";
+		r[len r] = c;
+		for(i := 0; i < len v; i++)
+			r += sys->sprint(" %.9g", v[i]);
+	}
+	return r;
+}
+
+upper(c: int): int
+{
+	if(c >= 'a' && c <= 'z')
+		return c + 'A' - 'a';
+	return c;
+}
+
+# seg from (x, y), with what it is from and the path from (sx, sy): from
+# where it is, or from the origin
+turned(c: int, v: array of real, x, y: real, rel: int): array of real
+{
+	w := array[len v] of real;
+	w[0:] = v;
+	k := 1.0;
+	if(rel)
+		k = -1.0;
+	case upper(c) {
+	'H' =>	w[0] += k*x;
+	'V' =>	w[0] += k*y;
+	'A' =>	(w[5], w[6]) = (w[5] + k*x, w[6] + k*y);
+	* =>
+		for(i := 0; i + 1 < len w; i += 2)
+			(w[i], w[i+1]) = (w[i] + k*x, w[i+1] + k*y);
+	}
+	return w;
+}
+
+# where seg leaves off, begun at (x, y) in a subpath begun at (sx, sy)
+after(c: int, v: array of real, x, y, sx, sy: real): (real, real, real, real)
+{
+	if(c >= 'a' && c <= 'z')
+		v = turned(c, v, x, y, 0);
+	n := len v;
+	case upper(c) {
+	'Z' =>	return (sx, sy, sx, sy);
+	'H' =>	return (v[0], y, sx, sy);
+	'V' =>	return (x, v[0], sx, sy);
+	'M' =>	return (v[0], v[1], v[0], v[1]);
+	}
+	return (v[n-2], v[n-1], sx, sy);
+}
+
+pathabs(s: string): string
+{
+	(nil, l) := pathsegs(s);
+	r: list of Seg;
+	(x, y, sx, sy) := (0.0, 0.0, 0.0, 0.0);
+	for(; l != nil; l = tl l) {
+		(c, v) := hd l;
+		if(c >= 'a') {
+			w := v;
+			if(len v > 0)
+				w = turned(c, v, x, y, 0);
+			r = (upper(c), w) :: r;
+		} else
+			r = hd l :: r;
+		(x, y, sx, sy) = after(c, v, x, y, sx, sy);
+	}
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return pathtext(l);
+}
+
+pathmix(a, b: list of Seg, ka, kb, f: real): (int, string)
+{
+	r: list of Seg;
+	(ax, ay, asx, asy) := (0.0, 0.0, 0.0, 0.0);
+	(bx, by, bsx, bsy) := (0.0, 0.0, 0.0, 0.0);
+	for(; a != nil && b != nil; (a, b) = (tl a, tl b)) {
+		(ca, va) := hd a;
+		(cb, vb) := hd b;
+		if(upper(ca) != upper(cb))
+			return (0, nil);
+		c := ca;
+		(ta, tb) := (va, vb);
+		if(ca != cb && len va > 0) {
+			# one from where it is, the other from the origin
+			rel := cb >= 'a';
+			c = cb;
+			ta = turned(ca, va, ax, ay, rel);
+		}
+		v := array[len va] of real;
+		for(i := 0; i < len v; i++)
+			if(upper(c) == 'A' && (i == 3 || i == 4)) {
+				v[i] = ta[i];
+				if(f >= 0.5)
+					v[i] = tb[i];
+			} else
+				v[i] = ka*ta[i] + kb*tb[i];
+		r = (c, v) :: r;
+		(ax, ay, asx, asy) = after(ca, va, ax, ay, asx, asy);
+		(bx, by, bsx, bsy) = after(cb, vb, bx, by, bsx, bsy);
+	}
+	l: list of Seg;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	return (1, pathtext(l));
 }
 
 # a path's data: its style's d, or its attribute (SVG 2 Â§9.4)
@@ -664,9 +1369,22 @@ pathof(d: ref Doc, n: int): string
 	return d.attr(n, "d");
 }
 
-# animateMotion: a place along its path, or among its points, before
-# the element's own transform
-motion(d: ref Doc, a: ref Anim, vals: array of string, mode, cur: string): (int, string)
+# a point: two numbers and no more
+point(s: string): (int, real, real)
+{
+	(w, v) := pieces(s);
+	for(; w != nil; w = tl w)
+		if(trim(hd w) != "")
+			return (0, 0.0, 0.0);
+	if(v == nil || len v > 2)
+		return (0, 0.0, 0.0);
+	if(tl v == nil)
+		return (1, hd v, 0.0);
+	return (1, hd v, hd tl v);
+}
+
+# animateMotion: a place along its path, or among its points
+motion(d: ref Doc, a: ref Anim, vals: array of string, mode: string, sum: int, cur: string): (int, string)
 {
 	data := d.attr(a.n, "path");
 	for(c := d.nodes[a.n].first; c != 0; c = d.nodes[c].next)
@@ -677,44 +1395,73 @@ motion(d: ref Doc, a: ref Anim, vals: array of string, mode, cur: string): (int,
 			if(len h > 1 && h[0] == '#' && (t := byid(d, h[1:])) != 0)
 				data = pathof(d, t);
 		}
+	if(!sum)
+		cur = "";
 	pl: list of array of real;
+	at: array of real;	# where each of its steps is
 	if(data != "") {
+		(ok, segs) := pathsegs(data);
+		if(!ok || segs == nil)
+			return (0, nil);
+		at = array[2 * len segs] of real;
+		(x, y, sx, sy) := (0.0, 0.0, 0.0, 0.0);
+		for(i := 0; segs != nil; segs = tl segs) {
+			(g, v) := hd segs;
+			(x, y, sx, sy) = after(g, v, x, y, sx, sy);
+			(at[i++], at[i++]) = (x, y);
+		}
 		(o, nil) := shape->pathdata(data);
 		if(o != nil)
 			pl = o.flat();
 	} else if(len vals > 0) {
-		p := array[2 * len vals] of real;
+		at = array[2 * len vals] of real;
 		for(i := 0; i < len vals; i++) {
-			v := numbers(vals[i]);
-			(p[2*i], p[2*i+1]) = (0.0, 0.0);
-			if(len v > 0)
-				p[2*i] = v[0];
-			if(len v > 1)
-				p[2*i+1] = v[1];
+			(ok, x, y) := point(vals[i]);
+			if(!ok)
+				return (0, nil);
+			(at[2*i], at[2*i+1]) = (x, y);
 		}
-		if(mode != "paced") {
-			(i, f) := place(d, a, len vals, mode);
-			if(i + 1 < len vals)
-				return placed(p[2*i] + (p[2*i+2] - p[2*i])*f, p[2*i+1] + (p[2*i+3] - p[2*i+1])*f, 0.0, cur);
-			return placed(p[2*i], p[2*i+1], 0.0, cur);
-		}
-		pl = p :: nil;
+		pl = at :: nil;
 	}
-	if(pl == nil)
+	n := len at / 2;
+	if(n == 0)
+		return (0, nil);
+	(ex, ey) := (0.0, 0.0);
+	if(trim(d.attr(a.n, "accumulate")) == "sum")
+		(ex, ey) = (real a.loops * at[2*n-2], real a.loops * at[2*n-1]);
+	points := d.hasattr(a.n, "keyPoints");
+	if(points && mode == "paced")
+		mode = "linear";
+	if((data == "" || points || mode == "discrete") && !fits(d, a, n, mode))
 		return (0, nil);
 	f := a.f;
-	if((kp := array_(split(d.attr(a.n, "keyPoints"), ';'))) != nil && len kp > 1) {
-		(i, g) := place(d, a, len kp, "linear");
-		f = real kp[i];
+	if(points) {
+		(nil, kp) := reals(d.attr(a.n, "keyPoints"));
+		(i, g) := place(d, a, array[len kp] of string, mode);
+		f = kp[i];
 		if(i + 1 < len kp)
-			f += (real kp[i+1] - f) * g;
+			f += (kp[i+1] - f) * g;
+	} else if(mode == "discrete" || data == "" && mode != "paced") {
+		(i, g) := place(d, a, array[n] of string, mode);
+		(x, y) := (at[2*i], at[2*i+1]);
+		if(i + 1 < n) {
+			(dx, dy) := (at[2*i+2] - x, at[2*i+3] - y);
+			return placed(d, a, x + dx*g + ex, y + dy*g + ey, math->atan2(dy, dx) * 180.0 / Math->Pi, cur);
+		}
+		ang := 0.0;
+		if(n > 1)
+			ang = math->atan2(y - at[2*i-1], x - at[2*i-2]) * 180.0 / Math->Pi;
+		return placed(d, a, x + ex, y + ey, ang, cur);
+	} else if(mode == "spline" && fits(d, a, 2, mode)) {
+		(i, g) := place(d, a, array[2] of string, mode);
+		f = real i + g;
 	}
 	total := 0.0;
 	for(l := pl; l != nil; l = tl l)
 		for(i := 2; i + 1 < len hd l; i += 2)
 			total += math->hypot((hd l)[i] - (hd l)[i-2], (hd l)[i+1] - (hd l)[i-1]);
 	s := total * f;
-	(x, y, ang) := ((hd pl)[0], (hd pl)[1], 0.0);
+	(x, y, ang) := (at[0], at[1], 0.0);
 walk:
 	for(l = pl; l != nil; l = tl l) {
 		p := hd l;
@@ -732,6 +1479,12 @@ walk:
 			s -= w;
 		}
 	}
+	return placed(d, a, x + ex, y + ey, ang, cur);
+}
+
+# moved there, and turned as it says; ang is the way it goes
+placed(d: ref Doc, a: ref Anim, x, y, ang: real, cur: string): (int, string)
+{
 	case r := trim(d.attr(a.n, "rotate")) {
 	"auto" =>	;
 	"auto-reverse" =>	ang += 180.0;
@@ -740,15 +1493,10 @@ walk:
 		if(r != "")
 			ang = real r;
 	}
-	return placed(x, y, ang, cur);
-}
-
-placed(x, y, ang: real, cur: string): (int, string)
-{
-	s := sys->sprint("translate(%g %g)", x, y);
+	s := sys->sprint("translate(%.9g %.9g)", x, y);
 	if(ang != 0.0)
-		s += sys->sprint(" rotate(%g)", ang);
+		s += sys->sprint(" rotate(%.9g)", ang);
 	if(cur != "")
-		s += " " + cur;
+		s = cur + " " + s;
 	return (1, s);
 }

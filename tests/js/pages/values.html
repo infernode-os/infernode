@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html><head><title>loading</title>
+<style>
+body { margin: 0; font: 16px "Go Mono", monospace }
+#box { width: 200px; height: 50px }
+#p::before { content: "ab"; display: block; width: 50%; height: 10px }
+#sizer { width: 32px; height: 32px }
+</style></head><body>
+<!-- images as a page's scripts see them, computed values and animations
+     part way, selectors, dataset, events made; js_dom_test.sh -->
+<div id="box"></div>
+<div id="p" style="width: 100px"></div>
+<textarea id="ta" style="field-sizing: content; padding: 0; border: 0">abcdefghij</textarea>
+<script>
+const $ = (id) => document.getElementById(id), box = $('box'), results = [];
+let fails = 0;
+function check(what, got, want) {
+	const ok = JSON.stringify(got) === JSON.stringify(want);
+	results.push(ok);
+	if (!ok) {
+		fails++;
+		console.log('FAIL ' + what + ': ' + JSON.stringify(got) + ', not ' + JSON.stringify(want));
+	}
+}
+const thrown = (f) => { try { f(); } catch (e) { return e.name; } return ''; };
+const comp = (p, v) => { box.style.cssText = `${p}: ${v}`; const s = getComputedStyle(box).getPropertyValue(p); box.style.cssText = ''; return s; };
+const said = (p, v) => { box.style.cssText = `${p}: ${v}`; const s = box.style.getPropertyValue(p); box.style.cssText = ''; return s; };
+const pic = (w, h) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="red"/></svg>`);
+(async () => {
+	check('computed', [comp('opacity', 'calc(50% * 1.2)'), comp('scale', '50%'), comp('transform', 'translate(1px, 2px) scale(2)')], ['0.6', '0.5', 'matrix(2, 0, 0, 2, 1, 2)']);
+	check('grid', [said('grid', 'auto-flow / 10px 20px'), said('grid-template', '"a b" 10px / 1fr 2fr')], ['auto-flow / 10px 20px', '"a b" 10px / 1fr 2fr']);
+	box.style.cssText = 'color: red; all: initial; width: 5px';
+	check('all takes what is before it', [box.style.color, box.style.width], ['initial', '5px']);
+	box.style.cssText = '';
+	check("a pseudo-element's", [getComputedStyle($('p'), '::before').width, getComputedStyle($('p'), 'before').width, getComputedStyle($('p'), '::nothing').width], ['50px', '100px', '']);
+	check('selectors', ['::column:hover', '::column::before', '::before::column'].map((s) => thrown(() => document.querySelector(s))), ['SyntaxError', 'SyntaxError', '']);
+	box.style.marginLeft = '20px';
+	const a = box.animate([{marginLeft: '0px'}, {marginLeft: '10px'}], {duration: 100, composite: 'accumulate'});
+	a.pause();
+	a.currentTime = 50;
+	check('an animation adding up', getComputedStyle(box).marginLeft, '25px');
+	a.cancel();
+	box.style.cssText = '';
+	const f = box.animate({transform: ['skewX(0deg)', 'skewX(40deg)']}, {duration: 100});
+	f.pause();
+	f.currentTime = 50;
+	check('part way through a list', getComputedStyle(box).transform, 'matrix(1, 0, 0.36397, 1, 0, 0)');
+	f.cancel();
+	box.dataset.fooBar = 1;
+	check('dataset', [box.getAttribute('data-foo-bar'), box.dataset['foo-bar'], thrown(() => { box.dataset['a-b'] = 1; }), box.dataset instanceof DOMStringMap], ['1', null, 'SyntaxError', true]);
+	const e = new ToggleEvent('x', {oldState: 'open', newState: 'closed', cancelable: true});
+	check('an event made', [e.oldState, e.newState, e.cancelable, e.isTrusted, thrown(() => new ToggleEvent())], ['open', 'closed', true, false, 'TypeError']);
+	check('a control as wide as its text', $('ta').getBoundingClientRect().width > 70, true);
+	const i = new Image();
+	check('no image yet', [i.complete, i.naturalWidth, i.currentSrc], [true, 0, '']);
+	i.src = pic(30, 20);
+	check('one coming', i.complete, false);
+	await i.decode();
+	check('come', [i.complete, i.naturalWidth, i.naturalHeight], [true, 30, 20]);
+	check('one that is none', await (i.src = 'data:image/png,x', i.decode()).catch((x) => x.name), 'EncodingError');
+	const j = new Image();
+	j.srcset = pic(30, 20) + ' 2x';
+	await j.decode();
+	check('one of twice the density', [j.naturalWidth, j.naturalHeight], [15, 10]);
+	const k = new Image();
+	k.sizes = '10px';
+	k.srcset = pic(10, 10) + ' 10w, ' + pic(99, 99) + ' 99w';
+	await k.decode();
+	check('chosen by its width', k.currentSrc === pic(10, 10), true);
+})().catch((e) => { fails++; console.log('FAIL threw ' + e + '\n' + (e && e.stack)); }).then(() => {
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+});
+</script></body></html>

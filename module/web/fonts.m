@@ -116,6 +116,7 @@ Fonts: module
 	# at which its own metric (Aex...) is aspect of f's size; aspect < 0
 	# is from-font, the first available font's
 	Aex, Acap, Ach, Aicw, Aich: con iota;	# (Style's FAex... in order)
+	fontaspect:	fn(f: ref Typeface, kind: int): real;	# what font-size-adjust: from-font is, of the metric kind
 	sizeadjust:	fn(f: ref Typeface, kind: int, aspect: real): ref Typeface;
 
 	# what an @font-face rule says of its face (Fonts 4 §4): ranges of

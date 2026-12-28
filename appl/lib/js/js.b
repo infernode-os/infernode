@@ -626,6 +626,11 @@ shutdown()
 	# a cycle only the collector frees
 	loader = nil;
 	prefetcher = nil;
+	importhost = nil;
+	fixedprotos = nil;
+	metahost = nil;
+	nasync = 0;
+	evstack = nil;
 	longtask = nil;
 	hostfns = nil;
 	jsjit = nil;

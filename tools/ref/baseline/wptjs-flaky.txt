@@ -38,3 +38,5 @@ scroll-animations/scroll-timelines/effect-updateTiming.html
 # 2026-12-26: failed under the full run's load, passed alone 3x on the gated build
 css/css-fonts/crash-large-grapheme-cluster.html
 css/css-transitions/properties-value-inherit-001.html
+# 2026-12-27: failed under the full run's load, passed alone 3x on the gated build
+html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-cloned.html

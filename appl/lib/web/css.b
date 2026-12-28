@@ -705,7 +705,7 @@ rules(v: array of ref Tok, top: int): array of ref Rule
 					late = 1;
 				"keyframes" or "-webkit-keyframes" or "page" or "counter-style" or
 				"property" or "font-feature-values" or "font-palette-values" or
-				"view-transition" or "position-try" =>
+				"view-transition" or "position-try" or "function" =>
 					late |= hb;
 				}
 			* =>
@@ -1153,9 +1153,31 @@ validvars(v: array of ref Tok): int
 				if(a[j].kind == Kcomma || a[j].kind == Kblock && a[j].s == "{")
 					return 0;
 		}
+		if(t.kind == Kfunction && len t.s > 2 && t.s[0:2] == "--" && len trim(t.kids) > 0)
+			for(l := splitcommas(t.kids); l != nil; l = tl l)
+				if(!callarg(trim(hd l)))
+					return 0;
 		if(t.kids != nil && !validvars(t.kids))
 			return 0;
 	}
+	return 1;
+}
+
+# whether a is what a custom function may be given: something, or that
+# in braces, and no braces beside it (Values 5 2.2)
+callarg(a: array of ref Tok): int
+{
+	if(len a == 1 && a[0].kind == Kblock && a[0].s == "{")
+		a = trim(a[0].kids);
+	else
+		for(i := 0; i < len a; i++)
+			if(a[i].kind == Kblock && a[i].s == "{")
+				return 0;
+	if(len a == 0)
+		return 0;
+	for(j := 0; j < len a; j++)
+		if(a[j].kind == Ksemicolon || a[j].kind == Kdelim && a[j].s == "!")
+			return 0;
 	return 1;
 }
 
@@ -1327,7 +1349,20 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			if(i < len v && v[i].kind == Kcolon) {
 				tail: array of ref Simple;
 				(tail, i, pseudo) = compound(v, i, nil);
-				if(len tail > 0 || pseudo == nil || pseudo == "slotted" || pseudo == "part")
+				if(len tail > 0 && pseudo == nil) {
+					# :is() and :where(), which what follows a
+					# pseudo-element makes nothing (slotted-parsing)
+					for(k = 0; k < len tail; k++)
+						if(tail[k].kind != Spseudo || tail[k].name != "is" && tail[k].name != "where")
+							return nil;
+					(tail, nil, nil) = compound(tokenize(":is()"), 0, nil);
+					if(len tail == 0)
+						return nil;
+					nb := array[len b + len tail] of ref Simple;
+					nb[0:] = b;
+					nb[len b:] = tail;
+					cps = nb :: tl cps;
+				} else if(len tail > 0 || pseudo == nil || pseudo == "slotted" || pseudo == "part" || pseudo == "first-line" || pseudo == "first-letter")
 					return nil;	# only a pseudo-element of B may follow
 				if(prefix(pseudo, "picker") && pseudo != "picker-icon" && (pseudo = pickername(pseudo)) == nil)
 					return nil;
@@ -1385,7 +1420,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			if(i < len v && v[i].kind == Kcolon) {
 				tail: array of ref Simple;
 				(tail, i, pseudo) = compound(v, i, nil);
-				if(len tail == 0 && pseudo == nil || pseudo == "slotted" || pseudo == "part")
+				if(len tail == 0 && pseudo == nil || pseudo == "slotted" || pseudo == "part" || structural(tail))
 					return nil;
 				for(k = 0; k < len tail; k++)
 					np = tail[k] :: np;
@@ -1591,6 +1626,14 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					pe = "picker::" + pe;
 				else if(pseudo == "column" && pe == "scroll-marker")
 					pe = "column::scroll-marker";	# a column's marker (Multicol 2 §5), not the element's own
+				else if((pseudo == "before" || pseudo == "after") && pe == "column")
+					pe = pseudo + "::column";
+				else if((pseudo == "before::column" || pseudo == "after::column") && pe == "scroll-marker")
+					pe = pseudo + "::scroll-marker";
+				else if(pseudo == "column" || pseudo == "before::column" || pseudo == "after::column")
+					return (nil, i, nil);	# (nothing else is of a column)
+				else if(!pefollows(pseudo))
+					return (nil, i, nil);
 				pseudo = pe;
 				if(pt.kind == Kfunction)
 					pseudoargs = pt.kids;
@@ -1622,9 +1665,13 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					pestates += "|" + nm;
 					continue;
 				}
+				if(nm == "host" && pseudo != nil || pseudo == "column" || ishighlight(pseudo) && !(pseudo == "search-text" && nm == "current"))
+					return (nil, i, nil);
 				s = ref Simple(Spseudo, nm, 0, nil, 0, 0, 0, nil);
 			Kfunction =>
 				s = pseudofn(pt, parent);
+				if(ishighlight(pseudo) && !(pseudo == "search-text" && lower(pt.s) == "not" && tostring(pt.kids) == ":current"))
+					return (nil, i, nil);
 				if(s == nil)
 					return (nil, i, nil);
 			* =>
@@ -1685,6 +1732,26 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 	return (rev(r), i, pseudo);
 }
 
+# whether any asks where an element is in its tree, which a ::part()
+# does not tell (CSS Shadow Parts 3)
+structural(l: array of ref Simple): int
+{
+	for(i := 0; i < len l; i++)
+		if(l[i].kind == Spseudo)
+			case l[i].name {
+			"empty" or "first-child" or "last-child" or "only-child" or "first-of-type" or "last-of-type" or "only-of-type" or
+			"nth-child" or "nth-last-child" or "nth-of-type" or "nth-last-of-type" or
+			"host" or "host-context" or "has" or "scope" or "root" =>
+				return 1;
+			"not" =>
+				for(j := 0; j < len l[i].sub; j++)
+					for(k := 0; k < len l[i].sub[j].parts; k++)
+						if(structural(l[i].sub[j].parts[k]))
+							return 1;
+			}
+	return 0;
+}
+
 # ::picker(select) (Forms 1 �4.2) by its name in a rule, or its own
 # ::before, ::after, ::backdrop and the like; nil for another argument
 pickername(pseudo: string): string
@@ -1693,6 +1760,25 @@ pickername(pseudo: string): string
 	if(len args != 1 || args[0].kind != Kident || lower(args[0].s) != "select")
 		return nil;
 	return "picker(select)" + pseudo[6:];
+}
+
+# whether another pseudo-element may follow this one (Pseudo-Elements 4 §4)
+pefollows(pseudo: string): int
+{
+	case pseudo {
+	"before" or "after" or "marker" or "placeholder" or "file-selector-button" or "first-line" or "first-letter" or "backdrop" =>
+		return 0;
+	}
+	return !ishighlight(pseudo);
+}
+
+ishighlight(pseudo: string): int
+{
+	case pseudo {
+	"selection" or "target-text" or "spelling-error" or "grammar-error" or "search-text" or "highlight" =>
+		return 1;
+	}
+	return 0;
 }
 
 # the pseudo-elements a selector may name; Chromium takes any
@@ -1714,7 +1800,7 @@ knownpe(nm: string): int
 }
 
 pseudoclasses := array[] of {
-	"-charon-base", "-charon-quirks", "active", "any-link", "autofill", "blank", "checked", "closed", "current",
+	"-charon-base", "-charon-quirks", "active", "active-view-transition", "any-link", "autofill", "blank", "checked", "closed", "current",
 	"default", "defined", "disabled", "empty", "enabled", "first-child",
 	"first-of-type", "focus", "focus-visible", "focus-within", "fullscreen",
 	"future", "host", "hover", "in-range", "indeterminate", "interest-source",
@@ -1723,7 +1809,7 @@ pseudoclasses := array[] of {
 	"only-child", "only-of-type", "open", "optional", "out-of-range", "past",
 	"paused", "picture-in-picture", "placeholder-shown", "playing",
 	"popover-open", "read-only", "read-write", "required", "root", "scope",
-	"target", "target-current", "target-within", "user-invalid", "user-valid", "valid", "visited",
+	"target", "target-current", "target-within", "user-invalid", "user-valid", "valid", "visited", "xr-overlay",
 };
 
 knownpseudo(nm: string): int
@@ -1855,8 +1941,11 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 		nsdepth--;
 		if(s.sub == nil)
 			return nil;
+		for(k := 0; k < len s.sub; k++)
+			if(ishighlight(s.sub[k].pseudo))
+				return nil;	# (no pseudo-element is taken there)
 	"has" =>
-		s.sub = forgiving(args, 1);
+		s.sub = relatives(args, parent);
 		if(len s.sub == 0)
 			return nil;
 	"nth-child" or "nth-last-child" or "nth-of-type" or "nth-last-of-type" =>
@@ -1873,18 +1962,28 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 		if(k < len args) {
 			if(nm != "nth-child" && nm != "nth-last-child")
 				return nil;
-			s.sub = parsesellist(trim(args[k+1:]), nil);
+			s.sub = parsesellistp(trim(args[k+1:]), parent);
 			if(s.sub == nil)
 				return nil;
 		}
 	"host" or "host-context" =>
 		# :host(<compound>)
-		nsdepth++;
+		deep := nsdepth;
+		nsdepth = 0;	# (the default namespace is its compound's: featureless-007)
 		s.sub = parsesellist(trim(args), nil);
-		nsdepth--;
+		nsdepth = deep;
 		if(len s.sub != 1 || len s.sub[0].parts != 1 || s.sub[0].pseudo != nil)
 			return nil;
+	"active-view-transition-type" =>
+		l := splitcommas(args);
+		if(l == nil)
+			return nil;
+		for(; l != nil; l = tl l)
+			if(len (x := trim(hd l)) != 1 || x[0].kind != Kident)
+				return nil;
 	"lang" or "dir" or "state" =>
+		if(nm == "state" && (len (sa := trim(args)) != 1 || sa[0].kind != Kident))
+			return nil;
 		if(len args == 0)
 			return nil;	# nothing to match: invalid (lang-selector-002)
 	* =>
@@ -1908,6 +2007,84 @@ forgivingp(v: array of ref Tok, parent: array of ref Sel): array of ref Sel
 		r = tl r;
 	}
 	return a;
+}
+
+# :has()'s, each relative to what it is said of; '&' in one is the
+# enclosing rule's selectors there too, not what it is relative to
+# (has-with-nesting-parent-containing-complex)
+relatives(v: array of ref Tok, parent: array of ref Sel): array of ref Sel
+{
+	if(parent == nil || !hasamp(v))
+		return forgiving(v, 1);
+	parent = nohas(parent);
+	r: list of ref Sel;
+	for(parts := splitcommas(v); parts != nil; parts = tl parts) {
+		p := trim(hd parts);
+		s: ref Sel;
+		if(len p == 0 || !hasamp(p))
+			s = complex(p, nil, 1);
+		else if((s = complex(p, parent, 1)) != nil && (s.combs[0] = combinator(p[0])) == 0)
+			s.combs[0] = ' ';
+		if(s != nil)
+			r = s :: r;
+	}
+	a := array[len r] of ref Sel;
+	for(i := len a - 1; i >= 0; i--) {
+		a[i] = hd r;
+		r = tl r;
+	}
+	return a;
+}
+
+# a list as '&' brings it into a :has(), where another :has() is not
+# allowed: a selector with one matches nothing, in the list or in an
+# :is() or :where() of it, and the others are as they were (has-nesting)
+nohas(l: array of ref Sel): array of ref Sel
+{
+	r := l;
+	for(i := 0; i < len l; i++) {
+		s := nohas1(l[i]);
+		if(s == l[i])
+			continue;
+		if(r == l) {
+			r = array[len l] of ref Sel;
+			r[0:] = l;
+		}
+		r[i] = s;
+	}
+	return r;
+}
+
+nohas1(s: ref Sel): ref Sel
+{
+	o := s;
+	for(i := 0; i < len s.parts; i++)
+		for(j := 0; j < len s.parts[i]; j++) {
+			x := s.parts[i][j];
+			if(x.kind != Spseudo)
+				continue;
+			sub := x.sub;
+			if(x.name != "has") {
+				if(sub == nil || (sub = nohas(x.sub)) == x.sub)
+					continue;
+				if(x.name == "is" || x.name == "where") {
+					if(s == o) {
+						s = ref *o;
+						s.parts = array[len o.parts] of array of ref Simple;
+						s.parts[0:] = o.parts;
+					}
+					c := array[len s.parts[i]] of ref Simple;
+					c[0:] = s.parts[i];
+					c[j] = ref *x;
+					c[j].sub = sub;
+					s.parts[i] = c;
+					continue;
+				}
+			}
+			none := ref Simple(Spseudo, "is", 0, nil, 0, 0, 0, array[0] of ref Sel);
+			return ref Sel(array[] of {array[] of {none}}, array[] of {0}, 0, nil, nil);
+		}
+	return s;
 }
 
 parsesellistp(v: array of ref Tok, parent: array of ref Sel): array of ref Sel
@@ -2637,9 +2814,15 @@ cptext(v: array of ref Tok): string
 		pre = "|";
 		i = 1;
 	} else if(isbar(v, 1) && (v[0].kind == Kident || v[0].kind == Kdelim && v[0].s == "*")) {
-		if(v[0].kind == Kident)
+		if(v[0].kind == Kident) {
 			pre = ident(v[0].s) + "|";
-		else if(defns != NSany)
+			for(l := nsprefixes; l != nil; l = tl l)
+				if((hd l).t0 == v[0].s) {
+					if(defns != NSany && (hd l).t1 == defns)
+						pre = nil;	# (the default one is not said)
+					break;
+				}
+		} else if(defns != NSany)
 			pre = "*|";
 		i = 2;
 	}
@@ -2903,6 +3086,63 @@ conditiontext(v: array of ref Tok, top: int): string
 	return r;
 }
 
+suffix(s, e: string): int
+{
+	return len s >= len e && s[len s - len e:] == e;
+}
+
+# a resolution in dots to the px, or a sum or product of them; a number is itself
+dots(v: array of ref Tok): (int, real)
+{
+	x := 0.0;
+	for(i := 0; i < len v; i += 2) {
+		(ok, b) := (1, v[i].n);
+		case v[i].kind {
+		Kdimension =>
+			case lower(v[i].s) {
+			"x" or "dppx" =>	;
+			"dpi" =>	b /= 96.0;
+			"dpcm" =>	b *= 2.54/96.0;
+			* =>	return (0, 0.0);
+			}
+		Knumber =>	;
+		Kblock or Kfunction =>
+			if(v[i].kind == Kfunction && v[i].s != "calc")
+				return (0, 0.0);
+			(ok, b) = dots(squashed(v[i].kids));
+		* =>	return (0, 0.0);
+		}
+		if(!ok)
+			return (0, 0.0);
+		if(i == 0) {
+			x = b;
+			continue;
+		}
+		if(v[i-1].kind != Kdelim)
+			return (0, 0.0);
+		case v[i-1].s {
+		"*" =>	x *= b;
+		"/" =>
+			if(b == 0.0)
+				return (0, 0.0);
+			x /= b;
+		"+" or "-" =>
+			(ok, b) = dots(v[i:]);	# (what follows has its own products)
+			if(v[i-1].s == "-")
+				(ok, b) = dots(v[i:i+1]);
+			if(!ok)
+				return (0, 0.0);
+			if(v[i-1].s == "+")
+				return (1, x + b);
+			x -= b;
+			if(i+1 < len v && v[i+1].s != "+" && v[i+1].s != "-")
+				return (0, 0.0);
+		* =>	return (0, 0.0);
+		}
+	}
+	return (len v % 2, x);
+}
+
 inparenstext(t: ref Tok): string
 {
 	if(t.kind == Kfunction)
@@ -2923,6 +3163,19 @@ inparenstext(t: ref Tok): string
 		if(v[1].kind == Kcolon) {
 			if(len v == 2)
 				return nil;
+			if(suffix(n, "resolution") && len v == 3 && v[2].kind == Kfunction && v[2].s == "calc") {
+				(ok, x) := dots(v[2:]);
+				if(ok)
+					return "(" + n + ": calc(" + tostring(array[] of {ref Tok(Kdimension, "dppx", x, 0, nil)}) + "))";
+			}
+			if(!suffix(n, "aspect-ratio"))	# (as it was written: no feature of these has a ratio)
+				for(k := 2; k < len v; k++)
+					if(v[k].kind == Kdelim && v[k].s == "/") {
+						w := trim(t.kids);
+						while(w[0].kind != Kcolon)
+							w = w[1:];
+						return "(" + ident(n) + ": " + tostring(trim(w[1:])) + ")";
+					}
 			return "(" + ident(n) + ": " + valuetext(v[2:]) + ")";
 		}
 	}

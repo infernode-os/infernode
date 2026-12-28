@@ -2,18 +2,18 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29368 of 30759. Of the 1391 it fails, 695 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 146 | 118 |
+| Bugs, known | 145 | 117 |
 | Not looked into yet (Chromium passes) | 162 | 162 |
-| Features Charon lacks | 407 | 289 |
+| Features Charon lacks | 402 | 287 |
 | Needs the user's decision (data, fonts) | 17 | 17 |
 | Needs more of the test harness | 44 | 11 |
 | Sub-pixel placement (held) | 79 | 78 |
 | Cannot pass with the tests beside them | 25 | 23 |
-| Failing in Chromium too | 516 | 0 |
+| Failing in Chromium too | 517 | 0 |
 
 ## Bugs, known
 
@@ -196,8 +196,6 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html`
 - Safe center of an abspos against its inset-modified containing block, as -001 (1)
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
-- Scroll anchoring in a scroller within one (1)
-  - **C** `css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical.html`
 - Scroll-driven animations: a case of their ranges or triggers (3)
   - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-both.tentative.html`
   - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-none.tentative.html`
@@ -451,8 +449,6 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
   - **C** `html/semantics/permission-element/pseudo-elements-in-div.tentative.html`
   - **C** `html/semantics/permission-element/pseudo-elements.tentative.html`
   - **C** `html/semantics/permission-element/usermedia-element-with-comment.tentative.html`
-- @container anchored(fallback: ...) (1)
-  - **C** `css/css-anchor-position/container-queries/anchored-fallback-color-change.html`
 - SMIL animation of an SVG image's viewBox (1)
   - **C** `svg/embedded/image-preserveaspectratio-none-animated-viewbox.html`
 - SMIL's clock set by script (setCurrentTime) (1)
@@ -552,9 +548,8 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
   - **C** `css/css-anchor-position/position-try-tree-scoped-pseudo.html`
 - Animation events: a page's animations are drawn at one moment (1)
   - **C** `css/css-animations/animation-delay-011.html`
-- Animation of an SVG shape, SMIL, and the Web Animations API (3)
+- Animation of an SVG shape, SMIL, and the Web Animations API (2)
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-neutral-keyframe-svg-smil.html`
-  - **C** `css/css-masking/clip-path/animations/clip-path-animation-set-effect.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html`
 - Animations and transitions on paper (1)
   - **C** `css/printing/page-overflow-crash-print.html`
@@ -764,10 +759,6 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
   - **C** `css/css-text/hanging-punctuation/hanging-punctuation-last-001.xht`
 - No video decoder (1)
   - **C** `css/compositing/mix-blend-mode/mix-blend-mode-video.html`
-- Object-view-box on an <object> that shows an SVG (3)
-  - `css/css-images/object-view-box-fit-contain-svg-object.html`
-  - `css/css-images/object-view-box-fit-fill-svg-object.html`
-  - `css/css-images/object-view-box-fit-none-svg-object.html`
 - Offset-path (Motion Path) (2)
   - **C** `css/css-borders/corner-shape/corner-shape-offset-path-coord-box-001.html`
   - **C** `css/css-borders/corner-shape/corner-shape-offset-path-coord-box-002.html`
@@ -1127,7 +1118,7 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (516)
+- Fails in Chrome and Edge too; not looked into (517)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1142,6 +1133,7 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
   - `css/CSS2/css21-errata/s-11-1-1b-002.html`
   - `css/CSS2/css21-errata/s-11-1-1b-003.html`
   - `css/CSS2/css21-errata/s-11-1-1b-004.html`
+  - `css/CSS2/floats/floats-wrap-bfc-006.xht`
   - `css/CSS2/floats/floats-wrap-bfc-with-margin-006.tentative.html`
   - `css/CSS2/floats/floats-wrap-bfc-with-margin-007.tentative.html`
   - `css/CSS2/floats/floats-wrap-bfc-with-margin-008.tentative.html`
@@ -1156,6 +1148,8 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
   - `css/CSS2/margin-padding-clear/margin-bottom-applies-to-014.xht`
   - `css/CSS2/margin-padding-clear/margin-bottom-applies-to-015.xht`
   - `css/CSS2/margin-padding-clear/margin-collapse-038.xht`
+  - `css/CSS2/normal-flow/replaced-intrinsic-001.xht`
+  - `css/CSS2/normal-flow/replaced-intrinsic-002.xht`
   - `css/CSS2/positioning/position-relative-035.xht`
   - `css/CSS2/selectors/first-line-floats-002.xht`
   - `css/CSS2/selectors/first-line-pseudo-012.xht`
@@ -1363,7 +1357,6 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
   - `css/css-shapes/shape-outside/shape-image/shape-image-024.html`
   - `css/css-sizing/aspect-ratio/flex-aspect-ratio-038.html`
   - `css/css-sizing/max-content-input-001.html`
-  - `css/css-sizing/stretch-function-grid-auto-repeat-001.html`
   - `css/css-sizing/stretch-function-replaced-aspect-ratio-contribution-001.html`
   - `css/css-sizing/stretch-function-replaced-contribution-001.html`
   - `css/css-sizing/stretch-function-table-cell-001.html`
@@ -1505,7 +1498,6 @@ Charon passes 29363 of 30759. Of the 1396 it fails, 698 pass in Chrome or Edge (
   - `html/rendering/widgets/input-checkbox-switch.tentative.html`
   - `html/rendering/widgets/input-number-text-size.tentative.html`
   - `html/rendering/widgets/the-select-element/select-label-appearance.html`
-  - `html/semantics/embedded-content/the-img-element/sizes/sizes-auto-rendering-dynamic.html`
   - `html/semantics/embedded-content/the-video-element/video_initially_paused.html`
   - `html/semantics/forms/the-input-element/range-tick-marks-02.html`
   - `html/semantics/forms/the-select-element/customizable-select/select-appearance-auto-button-descendant-mutation.html`

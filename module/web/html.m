@@ -20,6 +20,7 @@ Html: module
 	# UTF-8 is the default.
 	parse:	fn(data: array of byte, charset, url: string): ref Dom->Doc;
 	parsestring:	fn(s, url: string): ref Dom->Doc;
+	parsescriptless:	fn(s, url: string): ref Dom->Doc;	# as where no script runs, whatever scripting says
 	# An XML document (application/xhtml+xml, image/svg+xml): no
 	# HTML parsing rules, CDATA sections, <x/> closes, namespaces map
 	# XHTML, SVG and MathML elements to theirs.  Not validating, and
@@ -31,6 +32,9 @@ Html: module
 	scripting:	fn(on: int);
 
 	charset:	fn(data: array of byte, transport: string): string;	# the sniffing used by parse
+	declared:	fn(data: array of byte, transport: string): string;	# the same, nil when nothing says
+	xmlcharset:	fn(data: array of byte, transport: string): string;	# and by parsexml
+	decode:	fn(data: array of byte, cs: string): string;	# from one of those (its byte order mark dropped)
 
 	# A stylesheet's text (CSS Syntax 3 §3.2): from its byte order mark,
 	# else the transport's charset, else its @charset rule, else the

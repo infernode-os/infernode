@@ -110,6 +110,8 @@ getproto(h: int): int
 	return oproto[h];
 }
 
+fixedprotos: list of int;	# a host's objects whose prototype is as it was made (WebIDL's immutable ones)
+
 setproto(h, p: int): int
 {
 	if(okind[h] == Kproxy)
@@ -120,8 +122,9 @@ setproto(h, p: int): int
 		return 0;
 	if((oflags[h] & Oext) == 0)
 		return 0;
-	if(h == iobjproto && 0)
-		return 0;
+	for(l := fixedprotos; l != nil; l = tl l)
+		if(hd l == h)
+			return 0;
 	for(q := p; q >= 0; q = oproto[q]) {
 		if(q == h)
 			return 0;
@@ -471,8 +474,29 @@ truncate(h: int, n: real): int
 
 # ---- [[HasProperty]], [[Get]], [[Set]], [[Delete]] ----
 
+# an object asked, when it and its prototypes have no property of a
+# name, whether it has one all the same (a document's named elements:
+# jsdom's onmiss); -1 for none
+missobj := -1;
+missfn: V;
+
+notfound(k: int, recv: V): V
+{
+	if(recv.t == Tobj && recv.x == missobj)
+		return missed(k);
+	return undef;
+}
+
+missed(k: int): V
+{
+	if(issymkey(k))
+		return undef;
+	return call(missfn, undef, array[] of {strv(keystr(k))});
+}
+
 hasprop(h, k: int): int
 {
+	o := h;
 	for(;;) {
 		case okind[h] {
 		Kproxy =>
@@ -486,7 +510,7 @@ hasprop(h, k: int): int
 			return 1;
 		h = getproto(h);
 		if(h < 0)
-			return 0;
+			return o == missobj && missed(k).t != Tundef;
 	}
 }
 
@@ -516,7 +540,7 @@ get(h, k: int, recv: V): V
 			}
 			h = oproto[h];
 			if(h < 0)
-				return undef;
+				return notfound(k, recv);
 			continue;
 		Kproxy =>
 			return proxyget(h, k, recv);
@@ -539,7 +563,7 @@ get(h, k: int, recv: V): V
 			}
 			h = oproto[h];
 			if(h < 0)
-				return undef;
+				return notfound(k, recv);
 			continue;
 		Kmodns =>
 			(found, d) := getown(h, k);
@@ -553,7 +577,7 @@ get(h, k: int, recv: V): V
 			}
 			h = oproto[h];
 			if(h < 0)
-				return undef;
+				return notfound(k, recv);
 			continue;
 		}
 		# the other kinds keep their own properties as a plain object does
@@ -568,7 +592,7 @@ get(h, k: int, recv: V): V
 		}
 		h = oproto[h];
 		if(h < 0)
-			return undef;
+			return notfound(k, recv);
 	}
 }
 

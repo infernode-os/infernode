@@ -13,4 +13,7 @@ Smil: module
 	# no moment is meant but long after, and what repeats for ever is
 	# left as it is without it
 	apply:	fn(d: ref Dom->Doc, now: real, settled: int);
+	pathabs:	fn(s: string): string;	# a path's data, all from the origin
+	# n's attribute attr as they have it at now; whether any does
+	valueat:	fn(d: ref Dom->Doc, n: int, attr: string, now: real): (int, string);
 };

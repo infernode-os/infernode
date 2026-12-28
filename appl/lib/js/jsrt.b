@@ -82,6 +82,7 @@ markroots()
 		marko(hd ul);
 	markv(thrown);
 	markv(genretval);
+	markv(missfn);
 	for(i = 0; i < len globalcodes; i++)
 		markcode(globalcodes[i]);
 	for(b := 0; glex != nil && b < len glex; b++)

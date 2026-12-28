@@ -447,7 +447,10 @@ Each read waits for the next of the events since the file was opened:
 .BI error " message"\f1,
 .BR stopped ,
 .B update
-(a form control changed).
+(a form control changed),
+.BI url " url"
+(the page is at another address without being loaded again: a fragment
+followed, or an entry its scripts made or went back to).
 The last 1024 are kept for a reader that is not reading.
 To wait for a navigation, open
 .B event
@@ -488,6 +491,10 @@ for each resource the page could not fetch.
 The pages back and forward of this one, a line each:
 .I n
 and the URL, the furthest back first, this page 0.
+An address a page's scripts give it
+.RB ( history.pushState ,
+.BR location.hash )
+is one of them.
 .TP
 .B selection
 The text the last

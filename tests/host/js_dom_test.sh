@@ -18,6 +18,15 @@
 # sheets loaded, changed and told of, contain-intrinsic-size's kept
 # sizes, stretch, if(), XML written out, text as shown.
 #
+# Then tests/js/pages/svg.html: SMIL's timing and values (smil.js,
+# smil.b), where an svg's shapes and characters are, what is on a stroke;
+# and values.html: images loaded and chosen, computed values and
+# animations part way, dataset, events made; and page.html: a page's
+# history (entries made by a script, back, forty addresses in one task),
+# modules that wait, a script whose integrity is not its own refused,
+# clicks on what is turned, round or inert, a form a table is in the way
+# of, all: unset, scroll snapping when what it rested on moves.
+#
 # dom.html is loaded twice in the one session: the first page's realm
 # compiles the engine's start-up scripts and leaves them as an image
 # (Js->Shared), and the second runs from that image, as every page after
@@ -74,6 +83,20 @@ case "$title/$title2" in
 		case "$title" in
 		"PASS "*)
 			echo "PASS: ui.html, $title"
+			for page in svg.html values.html page.html; do
+				out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
+					"/dis/tests/js/jspage.dis -w 4000 file:///tests/js/pages/$page; echo halt > '#c/sysctl'" 2>&1)
+				title=$(echo "$out" | sed -n 's/^title: //p' | sed -n 1p)
+				case "$title" in
+				"PASS "*)
+					echo "PASS: $page, $title"
+					continue ;;
+				esac
+				echo "FAIL: $page, title '${title:-none}'"
+				echo "$out" | grep 'FAIL' | sed 's/^/    /'
+				[ -n "$title" ] || echo "$out" | tail -20 | sed 's/^/    /'
+				exit 1
+			done
 			exit 0 ;;
 		esac
 		echo "FAIL: ui.html, title '${title:-none}'"

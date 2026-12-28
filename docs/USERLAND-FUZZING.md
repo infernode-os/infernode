@@ -325,6 +325,7 @@ driver: keys, clicks and its files, held to a model.
 | `wm/deb` `debug(2)` | random sessions; `tests/debug_test.b` | a stack read by two threads through one offset came back empty or ended it |
 | `wm/rt` | `tests/host/wm_rt_test.sh` | "Write .dis" reported done and wrote nothing; a module with no types ended it |
 | `mdb` `dis(2)` | damaged modules; `tests/host/mdb_test.sh`, `tests/dis_hostile_test.b` | a write at an address went to the file's start; a damaged module or a bad command ended them |
+| `seq` | its `-f` and steps that do not end on the last number, against Python | it went half a step past the end (`seq 1 3 9` ended with 10); `-f 4` ended it |
 | `string(2)` | random numbers against Python | `:` to `@` taken as digits past 9; an exponent not read as decimal |
 | `wm/wallet` | `tests/host/wm_wallet_test.sh` | the network shown was not the one in use |
 | Acme and Xenith's `Edit` | `tools/cmdfuzz/sam.py`'s model, against a window's `edit` file; `tests/host/acme_edit_test.sh` and `xenith_edit_test.sh` | text given on lines of its own brought a NUL and a newline with it; line 4294967297 taken for line 1; `s` or `x` with a match on every line of a large file froze the editor; in Acme, `u` written to `edit` undid nothing |

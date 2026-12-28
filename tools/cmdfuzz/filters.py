@@ -503,8 +503,6 @@ def seq(r):
 	a, i, z = r.randint(0, 30), r.choice([1, 1, 2, 5, -1, -3]), r.randint(0, 30)
 	w = r.random() < .3
 	l = list(range(a, z + (1 if i > 0 else -1), i))
-	if (z - a) % i:
-		return None		# the page: the last can pass
 	if w:
 		m = max(len(str(x)) for x in l) if l else 0
 		ls = ["%0*d" % (m, x) for x in l]

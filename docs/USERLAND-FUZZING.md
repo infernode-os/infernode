@@ -242,6 +242,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `stream` `raw2iaf` `auplay` `sdr/rawiq` | what they copied cut short, by a disk full or a read that failed, with success reported |
 | `daytime` | a date's year was counted to: ten seconds for a cookie or a mail with a year of ten digits; one past 2038 was in the past, and its cookie deleted; `06` was 1906; an `Expires` of 1970, how a site deletes a cookie, was taken for none |
 | `sh-std` | `rescue` caught everything, whatever its pattern; an exception raised in its handler was replaced by the first |
+| `xd` | eight bytes with the top bit set ended it (`-8x`), and so did wide and narrow formats together (`-8o -bd`) |
 | `ar` | `x` made a member wherever its name said (`../up`); a size below nothing was read for ever; a member over 1MB could not be read in (`r` `d` `m` died), nor an empty archive; one cut short was listed as whole |
 | `archfs` | a length below nothing went round the archive for ever; a name with `/` last ended it; it could not read a name `mkfs` had quoted; a read at an absurd offset or count ended the server |
 | `disk/mkext` | a name with `..` in it, or none of `/` first, was made outside the directory given |

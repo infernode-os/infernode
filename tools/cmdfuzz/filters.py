@@ -514,6 +514,63 @@ def seq(r):
 DDSIZES = [1, 2, 3, 7, 10, 64, 100, 512, 1000]
 
 
+XDWIDTH = dict(zip([a + b for a in "1248" for b in "odx"], [3, 3, 2, 6, 5, 4, 11, 10, 8, 22, 20, 16]))
+
+
+def xdump(b, fmts, base, swab, repeats):
+	"""xd(1): fmts are (width, style); a column begins where the widest format has it"""
+	pos = [0] * 16
+	for w, st in fmts:
+		at = 0
+		for i in range(0, 16, w):
+			if pos[i] < at:
+				d = at - pos[i]
+				pos[i:] = [x + d for x in pos[i:]]
+			at = pos[i] + (2 if st == "c" else XDWIDTH[str(w) + st]) + 1
+	o, off, prev, star = "", 0, None, False
+	while True:
+		n = len(b[off:off + 16])
+		l = b[off:off + 16] + bytes(16 - n)
+		if swab:
+			l = b"".join(l[i:i + 4][::-1] for i in range(0, 16, 4))
+		if n == 16 and repeats:
+			if l == prev:
+				o += "" if star else "*\n"
+				star = True
+				off += 16
+				continue
+			prev, star = l, False
+		for k, (w, st) in enumerate(fmts):
+			t = ""
+			for i in range(0, n, w):
+				t = t.ljust(pos[i]) if i else t
+				if st == "c":
+					t += {9: "\\t", 13: "\\r", 10: "\\n", 8: "\\b"}.get(l[i]) or ("%c" if 32 <= l[i] < 127 else "%.2x") % l[i]
+				else:
+					t += format(int.from_bytes(l[i:i + w], "big"), st).rjust(XDWIDTH[str(w) + st], "0")
+			o += format(off, base).rjust(7, " " if k else "0") + " " + t + "\n"
+		off += n
+		if n < 16:
+			return (o + format(off, base).rjust(7, "0") + "\n").encode()
+
+
+@kind
+def xd(r):
+	b = r.choice([r.randbytes(r.randint(0, 70)), r.randbytes(16) * r.randint(1, 4) + r.randbytes(9), b"\xff\x80\0a\n" * r.randint(1, 9)])
+	fmts, o = [], []
+	for _ in range(r.randint(0, 3)):
+		if r.random() < .2:
+			fmts.append((1, "c"))
+			o.append("-c")
+		else:
+			w, st = r.randint(0, 3), r.choice("odx")
+			fmts.append((1 << w, st))
+			o.append("-" + r.choice(["1b", "2w", "4l", "8v"][w]) + st)
+	base, swab, rep = r.choice("xxod"), r.random() < .2, r.random() < .3
+	o += ["-a" + base] * (base != "x") + ["-s"] * swab + ["-r"] * rep + ["-u"] * (r.random() < .1)
+	return Case("xd %s f" % " ".join(o), {"f": b}, want=xdump(b, fmts or [(4, "x")], base, swab, rep), ok=True)
+
+
 @kind
 def dd(r):
 	k = r.random()

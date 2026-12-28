@@ -94,7 +94,10 @@ report(nline, nword, nchar, nbadr, nbyte: int, fname: string)
 		line += sys->sprint(" %7d", nbyte);
 	if(fname != nil)
 		line += sys->sprint(" %s", fname);
-	sys->print("%s\n", line[1:]);
+	if(sys->print("%s\n", line[1:]) < 0){
+		sys->fprint(sys->fildes(2), "wc: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 #
 # How it works.  Start in statesp.  Each time we read a character,

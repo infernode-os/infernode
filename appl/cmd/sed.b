@@ -968,7 +968,10 @@ fatal(s: string)
 exits(e: string)
 {
 	for(; bufioflush != nil; bufioflush = tl bufioflush)
-		(hd bufioflush).flush();
+		if((hd bufioflush).flush() == Bufio->ERROR && e == nil){
+			sys->fprint(stderr(), "sed: write error: %r\n");
+			e = "write error";
+		}
 	if (e != nil)
 		raise "fail:" + e;
 	exit;

@@ -157,7 +157,7 @@ copy()
 	while((n := tread(buf, BSize)) > 0){
 		twrite(buf[0:n]);
 	}
-	bout.flush();	
+	flush();	
 }
 
 
@@ -207,7 +207,7 @@ keep()	# read whole file, keeping the tail
 	}
 	if(count > 0 && length > 0)
 		twrite(buf[0:length]);
-	bout.flush();
+	flush();
 }
 
 reverse()	# count backward and print tail of file 
@@ -243,7 +243,7 @@ reverse()	# count backward and print tail of file
 				count--;
 				if(dir == REV){
 					twrite(buf[n:length]);
-					bout.flush();
+					flush();
 				}
 				length = n;
 			}
@@ -259,7 +259,7 @@ reverse()	# count backward and print tail of file
 		copy();
 	} else if(count > 0)
 		twrite(buf[0:length]);
-	bout.flush();
+	flush();
 }
 
 
@@ -281,12 +281,18 @@ tread(buf: array of byte, n: int): int
 }
 
 
+flush()
+{
+	if(bout.flush() == Bufio->ERROR)
+		fatal("write error");
+}
+
 twrite(buf:array of byte)
 {
 	# the bytes as they are: as a string, what is no UTF-8, and a
 	# character cut by the end of a read, were written changed
 	if(bout.write(buf, len buf) != len buf)
-		fatal("");
+		fatal("write error");
 }
 
 

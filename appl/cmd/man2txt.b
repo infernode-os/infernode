@@ -121,7 +121,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			else
 				osetline(line);
 		}
-		output.flush();
+		if(output.flush() == Bufio->ERROR){
+			sys->fprint(sys->fildes(2), "man2txt: write error: %r\n");
+			raise "fail:write error";
+		}
 	}
 	output.close();
 	if(status != nil)

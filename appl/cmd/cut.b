@@ -108,7 +108,10 @@ init(nil: ref Draw->Context, args: list of string)
 			process(f, ob);
 		}
 	}
-	ob.flush();
+	if(ob.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "cut: write error: %r\n");
+		raise "fail:write error";
+	}
 	if(failed)
 		raise "fail:errors";
 }

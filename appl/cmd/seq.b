@@ -33,7 +33,7 @@ maxp: int = 0;
 usage()
 {
 	sys->fprint(sys->fildes(2), "usage: seq [-fw.p] [-w] [first [incr]] last\n");
-	exit;
+	raise "fail:usage";
 }
 
 
@@ -99,7 +99,7 @@ init(nil: ref Draw->Context, argl: list of string)
 	max = real hd argl;
 	if(incr == real 0){
 		sys->fprint(sys->fildes(2), "seq: zero increment\n");
-		exit;
+		raise "fail:zero increment";
 	}
 	nsteps = int floor((max-min)/incr+.5);
 	if(format == nil)
@@ -112,7 +112,10 @@ init(nil: ref Draw->Context, argl: list of string)
 		}else{
 			buf = sys->sprint("%g", min+real i*incr);
 		}
-		sys->print("%s\n", buf);
+		if(sys->print("%s\n", buf) < 0){
+			sys->fprint(sys->fildes(2), "seq: write error: %r\n");
+			raise "fail:write error";
+		}
 	}
 	exit;
 }

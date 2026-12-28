@@ -115,6 +115,9 @@ freq(f: ref Sys->FD, s: string, bout: ref Iobuf)
 				bout.puts(sys->sprint("%c ", i));
 		bout.puts(sys->sprint("%8bd\n", count[i]));
 	}
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "freq: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 

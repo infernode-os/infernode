@@ -159,7 +159,10 @@ init(nil: ref Draw->Context, args: list of string)
 			}
 		}
 	}while(iflag);
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "look: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 locate(): int

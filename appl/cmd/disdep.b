@@ -159,7 +159,10 @@ init(nil: ref Draw->Context, argv: list of string)
 			prdep(hd roots, depth);
 		}
 	}
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "disdep: write error: %r\n");
+		raise "fail:write error";
+	}
 	if(failed)
 		raise "fail:errors";
 }

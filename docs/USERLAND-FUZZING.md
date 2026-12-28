@@ -81,6 +81,7 @@ says so.
 | `yacc` | both, in C and in Limbo, against each other: `tools/yaccfuzz` |
 | `crypt` | `crypt_test`; files cut and changed at random |
 | `os` | `os_test` |
+| `wav2iaf` `raw2iaf` `auplay` | `wav2iaf_test.sh`, against Python's reading |
 | `limbo` | fuzzed with broken source, both compilers against each other: `tools/limbofuzz`; `limbo_refuse_test.sh` |
 | `mk` `yacc` `troff` | later: they read the user's own files |
 
@@ -210,6 +211,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `trfs` `mntgen` | each `trfs` unmounted left a process and its export; a name looked for below one of `mntgen`'s directories left that listed for good |
 | `dbfs` `rawdbfs` | removing neighbouring records, or writing one of 10000 bytes, made a `rawdbfs` file unreadable; `dbfs` lost every record to a full disk, ended at an odd count of bytes with no newline, and left records out of its listing |
 | `install/*` | a package made and removed files wherever its names said (`../up`); updates left files behind or removed the wrong ones |
+| `wav2iaf` | a chunk of odd length before the sound, and nothing came out or it never ended; a file cut short, or from a pipe, lost its sound; `raw2iaf` and `auplay` too, a failure was success |
 | `install/applylog` `updatelog` `mergelog` | a server's log made, copied and removed files outside the tree; a removed file was never removed from clients; `mergelog` could not run |
 | `stat` `fstat` `dirread` | a directory's mode was equal to no int and not below zero, though it printed as one (`syscall_edge_test`) |
 | `cowfs`, the browser, the `task` and `plan` tools, `tools9p` | `rm -r`'s fault: what a host's link leads to was removed (`rm_symlink_test.sh`) |

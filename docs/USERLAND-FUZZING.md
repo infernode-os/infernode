@@ -52,7 +52,7 @@ says so.
 | `sleep` `kill` `time` `stream` `env` `ns` `ps` `broke` | scripts | read, by hand |
 | `dd` | few | fuzzed against a model |
 | `ed` | scripts, `diff -e` | fuzzed against a model |
-| `ftpfs` | `ftpfs_test.b`, listings of every form a server gives |
+| `ftpfs` | `ftpfs_test.b`, listings of every form a server gives, and a server that cuts transfers short or refuses them |
 | `units` `calc` | few | fuzzed against models |
 | `sum` `md5sum` `sha1sum` | checking what was fetched | fuzzed against Python's |
 | `p` | few | read: it waits for a person |
@@ -152,7 +152,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `limbo` (both), `yacc`, `date` `pwd` `ns` `ps` `env` `basename` `cleanname` `calc` `man2html` `ndb/query` | output that could not be written reported as success; the compiler left a module cut short |
 | `slack9p` | a late answer given to another read: one workspace's history read from another's feed; a socket whose network had gone "up" for good, its messages lost |
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
-| `ftpfs` | a file with a blank in its name listed as its last word, with no size, and not opened by either name; `tcp!host!port` refused; `ls`'s `+` or `.` after a mode making a directory a file |
+| `ftpfs` | a file with a blank in its name listed as its last word, with no size, and not opened by either name; `tcp!host!port` refused; `ls`'s `+` or `.` after a mode making a directory a file; a second append to a file written over the first; a file whose listing or transfer the server cut short or refused "does not exist", so `>>` made it anew and its contents went |
 | `disk/mkfs` `disk/mkext` | a file whose read failed replaced the good copy already there by the part of it read; files left out, and the status success |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |

@@ -18,6 +18,11 @@ include "testing.m";
 include "sh.m";
 	sh: Sh;
 
+Tool: module {
+	init: fn(): string;
+	exec: fn(args: string): string;
+};
+
 EditTest: module
 {
 	init: fn(nil: ref Draw->Context, args: list of string);
@@ -78,6 +83,8 @@ teardown()
 	sys->remove(testprefix + "replaceall.txt");
 	sys->remove(testprefix + "emptyold.txt");
 	sys->remove(testprefix + "special.txt");
+	sys->remove(testprefix + "long.txt");
+	sys->remove(testprefix + "latin.txt");
 }
 
 # Helper to write a file
@@ -211,6 +218,78 @@ testSpecialChars(t: ref T)
 	t.assertseq(content, "port=9090", "special chars should be replaced");
 }
 
+# What the edit does not name comes through as it was: a character that lay
+# across two 8K reads was two replacement characters
+testLongText(t: ref T)
+{
+	testfile := testprefix + "long.txt";
+	for(k := 8189; k < 8193; k++){
+		s := "";
+		for(i := 0; i < k; i++)
+			s[i] = 'x';
+		writefile(testfile, s + "€ hello\n");
+		sh->system(ctxt, "edit -f " + testfile + " -old hello -new goodbye > /dev/null");
+		t.assert(whole(testfile) == s + "€ goodbye\n", sys->sprint("a character at byte %d is kept", k));
+	}
+}
+
+# Bytes that are no text do not survive being made into it: refused
+testNotText(t: ref T)
+{
+	testfile := testprefix + "latin.txt";
+	b := array[] of {byte 'c', byte 16re9, byte ' ', byte 'f', byte 'r', byte 'e', byte 'd'};
+	fd := sys->create(testfile, Sys->OWRITE, 8r644);
+	sys->write(fd, b, len b);
+	fd = nil;
+	err := sh->system(ctxt, "edit -f " + testfile + " -old fred -new bob >[2] /dev/null");
+	t.assert(err != nil && err != "", "a file that is not UTF-8 is refused");
+	buf := array[20] of byte;
+	n := sys->read(sys->open(testfile, Sys->OREAD), buf, len buf);
+	t.assert(n == len b && buf[1] == byte 16re9, "and left as it was");
+}
+
+# With no room for the new text the old is still there: it was gone
+testFull(t: ref T)
+{
+	dir := testprefix + "full";
+	sys->create(dir, Sys->OREAD, Sys->DMDIR | 8r755);
+	sh->system(ctxt, "memfs -m 5000 " + dir);
+	old := "";
+	for(i := 0; i < 200; i++)
+		old += sys->sprint("line %d of a file\n", i);
+	new := "";
+	for(i = 0; i < 3000; i++)
+		new[i] = 'z';
+	file := dir + "/f";
+	writefile(file, old);
+	err := sh->system(ctxt, "edit -f " + file + " -old 'line 5 of' -new " + new + " >[2] /dev/null");
+	t.assert(err != nil && err != "", "edit fails with the disk full");
+	t.assert(whole(file) == old, "edit leaves the file as it was");
+
+	tool := load Tool "/dis/veltro/tools/edit.dis";
+	if(tool == nil)
+		t.fatal(sys->sprint("cannot load the edit tool: %r"));
+	tool->init();
+	res := tool->exec(file + " 'line 5 of' " + new);
+	t.assert(hassubstr(res, "error: "), "the agent's edit fails with the disk full: " + res);
+	t.assert(whole(file) == old, "the agent's edit leaves the file as it was");
+	sys->unmount(nil, dir);
+	sys->remove(dir);
+}
+
+# all of a file
+whole(path: string): string
+{
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	buf := array[32768] of byte;
+	n := sys->readn(fd, buf, len buf);
+	if(n < 0)
+		return nil;
+	return string buf[0:n];
+}
+
 # Helper: check if string contains substring
 hassubstr(s, sub: string): int
 {
@@ -270,6 +349,9 @@ init(drawctxt: ref Draw->Context, args: list of string)
 	run("MissingFile", testMissingFile);
 	run("EmptyOld", testEmptyOld);
 	run("SpecialChars", testSpecialChars);
+	run("LongText", testLongText);
+	run("NotText", testNotText);
+	run("Full", testFull);
 
 	# Cleanup
 	teardown();

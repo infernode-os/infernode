@@ -708,7 +708,9 @@ Occ: adt {
 };
 
 # All occurrences across all accounts within [t0, t1), sorted by start.
-gather(t0, t1: int): list of ref Occ
+# What starts from t0 up to t1 and, if running, what began before t0 and
+# is not over then: a conference is today's on each of its days.
+gather(t0, t1, running: int): list of ref Occ
 {
 	out: list of ref Occ;
 	nout := 0;
@@ -725,6 +727,20 @@ gather(t0, t1: int): list of ref Occ
 				if(e == nil)
 					continue;
 				dur := e.dtend - e.dtstart;
+				if(running && dur > 0) {
+					# the last to begin before t0; one that
+					# recurs is looked for a month back
+					back := dur;
+					if(e.rrule != nil && back > 31 * 86400)
+						back = 31 * 86400;
+					last := -1;
+					for(bl := occurrencesof(e, t0 - back, t0, c.file); bl != nil; bl = tl bl)
+						last = hd bl;
+					if(last >= 0 && occend(e, last) > t0) {
+						out = ref Occ(last, last + dur, e, a.name, c.name) :: out;
+						nout++;
+					}
+				}
 				for(ol := occurrencesof(e, t0, t1, c.file); ol != nil; ol = tl ol) {
 					s := hd ol;
 					out = ref Occ(s, s + dur, e, a.name, c.name) :: out;
@@ -734,6 +750,16 @@ gather(t0, t1: int): list of ref Occ
 		}
 	}
 	return sortoccs(out, nout);
+}
+
+# When the occurrence that starts at s ends.  An all-day event's days
+# end at midnight, whatever their hours when the clocks change.
+occend(e: ref Event, s: int): int
+{
+	dur := e.dtend - e.dtstart;
+	if(!e.allday)
+		return s + dur;
+	return daystart(s + (dur + 43200) / 86400 * 86400 + 43200);
 }
 
 # One event's occurrences.  An event whose expansion raises is that
@@ -803,11 +829,17 @@ oneline(s: string): string
 # Local midnight at the start of the day containing t.
 daystart(t: int): int
 {
+	# not t's offset from UTC, which on the day the clocks change is
+	# not midnight's
 	tm := daytime->local(t);
-	tm.hour = 0;
-	tm.min = 0;
-	tm.sec = 0;
-	return daytime->tm2epoch(tm);
+	(d, nil, nil) := ics->parsedatetime(sys->sprint("%04d%02d%02d", tm.year + 1900, tm.mon + 1, tm.mday));
+	return d;
+}
+
+# midnight n days after the midnight t0
+daysafter(t0, n: int): int
+{
+	return daystart(t0 + n * 86400 + 43200);
 }
 
 fmthm(t: int): string
@@ -827,9 +859,14 @@ fmtdatetime(t: int): string
 	return fmtdate(t) + " " + fmthm(t);
 }
 
-occline(o: ref Occ, withdate: int): string
+occline(o: ref Occ, withdate, t0: int): string
 {
 	s: string;
+	end := fmthm(o.end);
+	if(o.end - o.start >= 86400)
+		end = fmtdatetime(o.end);
+	if(o.start < t0)
+		withdate = 1;
 	if(o.e.allday) {
 		if(withdate)
 			s = fmtdate(o.start) + " (all day)";
@@ -837,9 +874,9 @@ occline(o: ref Occ, withdate: int): string
 			s = "(all day)  ";
 	} else {
 		if(withdate)
-			s = fmtdatetime(o.start) + "-" + fmthm(o.end);
+			s = fmtdatetime(o.start) + "-" + end;
 		else
-			s = fmthm(o.start) + "-" + fmthm(o.end);
+			s = fmthm(o.start) + "-" + end;
 	}
 	s += "  " + oneline(o.e.summary);
 	if(o.e.location != nil)
@@ -852,21 +889,21 @@ gentoday(): string
 {
 	now := daytime->now();
 	t0 := daystart(now);
-	occs := gather(t0, t0 + 86400);
+	occs := gather(t0, daysafter(t0, 1), 1);
 	s := "# " + fmtdate(now) + " — today's calendar\n";
-	return s + occlines(occs, 0);
+	return s + occlines(occs, 0, t0);
 }
 
 # The lines of a listing: the first MAXLINES occurrences, and a last
 # line saying how many more there are.
-occlines(occs: list of ref Occ, withdate: int): string
+occlines(occs: list of ref Occ, withdate, t0: int): string
 {
 	if(occs == nil)
 		return "(no events)\n";
 	a := array[MAXLINES + 1] of string;
 	n := 0;
 	for(; occs != nil && n < MAXLINES; occs = tl occs)
-		a[n++] = occline(hd occs, withdate) + "\n";
+		a[n++] = occline(hd occs, withdate, t0) + "\n";
 	more := 0;
 	for(; occs != nil; occs = tl occs)
 		more++;
@@ -888,9 +925,9 @@ genupcoming(): string
 {
 	now := daytime->now();
 	t0 := daystart(now);
-	occs := gather(t0, t0 + UPCOMINGDAYS * 86400);
+	occs := gather(t0, daysafter(t0, UPCOMINGDAYS), 1);
 	s := sys->sprint("# next %d days from %s\n", UPCOMINGDAYS, fmtdate(now));
-	return s + occlines(occs, 1);
+	return s + occlines(occs, 1, t0);
 }
 
 #
@@ -903,7 +940,7 @@ genupcoming(): string
 scanreminders()
 {
 	now := daytime->now();
-	occs := gather(now - 60, now + remindlead + 60);
+	occs := gather(now - 60, now + remindlead + 60, 0);
 	for(; occs != nil; occs = tl occs) {
 		o := hd occs;
 		if(o.start < now)
@@ -1754,24 +1791,47 @@ addevent(p: ref Proposal): string
 	data := ics->mkvcalendar(ve);
 
 	file := a.path + "/" + p.cal + ".ics";
-	(rc, nil) := sys->stat(file);
+	(rc, old) := sys->stat(file);
 	if(rc >= 0) {
 		# calendar file exists: append the event inside the envelope
-		old := rf(file);
-		if(old == nil)
+		text := rf(file);
+		if(text == nil)
 			return "add: cannot read " + file;
-		idx := strfind(old, "END:VCALENDAR");
+		idx := strfind(text, "END:VCALENDAR");
 		if(idx < 0)
 			return "add: malformed calendar file";
-		data = old[0:idx] + ve + old[idx:];
+		data = text[0:idx] + ve + text[idx:];
 	}
-	fd := sys->create(file, Sys->OWRITE, 8r644);
+	# written beside it and renamed over it: a write that failed (a full
+	# disk) had already emptied the calendar
+	new := file + ".new";
+	fd := sys->create(new, Sys->OWRITE, 8r644);
 	if(fd == nil)
-		return sys->sprint("add: create %s: %r", file);
+		return sys->sprint("add: create %s: %r", new);
 	b := array of byte data;
-	if(sys->write(fd, b, len b) != len b)
-		return sys->sprint("add: write %s: %r", file);
+	if(sys->write(fd, b, len b) != len b) {
+		e := sys->sprint("add: write %s: %r", new);
+		fd = nil;
+		sys->remove(new);
+		return e;
+	}
 	fd = nil;
+	nd := sys->nulldir;
+	if(rc >= 0) {
+		nd.mode = old.mode & 8r777;
+		sys->wstat(new, nd);
+	}
+	nd = sys->nulldir;
+	nd.name = p.cal + ".ics";
+	if(sys->wstat(new, nd) < 0) {
+		# a file server that will not rename over a file: the new
+		# one is whole beside it, so it can be written in place
+		fd = sys->create(file, Sys->OWRITE, 8r644);
+		if(fd == nil || sys->write(fd, b, len b) != len b)
+			return sys->sprint("add: write %s: %r (the calendar is in %s)", file, new);
+		fd = nil;
+		sys->remove(new);
+	}
 
 	loadcal(a, p.cal, file);
 	scanreminders();

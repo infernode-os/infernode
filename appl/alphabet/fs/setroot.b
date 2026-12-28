@@ -61,7 +61,8 @@ setroot(src, dst: Fschan, root: string, cflag: int)
 		if(<-myreply == Down){
 			reply <-= Down;
 			fs->copy(src, dst);
-		}
+		}else
+			reply <-= Quit;
 	}
 }
 
@@ -69,41 +70,37 @@ createroot(src, dst: Fschan, root: string, d: ref Sys->Dir, reply: chan of int)
 {
 	if(root == nil)
 		root = d.name;
-	(n, elems) := sys->tokenize(root, "/");		# XXX should really do a cleanname first
+	(nil, elems) := sys->tokenize(root, "/");		# XXX should really do a cleanname first
 	if(root[0] == '/'){
 		elems = "/" :: elems;
-		n++;
 	}
 	myreply := chan of int;
-	lev := 0;
-	r := -1;
+	lev := 0;		# directories gone down into
 	for(; elems != nil; elems = tl elems){
 		rd := ref *d;
 		rd.name = hd elems;
 		dst <-= ((rd, nil), myreply);
-		case r = <-myreply {
+		case <-myreply {
 		Quit =>
-			(<-src).t1 <-= Quit;
+			reply <-= Quit;
 			exit;
-		Skip =>
-			break;
-		Next =>
+		Down =>
 			lev++;
-			break;
+			continue;
 		}
-		lev++;
+		# this one, and so all that is in it, is not wanted
+		break;
 	}
-	if(r == Down){
+	if(elems == nil){
 		reply <-= Down;
 		if(fs->copy(src, dst) == Quit)
 			exit;
+		lev--;		# copy ended it
 	}else
 		reply <-= Quit;
-	while(lev-- > 1){
+	while(lev-- > 0){
 		dst <-= ((nil, nil), myreply);
-		if(<-myreply == Quit){
-			(<-src).t1 <-= Quit;
+		if(<-myreply == Quit)
 			exit;
-		}
 	}
 }

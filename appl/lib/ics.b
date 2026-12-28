@@ -407,6 +407,8 @@ Rule: adt {
 	until:      int;	# real epoch, 0 = unset
 	byday:      int;	# bitmask, bit 0 = SU .. bit 6 = SA; 0 = unset
 	bymonthday: int;	# 0 = unset
+	bymonth:    int;	# 1..12, 0 = unset
+	wkst:       int;	# the day a week begins, 0 = Sunday
 };
 
 daynames := array[] of {"SU", "MO", "TU", "WE", "TH", "FR", "SA"};
@@ -436,11 +438,13 @@ rnum(s: string): (int, int)
 
 # Returns nil for a rule whose numbers are not ones this module
 # expands: an INTERVAL that is no number, under 1 or over MAXINTERVAL,
-# a COUNT that is no number or negative, a BYMONTHDAY outside 1..31.
+# a COUNT that is no number or negative, a BYMONTHDAY outside 1..31;
+# and for one that chooses its days in a way it does not follow (it was
+# expanded without that part, on days that are not the event's).
 # The event then has its DTSTART alone (see occurrences).
 parserrule(s: string): ref Rule
 {
-	r := ref Rule("", 1, 0, 0, 0, 0);
+	r := ref Rule("", 1, 0, 0, 0, 0, 0, 1);
 	ok: int;
 	for(parts := splitsep(s, ';'); parts != nil; parts = tl parts) {
 		p := hd parts;
@@ -491,8 +495,22 @@ parserrule(s: string): ref Rule
 			(r.bymonthday, ok) = rnum(val);
 			if(!ok || r.bymonthday < 1 || r.bymonthday > 31)
 				return nil;
+		"BYMONTH" =>
+			(r.bymonth, ok) = rnum(val);
+			if(!ok || r.bymonth < 1 || r.bymonth > 12)
+				return nil;
+		"WKST" =>
+			for(w := 0; w < 7; w++)
+				if(val == daynames[w])
+					r.wkst = w;
+		"BYSETPOS" or "BYWEEKNO" or "BYYEARDAY" =>
+			return nil;
 		}
 	}
+	if(r.byday != 0 && r.freq != "WEEKLY")
+		return nil;
+	if(r.bymonth != 0 && r.freq != "YEARLY")
+		return nil;
 	return r;
 }
 
@@ -528,6 +546,12 @@ occurrences(e: ref Event, t0, t1: int): list of int
 	if(naive0 < 0 || naive0 > MAXTIME)
 		return nil;
 	tm0 := daytime->gmt(naive0);	# gmt() = split naive fields without zone shift
+	if(r.bymonth != 0 && r.bymonth != tm0.mon + 1) {
+		# yearly, in another month than the start's: as a nil rule
+		if(e.dtstart >= t0 && e.dtstart < t1)
+			out = e.dtstart :: nil;
+		return out;
+	}
 
 	n := 0;		# occurrences emitted so far (for COUNT)
 	iter := 0;
@@ -564,10 +588,10 @@ occurrences(e: ref Event, t0, t1: int): list of int
 		byday := r.byday;
 		if(byday == 0)
 			byday = 1 << naivewday(naive0);
-		# Monday-based start of the week containing naive0, for
-		# WEEKLY interval alignment.
+		# Start of the week containing naive0 (on WKST, Monday if
+		# not given), for WEEKLY interval alignment.
 		wd0 := naivewday(naive0);
-		weekstart0 := (naive0 / DAY) * DAY - ((wd0 + 6) % 7) * DAY;
+		weekstart0 := (naive0 / DAY) * DAY - ((wd0 + 7 - r.wkst) % 7) * DAY;
 		# by weeks that recur, a day at a time within each;
 		# with no COUNT to keep, from just before the window
 		w0 := big 0;
@@ -626,6 +650,8 @@ occurrences(e: ref Event, t0, t1: int): list of int
 			if(mo < 0 || mo > 11 || mday > daysin(mo, y))
 				continue;	# no such day this month
 			naive := daytime->tm2epoch(mktm(y, mo, mday, tm0.hour, tm0.min, tm0.sec));
+			if(naive < naive0)
+				continue;	# the first month's day before the start
 			done: int;
 			(done, n, out) = emit(e, r, naive, t0, t1, n, out);
 			if(done)

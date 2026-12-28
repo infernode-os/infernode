@@ -39,6 +39,7 @@ init(nil: ref Draw->Context, av: list of string)
 		sys->fprint(stderr(), "rdbgsrv: can't load %s; %r\n", Styx->PATH);
 		raise "fail:load";
 	}
+	styx->init();
 	arg = load Arg Arg->PATH;
 	if(arg == nil){
 		sys->fprint(stderr(), "rdbgsrv: can't load %s: %r\n", Arg->PATH);
@@ -147,7 +148,7 @@ start(name:string): (ref Sys->FD, ref Sys->FD)
 	for(;;) {
 		if(sys->read(rfd, c, 1) != 1)
 			return (nil, nil);
-		if(state == 0 && c[0] == byte 'o')
+		if(c[0] == byte 'o')
 			state = 1;
 		else if(state == 1 && c[0] == byte 'k')
 			break;

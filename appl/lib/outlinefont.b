@@ -4324,7 +4324,7 @@ parsecff(data: array of byte): (ref FaceData, string)
 parseindex(data: array of byte, offset: int): (ref CffIndex, int, string)
 {
 	pos := offset;
-	if(pos + 2 > len data)
+	if(pos < 0 || pos > len data - 2)	# it may come from the font
 		return (nil, 0, "truncated INDEX count");
 
 	count := (int data[pos] << 8) | int data[pos+1];

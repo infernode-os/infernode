@@ -34,6 +34,13 @@
 #     no file name (a/b, .., ctl, one of 200 letters)
 #     makes none and is no event; 4200 conversations made by messages
 #     stop at 4096, said once, and the workspace goes on
+#   - an answer that comes late, to a history whose workspace has been
+#     disconnected and to a post whose writer was killed, goes to nobody:
+#     its tag was another read's by then, and one workspace's history was
+#     read from another's feed
+#   - a socket whose network has gone (it says nothing more, and is not
+#     closed) is given up and opened again; it was "up" for good, its
+#     messages lost
 #   - refused: a workspace whose token Slack refuses (the reason in ctl),
 #     one with no key in factotum (said, and factotum not asked), a
 #     second connect of a name, an empty post; disconnect
@@ -103,8 +110,12 @@ echo 'key proto=pass service=slack dom=bad user=alice !password=xoxp-wrong' > /m
 echo 'key proto=pass service=slack dom=boot user=alice !password=xoxp-test' > /mnt/factotum/ctl
 echo 'key proto=pass service=slack-socket dom=boot user=alice !password=xapp-test' > /mnt/factotum/ctl
 slack9p
+echo 'key proto=pass service=slack dom=mute user=alice !password=xoxp-test' > /mnt/factotum/ctl
+echo 'key proto=pass service=slack-socket dom=mute user=alice !password=xapp-mute' > /mnt/factotum/ctl
+echo connect mute 'api=$API' > /mnt/slack/ctl
 echo connect test 'api=$API' > /mnt/slack/ctl
 sleep 3
+{cat /mnt/slack/mute/event > /n/t/mute.out} &
 
 echo '<<< 01 status >>>'
 cat /mnt/slack/ctl
@@ -184,9 +195,24 @@ echo > $W/channels/general/post
 sleep 2
 cat /mnt/slack/ctl
 
+echo '<<< 16 mute >>>'
+cat /mnt/slack/ctl
+echo '!raw to <#C2|> <#C9> <!subteam^S1|@devs> <!date^1^x|Monday> <!here> <#C2|ops>' > /mnt/slack/mute/channels/general/post
+sleep 1
+
+echo '!slowhist' > /mnt/slack/mute/channels/general/post
+{cat $W/channels/general/history} &
+sleep 1
 echo '<<< 09 disconnect >>>'
 echo disconnect test > /mnt/slack/ctl
 ls /mnt/slack
+{cat /mnt/slack/mute/dm/bob/feed > /n/t/late1.out} &
+{load std; pctl newpgrp; echo \${pid} > /tmp/slackpost; echo slow one > /mnt/slack/mute/channels/general/post} &
+sleep 1
+echo killgrp > /prog/^\`{cat /tmp/slackpost}^/ctl
+{cat /mnt/slack/mute/channels/ops/feed > /n/t/late2.out} &
+sleep 4
+rm /tmp/slackpost
 
 echo '<<< 11 boot >>>'
 bind '#U*'$D/veltro /lib/veltro
@@ -199,6 +225,7 @@ cat /mnt/msg/status
 echo
 
 echo '<<< end >>>'
+echo halt > '#c/sysctl'
 " </dev/null >"$T" 2>&1
 info "$(cat "$T")"
 info "feed: $(cat "$D/feed.out" 2>/dev/null)"
@@ -294,6 +321,12 @@ if [[ -n "$n" && "$n" -le 4096 && "$n" -ge 4000 ]]; then pass "15 conversations 
 if [[ "$(grep -c 'more than 4096 conversations' "$T")" -eq 1 ]]; then pass "15 said once"; else fail "15 said $(grep -c 'more than 4096 conversations' "$T") times"; fi
 has feed.out "15 the workspace goes on" "alice after the flood$"
 expect 15 "and is connected, its socket up" "^test connected .*socket=up"
+
+if [[ "$(grep -c '^apps.connections.open mute' "$D/slack.log")" -ge 2 ]]; then pass "16 a socket that says no more, and is not closed, is opened again"; else fail "16 the quiet socket was kept: $(slice 16)"; fi
+has mute.out "16 its messages come again; mentions with no name, a group and a date made plain" "bob to #ops #C9 @devs Monday @here #ops$"
+expect 09 "a history on its way when its workspace is disconnected: an error" "error reading /mnt/slack/test/channels/general/history: test: disconnected"
+if [[ -f "$D/late1.out" ]] && ! grep -q '^16900000' "$D/late1.out"; then pass "09 and when it comes, no other reader's"; else fail "09 another workspace's feed was given: $(cat "$D/late1.out")"; fi
+if [[ -f "$D/late2.out" ]] && ! grep -q 'unexpected reply tag' "$T"; then pass "09 nor the answer to a post whose writer was killed"; else fail "09 a killed post's answer: $(grep 'unexpected reply' "$T")"; fi
 
 echo ""
 echo "Total: $PASSED passed, $FAILED failed"

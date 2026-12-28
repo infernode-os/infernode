@@ -80,6 +80,10 @@ run(nil: ref Draw->Context, report: ref Report,
 	}
 	root := ref File(rootpath, ~0, nil, nil, nil, 0, nil);
 	(root.flags, root.sub) = readproto(proto, -1);
+	if(proto.iob.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "fs: proto: error reading %q: %r\n", protofile);
+		return nil;
+	}
 	c := chan of (Fsdata, chan of int);
 	spawn protowalk(c, root, report.start("proto"));
 	return ref Value.X(c);
@@ -277,7 +281,7 @@ readline(proto: ref Proto, indent: int): ref File
 		return nil;
 	}
 	proto.indent = spc;
-	(nil, toks) := sys->tokenize(s, " \t\n");
+	toks := str->unquoted(s);
 	f := ref File(nil, ~0, nil, nil, nil, 0, nil);
 	(f.name, toks) = (getname(hd toks, 0), tl toks);
 	if(toks == nil)
@@ -352,7 +356,7 @@ getmode(s: string): int
 		m |= Sys->DMEXCL;
 		i++;
 	}
-	(xmode, t) := str->toint(s, 8);
+	(xmode, t) := str->toint(s[i:], 8);
 	if(t != nil){
 		# report(aux.errorc, "bad mode specification %q", s);
 		return ~0;

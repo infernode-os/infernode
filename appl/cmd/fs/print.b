@@ -5,7 +5,7 @@ include "draw.m";
 include "sh.m";
 include "fslib.m";
 	fslib: Fslib;
-	Report, Value, type2s, quit: import fslib;
+	Report, Value, type2s, report, quit: import fslib;
 	Fschan, Fsdata, Entrychan, Entry,
 	Gatechan, Gatequery, Nilentry, Option,
 	Next, Down, Skip, Quit: import Fslib;
@@ -45,7 +45,9 @@ printproc(sync: chan of int, c: Entrychan, errorc: chan of string)
 		exit;
 	}
 	c.sync <-= 1;
+	lost := 0;
 	while(((d, p, nil) := <-c.c).t0 != nil)
-		sys->print("%s\n", p);
+		if(sys->print("%s\n", p) < 0 && lost++ == 0)
+			report(errorc, sys->sprint("write error: %r"));
 	quit(errorc);
 }

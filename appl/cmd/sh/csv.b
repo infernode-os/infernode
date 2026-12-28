@@ -67,8 +67,11 @@ builtin_getcsv(ctxt: ref Context, argv: list of ref Listnode, nil: int) : string
 			for (;;) {
 				line: list of ref Listnode = nil;
 				sl := readcsvline(stdin);
-				if (sl == nil)
+				if (sl == nil) {
+					if (stdin.flush() == Bufio->ERROR)
+						ctxt.fail("read error", sys->sprint("getcsv: read error: %r"));
 					break;
+				}
 				for (; sl != nil; sl = tl sl)
 					line = ref Listnode(nil, hd sl) :: line;
 				ctxt.setlocal("line", line);
@@ -133,7 +136,7 @@ readcsvline(iob: ref Iobuf): list of string
 		if (!eof)
 			c = iob.getc();
 		sl = s :: sl;
-		if (c == '\n' || c == Bufio->EOF)
+		if (c == '\n' || c < 0)
 			return sl;
 	}
 }
@@ -189,7 +192,7 @@ readcsvword(iob: ref Iobuf): (string, int, int)
 	quoted := 0;
 	for (;;) {
 		c := iob.getc();
-		if (c == Bufio->EOF)
+		if (c < 0)
 			return (s, 1, got);
 		got = 1;
 		if (quoted) {
@@ -199,7 +202,7 @@ readcsvword(iob: ref Iobuf): (string, int, int)
 				s[len s] = c;
 			else {
 				quoted = 0;
-				if (c != Bufio->EOF)
+				if (c >= 0)
 					iob.ungetc();
 			}
 			continue;
@@ -213,7 +216,7 @@ readcsvword(iob: ref Iobuf): (string, int, int)
 			return (s, 0, 1);
 		'\r' =>
 			c = iob.getc();
-			if (c != Bufio->EOF)
+			if (c >= 0)
 				iob.ungetc();
 			if (c != '\n')
 				s[len s] = '\r';

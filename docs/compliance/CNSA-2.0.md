@@ -170,10 +170,9 @@ Known limits, stated rather than hidden:
   at version 3 or 1 (made again on the server), a key file that is not CNSA's
   (createsignerkey, getauthinfo), an httpd password line of `pbkdf2-sha256`
   (`svc/httpd/passwd`). What is still moved at its next use: a secstore account
-  at version 4 and its files, a second factor's key and recovery slots, and
-  factotum's key file (FKEY1, rewritten as FKEY2 when read). An installation that
+  at version 4 and its files, and a second factor's key and recovery slots. An installation that
   must have none left can look for keyfs entries of 32 bytes, `secstore4` and
-  older lines in secstored's `PAK` files, SGCM2 files, FKEY1 key files, and
+  older lines in secstored's `PAK` files, SGCM2 files, and
   `pbkdf2-sha256` lines.
 
 ### 3.8 9front's dp9ik
@@ -497,7 +496,7 @@ The hybrid construction exceeds the CNSA 2.0 baseline (which permits PQ-only).
 | **G6** | SHA-384 for **auth(2)'s confirmation** of the ssl algorithm | **Closed.** `infernode-auth 3` is HMAC-SHA-384 (`appl/lib/auth.b`; `tests/auth_algs_test.b`, `tests/auth_bind_test.b`). | — |
 | **G7** | SHA-2 for the **native transport's hybrid combiner** | **Closed.** SHA-512 with the ML-KEM-1024 secrets first (`libinterp/keyring.c` `Keyring_auth`; `tests/cnsa_nodepair_test.sh`, `tests/pqauth_test.b`). | — |
 | **G8** | SHA-384 for **signer(8)'s operator digest** | **Closed** for ML-DSA and SLH-DSA signers (`appl/cmd/auth/signer.b`, signer(8)). | — |
-| **G9** | SHA-384 for the **stored secrets** made from passwords | **Closed.** An account's secret (keys(6)) is PBKDF2-HMAC-SHA-384 salted by its name; one of the old form is refused at login and set again with changelogin(8). secstore version 6: verifier and files' keys from a root of PBKDF2-HMAC-SHA-384, files SGCM3, second-factor slots under HMAC-SHA-384, moved at the next use. factotum's key file FKEY2, FKEY1 rewritten when read (`tests/host/factotum_persist_test.sh`). httpd(8)'s password lines `pbkdf2-sha384`, a `pbkdf2-sha256` line refused (`tests/host/httpd_auth_test.sh`). | — |
+| **G9** | SHA-384 for the **stored secrets** made from passwords | **Closed.** An account's secret (keys(6)) is PBKDF2-HMAC-SHA-384 salted by its name; one of the old form is refused at login and set again with changelogin(8). secstore version 6: verifier and files' keys from a root of PBKDF2-HMAC-SHA-384, files SGCM3, second-factor slots under HMAC-SHA-384, moved at the next use. httpd(8)'s password lines `pbkdf2-sha384`, a `pbkdf2-sha256` line refused (`tests/host/httpd_auth_test.sh`). | — |
 | **G10** | One policy for **TLS** | **Closed.** What TLS speaks is what its name space holds; the core binds CNSA's pieces alone (§3.9). | — |
 | **G11** | The **TLS server** | **Closed.** `tls->server` has the CNSA hybrid (preferred), P-384 keys and signatures, and in the core serves the core's pieces alone (§3.9). | — |
 | **G12** | CNSA's algorithms for **TLS certificates** | **Closed for CNSA 1.0's algorithms.** In the core a chain's signatures and CertificateVerify have only the core's schemes (RFC 9151 §5). ML-DSA in X.509 waits on CAs issuing it (§3.9). | — |
@@ -522,7 +521,7 @@ traffic as inside the boundary. A classical Diffie-Hellman exchange of
 | G6 auth(2) confirmation | Every authenticated 9P connection | None: HMAC-SHA-256 is not weakened by a quantum computer | **Compliance** (CNSA 2.0's hash is SHA-384/512) |
 | G7 transport combiner | Every authenticated 9P connection | None: SHA3-512 is a sound combiner | **Compliance** (CNSA 2.0 has SHA-3 only inside ML-KEM and ML-DSA) |
 | G8 signer digest | The operator's comparison, out of band | None of note: 16 bytes are shown either way | **Compliance** |
-| G9 stored secrets | A copy of a store (keyfs's file, secstored's directory, a factotum key file, an httpd password file) | Grover's algorithm does not make SHA-256 weak here: a password-derived secret is as strong as the password. The one real gain is keyfs's: one unsalted SHA-256 a guess became 200000 HMAC-SHA-384 salted by the name | **Compliance**, and the keyfs store against offline guessing |
+| G9 stored secrets | A copy of a store (keyfs's file, secstored's directory, an httpd password file) | Grover's algorithm does not make SHA-256 weak here: a password-derived secret is as strong as the password. The one real gain is keyfs's: one unsalted SHA-256 a guess became 200000 HMAC-SHA-384 salted by the name | **Compliance**, and the keyfs store against offline guessing |
 
 **Breaking changes, made on purpose.** None of these protocols negotiates down:
 

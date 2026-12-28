@@ -26,7 +26,7 @@ DESCRIPTION
 	tick and redrawn only when its contents change, so pointing it
 	at a live ring (e.g. sysmon-svc's cpu/history) yields a moving
 	chart — but any file an agent appends to with echo has the same
-	shape.
+	shape.  The first 8M characters of a file are read.
 
 SEE ALSO
 	sparkline (the minimal one-line variant)

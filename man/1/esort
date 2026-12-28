@@ -4,7 +4,7 @@ esort \- sort the lines of a file too large to hold in memory
 .SH SYNOPSIS
 .B esort
 [
-.B -n
+.B -nr
 ] [
 .I file
 ]
@@ -28,6 +28,9 @@ The sort is stable.
 .B -n
 Compare the integers that begin the lines (after an optional sign);
 a line that begins with no number counts as 0.
+.TP
+.B -r
+Reverse the order.
 .SH EXAMPLES
 Sort a long log by its leading time stamp:
 .IP
@@ -49,11 +52,6 @@ It calls itself
 .B sort
 in its messages.
 .SH BUGS
-.B -r
-is accepted and does nothing: use
-.IR sort (1)
-to reverse.
-.PP
 There are no keys, fields or merging of files already sorted, as there
 are in Unix
 .IR sort .

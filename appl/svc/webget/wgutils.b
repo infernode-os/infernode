@@ -238,7 +238,8 @@ getdata(io: ref Iobuf, m: ref Msg, accept: string, url: ref ParsedUrl) : string
 			(rawimg, err) = readxbitmap->read(io);
 		# if gif file has multiple images, we are supposed to animate,
 		# but the first one should be there
-		if(err != "" && err != "ReadGIF: can't handle multiple images in file")
+		# a picture may come with a complaint about it (imagefile(2))
+		if(rawimg == nil)
 			return "error converting image file: " + err;
 		(data, mask, e) := image2enc->image2enc(rawimg, 1);
 		if(e != "")

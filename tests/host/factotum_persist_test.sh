@@ -2,12 +2,9 @@
 #
 # tests/host/factotum_persist_test.sh
 #
-# auth/factotum's keys, kept in its key file and read back by another
+# auth/factotum's keys, saved to secstore and read back by another
 # factotum:
-#   - more than 64K of them. The file was written at any length and read
-#     into 64K: with seven post-quantum signing keys, or thirty long
-#     passwords, it no longer decrypted, the agent started with no keys,
-#     and after that saved none either.
+#   - more than 64K of them.
 #   - a value with a blank in it, a quote in it, and one that looks like
 #     more attributes. Values were written bare, so each was read back as
 #     a shorter value and attributes of its own invention.
@@ -25,11 +22,14 @@ GDIR="/tmp/factotum_persist.$$"
 mkdir -p "$DIR"
 trap 'rm -rf "$DIR"' EXIT
 
+start="load std expr
+run /tests/inferno/storefactotum.rc
+storefactotum $GDIR/store $(freeport)"
+
 # thirty keys of 3500 bytes each: 105K
 long=$(awk 'BEGIN{for(i=0;i<3400;i++) printf "x"; print ""}')
 {
-	echo "load std"
-	echo "auth/factotum -f $GDIR/keys.enc -p testpassword123"
+	echo "$start"
 	echo "sleep 1"
 	i=0
 	while [ $i -lt 30 ]; do
@@ -46,16 +46,17 @@ cat /mnt/factotum/ctl | sed 's/!password=x*/!password=X/'
 echo 'sync' > /mnt/factotum/ctl
 sleep 1
 echo '--- phase1 done ---'
+echo halt > '#c/sysctl'
 INFERNO
 } > "$DIR/phase1.sh"
 
 cat > "$DIR/phase2.sh" <<INFERNO
-load std
-auth/factotum -f $GDIR/keys.enc -p testpassword123
+$start
 sleep 1
 echo '--- phase2 keys ---'
 cat /mnt/factotum/ctl
 echo '--- phase2 done ---'
+echo halt > '#c/sysctl'
 INFERNO
 
 OUT1=$(with_timeout 60 "$EMU" -r"$ROOT" -c1 sh "$GDIR/phase1.sh" 2>&1 < /dev/null || true)
@@ -68,11 +69,11 @@ if echo "$OUT1" | grep -q -- '--- phase1 done ---'; then
 else
 	bad "the first factotum did not finish: $(echo "$OUT1" | tail -3 | cut -c1-200)"
 fi
-size=$(wc -c < "$DIR/keys.enc" 2>/dev/null | tr -d ' ')
+size=$(wc -c < "$DIR/store/keeper/factotum" 2>/dev/null | tr -d ' ')
 if [ "${size:-0}" -gt 65536 ]; then
-	ok "the key file is $size bytes, more than 64K"
+	ok "the saved file is $size bytes, more than 64K"
 else
-	bad "the key file is ${size:-missing} bytes: not the test it was meant to be"
+	bad "the saved file is ${size:-missing} bytes: not the test it was meant to be"
 fi
 
 OUT2=$(with_timeout 60 "$EMU" -r"$ROOT" -c1 sh "$GDIR/phase2.sh" 2>&1 < /dev/null || true)
@@ -110,9 +111,9 @@ fi
 # writer of "sync" waited for an answer that never came, and factotum's
 # one loop, waiting with it, served nothing more.
 cat > "$DIR/phase3.sh" <<INFERNO
-load std
+$start
+sleep 1
 bind /dev/null /dev/random
-auth/factotum -f $GDIR/keys3.enc -p testpassword123
 sleep 1
 echo 'key proto=pass service=p3 user=u3 !password=x' > /mnt/factotum/ctl
 echo sync > /mnt/factotum/ctl
@@ -121,6 +122,7 @@ echo sync > /mnt/factotum/ctl
 echo P3-again: \$status.
 echo P3-keys: \`{cat /mnt/factotum/ctl}
 echo '--- phase3 done ---'
+echo halt > '#c/sysctl'
 INFERNO
 OUT3=$(with_timeout 30 "$EMU" -r"$ROOT" -c1 sh "$GDIR/phase3.sh" 2>&1 < /dev/null || true)
 if echo "$OUT3" | grep -q '^P3-sync: ..*\.$' && echo "$OUT3" | grep -q '^P3-again: ..*\.$'; then
@@ -133,38 +135,24 @@ if echo "$OUT3" | grep -q '^P3-keys: .*service=p3'; then
 else
 	bad "factotum after a save that failed: $(echo "$OUT3" | grep -v fsqid | tail -3 | cut -c1-200 | tr '\n' '|')"
 fi
-[ ! -s "$DIR/keys3.enc" ] && ok "and no key file was written under no nonce" || bad "a key file was written with no random numbers"
+OUT2=$(with_timeout 60 "$EMU" -r"$ROOT" -c1 sh "$GDIR/phase2.sh" 2>&1 < /dev/null || true)
+[ "$(echo "$OUT2" | grep -c "service=big")" = 30 ] && ok "and what was saved before is as it was" || bad "a save with no random numbers changed the store"
 
-# The key file's form: FKEY2 (PBKDF2-HMAC-SHA-384) is what is written;
-# an FKEY1 file (10000 rounds of HMAC-SHA256, made here by Python as
-# factotum made it) is read, and written again as FKEY2 at once.
-head -c 6 "$DIR/keys.enc" | grep -q '^FKEY2' && ok "the key file is written as FKEY2" || bad "the key file is $(head -c 6 "$DIR/keys.enc")"
-if command -v python3 >/dev/null 2>&1 && python3 -c 'import cryptography' 2>/dev/null; then
-	python3 - "$DIR/keys4.enc" <<'PY'
-import sys, hmac, hashlib, os
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-pw = b"testpassword123"
-key = hmac.new(pw, b"factotum keyfile", hashlib.sha256).digest()
-for i in range(1, 10000):
-    key = hmac.new(pw, key, hashlib.sha256).digest()
-nonce = os.urandom(12)
-pt = b"key proto=pass service=fkey1 user=old !password=x\n"
-ct = AESGCM(key).encrypt(nonce, pt, b"FKEY1\n")
-open(sys.argv[1], "wb").write(b"FKEY1\n" + nonce + ct)
-PY
-	cat > "$DIR/phase4.sh" <<INFERNO
-load std
-auth/factotum -f $GDIR/keys4.enc -p testpassword123
+# Keys in the store that cannot be read are not written over.
+F="$DIR/store/keeper/factotum"
+cp "$F" "$DIR/whole"; head -c 40 "$DIR/whole" > "$F"; cp "$F" "$DIR/cut"
+cat > "$DIR/phase4.sh" <<INFERNO
+$start
 sleep 1
+echo 'key proto=pass service=new user=u !password=x' > /mnt/factotum/ctl
+echo sync > /mnt/factotum/ctl
+echo P4-sync: \$status.
+echo P4-store: \`{cat /mnt/factotum/secstore}
 echo P4-keys: \`{cat /mnt/factotum/ctl}
-echo '--- phase4 done ---'
+echo halt > '#c/sysctl'
 INFERNO
-	OUT4=$(with_timeout 60 "$EMU" -r"$ROOT" -c1 sh "$GDIR/phase4.sh" 2>&1 < /dev/null || true)
-	echo "$OUT4" | grep -q '^P4-keys: .*service=fkey1' && ok "an FKEY1 key file is read" || bad "an FKEY1 file: $(echo "$OUT4" | grep -v fsqid | tail -3 | cut -c1-200 | tr '\n' '|')"
-	head -c 6 "$DIR/keys4.enc" | grep -q '^FKEY2' && ok "and written again as FKEY2" || bad "it is still $(head -c 6 "$DIR/keys4.enc")"
-	OUT5=$(with_timeout 60 "$EMU" -r"$ROOT" -c1 sh "$GDIR/phase4.sh" 2>&1 < /dev/null || true)
-	echo "$OUT5" | grep -q '^P4-keys: .*service=fkey1' && ok "which a second factotum reads" || bad "the moved file: $(echo "$OUT5" | grep -v fsqid | tail -3 | cut -c1-200 | tr '\n' '|')"
-else
-	echo "SKIP: no Python cryptography: an FKEY1 file not made"
-fi
+OUT4=$(with_timeout 30 "$EMU" -r"$ROOT" -c1 sh "$GDIR/phase4.sh" 2>&1 < /dev/null || true)
+cmp -s "$F" "$DIR/cut" && ok "keys that could not be read are not written over" || bad "the damaged file was written over"
+echo "$OUT4" | grep -q '^factotum: secstore: .*nothing will be saved' && echo "$OUT4" | grep -q '^P4-sync: ..*\.$' && echo "$OUT4" | grep -q '^P4-store: notsaving' && ok "which is said at the start, by sync and by the secstore file" || bad "a damaged store: $(echo "$OUT4" | grep -v fsqid | tail -4 | cut -c1-200 | tr '\n' '|')"
+echo "$OUT4" | grep -q '^P4-keys: .*service=new' && ok "and factotum still serves the keys it is given" || bad "factotum with a damaged store has no key"
 exit $rc

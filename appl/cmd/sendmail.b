@@ -35,14 +35,15 @@ init(nil : ref Draw->Context, args : list of string) {
 	from : string;
 	tos, cc : list of string = nil;
 	hasfrom := 0;
+	hasdate := 0;
 
   	sys = load Sys Sys->PATH;
 	smtp := load Smtp Smtp->PATH;
   	if (smtp == nil)
-    		error(sprint("cannot load %s", Smtp->PATH), 1);
+    		error(sprint("cannot load %s", Smtp->PATH));
 	daytime = load Daytime Daytime->PATH;
 	if (daytime == nil)
-		error(sprint("cannot load %s", Daytime->PATH), 1);
+		error(sprint("cannot load %s", Daytime->PATH));
 	arg = load Arg Arg->PATH;
 	
 	arg->init(args);
@@ -51,35 +52,27 @@ init(nil : ref Draw->Context, args : list of string) {
 		'a' => aflag = 1;
 	}
 	args = arg->argv();
-	msgl := readin();
-	for (ml := msgl; ml != nil; ml = tl ml) {
-		msg := hd ml;
-		lenm := len msg;
-		sol := 1;
-		for (i := 0; i < lenm; i++) {
-			if (sol) {
-				for (j := i; j < lenm; j++)
-					if (msg[j] == '\n')
-						break;
-				s := msg[i:j];
-				if (from == nil) {
-					from = match(s, "from");
-					hasfrom = 1;
-					if (from != nil)
-						from = extract(from);
-				}
-				if (tos == nil)
-					tos = lmatch(s, "to");
-				if (cc == nil)
-					cc = lmatch(s, "cc");
-				sol = 0;
-			}
-			if (msg[i] == '\n')
-				sol = 1;
+	(hdrs, msgl) := readin();
+	for (hl := hdrs; hl != nil; hl = tl hl) {
+		(name, val) := header(hd hl);
+		case name {
+		"from" =>
+			hasfrom = 1;
+			if (from == nil && (al := addrs(val)) != nil)
+				from = hd al;
+		"to" =>
+			tos = append(tos, addrs(val));
+		"cc" =>
+			cc = append(cc, addrs(val));
+		"date" =>
+			hasdate = 1;
+		"bcc" =>
+			# it would be sent to every recipient, and not to these
+			error("Bcc: is not supported: nothing sent");
 		}
 	}
 	if (tos != nil && args != nil)
-		error("recipients specified on To: line and as args - aborted", 1);
+		error("recipients specified on To: line and as args - aborted");
 	if (from == nil)
 		from = readfile("/dev/user");
 	from = adddom(from);
@@ -92,6 +85,9 @@ init(nil : ref Draw->Context, args : list of string) {
 			factotum->init();
 			(username, password) = factotum->getuserpasswd("proto=pass service=smtp");
 		}
+		# not sent in clear, with no password, instead
+		if(username == nil)
+			error("no smtp key in factotum: nothing sent");
 	}
 	if(username == nil)
 		(ok, err) := smtp->open(nil);
@@ -99,33 +95,53 @@ init(nil : ref Draw->Context, args : list of string) {
 		(ok, err) = smtp->authopen(username, password, nil, Smtp->IMPLICIT_TLS);
   	if (ok < 0) {
 		smtp->close();
-    		error(sprint("smtp open failed: %s", err), 1);
+    		error(sprint("smtp open failed: %s", err));
 	}
+	msgl = append(hdrs, "\n" :: msgl);
 	if(!hasfrom)
 		msgl = "From: " + from + "\n" :: msgl;
-	msgl = "Date: " + datetxt() + "\n" :: msgl;
+	if(!hasdate)
+		msgl = "Date: " + datetxt() + "\n" :: msgl;
 	dump(from, tos, cc, msgl);
 	(ok, err) = smtp->sendmail(from, tos, cc, msgl);
 	if (ok < 0) {
 		smtp->close();
-		error(sprint("send failed : %s", err), 0);
+		error(sprint("send failed : %s", err));
 	}
 	smtp->close();
 }
 
-readin() : list of string
+# The message's header, a field to a string with its continuation lines,
+# and its text.  The header ends at an empty line, which is not kept, or
+# at a line that is no field.
+readin() : (list of string, list of string)
 {
 	m : string;
-	ls : list of string;
+	ls, hdrs : list of string;
 	nc : int;
 
 	bufio := load Bufio Bufio->PATH;
 	Iobuf : import bufio;
 	b := bufio->fopen(sys->fildes(0), Bufio->OREAD);
+	s := b.gets('\n');
+	if (len s >= 5 && s[0:5] == "From ")
+		s = b.gets('\n');	# a mail box's line, not the message's
+	for (; s != nil && s != "\n" && s != "\r\n"; s = b.gets('\n')) {
+		if (s[len s - 1] != '\n')
+			s += "\n";
+		if ((s[0] == ' ' || s[0] == '\t') && hdrs != nil)
+			hdrs = hd hdrs + s :: tl hdrs;
+		else if (header(s).t0 != nil)
+			hdrs = s :: hdrs;
+		else
+			break;
+	}
+	if (s == "\n" || s == "\r\n")
+		s = nil;
 	ls = nil;
-	m = nil;
-	nc = 0;
-	while ((s := b.gets('\n')) != nil) {
+	m = s;
+	nc = len s;
+	while ((s = b.gets('\n')) != nil) {
 		if (nc > STRMAX) {
 			ls = m :: ls;
 			m = nil;
@@ -134,61 +150,84 @@ readin() : list of string
 		m += s;
 		nc += len s;
 	}
+	if (b.flush() == Bufio->ERROR)
+		error(sprint("read error, nothing sent: %r"));
 	b.close();
 	if (m != nil)
 		ls = m :: ls;
-	return rev(ls);
+	return (rev(hdrs), rev(ls));
 }
 
-match(s: string, pat : string) : string
+# a header field's name, in small letters, and what it says; or no name
+header(s : string) : (string, string)
 {
-	ls := len s;
-	lp := len pat;
-	if (ls < lp)
-		return nil;
-	for (i := 0; i < lp; i++) {
+	name := "";
+	for (i := 0; i < len s && s[i] > ' ' && s[i] < 16r7f && s[i] != ':'; i++) {
 		c := s[i];
 		if (c >= 'A' && c <= 'Z')
 			c += 'a'-'A';
-		if (c != pat[i])
-			return nil;
+		name[i] = c;
 	}
-	if (i < len s && s[i] == ':')
-		i++;
-	else if (i < len s - 1 && s[i] == ' ' && s[i+1] == ':')
-		i += 2;
-	else
-		return nil;
 	while (i < len s && (s[i] == ' ' || s[i] == '\t'))
 		i++;
-	j := ls-1;
-	while (j >= 0 && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n'))
-		j--;
-	return s[i:j+1];
+	if (name == "" || i >= len s || s[i] != ':')
+		return (nil, nil);
+	return (name, s[i+1:]);
 }
-	
-lmatch(s : string, pat : string) : list of string
+
+# The addresses of a field: names, with commas or blanks between them, or
+# Name <address>, with a comma after each.  A comma in quotes or in a
+# (comment) is not one between addresses.
+addrs(s : string) : list of string
 {
-	r := match(s, pat);
-	if (r != nil) {
-		(nil, lr) := sys->tokenize(r, " ,\t");
-		return lr;
+	l : list of string;
+	item, angle : string;
+	depth := quote := inangle := 0;
+
+	s += ",";
+	for (i := 0; i < len s; i++) {
+		c := s[i];
+		if (i == len s - 1 && (quote || depth > 0 || inangle))
+			error("a list of addresses ends inside one: nothing sent");
+		if (c == '\\' && (quote || depth > 0))
+			i++;
+		else if (c == '"' && depth == 0)
+			quote = !quote;
+		else if (quote)
+			;
+		else if (c == '(')
+			depth++;
+		else if (c == ')' && depth > 0)
+			depth--;
+		else if (depth > 0)
+			;
+		else if (c == '<')
+			(inangle, angle) = (1, "");
+		else if (c == '>')
+			inangle = 0;
+		else if (inangle) {
+			if (c > ' ')
+				angle[len angle] = c;
+		} else if (c == ',') {
+			if (angle != nil)
+				l = angle :: l;
+			else {
+				(nil, w) := sys->tokenize(item, " \t\r\n");
+				for (; w != nil; w = tl w)
+					l = hd w :: l;
+			}
+			item = angle = nil;
+		} else
+			item[len item] = c;
 	}
-	return nil;
+	return rev(l);
 }
-	
-extract(s : string) : string
+
+append(l1, l2 : list of string) : list of string
 {
-	ls := len s;
-	for(i := 0; i < ls; i++) {
-		if(s[i] == '<') {
-			for(j := i+1; j < ls; j++)
-				if(s[j] == '>')
-					break;
-			return s[i+1:j];
-		}
-	}
-	return s;
+	for (l1 = rev(l1); l1 != nil; l1 = tl l1)
+		l2 = hd l1 :: l2;
+	return l2;
 }
 
 adddom(s : string) : string
@@ -270,15 +309,14 @@ dump(from : string, tos : list of string, cc : list of string, msgl : list of st
 	}
 }
 
-error(s : string, ex : int)
+error(s : string)
 {
 	if (DEBUG) {
 		opencons();
 		fprint(cfd, "sendmail: %s\n", s);
 	}
 	fprint(sys->fildes(2), "sendmail: %s\n", s);
-	if (ex)
-		exit;
+	raise "fail:error";
 }
 
 wkday := array[] of {

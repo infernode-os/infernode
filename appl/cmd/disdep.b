@@ -107,6 +107,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	bout = bufio->fopen(sys->fildes(1), Sys->OWRITE);
 	for(l := rev(argv); l != nil; l = tl l)
 		roots = Item.find(hd l) :: roots;
+	failed := 0;
 	pending = roots;
 	while(pending != nil){
 		f := hd pending;
@@ -114,6 +115,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		(m, s) := dis->loadobj(f.name);
 		if(s != nil){
 			sys->fprint(sys->fildes(2), "disdep: can't open %s: %s\n", f.name, s);
+			failed = 1;
 			continue;
 		}
 		f.needs = disfind(m);
@@ -157,7 +159,12 @@ init(nil: ref Draw->Context, argv: list of string)
 			prdep(hd roots, depth);
 		}
 	}
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "disdep: write error: %r\n");
+		raise "fail:write error";
+	}
+	if(failed)
+		raise "fail:errors";
 }
 
 disfind(m: ref Mod): list of ref Item

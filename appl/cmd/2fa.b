@@ -124,7 +124,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	ts = load Twofaslot Twofaslot->PATH;
 	if(ts == nil || twofa == nil || login == nil){
 		sys->fprint(stderr, "2fa: cannot load modules: %r\n");
-		return;
+		raise "fail:error";
 	}
 	twofa->init();
 	ts->init();
@@ -153,6 +153,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		docmd(cmd, user);
 	* =>
 		sys->fprint(stderr, "usage: 2fa [status|enroll|addkey|disable]\n");
+		raise "fail:usage";
 	}
 }
 
@@ -167,8 +168,10 @@ docmd(cmd, user: string)
 		if(e == nil){
 			auditlog("disable", "user="+user);
 			sys->print("2fa disabled for %s (password-only)\n", user);
-		}else
+		}else{
 			sys->fprint(stderr, "2fa disable: %s\n", e);
+			raise "fail:error";
+		}
 	"enroll" =>
 		doenroll(user);
 	"addkey" =>
@@ -180,24 +183,24 @@ doenroll(user: string)
 {
 	if(!twofa->available()){
 		sys->fprint(stderr, "2fa: no security key present — insert your YubiKey first\n");
-		return;
+		raise "fail:error";
 	}
 	sys->print("Insert ONLY the key to enroll (unplug any others, or enrollment fails).\n");
 	pass := prompt("secstore password: ");
 	if(pass == ""){
 		sys->fprint(stderr, "2fa: password required\n");
-		return;
+		raise "fail:error";
 	}
 	recpass := prompt("recovery passphrase (anti-lockout, store in vault): ");
 	if(recpass == ""){
 		sys->fprint(stderr, "2fa: recovery passphrase required\n");
-		return;
+		raise "fail:error";
 	}
 	# typed unseen, and a slip in it would be found only on the day the
 	# key is lost
 	if(prompt("recovery passphrase again: ") != recpass){
 		sys->fprint(stderr, "2fa: the two recovery passphrases differ: nothing changed\n");
-		return;
+		raise "fail:error";
 	}
 	fidopin := prompt("FIDO2 PIN (UV / AAL3; blank = touch-only): ");
 
@@ -205,12 +208,12 @@ doenroll(user: string)
 	(cred, ce) := twofa->enroll(fidopin);
 	if(ce != nil){
 		sys->fprint(stderr, "2fa: enroll credential failed: %s\n", ce);
-		return;
+		raise "fail:error";
 	}
 	(salt, serr) := newsalt();
 	if(salt == nil){
 		sys->fprint(stderr, "2fa: cannot generate salt: %s\n", serr);
-		return;
+		raise "fail:error";
 	}
 	keys: list of (string, string, string);
 	keys = ("key", cred, tohex(salt)) :: nil;
@@ -219,7 +222,7 @@ doenroll(user: string)
 	err := ts->enroll(user, pass, recpass, keys, fidopin);
 	if(err != nil){
 		sys->fprint(stderr, "2fa: enroll failed: %s\n", err);
-		return;
+		raise "fail:error";
 	}
 	auditlog("enroll", "user="+user);
 	sys->print("2FA enrolled for %s. Login now requires this key (or the recovery passphrase).\n", user);
@@ -229,22 +232,22 @@ doaddkey(user: string)
 {
 	if(!ts->is2fa(user)){
 		sys->fprint(stderr, "2fa: account is not 2FA — run '2fa enroll' first\n");
-		return;
+		raise "fail:error";
 	}
 	if(!twofa->available()){
 		sys->fprint(stderr, "2fa: insert the BACKUP security key first\n");
-		return;
+		raise "fail:error";
 	}
 	sys->print("Insert ONLY the backup key (unplug the others, or it fails).\n");
 	pass := prompt("secstore password: ");
 	if(pass == ""){
 		sys->fprint(stderr, "2fa: password required\n");
-		return;
+		raise "fail:error";
 	}
 	recpass := prompt("recovery passphrase (authorizes adding a key): ");
 	if(recpass == ""){
 		sys->fprint(stderr, "2fa: recovery passphrase required\n");
-		return;
+		raise "fail:error";
 	}
 	newpin := prompt("FIDO2 PIN for the BACKUP key (UV / AAL3; blank = touch-only): ");
 
@@ -252,18 +255,18 @@ doaddkey(user: string)
 	(cred, ce) := twofa->enroll(newpin);
 	if(ce != nil){
 		sys->fprint(stderr, "2fa: backup credential failed: %s\n", ce);
-		return;
+		raise "fail:error";
 	}
 	(salt, serr) := newsalt();
 	if(salt == nil){
 		sys->fprint(stderr, "2fa: cannot generate salt: %s\n", serr);
-		return;
+		raise "fail:error";
 	}
 	sys->print("Binding the backup key — touch it again...\n");
 	err := ts->addkey(user, pass, recpass, cred, tohex(salt), newpin);
 	if(err != nil){
 		sys->fprint(stderr, "2fa: addkey failed: %s\n", err);
-		return;
+		raise "fail:error";
 	}
 	sys->print("Backup key added for %s. Either key (+ password) now unlocks login.\n", user);
 }

@@ -55,7 +55,6 @@ swab := 0;
 flush := 0;
 addr := big 0;
 output : ref Iobuf;
-pad : string;
 
 
 init(nil : ref Draw->Context, argv : list of string)
@@ -73,8 +72,6 @@ init(nil : ref Draw->Context, argv : list of string)
 	output = bufio->fopen(stdout, Sys->OWRITE);
 	if (argv == nil)
 		raise "fail:bad argv";
-
-	pad = string array [32] of { * => byte ' ' };
 
 	for (argv = tl argv; argv != nil; argv = tl argv) {
 		arg := hd argv;
@@ -246,7 +243,14 @@ dump(path : string, title : int)
 			break;
 		}
 	}
-	output.flush();
+	if(input.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "xd: read error: %r\n");
+		raise "fail:read error";
+	}
+	if(output.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "xd: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 hexchars : con "0123456789abcdef";
@@ -255,9 +259,10 @@ big2str(b : big, minw, base, padc  : int) : string
 {
 	s := "";
 	do {
-		d := int (b % big base);
-		s[len s] = hexchars[d];
-		b /= big base;
+		# without a sign: eight bytes may have the top bit set
+		q := ((b >> 1) & big 16r7fffffffffffffff) / big (base/2);
+		s[len s] = hexchars[int (b - q*big base)];
+		b = q;
 	} while (b > big 0);
 	t := "";
 	if (len s < minw)
@@ -277,7 +282,7 @@ pdata(fw, n, base, dlen : int, data : array of byte)
 	for (i := 0; i < dlen; i += n) {
 		if (i != 0) {
 			padlen := bytepos[i] - nout;
-			output.puts(pad[0:padlen]);
+			output.puts(string array [padlen] of { * => byte ' ' });
 			nout += padlen;
 		}
 		if (base == 256) {

@@ -80,6 +80,10 @@ run(nil: ref Draw->Context, report: ref Report,
 	}
 	root := ref File(rootpath, ~0, nil, nil, nil, 0, nil);
 	(root.flags, root.sub) = readproto(proto, -1);
+	if(proto.iob.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "fs: eproto: error reading %q: %r\n", protofile);
+		return nil;
+	}
 	c := Entrychan(chan of int, chan of Entry);
 	spawn protowalk(c, root, report.start("proto"));
 	return ref Value.T(c);

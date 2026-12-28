@@ -4,6 +4,8 @@ sendmail \- send mail messages
 .SH SYNOPSIS
 .B sendmail
 [
+.B -a
+] [
 .I recipient ...
 ]
 .SH DESCRIPTION
@@ -16,11 +18,16 @@ If no
 .I recipient
 is named, the recipient(s) will be taken from the message header.
 .PP
-The mail message is scanned for lines beginning
+The message's header, the lines before its first empty line,
+is scanned for lines beginning
 .RL ` From: ',
 .RL ` To: '
 and
 .RL ` Cc: '.
+Each lists addresses, or
+.IB "name <address>" \fR,
+with commas between them, and may be continued on lines beginning with
+a blank or a tab.
 .br
 If no `from'
 line is found, the sender is assumed to be the current user. The recipient(s) of the message
@@ -31,6 +38,21 @@ If the sender's name is unqualified (is just a user name),
 .I sendmail
 appends the value of the environment variable
 .LR DOMAIN .
+A message with a
+.RL ` Bcc: '
+line is refused: it would be shown to every recipient.
+.PP
+With
+.BR -a ,
+.B sendmail
+signs in to the mail server, over TLS, with the
+.B smtp
+key in
+.IR factotum (4),
+and sends nothing if there is none.
+If the message is not sent
+.B sendmail
+says why, and its exit status is not empty.
 .PP
 .B Sendmail
 delivers the mail using the module

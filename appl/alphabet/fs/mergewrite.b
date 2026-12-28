@@ -206,7 +206,7 @@ fswritedir(path: string, cmp: Cmpchan, dir: ref Sys->Dir, dreply: chan of int, c
 				else
 					errorc <-= sys->sprint("short write");
 				reply <-= Skip;
-				break;
+				return;		# nothing more comes of this file
 			}
 			reply <-= Next;
 		}

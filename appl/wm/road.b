@@ -428,8 +428,13 @@ readfile(f: string): string
 		return nil;
 	s := "";
 	b := array[8192] of byte;
-	while((n := sys->read(fd, b, len b)) > 0)
-		s += string b[0:n];
+	cut := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, b[cut:], len b - cut)) > 0){
+		whole := sys->utfbytes(b, cut + n);
+		s += string b[0:whole];
+		b[0:] = b[whole:cut + n];
+		cut += n - whole;
+	}
 	return s;
 }
 
@@ -903,8 +908,13 @@ loadmap(path: string): string
 		return sys->sprint("%s: %r", path);
 	text := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		text += string buf[0:n];
+	cut := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[cut:], len buf - cut)) > 0){
+		whole := sys->utfbytes(buf, cut + n);
+		text += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
+	}
 	cur: ref Line;
 	pts: list of Pt;
 	lno := 0;

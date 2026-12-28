@@ -65,7 +65,7 @@ run_case() {
     # takes 15 s here and four times that on a CI runner, where the
     # rotation case (ML-DSA-87 keys under -c0) ran out at 60 and its
     # last checks went unseen
-    CASE_OUTPUT=$(with_timeout 180 "$EMU" -c0 -r"$ROOT" /dis/sh.dis "$script" 2>&1)
+    CASE_OUTPUT=$(with_timeout 180 "$EMU" -c0 -r"$ROOT" /dis/sh.dis "$script" "$(freeport)" 2>&1)
     rc=$?
     set -e
     if ! emu_timeout_ok "$rc"; then
@@ -89,15 +89,15 @@ not_contains "failed pairing never reports success" "$CASE_OUTPUT" "BAD-PAIR-SUC
 contains "failed pairing releases the profile lock" "$CASE_OUTPUT" "NO-FAIL-PAIR-LOCK"
 
 run_case /tests/brick/factotum_savefail.sh
-contains "keyfile write failure is returned" "$CASE_OUTPUT" "PAIR-SAVE-REFUSED"
-contains "TLS peer unchanged on keyfile write failure" "$CASE_OUTPUT" "SAVE-PEER PEER-UNCHANGED"
-contains "sdg unchanged on keyfile write failure" "$CASE_OUTPUT" "SAVE-SDG pub 444444"
-contains "D2 unchanged on keyfile write failure" "$CASE_OUTPUT" "SAVE-D2 D2-UNCHANGED"
+contains "a refused save is returned" "$CASE_OUTPUT" "PAIR-SAVE-REFUSED"
+contains "TLS peer unchanged on a save refused" "$CASE_OUTPUT" "SAVE-PEER PEER-UNCHANGED"
+contains "sdg unchanged on a save refused" "$CASE_OUTPUT" "SAVE-SDG pub 444444"
+contains "D2 unchanged on a save refused" "$CASE_OUTPUT" "SAVE-D2 D2-UNCHANGED"
 contains "save failure releases the profile lock" "$CASE_OUTPUT" "NO-SAVE-PAIR-LOCK"
 not_contains "save failure never reports success" "$CASE_OUTPUT" "BAD-SAVE-PAIR-SUCCEEDED"
 
 # The failed case deliberately used an unlocked factotum but did not create a
-# persistent keyfile.  Reset only its public fake state before the durable run.
+# persistent store.  Reset only its public fake state before the durable run.
 rm -rf "$STATE/failbrick" "$STATE/failprofile"
 
 run_case /tests/brick/factotum_pair.sh
@@ -125,7 +125,7 @@ else
 fi
 
 run_case /tests/brick/factotum_reload.sh
-contains "encrypted keyfile reload completes" "$CASE_OUTPUT" "FACTOTUM-RELOAD-DONE"
+contains "reload from secstore completes" "$CASE_OUTPUT" "FACTOTUM-RELOAD-DONE"
 RELOAD_PIN=$(printf '%s\n' "$CASE_OUTPUT" | awk '/RELOAD-PIN/{getline; print; exit}')
 if [ "$RELOAD_PIN" = "$FIRST_PIN" ]; then
     pass "TLS identity survives fresh factotum restart"

@@ -41,7 +41,8 @@ but doing so places them in a score-addressed, unauthenticated store.
 Each snapshot appends one line \(em a timestamp and a
 .B vac:
 score \(em to
-.BR /usr/inferno/snapshots/log ;
+.BR /usr/inferno/snapshots/log ,
+once the store has put it on its disk;
 the most recent outcome is written to
 .BR /usr/inferno/snapshots/status .
 A snapshot names an immutable tree: mount it read-only with

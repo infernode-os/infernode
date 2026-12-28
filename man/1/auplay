@@ -103,6 +103,8 @@ reads the
 file, which must be in Windows WAV format and encoded using PCM,
 and converts the data to Inferno format
 on the standard output.
+A file that ends before the length it gives is converted as far as it goes,
+and that is an error.
 .SH SOURCE
 .B /appl/cmd/auplay.b
 .br

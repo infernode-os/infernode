@@ -15,7 +15,7 @@ as a compressed
 picture of 32 bits a pixel
 .RB ( r8g8b8a8 ),
 a transparent colour left clear.
-The output's name is the input's up to its first
+The output's name is the input's, its last element up to the first
 .BR .gif ,
 with
 .B .bit
@@ -24,7 +24,7 @@ added.
 .I Bit2gif
 reads each
 .IR image (6)
-file and writes it as a GIF, named by the input's name up to its first
+file and writes it as a GIF, named by the input's name, its last element up to the first
 .BR .bit ,
 with
 .B .gif
@@ -58,21 +58,16 @@ gif2bit logo.gif; read 71 < logo.bit
 .IR imagefile (2),
 .IR image (6)
 .SH DIAGNOSTICS
-Messages are printed on the standard output, and the exit status is
-empty whatever happened.
+Messages are printed on the standard error.
+A file that cannot be read or written is left out, and the exit status is
+then
+.BR fail:error .
+.I Bit2gif
+makes no file for a picture of a kind it does not write.
 .SH BUGS
 .I Bit2gif
 cannot write what
 .I gif2bit
-makes: given a picture of a kind it does not handle, such as any of 32
-bits, it leaves an empty
-.B .gif
-and says nothing.
-So
-.B "bit2gif x.bit"
-after
-.B "gif2bit x.gif"
-destroys
-.BR x.gif .
+makes.
 .PP
 Only the first picture of an animated GIF is read.

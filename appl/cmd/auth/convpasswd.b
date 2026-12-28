@@ -60,26 +60,47 @@ init(nil: ref Draw->Context, args: list of string)
 	iob := bufio->open(f, Bufio->OREAD);
 	if(iob == nil)
 		error(sys->sprint("%s: %r", f));
+	bad := made := 0;
 	for(line := 1; (s := iob.gets('\n')) != nil; line++) {
 		(n, tokl) := sys->tokenize(s, ":\n");
-		if (n < 3){
+		hash: ref IPint;
+		if(n >= 3)
+			hash = IPint.b64toip(hd tl tokl);
+		# a time that was no number was 0, which is never
+		if (n < 3 || hash == nil || !isnum(hd tl tl tokl)){
 			sys->fprint(sys->fildes(2), "convpasswd: %s:%d: invalid format\n", f, line);
+			bad = 1;
 			continue;
 		}
 		pw := ref PW;
 		pw.id = hd tokl;
-		pw.pw = IPint.b64toip(hd tl tokl).iptobytes();
+		pw.pw = hash.iptobytes();
 		pw.expire = int hd tl tl tokl;
 		if (n==3)
 			pw.other = nil;
 		else
 			pw.other = hd tl tl tl tokl;
-		err := writekey(pw, force);
+		(wrote, err) := writekey(pw, force);
 		if(err != nil)
 			error(sys->sprint("error writing /mnt/keys entry for %s: %s", pw.id, err));
+		made += wrote;
 		if(verbose)
 			sys->print("%s\n", pw.id);
 	}
+	if(iob.flush() == Bufio->ERROR)
+		error(sys->sprint("error reading %s, the rest of it not converted: %r", f));
+	if(made)
+		sys->fprint(sys->fildes(2), "convpasswd: no login takes a password in this file's form (SHA-1): set each user's with auth/changelogin\n");
+	if(bad)
+		raise "fail:errors";
+}
+
+isnum(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] < '0' || s[i] > '9')
+			return 0;
+	return len s > 0;
 }
 
 noload(p: string)
@@ -93,28 +114,28 @@ error(s: string)
 	raise "fail:error";
 }
 
-writekey(pw: ref PW, force: int): string
+writekey(pw: ref PW, force: int): (int, string)
 {
 	dir := mntpt+"/"+pw.id;
 	if(sys->open(dir, Sys->OREAD) == nil){
 		# make it
 		d := sys->create(dir, Sys->OREAD, Sys->DMDIR|8r600);
 		if(d == nil)
-			return sys->sprint("can't create %s: %r", dir);
+			return (0, sys->sprint("can't create %s: %r", dir));
 	}else if(!force)
-		return nil;		# leave existing entry alone
+		return (0, nil);		# leave existing entry alone
 	secret := dir+"/secret";
 	fd := sys->open(secret, Sys->OWRITE);
 	if(fd == nil)
-		return sys->sprint("can't open %s: %r", secret);
+		return (0, sys->sprint("can't open %s: %r", secret));
 	if(sys->write(fd, pw.pw, len pw.pw) != len pw.pw)
-		return sys->sprint("error writing %s: %r", secret);
+		return (0, sys->sprint("error writing %s: %r", secret));
 	expire := dir+"/expire";
 	fd = sys->open(expire, Sys->OWRITE);
 	if(fd == nil)
-		return sys->sprint("can't open %s: %r", expire);
+		return (0, sys->sprint("can't open %s: %r", expire));
 	if(sys->fprint(fd, "%d", pw.expire) < 0)
-		return sys->sprint("error writing %s: %r", expire);
+		return (0, sys->sprint("error writing %s: %r", expire));
 	# no equivalent of `other'
-	return nil;
+	return (1, nil);
 }

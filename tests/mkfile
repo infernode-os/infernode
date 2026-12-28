@@ -56,6 +56,7 @@ TARG=\
 	awk_test.dis\
 	asyncio_test.dis\
 	speechfake.dis\
+	serialfar.dis\
 	mickeytap.dis\
 	webrefuse.dis\
 	audiodev_test.dis\
@@ -106,6 +107,7 @@ TARG=\
 	osk_accuracy.dis\
 	hcistress.dis\
 	ninep_bench.dis\
+	readfault.dis\
 	crossbench.dis\
 	ninep_msize_test.dis\
 	export_hostile_test.dis\
@@ -251,6 +253,7 @@ TARG=\
 	imap_hostile_test.dis\
 	smtp_refuse_test.dis\
 	mailconn_test.dis\
+	wikidiskerror.dis\
 	wikifs_test.dis\
 	toolcall.dis\
 	nsprobe.dis\

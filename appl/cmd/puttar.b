@@ -19,7 +19,10 @@ puttar: module{
 Warning(mess: string)
 {
 	fprint(stderr,"warning: puttar: %s: %r\n",mess);
+	warned = 1;
 }
+
+warned := 0;	# something is not in the archive
 
 Error(mess: string){
 	fprint(stderr,"puttar: %s: %r\n",mess);
@@ -183,6 +186,8 @@ init(nil: ref Draw->Context, args: list of string){
 			if(file[len file-1]=='\n') file = file[0:len file-1];
 			tar(file);
 		}
+		if(stdin.flush() == Bufio->ERROR)
+			Error("can't read the names");
 	}
 	else {
 		for (args = tl args; args != nil; args = tl args)
@@ -191,4 +196,6 @@ init(nil: ref Draw->Context, args: list of string){
 	putblock(zeros);
 	putblock(zeros);	# format requires two empty blocks at end
 	flushblocks();
+	if(warned)
+		raise "fail:errors";
 }

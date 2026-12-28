@@ -113,10 +113,15 @@ init(nil: ref Draw->Context, argv: list of string)
 	}
 
 	# Read the file
-	content := readfile(filepath);
-	if(content == nil) {
+	was := readfile(filepath);
+	if(was == nil) {
 		sys->fprint(stderr, "edit: cannot read %s: %r\n", filepath);
 		raise "fail:read";
+	}
+	content := string was;
+	if(!samebytes(array of byte content, was)) {
+		sys->fprint(stderr, "edit: %s is not all UTF-8 text, and would be changed throughout: not edited\n", filepath);
+		raise "fail:not text";
 	}
 
 	# Count occurrences
@@ -142,8 +147,8 @@ init(nil: ref Draw->Context, argv: list of string)
 	}
 
 	# Write back
-	if(writefile(filepath, newcontent) < 0) {
-		sys->fprint(stderr, "edit: cannot write %s: %r\n", filepath);
+	if((err := writefile(filepath, array of byte newcontent, was)) != nil) {
+		sys->fprint(stderr, "edit: cannot write %s: %s\n", filepath, err);
 		raise "fail:write";
 	}
 
@@ -153,37 +158,53 @@ init(nil: ref Draw->Context, argv: list of string)
 		sys->print("edit: replaced 1 occurrence in %s\n", filepath);
 }
 
-# Read entire file into a string
-readfile(path: string): string
+# Read entire file: its bytes, converted whole, as a character may lie
+# across two reads
+readfile(path: string): array of byte
 {
 	fd := sys->open(path, Sys->OREAD);
 	if(fd == nil)
 		return nil;
 
-	content := "";
-	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		content += string buf[0:n];
-
-	if(n < 0)
+	content := array[8192] of byte;
+	n := 0;
+	while((r := sys->read(fd, content[n:], len content - n)) > 0) {
+		n += r;
+		if(n == len content) {
+			c := array[2*n] of byte;
+			c[0:] = content;
+			content = c;
+		}
+	}
+	if(r < 0)
 		return nil;
 
-	return content;
+	return content[0:n];
 }
 
-# Write string to file
-writefile(path: string, content: string): int
+# Write data to file, which holds old: put back if there is no room for data
+writefile(path: string, data, old: array of byte): string
 {
 	fd := sys->create(path, Sys->OWRITE|Sys->OTRUNC, 8r644);
 	if(fd == nil)
-		return -1;
+		return sys->sprint("%r");
+	if(sys->write(fd, data, len data) == len data)
+		return nil;
+	err := sys->sprint("%r");
+	fd = sys->create(path, Sys->OWRITE|Sys->OTRUNC, 8r644);
+	if(fd == nil || sys->write(fd, old, len old) != len old)
+		return err + ", and what it held could not be put back";
+	return err;
+}
 
-	data := array of byte content;
-	n := sys->write(fd, data, len data);
-	if(n != len data)
-		return -1;
-
-	return 0;
+samebytes(a, b: array of byte): int
+{
+	if(len a != len b)
+		return 0;
+	for(i := 0; i < len a; i++)
+		if(a[i] != b[i])
+			return 0;
+	return 1;
 }
 
 # Count occurrences of substring in string

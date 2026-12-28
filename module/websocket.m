@@ -70,6 +70,7 @@ Websocket: module
 		wlock:	chan of int;
 		closesent:	int;
 		closed:	int;
+		heard:	int;	# frames read, pongs too: a sign of life
 
 		# The next message (Otext, Obinary or Oclose).  After an Oclose,
 		# or an error, the connection is finished: read returns

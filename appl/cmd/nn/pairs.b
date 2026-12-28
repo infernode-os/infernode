@@ -104,7 +104,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	}
 	if(argv != nil)
 		argv = tl argv;
-	if(argv == nil || (hd argv)[0] == '-'){
+	if(argv == nil || hd argv != nil && (hd argv)[0] == '-'){
 		sys->fprint(stderr, "usage: nn/pairs ordinary ... < events\n");
 		raise "fail:usage";
 	}
@@ -131,6 +131,10 @@ init(nil: ref Draw->Context, argv: list of string)
 				V++;
 			setlast(lasts, key, ev);
 		}
+		if(f.flush() == Bufio->ERROR){
+			sys->fprint(stderr, "pairs: %s: read error: %r\n", hd argv);
+			raise "fail:read";
+		}
 		f.close();
 	}
 	in := bufio->fopen(sys->fildes(0), Sys->OREAD);
@@ -153,5 +157,12 @@ init(nil: ref Draw->Context, argv: list of string)
 		out.puts(sys->sprint("%g # %s\n", -math->log(real (c + 1) / real (t + V + 1)), key));
 		setlast(lasts, key, ev);
 	}
-	out.flush();
+	if(in.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "pairs: %s: read error: %r\n", "/fd/0");
+		raise "fail:read";
+	}
+	if(out.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "pairs: write error: %r\n");
+		raise "fail:write";
+	}
 }

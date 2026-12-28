@@ -63,6 +63,12 @@ cksys()
 		sys = load Sys Sys->PATH;
 }
 
+# In an Iobuf's mode, until the next flush says so: a write has failed,
+# though all that is left to write may go; and a read has, which gets
+# gives as it does the end of the file.
+Lost: con 16r100;
+Unread: con 16r200;
+
 readchunk(b: ref Iobuf): int
 {
 	if (b.fd == nil){
@@ -75,16 +81,20 @@ readchunk(b: ref Iobuf): int
 	}
 	if (b.filpos != b.bufpos + big b.size) {
 		s := b.bufpos + big b.size;
-		if (sys->seek(b.fd, s, 0) != s)
+		if (sys->seek(b.fd, s, 0) != s) {
+			b.mode |= Unread;
 			return ERROR;
+		}
 		b.filpos = s;
 	}
 	i := len b.buffer - b.size - 1;
 	if(i > Bufsize)
 		i = Bufsize;
 	if ((i = sys->read(b.fd, b.buffer[b.size:], i)) <= 0) {
-		if(i < 0)
+		if(i < 0) {
+			b.mode |= Unread;
 			return ERROR;
+		}
 		return EOF;
 	}
 	b.size += i;
@@ -113,8 +123,10 @@ writechunk(b: ref Iobuf): int
 		b.dirty = 0;
 	b.bufpos += big size;
 	b.index -= size;
-	if(err)
+	if(err){
+		b.mode |= Lost;
 		return ERROR;
+	}
 	return size;
 }
 
@@ -140,12 +152,25 @@ Iobuf.flush(b: self ref Iobuf): int
 		b.bufpos = b.filpos;
 		b.size = 0;
 		b.index = 0;
+		if (b.mode & Unread) {
+			b.mode &= ~Unread;
+			return ERROR;
+		}
 		return 0;
 	}
 	pos := b.bufpos + big b.index;	# not the end of the buffer, after a seek
 	while (b.dirty)
 		if (writechunk(b) < 0)
-			return ERROR;
+			break;
+	if (b.mode & Lost) {
+		b.mode &= ~Lost;
+		if (!b.dirty) {
+			b.bufpos = pos;
+			b.size = 0;
+			b.index = 0;
+		}
+		return ERROR;
+	}
 	b.bufpos = pos;
 	b.size = 0;
 	b.index = 0;
@@ -224,7 +249,7 @@ more(b: ref Iobuf): int
 Iobuf.read(b: self ref Iobuf, buf: array of byte, n: int): int
 {
 	cksys();
-	if (b.mode == OWRITE)
+	if ((b.mode&~(Lost|Unread)) == OWRITE)
 		return ERROR;
 	if (b.lastop != OREAD && write2read(b) < 0)
 		return ERROR;
@@ -251,7 +276,7 @@ Iobuf.getb(b: self ref Iobuf): int
 {
 	cksys();
 	if(b.lastop != OREAD){
-		if(b.mode == OWRITE)
+		if((b.mode&~(Lost|Unread)) == OWRITE)
 			return ERROR;
 		if((r := write2read(b)) < 0)
 			return r;
@@ -264,7 +289,7 @@ Iobuf.getb(b: self ref Iobuf): int
 Iobuf.ungetb(b: self ref Iobuf): int
 {
 	cksys();
-	if(b.index == 0 || b.mode == OWRITE || b.lastop != OREAD)
+	if(b.index == 0 || (b.mode&~(Lost|Unread)) == OWRITE || b.lastop != OREAD)
 		return ERROR;
 	b.index--;
 	return 1;
@@ -276,7 +301,7 @@ Iobuf.getc(b: self ref Iobuf): int
 	r, i, s:	int;
 
 	if(b.lastop != OREAD){
-		if(b.mode == OWRITE)
+		if((b.mode&~(Lost|Unread)) == OWRITE)
 			return ERROR;
 		if((r = write2read(b)) < 0)
 			return r;
@@ -304,7 +329,7 @@ Iobuf.getc(b: self ref Iobuf): int
 Iobuf.ungetc(b: self ref Iobuf): int
 {
 	cksys();
-	if(b.index == 0 || b.mode == OWRITE || b.lastop != OREAD)
+	if(b.index == 0 || (b.mode&~(Lost|Unread)) == OWRITE || b.lastop != OREAD)
 		return ERROR;
 	stop := b.index - Sys->UTFmax;
 	if(stop < 0)
@@ -359,7 +384,7 @@ Iobuf.gets(b: self ref Iobuf, term: int): string
 	cksys();
 	i: int;
 
-	if(b.mode == OWRITE)
+	if((b.mode&~(Lost|Unread)) == OWRITE)
 		return nil;
 	if(b.lastop != OREAD && write2read(b) < 0)
 		return nil;
@@ -414,7 +439,7 @@ Iobuf.gett(b: self ref Iobuf, s: string): string
 {
 	cksys();
 	r := "";
-	if (b.mode == OWRITE || (ch := b.getc()) < 0)
+	if ((b.mode&~(Lost|Unread)) == OWRITE || (ch := b.getc()) < 0)
 		return nil;
 	do {
 		r[len r] = ch;

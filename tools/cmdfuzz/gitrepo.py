@@ -525,6 +525,8 @@ class Work:
 		p = self.r.choice(sorted(self.tree))
 		self.n += 1
 		self.l.append("mv r/%s j%d" % (q(p), self.n))
+		d = p.rpartition("/")[0]	# left there, empty
+		self.dirs |= {d[:i] for i in range(len(d) + 1) if d[i:i + 1] in ("", "/")}
 		del self.tree[p]
 
 	def add(self):

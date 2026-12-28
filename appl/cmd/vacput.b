@@ -28,6 +28,8 @@ Vacput: module {
 	init:	fn(nil: ref Draw->Context, args: list of string);
 };
 
+Minblock: con 512;	# as venti's; one of less has no room for a long name
+
 addr := "$venti";
 dflag: int;
 iflag: int;
@@ -79,6 +81,8 @@ init(nil: ref Draw->Context, args: list of string)
 	args = arg->argv();
 	if(len args == 0)
 		arg->usage();
+	if(blocksize < Minblock || blocksize > venti->Maxlumpsize)
+		fail(sprint("bad block size: must be %d to %d", Minblock, venti->Maxlumpsize));
 	if(iflag && xflag) {
 		warn("cannot have both -i and -x");
 		arg->usage();
@@ -147,6 +151,8 @@ init(nil: ref Draw->Context, args: list of string)
 	if(s2.add(topde) < 0)
 		fail(sprint("adding direntry for top entries: %r"));
 	e2 := s2.finish();
+	if(e2 == nil)
+		fail(sprint("writing entry for top entries: %r"));
 	say("top meta entry written, "+e2.score.text());
 
  	td := array[venti->Entrysize*3] of byte;
@@ -164,9 +170,9 @@ init(nil: ref Draw->Context, args: list of string)
 	(rok, rscore) := session.write(venti->Roottype, rd);
 	if(rok < 0)
 		fail(sprint("writing root score: %r"));
-	sys->print("vac:%s\n", rscore.text());
 	if(session.sync() < 0)
 		fail(sprint("syncing server: %r"));
+	sys->print("vac:%s\n", rscore.text());	# only now is it kept
 }
 
 readpaths(): ref Strhash[string]
@@ -183,6 +189,8 @@ readpaths(): ref Strhash[string]
 			s = s[:len s-1];
 		t.add(s, s);
 	}
+	if(b.flush() == Bufio->ERROR)
+		fail(sprint("reading paths: %r"));
 	return t;
 }
 

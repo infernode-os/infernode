@@ -611,8 +611,6 @@ keystore(): string
 		return "Keys are in-memory only";
 	case hd f {
 	"saving" =>
-		if(tl f != nil && hd tl f == "keyfile")
-			return "Keys persist to a key file";
 		return "Keys persist to secstore";
 	"notsaving" =>
 		why := "";

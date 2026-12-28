@@ -30,7 +30,7 @@ init(nil: ref Draw->Context, args: list of string)
 	login = load Login Login->PATH;
 	if(login == nil){
 		sys->fprint(sys->fildes(2), "createuser: can't load %s: %r\n", Login->PATH);
-		return;
+		raise "fail:load";
 	}
 
 	stdin = sys->fildes(0);
@@ -42,12 +42,12 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if (sys->bind("#s", "/chan", Sys->MCREATE) == -1) {
 		sys->fprint(stderr, "createuser: bind #s failed: %r\n");
-		return;
+		raise "fail:bind";
 	}
 	fio := sys->file2chan("/chan", "createuser");
 	if (fio == nil) {
 		sys->fprint(stderr, "createuser: couldn't make /chan/createuser: %r\n");
-		return;
+		raise "fail:file2chan";
 	}
 
 	spawn srv(fio);
@@ -57,7 +57,7 @@ getuser(id: string): (string, array of byte, int, string)
 {
 	(ok, nil) := sys->stat(keydb);
 	if(ok < 0)
-		return (nil, nil, 0, sys->sprint("can't stat %s: %r", id));
+		return (nil, nil, 0, sys->sprint("can't stat %s: %r", keydb));
 	dbdir := keydb+"/"+id;
 	(ok, nil) = sys->stat(dbdir);
 	if(ok < 0)
@@ -105,24 +105,23 @@ putexpiry(dir: string, expiry: int): int
 
 adduser(id, pw: string): string
 {
+	# an error is the writer's answer: raised, it ended the server
 	daytime = load Daytime Daytime->PATH;
-	if(daytime == nil) {
-		sys->fprint(stderr, "%s: can't load Daytime: %r\n", argv0);
-		raise "fail:load";
-	}
+	if(daytime == nil)
+		return sys->sprint("can't load Daytime: %r");
+	if((bad := login->okname(id)) != nil)
+		return "bad user name: " + bad;
 
 	(dbdir, secret, expiry, err) := getuser(id);
 	if(dbdir == nil){
 		if(err != nil){
 			sys->fprint(stderr, "%s: can't get auth info for %s in %s: %s\n", argv0, id, keydb, err);
-			raise "fail:no key";
+			return err;
 		}
 		sys->print("new account\n");
 	}else
 		return "id already exists";
 
-	if((err = login->okname(id)) != nil)
-		return "bad user name: " + err;
 	# the account's secret as keys(6) has it (it was the password's
 	# SHA-1, which no login took: every account made here was refused)
 	newsecret: array of byte;
@@ -151,10 +150,12 @@ adduser(id, pw: string): string
 	}
 	if(putsecret(dbdir, newsecret) < 0){
 		sys->fprint(stderr, "%s: can't update secret for %s: %r\n", argv0, id);
+		sys->remove(dbdir);
 		return "fail:update";
 	}
 	if(putexpiry(dbdir, newexpiry) < 0){
 		sys->fprint(stderr, "%s: can't update expiry time for %s: %r\n", argv0, id);
+		sys->remove(dbdir);
 		return "fail:update";
 	}
 	return nil;

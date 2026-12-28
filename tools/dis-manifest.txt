@@ -1248,6 +1248,7 @@ dis/tests/publicnet_host_test.dis
 dis/tests/publicnet_test.dis
 dis/tests/random_fail_test.dis
 dis/tests/rcpu_tree_test.dis
+dis/tests/readfault.dis
 dis/tests/readjpg_test.dis
 dis/tests/readwebp_test.dis
 dis/tests/realconv_test.dis
@@ -1273,6 +1274,7 @@ dis/tests/secstore_client_test.dis
 dis/tests/secstore_crypto_test.dis
 dis/tests/secstored_test.dis
 dis/tests/sed_test.dis
+dis/tests/serialfar.dis
 dis/tests/sexprs_test.dis
 dis/tests/sh_rescue_test.dis
 dis/tests/sha3_test.dis
@@ -1414,6 +1416,7 @@ dis/tests/websocket_test.dis
 dis/tests/wercfs_stat_test.dis
 dis/tests/wifi_fakewpa.dis
 dis/tests/wiki9p_security_probe.dis
+dis/tests/wikidiskerror.dis
 dis/tests/wikifs_test.dis
 dis/tests/wireformat_test.dis
 dis/tests/wm_apps_test.dis

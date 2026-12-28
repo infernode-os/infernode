@@ -1,0 +1,22 @@
+# storefactotum.rc: factotum with its keys kept in a secstore of the test's own.
+#
+#	run /tests/inferno/storefactotum.rc
+#	storefactotum /tmp/x 23456
+#
+# starts secstored on /tmp/x, on port 23456 or one after it (serveon.rc),
+# with an account made there the first time, and factotum saving to it.
+# secstored's own log is not shown: it would land among the test's output.
+# An emulator with these in it does not exit by itself: halt it.
+# Run again in another emulator, factotum has the keys the last one saved.
+
+run /tests/inferno/serveon.rc
+
+fn storefactotum {
+	storefactotum_dir=$1
+	if {! ftest -e $1/keeper} {
+		auth/secstore-setup -k testpass123 -u keeper -s $1 >/dev/null
+	}
+	fn storefactotum_srv { auth/secstored -s $storefactotum_dir -a $1 >[2] /dev/null }
+	serveon $2 storefactotum_srv
+	auth/factotum -S tcp!127.0.0.1!$port -P testpass123 -u keeper
+}

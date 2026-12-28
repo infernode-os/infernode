@@ -1,8 +1,10 @@
-load std
+load std expr
+port=$1
+run /tests/inferno/storefactotum.rc
 
 root=/tmp/brick-ft-test
 mkdir -p /mnt/factotum $root/migrate/config $root/migrateprofile
-auth/factotum -f $root/migrate.keys -p testpass
+storefactotum $root/migratestore $port
 sleep 1
 # Establish the TLS bundle, then emulate the remaining draft-#1015 secret
 # files.  client.key is deliberately also present: an already persisted TLS

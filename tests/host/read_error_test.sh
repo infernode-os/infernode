@@ -49,8 +49,26 @@ mkdir "$D/lc" "$D/ls"; : > "$D/lcl"; echo + > "$D/lp"
 # not what gzip makes small
 head -c 30000 /dev/urandom > "$D/noise"
 
+# networks: examples, values with names, events; and a net of two layers,
+# the first ending where the read fails
+echo 1 > "$D/one"
+awk 'BEGIN { for(i = 0; i < 3000; i++) printf "%07d\n", i > "'"$D"'/num"
+	for(i = 0; i < 2048; i++) print "1 2" > "'"$D"'/ex"
+	for(i = 0; i < 2000; i++) printf "k ev%03d\n", i%9 > "'"$D"'/ev" }'
+printf 'nn 1\ninputs 1\ndense 1 linear\nw\n2\nb\n0\n' > "$D/one.nn"
+{ cat "$D/one.nn"; awk 'BEGIN { for(i = 0; i < 8192-37; i++) printf "\n" }'; printf 'dense 1 linear\nw\n9\nb\n0\n'; } > "$D/net"
+
 # file, then the command, its file F
 cat > "$D/cmds" <<'E2'
+num nn/apply one.nn F
+ex nn/loss one.nn F
+ex nn/fit -l '1 1' -n 1 OUT F
+num nn/group F
+num nn/odd F F
+ev nn/events F
+ev nn/pairs F < F
+ev nn/window F F
+net nn/apply F < one
 text sort F
 text esort F
 text uniq F
@@ -94,6 +112,7 @@ E2
 	for f in text script prog gram page mkfile slash dirs ilog cut noise.gz; do
 		echo "/dis/tests/readfault.dis $f 8192 bad.$f"
 	done
+	for f in num ex ev net; do echo "/dis/tests/readfault.dis $f 8192 bad.$f"; done
 	n=0
 	while read -r f c; do
 		n=$((n+1))

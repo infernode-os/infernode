@@ -95,6 +95,10 @@ init(nil: ref Draw->Context, argv: list of string)
 			continue;
 		voc.add(hd l, V++);
 	}
+	if(f.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "window: %s: read error: %r\n", hd argv);
+		raise "fail:read";
+	}
 	f.close();
 	if(V == 2){
 		sys->fprint(stderr, "window: %s: no words\n", hd argv);
@@ -157,7 +161,14 @@ init(nil: ref Draw->Context, argv: list of string)
 				h[c] = h[c-1];
 			h[0] = e;
 		}
+		if(f.flush() == Bufio->ERROR){
+			sys->fprint(stderr, "window: %s: read error: %r\n", hd argv);
+			raise "fail:read";
+		}
 		f.close();
 	}
-	out.flush();
+	if(out.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "window: write error: %r\n");
+		raise "fail:write";
+	}
 }

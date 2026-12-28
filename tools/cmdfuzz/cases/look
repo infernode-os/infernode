@@ -5,3 +5,15 @@ out	"b\nbc\n"
 run	"look -n 3 f"
 file f	"1\n3\n3.0 x\n20\n100\n"
 out	"3\n3.0 x\n"
+# the key ends at a tab: it did only where a character had been left out of it
+run	"look -x apple f; look -r apple app f"
+file f	"app\tshort\napple\tfruit\napplet\tcode\n"
+out	"apple\tfruit\napp\tshort\napple\tfruit\n"
+# -x compared with the word before it was folded, so found no capital, and with -i not even its newline
+run	"look -x Paris; look -xf APPLE f; echo apple | look -ix f"
+file f	"apple\nApplet\n"
+out	"Paris\napple\napple\n"
+# no terminator: dereference of nil; and one given after -r
+run	"look -t '' -x 'a	b' f; look -r 'a	b' -t '' a f"
+file f	"a\ta\na\tb\na\tc\n"
+out	"a\tb\na\ta\na\tb\n"

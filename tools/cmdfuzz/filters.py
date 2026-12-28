@@ -582,14 +582,27 @@ def dd(r):
 
 @kind
 def look(r):
-	ls = sorted(set(word(r, 4, 0, 0) for _ in range(r.randint(1, 40))))
-	k = r.choice(ls)[:r.randint(1, 3)] if r.random() < .7 else word(r, 2, 0, 0)
-	xf = r.random() < .3
+	o, t = r.choice(["", "x", "d", "f", "df", "xf", "xd"]), r.choice([None, None, "", ":"])
+
+	def key(l):
+		l = l.split("\t" if t is None else t)[0] if t != "" else l
+		if "d" in o:
+			l = "".join(c for c in l if c.isalnum() or c in " \t")
+		return l.lower() if "f" in o else l
+	ls = sorted(set("".join(r.choice("abAB1.:\t") for _ in range(r.randint(1, 5))) for _ in range(r.randint(1, 40))), key=lambda l: (key(l), l))
+	k = r.choice(ls)[:r.randint(1, 3)]
+	end = r.choice(ls)[:r.randint(1, 3)] if "x" not in o and r.random() < .3 else None
+	if t != "":
+		k = k.split(t or "\t")[0]
+	if not key(k):
+		return None
 
 	def model(f):
-		o = [l for l in splitlines(f["f"]) if (l == k if xf else l.startswith(k))]
-		return out(o), bool(o)
-	return Case("look %s%s f" % ("-x " if xf else "", k), {"f": out(ls)}, remake=model)
+		want = [l for l in splitlines(f["f"]) if (key(k) <= key(l) <= key(end) if end else key(l) == key(k) if "x" in o else key(l).startswith(key(k)))]
+		return out(want), None if end else bool(want)
+	fl = ["-" + o] * (o != "") + ["-r '%s'" % end] * (end is not None) + ["-t '%s'" % t] * (t is not None)
+	r.shuffle(fl)
+	return Case("look %s '%s' f" % (" ".join(fl), k), {"f": out(ls)}, remake=model)
 
 
 @kind

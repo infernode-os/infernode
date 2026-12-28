@@ -462,6 +462,14 @@ translate(in, out, dbg: string)
 		print("times: parse=%d type=%d: gen=%d write=%d symbols=%d\n",
 			parset, checkt, gent, writet, symt);
 
+	if(bout != nil && bout.flush() == Bufio->ERROR){
+		fprint(stderr, "can't write %s: %r\n", out);
+		errors++;
+	}
+	if(bsym != nil && bsym.flush() == Bufio->ERROR){
+		fprint(stderr, "can't write %s: %r\n", dbg);
+		errors++;
+	}
 	if(bout != nil)
 		bout.close();
 	if(bsym != nil)

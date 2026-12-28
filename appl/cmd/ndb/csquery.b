@@ -94,7 +94,10 @@ csquery(server: string, addr: string): int
 		sys->seek(cs, big 0, Sys->SEEKSTART);
 		buf := array[Sys->ATOMICIO] of byte;
 		while((n := sys->read(cs, buf, len buf)) > 0)
-			sys->print("%s\n", string buf[0:n]);
+			if(sys->print("%s\n", string buf[0:n]) < 0){
+				sys->fprint(sys->fildes(2), "csquery: write error: %r\n");
+				raise "fail:write error";
+			}
 		if(n == 0)
 			return 1;
 	}

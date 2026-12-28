@@ -341,7 +341,10 @@ init(nil: ref Draw->Context, args: list of string)
 		section = hd args;
 	hit := Hit ("", "man", section, page);
 	domanpage(g, hit);
-	g.bufio->g.bout.flush();
+	if (g.bufio->g.bout.flush() == Bufio->ERROR) {
+		fprint(sys->fildes(2), "man2html: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 # remove markup from a string

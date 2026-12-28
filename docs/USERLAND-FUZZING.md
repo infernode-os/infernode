@@ -149,6 +149,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | Where | Fault |
 |---|---|
 | `regex(2)` | a negated class matched newline |
+| `limbo` (both), `yacc`, `date` `pwd` `ns` `ps` `env` `basename` `cleanname` `calc` `man2html` `ndb/query` | output that could not be written reported as success; the compiler left a module cut short |
 | `slack9p` | a late answer given to another read: one workspace's history read from another's feed; a socket whose network had gone "up" for good, its messages lost |
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `ftpfs` | a file with a blank in its name listed as its last word, with no size, and not opened by either name; `tcp!host!port` refused; `ls`'s `+` or `.` after a mode making a directory a file |

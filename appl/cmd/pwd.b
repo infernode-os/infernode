@@ -24,5 +24,8 @@ init(nil: ref Draw->Context, nil: list of string)
 		sys->fprint(stderr, "pwd: %r\n");
 		raise "fail:error";
 	}
-	sys->print("%s\n", wd);
+	if(sys->print("%s\n", wd) < 0){
+		sys->fprint(sys->fildes(2), "pwd: write error: %r\n");
+		raise "fail:write error";
+	}
 }

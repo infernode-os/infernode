@@ -226,10 +226,17 @@ Loader_newmod(void *a)
 	Inst *i, *ie;
 	Loader_Inst *li;
 	F_Loader_newmod *f;
+	void *r;
 
 	f = a;
-	destroy(*f->ret);
+	/*
+	 * out of the caller's variable before it is destroyed: the old
+	 * module's data may hold an FD, whose close lets the VM go
+	 * (setret, emu/port/inferno.c)
+	 */
+	r = *f->ret;
 	*f->ret = H;
+	destroy(r);
 
 	if(f->inst == H || f->data == H) {
 		kwerrstr("nil parameters");

@@ -1229,6 +1229,7 @@ dis/tests/pdf_test.dis
 dis/tests/pdfrender.dis
 dis/tests/pdftext_test.dis
 dis/tests/pgrp_race_test.dis
+dis/tests/sysret_race_test.dis
 dis/tests/phone_fuzz.dis
 dis/tests/plan_test.dis
 dis/tests/png_hostile_test.dis

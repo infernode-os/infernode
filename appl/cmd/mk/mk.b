@@ -553,7 +553,7 @@ execl(sh: string, name: string, a1: string, a2: string, a3: string, a4: string)
 	c := load Command sh;
 	if(c == nil){
 		sys->fprint(sys->fildes(2), "x %s: %r\n", sh);
-		return;
+		raise "fail:execl";	# or the recipe has succeeded
 	}
 	argl: list of string;
 	if(a4 != nil)

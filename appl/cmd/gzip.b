@@ -6,9 +6,6 @@ include "sys.m";
 
 include "draw.m";
 
-include "string.m";
-	str: String;
-
 include "daytime.m";
 	daytime: Daytime;
 
@@ -61,9 +58,6 @@ init(nil: ref Draw->Context, argv: list of string)
 	bufio = load Bufio Bufio->PATH;
 	if (bufio == nil)
 		nomod(Bufio->PATH);
-	str = load String String->PATH;
-	if (str == nil)
-		nomod(String->PATH);
 	daytime = load Daytime Daytime->PATH;
 	if (daytime == nil)
 		nomod(Daytime->PATH);
@@ -94,14 +88,26 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(len argv == 0){
 		bin := bufio->fopen(sys->fildes(0), Bufio->OREAD);
 		bout := bufio->fopen(sys->fildes(1), Bufio->OWRITE);
-		ok = gzip(nil, daytime->now(), bin, bout, "stdin", "stdout");
+		ok = gzip(nil, daytime->now(), bin, bout, "stdin", "stdout") && flushed(bout, "stdout");
 		bout.close();
 		bin.close();
 	}else{
 		for(; argv != nil; argv = tl argv)
 			ok &= gzipf(hd argv);
 	}
-	exit;
+	if(ok == 0)
+		raise "fail:errors";
+}
+
+# What is written is in the buffer until now: a full disk is met here,
+# and the file must not be removed for a copy that is not there.
+flushed(b: ref Iobuf, name: string): int
+{
+	if(b.flush() != 0){
+		fprint(stderr, "%s: error writing %s: %r\n", argv0, name);
+		return 0;
+	}
+	return 1;
 }
 
 gzipf(file: string): int
@@ -112,13 +118,19 @@ gzipf(file: string): int
 		return 0;
 	}
 	(ok, dir) := sys->fstat(bin.fd);
+	if(ok >= 0 && (dir.mode & Sys->DMDIR)){
+		fprint(stderr, "%s: %s is a directory\n", argv0, file);
+		bin.close();
+		return 0;
+	}
 	if(ok >= 0)
 		mtime := dir.mtime;
 	else
 		mtime = daytime->now();
 
-	(nil, ofile) := str->splitr(file, "/");
-	ofile += ".gz";
+	# beside the file it replaces: in the current directory, a/x and b/x
+	# were both x.gz, and the first was lost
+	ofile := file + ".gz";
 	bout := bufio->create(ofile, Bufio->OWRITE, 8r666);
 	if(bout == nil){
 		fprint(stderr, "%s: can't open %s: %r\n", argv0, ofile);
@@ -126,7 +138,7 @@ gzipf(file: string): int
 		return 0;
 	}
 
-	ok = gzip(file, mtime, bin, bout, file, ofile);
+	ok = gzip(file, mtime, bin, bout, file, ofile) && flushed(bout, ofile);
 	bout.close();
 	bin.close();
 	if (ok)

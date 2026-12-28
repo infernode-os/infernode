@@ -254,6 +254,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `ssl(3)` (encrypted mounts, `crypt`) | a record that came in pieces and failed its check was freed twice, which ended the emulator (`ssl_record_test`) |
 | `bt9p` | forgetting one device when the keys file could not be read deleted every pairing, and said it had worked |
 | `crypt` | a file cut short was decrypted as far as it went, and that was success; so was output that could not be written; an empty key was taken |
+| `auth/aescbc` | a read that failed part way through decrypting gave scrambled output, and success |
 | `os` | the last of a command's standard error was lost, one run in seven; it never ended once no one read its output |
 | `rcmd` | arguments joined with blanks: `rcmd host rm 'my file'` removed `my` and `file`; the certificate named for the machine never looked at |
 | `trfs` `mntgen` | each `trfs` unmounted left a process and its export; a name looked for below one of `mntgen`'s directories left that listed for good |

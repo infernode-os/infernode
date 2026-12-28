@@ -157,6 +157,8 @@ dofile(bio: ref Iobuf)
 		lines[nline++] = s;
 		lineno++;
 	}
+	if(bio.flush() == Bufio->ERROR)
+		done(sys->sprint("read: %r"));
 }
 
 printout(b: ref Iobuf)
@@ -267,8 +269,11 @@ mergefiles(t, n: int, b: ref Iobuf)
 	}
 
 	m = mp[0:];
-	for(i = 0; i < n; i++)
+	for(i = 0; i < n; i++){
+		if(m[i].fd.flush() == Bufio->ERROR)
+			done(sys->sprint("read %s: %r", tempfile(t+i)));
 		m[i].fd.close();
+	}
 }
 
 after(a, b: ref Merge): int

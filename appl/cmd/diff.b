@@ -126,6 +126,7 @@ file1, file2 : string;
 tmpname := array[] of {"/tmp/diff1", "/tmp/diff2"};
 whichtmp : int;
 anychange := 0;
+trouble := 0;		# something could not be compared
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -194,7 +195,10 @@ init(nil: ref Draw->Context, args: list of string)
 		rmtmpfiles();
 	}
 	rmtmpfiles();
-	out.flush();
+	if (out.flush() == Bufio->ERROR)
+		error(sys->sprint("write error: %r"));
+	if (trouble)
+		raise "fail:error";
 	if (anychange)
 		raise "fail:some";
 }
@@ -448,6 +452,8 @@ diffreg(f,t : string)
 	b1.seek(big 0, 0);
 	check(b0, b1);
 	output();
+	if (b0.flush() == Bufio->ERROR || b1.flush() == Bufio->ERROR)
+		error(sys->sprint("error reading %s or %s: %r", f, t));
 	ixold=nil;
 	ixnew=nil;
 	b0=nil; 
@@ -522,6 +528,10 @@ prepare(i : int, arg : string) : (ref Iobuf, int)
 	}
 	buf := array[1024] of byte;
 	n :=bp.read(buf, len buf);
+	if (n < 0) {
+		error(sys->sprint("error reading %s: %r", arg));
+		return (nil, 0);
+	}
 	str1 := string buf[0:n];
 	for (j:=0;j<len str1 -2;j++)
 		if (str1[j] == Sys->UTFerror)
@@ -537,6 +547,10 @@ prepare(i : int, arg : string) : (ref Iobuf, int)
 			p=newp;
 			newp=nil;
 		}
+	}
+	if (bp.flush() == Bufio->ERROR) {
+		error(sys->sprint("error reading %s: %r", arg));
+		return (nil, 0);
 	}
 	ilen[i]=j;
 	file[i] = p;
@@ -821,6 +835,11 @@ cmp(b0, b1: ref Iobuf): int
 		n0 := b0.read(buf0, len buf0);
 		n1 := b1.read(buf1, len buf1);
 
+		if (n0 < 0 || n1 < 0) {
+			error(sys->sprint("read error: %r"));
+			return 0;
+		}
+
 		if (n0 != n1)
 			return 1;
 
@@ -946,5 +965,6 @@ fatal(s: string)
 
 error(s: string)
 {
+	trouble = 1;
 	sys->fprint(stderr, "diff: %s\n", s);
 }

@@ -381,6 +381,8 @@ getc(): int
 				ios.line++;
 			return c;
 		}
+		if(c == Bufio->ERROR)
+			error(sys->sprint("read error: %r"));
 	}
 	return -1;
 }

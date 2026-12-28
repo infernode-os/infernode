@@ -4429,8 +4429,17 @@ print(x: ref Node.Print)
 		o.b.flush();
 }
 
-# the next record from i, or nil
+# the next record from i, or nil at its end; a file that cannot be read has
+# not ended, and what it held is not to be passed off as less
 readrec(i: ref In): (string, int)
+{
+	(s, ok) := nextrec(i);
+	if(!ok && i.b != nil && i.b.flush() == Bufio->ERROR)
+		fatal(sys->sprint("error reading %s: %r", i.name));
+	return (s, ok);
+}
+
+nextrec(i: ref In): (string, int)
 {
 	if(i.b == nil)
 		return (nil, 0);
@@ -4924,5 +4933,7 @@ readprog(f: string): string
 	s := "";
 	while((t := b.gets('\n')) != nil)
 		s += t;
+	if(b.flush() == Bufio->ERROR)
+		fatal(sys->sprint("error reading %s: %r", f));
 	return s;
 }

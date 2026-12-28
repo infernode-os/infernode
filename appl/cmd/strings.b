@@ -27,6 +27,8 @@ init(nil: ref Draw->Context, argl: list of string)
 	argc := len argl;
 	if(argc < 2){
 		stringit("");
+		if(failed)
+			raise "fail:errors";
 		exit;
 	}
 	argl = tl argl;
@@ -80,6 +82,12 @@ stringit(str: string)
 	}
 	if(cnt >= MINSPAN)
 		out(sys->sprint("%8bd: %s\n", start, buf[0: cnt]));
+	if(fin.flush() == Bufio->ERROR){
+		if(str == nil)
+			str = "stdin";
+		sys->fprint(sys->fildes(2), "strings: error reading %s: %r\n", str);
+		failed = 1;
+	}
 	fin = nil;
 }
 

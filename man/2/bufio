@@ -236,6 +236,18 @@ Flush remaining data in the buffer, if necessary.
 For files opened for writing, data is flushed to the file.
 For files opened for reading, any internally buffered data is discarded,
 and the next read will read from the file.
+.B Flush
+returns
+.B ERROR
+if data could not be written, or if a read has failed
+since it was last called:
+.B gets
+and
+.B gett
+return nil then as they do at the end of the file,
+and calling
+.B flush
+tells which it was.
 .TP
 .B close
 Flush remaining data in the buffer, if necessary, close the

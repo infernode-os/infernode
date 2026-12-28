@@ -117,8 +117,13 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:no dictionary";
 	}
 	if(!iflag) 
-		if(!locate() && !range)
+		if(!locate() && !range){
+			if(dfile.flush() == Bufio->ERROR){
+				sys->fprint(sys->fildes(2), "look: read error: %r\n");
+				raise "fail:read error";
+			}
 			raise "fail:not found";
+		}
 	do{
 		if(iflag){
 			bout.flush();
@@ -159,6 +164,10 @@ init(nil: ref Draw->Context, args: list of string)
 			}
 		}
 	}while(iflag);
+	if(dfile.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "look: read error: %r\n");
+		raise "fail:read error";
+	}
 	if(bout.flush() == Bufio->ERROR){
 		sys->fprint(sys->fildes(2), "look: write error: %r\n");
 		raise "fail:write error";
@@ -196,6 +205,8 @@ Search:
 			top = mid;
 		1 or 2 =>
 			bot = mid;
+			if(bot >= top)
+				break Search;	# a served file has no length: read on from here
 		}
 	}
 	if(debug)

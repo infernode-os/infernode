@@ -2492,6 +2492,9 @@ YYLEX.getc(lex: self ref YYLEX): int
 			if (lex.lastnl && lex.prompt != nil)
 				sys->fprint(stderr(), "%s", lex.prompt);
 			c = bufio->lex.f.getc();
+			if (c == bufio->ERROR)
+				# not the end: half a line is not to be run
+				lex.error(sys->sprint("read error: %r"));
 			if (c == bufio->ERROR || c == bufio->EOF) {
 				lex.eof = 1;
 				c = lex.EOF;

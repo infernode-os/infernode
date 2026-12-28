@@ -87,6 +87,8 @@ init(nil: ref Draw->Context, args: list of string)
 		if(verbose)
 			sys->print("%s\n", pw.id);
 	}
+	if(iob.flush() == Bufio->ERROR)
+		error(sys->sprint("error reading %s, the rest of it not converted: %r", f));
 	if(made)
 		sys->fprint(sys->fildes(2), "convpasswd: no login takes a password in this file's form (SHA-1): set each user's with auth/changelogin\n");
 	if(bad)

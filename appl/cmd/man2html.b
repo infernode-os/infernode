@@ -407,6 +407,10 @@ domanpage(g: ref Global, man: Hit)
 	}
 	closeall(g, 0);
 	rev(g, g.bin);
+	if (g.bufio->g.bin.flush() == Bufio->ERROR) {
+		fprint(stderr, "man2html: error reading %s: %r\n", file);
+		raise "fail:read error";
+	}
 }
 
 dogoobie(g: ref Global, deferred: int)

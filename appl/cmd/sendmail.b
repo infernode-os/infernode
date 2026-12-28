@@ -150,6 +150,8 @@ readin() : (list of string, list of string)
 		m += s;
 		nc += len s;
 	}
+	if (b.flush() == Bufio->ERROR)
+		error(sprint("read error, nothing sent: %r"));
 	b.close();
 	if (m != nil)
 		ls = m :: ls;

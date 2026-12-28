@@ -68,6 +68,10 @@ storedb(args: list of string)
 			if(store(db, key, s))
 				err = 1;
 		}
+		if(f.flush() == Bufio->ERROR){
+			sys->fprint(sys->fildes(2), "dbm/store: read error: %r\n");
+			raise "fail:read error";
+		}
 		if(err)
 			raise "fail:store";
 	}else if(store(db, hd args, hd tl args))

@@ -63,6 +63,10 @@ init(ctxt: ref Draw->Context, argv: list of string)
 				maxwidth = a[n].t1;
 			n++;
 		}
+		if(bin.flush() == Bufio->ERROR){
+			fprint(fildes(2), "mc: error reading %s: %r\n", hd argv);
+			err = "fail:errors";
+		}
 		bin.close();
 	}
 	outcols(a[:n], maxwidth);

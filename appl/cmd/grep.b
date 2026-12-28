@@ -99,6 +99,8 @@ init(nil: ref Context, argv: list of string)
 				matched += grep(re, f, hd argv);
 		}
 	}
+	if (nerr)
+		raise "fail:errors";
 	if (!matched)
 		raise "fail:no matches";
 }
@@ -108,6 +110,8 @@ usage()
 	sys->fprint(stderr, "usage: grep [-lnviLs] pattern [file...]\n");
 	raise "fail:usage";
 }
+
+nerr := 0;		# files not read to their ends
 
 grep(re: Re, f: ref Iobuf, file: string): int
 {
@@ -143,6 +147,11 @@ grep(re: Re, f: ref Iobuf, file: string): int
 						out(sys->sprint("%s\n", t));
 			}
 		}
+	}
+	if(f.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "grep: error reading %s: %r\n", file);
+		nerr++;
+		return matched;
 	}
 	if (Lflag && matched == 0 && !sflag)
 		out(sys->sprint("%s\n", file));

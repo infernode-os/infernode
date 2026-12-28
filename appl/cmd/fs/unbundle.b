@@ -90,18 +90,20 @@ unbundleproc(iob: ref Iobuf, c: Fschan, seekable, blocksize: int, errorc: chan o
 	p := iob.gets('\n');
 	# XXX overall header?
 	if(p == nil || p == EOF){
-		fslib->sendnulldir(c);
+		if(p == nil)
+			report(errorc, "unexpected eof");
+		fslib->sendnulldir(c);	# last: who is given it may end at once
 		quit(errorc);
 	}
 	d := header2dir(p);
 	if(d == nil){
-		fslib->sendnulldir(c);
 		report(errorc, "invalid first header");
+		fslib->sendnulldir(c);
 		quit(errorc);
 	}
 	if((d.mode & Sys->DMDIR) == 0){
-		fslib->sendnulldir(c);
 		report(errorc, "first entry is not a directory");
+		fslib->sendnulldir(c);
 		quit(errorc);
 	}
 	c <-= ((d, nil), reply);

@@ -1929,6 +1929,10 @@ parse(f: array of byte, fd: ref Sys->FD, varoverride: int)
 			Exit();
 		}
 	}
+	if(in.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "mk: error reading %s: %r\n", libc0->ab2s(infile));
+		Exit();
+	}
 	fd = nil;
 	freebuf(buf);
 	ipop();

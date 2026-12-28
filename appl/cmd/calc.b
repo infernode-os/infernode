@@ -123,8 +123,11 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	popscope();
 	popscope();
+	if(readerr)
+		raise "fail:read error";
 }
 
+readerr: int;
 bits: int;
 debug: int;
 strict: int;
@@ -564,8 +567,13 @@ getc(): int
 	if((c := bufc) != None)
 		bufc = None;
 	else if(bin != nil){
-		if((c = bin.getc()) < 0)
-			c = Eof;		# or an error
+		if((c = bin.getc()) < 0){
+			if(c == Bufio->ERROR && !readerr){
+				sys->fprint(sys->fildes(2), "calc: read error: %r\n");
+				readerr = 1;
+			}
+			c = Eof;
+		}
 	}
 	else{
 		if(garg == nil){

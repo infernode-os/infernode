@@ -26,6 +26,8 @@ flag := 0;
 
 Fdec, Fhex, Foct, Fchar, Frune: con 1<<iota;
 
+failed: int;
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -55,9 +57,11 @@ init(nil: ref Draw->Context, args: list of string)
 	bout := bufio->fopen(sys->fildes(1), Sys->OWRITE);
 	if((flag&(Fdec|Fhex|Foct|Fchar)) == 0)
 		flag |= Fdec|Fhex|Foct|Fchar;
-	failed := 0;
+	failed = 0;
 	if(args == nil){
 		freq(sys->fildes(0), "-", bout);
+		if(failed)
+			raise "fail:errors";
 		exit;
 	}
 	for(; args != nil; args = tl args){
@@ -97,8 +101,10 @@ freq(f: ref Sys->FD, s: string, bout: ref Iobuf)
 				break;
 			count[c]++;
 		}
-	if(c != Bufio->EOF)
+	if(c != Bufio->EOF){
 		sys->fprint(sys->fildes(2), "freq: read error on %s: %r\n", s);
+		failed = 1;
+	}
 	for(i := 0; i < len count; i++){
 		if(count[i] == big 0)
 			continue;

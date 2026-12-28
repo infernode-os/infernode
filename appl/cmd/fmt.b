@@ -69,7 +69,7 @@ init(nil: ref Draw->Context, args: list of string)
 	bout = bufio->fopen(sys->fildes(1), Bufio->OWRITE);
 	if(args == nil){
 		bin := bufio->fopen(sys->fildes(0), Bufio->OREAD);
-		fmt(bin);
+		err = fmt(bin);
 	}else
 		for(; args != nil; args = tl args){
 			bin := bufio->open(hd args, Bufio->OREAD);
@@ -77,7 +77,8 @@ init(nil: ref Draw->Context, args: list of string)
 				sys->fprint(sys->fildes(2), "fmt: can't open %s: %r\n", hd args);
 				err = "open";
 			}else{
-				fmt(bin);
+				if((e := fmt(bin)) != nil)
+					err = e;
 				if(tl args != nil)
 					bout.putc('\n');
 			}
@@ -90,11 +91,17 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:"+err;
 }
 
-fmt(f: ref Iobuf)
+rerr: string;
+
+fmt(f: ref Iobuf): string
 {
 	words := chan of ref Word;
 	spawn parser(f, words);
 	printwords(words);
+	if(rerr == nil)
+		return nil;
+	sys->fprint(sys->fildes(2), "%s\n", rerr);
+	return "read error";
 }
 
 parser(f: ref Iobuf, words: chan of ref Word)
@@ -104,6 +111,9 @@ parser(f: ref Iobuf, words: chan of ref Word)
 			s = s[0:len s-1];
 		parseline(s, words);
 	}
+	rerr = nil;
+	if(f.flush() == Bufio->ERROR)
+		rerr = sys->sprint("fmt: read error: %r");
 	words <-= nil;
 }
 

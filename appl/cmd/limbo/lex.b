@@ -222,6 +222,8 @@ getc(): int
 	}
 	c = bin.getc();
 	if(c < 0){
+		if(c == Bufio->ERROR)
+			fatal(sprint("read error: %r"));
 		savec = -1;
 		return savec;
 	}

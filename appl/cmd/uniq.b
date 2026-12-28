@@ -71,6 +71,10 @@ init(nil : ref Draw->Context, args : list of string)
 	}
 	if ((uflag && n == 1) || (dflag && n > 1))
 		stdout.puts(prev);
+	if(bio.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "uniq: read error: %r\n");
+		raise "fail:read error";
+	}
 	if(stdout.flush() == Bufio->ERROR){
 		sys->fprint(sys->fildes(2), "uniq: write error: %r\n");
 		raise "fail:write error";

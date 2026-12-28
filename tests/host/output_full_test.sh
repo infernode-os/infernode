@@ -36,6 +36,9 @@ key = lambda l: int(l.split()[0])
 open(d + '/want', 'w').writelines(sorted(L, key=key))
 open(d + '/wantr', 'w').writelines(sorted(L, key=key, reverse=True))
 open(d + '/one', 'w').write('some words here\n')
+open(d + '/names', 'w').write('mount tcp!pi!styx /n/pi\n')
+open(d + '/proto', 'w').write('lib\n\tkeyboard\n')
+open(d + '/db.pag', 'w'); open(d + '/db.dir', 'w')
 open(d + '/none', 'w').write('')
 open(d + '/nonl', 'w').write('b\nc\na')
 EOF
@@ -51,6 +54,14 @@ comm one none
 fmt one
 ls one
 wc one
+md/fmt one
+ns2mmd < names
+tokenize a:b :
+randpass
+dbm/keys db
+dbm/list db
+auth/getpk ai
+install/proto2list proto
 xd one
 strings one
 freq one
@@ -82,6 +93,8 @@ EOF
 	cat <<EOF
 load std file2chan
 cd $T
+echo 'k v' | dbm/store db
+auth/createsignerkey -f sk signer; auth/mkauthinfo -k 'key='^$T/sk me ai
 bind -a '#s' /chan
 file2chan /chan/full {} {rerror 'no room at all'} {}
 memfs -m 60000 $T/small

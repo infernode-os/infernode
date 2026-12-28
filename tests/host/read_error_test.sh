@@ -56,6 +56,8 @@ text tr a b < F
 text freq F
 text xd F
 text wc F
+text md/fmt F
+text ns2mmd < F
 text mc F
 text m4 F
 text sed s/a/b/ F

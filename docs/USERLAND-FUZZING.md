@@ -232,6 +232,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `ed` | a file of 65536 lines, or with a line over 4096 bytes, was damaged; one that could not be read whole was written over with the part that was; a pattern that is none matched, so `g/[/d` removed lines; `s/x*/-/g` and `?` search differed from the page |
 | `edit`, the agent's `edit` tool | with the disk full the whole file was lost; a character that is not ASCII lying across an 8K boundary, and every byte that is not UTF-8, was changed though not in the edit |
 | `units` | `inch*foot + acre` was refused; `x^1000000000` was that many multiplications; a last line with no newline was dropped |
+| `md/fmt` `ns2mmd` `tokenize` `randpass` `dbm/list` `dbm/keys` `auth/getpk` `install/proto2list` | output that could not be written was success; `md/fmt` and `ns2mmd` took a failed read for the end of the text |
 | `calc` | digits past 64 bits wrapped (24 digits of pi were -7.2e-05); `max(1,2)!` was `max((1,2)!)`; `//` rounded what it divided; truth went by 32 bits; a comment took its newline with it; Infinity in another base, a `)` in braces and endless calls did not end |
 | `date` `sleep` | a time too large for an int was another time |
 | `xargs` `time` `stream` | a command or file that was not found was success |

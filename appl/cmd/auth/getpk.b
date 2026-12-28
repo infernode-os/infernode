@@ -64,7 +64,10 @@ init(nil: ref Draw->Context, argv: list of string)
 			s = hd argv + ": " + s;
 		if(uflag)
 			s += " " + pk.owner;
-		sys->print("%s\n", s);
+		if(sys->print("%s\n", s) < 0){
+			sys->fprint(sys->fildes(2), "getpk: write error: %r\n");
+			raise "fail:write error";
+		}
 	}
 	# a file that could not be read was reported, and the status was success
 	if(bad)

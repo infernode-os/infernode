@@ -87,6 +87,10 @@ init(nil: ref Draw->Context, args: list of string)
 		# the newline goes: an empty string is nil in Limbo
 		l := in.gets('\n');
 		eof := l == nil;
+		if(eof && in.flush() == Bufio->ERROR){
+			sys->fprint(sys->fildes(2), "ns2mmd: read error: %r\n");
+			raise "fail:read error";
+		}
 		if(len l > 0 && l[len l - 1] == '\n')
 			l = l[0:len l - 1];
 		if(eof || l == ""){
@@ -96,7 +100,10 @@ init(nil: ref Draw->Context, args: list of string)
 				if(c != last){
 					out.puts(c);
 					out.puts("\f\n");
-					out.flush();
+					if(out.flush() == Bufio->ERROR){
+						sys->fprint(sys->fildes(2), "ns2mmd: write error: %r\n");
+						raise "fail:write error";
+					}
 					last = c;
 				}
 				snap = nil;

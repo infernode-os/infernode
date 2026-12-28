@@ -91,6 +91,10 @@ init(nil: ref Draw->Context, argv: list of string)
 			if(v[0] > g.max)
 				g.max = v[0];
 		}
+		if(f.flush() == Bufio->ERROR){
+			sys->fprint(stderr, "group: %s: read error: %r\n", hd argv);
+			raise "fail:read";
+		}
 		f.close();
 	}
 	# in the order the names first came
@@ -107,5 +111,8 @@ init(nil: ref Draw->Context, argv: list of string)
 		else
 			out.puts(sys->sprint("%g # %s\n", g.max, g.name));
 	}
-	out.flush();
+	if(out.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "group: write error: %r\n");
+		raise "fail:write";
+	}
 }

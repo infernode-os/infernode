@@ -87,8 +87,8 @@ bundleproc(c: Fschan, sync: chan of int, iob: ref Iobuf, errorc: chan of string)
 
 endarchive(iob: ref Iobuf, errorc: chan of string)
 {
-	if(puts(iob, EOF, errorc) != -1)
-		iob.flush();
+	if(puts(iob, EOF, errorc) != -1 && iob.flush() == Bufio->ERROR)
+		report(errorc, sys->sprint("write error: %r"));
 	quit(errorc);
 	exit;
 }

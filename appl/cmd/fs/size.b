@@ -5,7 +5,7 @@ include "draw.m";
 include "sh.m";
 include "fslib.m";
 	fslib: Fslib;
-	Report, Value, type2s, quit: import fslib;
+	Report, Value, type2s, report, quit: import fslib;
 	Fschan, Fsdata, Entrychan, Entry,
 	Gatechan, Gatequery, Nilentry, Option,
 	Next, Down, Skip, Quit: import Fslib;
@@ -49,6 +49,7 @@ sizeproc(sync: chan of int, c: Entrychan, errorc: chan of string)
 	size := big 0;
 	while(((d, nil, nil) := <-c.c).t0 != nil)
 		size += d.length;
-	sys->print("%bd\n", size);
+	if(sys->print("%bd\n", size) < 0)
+		report(errorc, sys->sprint("write error: %r"));
 	quit(errorc);
 }

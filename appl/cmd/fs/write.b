@@ -102,7 +102,7 @@ fswritedir(path: string, d: Fsdata, dreply: chan of int, c: Fschan, errorc: chan
 				else
 					errorc <-= sys->sprint("short write");
 				reply <-= Skip;
-				break;
+				return;		# nothing more comes of this file
 			}
 			reply <-= Next;
 		}

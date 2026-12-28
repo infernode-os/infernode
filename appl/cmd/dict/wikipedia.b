@@ -300,8 +300,11 @@ mkindex()
 				offset = bdict.offset() - big 7;
 				title = "";
 				i := 0;
-				while((c = bdict.getc()) != '<')
+				while((c = bdict.getc()) != '<'){
+					if(c < 0)
+						return;		# the file ends in a title
 					title[i++] = c;
+				}
 				title = substituteentities(title);
 				bout.puts(sprint("%bd\t%s\n", offset, title));
 			}

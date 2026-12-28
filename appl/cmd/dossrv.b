@@ -861,7 +861,8 @@ rremove(t: ref Tmsg.Remove): ref Rmsg
 			putsect(p);
 			f.ptr.p = nil;
 			xfile(t.fid, Clunk);
-			sync();
+			if(sync() < 0)
+				return e(Eio);
 			return ref Rmsg.Remove(t.tag);
 		}
 		putfile(f);
@@ -932,7 +933,8 @@ rremove(t: ref Tmsg.Remove): ref Rmsg
 	putsect(parp);
 	putfile(f);
 	xfile(t.fid, Clunk);
-	sync();
+	if(sync() < 0)
+		err = Eio;
 	if(err)
 		return e(err);
 	return ref Rmsg.Remove(t.tag);
@@ -1257,7 +1259,8 @@ rwstat(t: ref Tmsg.Wstat): ref Rmsg
 	}
 	if(f != nil)
 		putfile(f);
-	sync();
+	if(sync() < 0)
+		return e(Eio);
 	return ref Rmsg.Wstat(t.tag);
 }
 
@@ -3745,17 +3748,21 @@ purgebuf(xf: ref Xfs)
 	}
 }
 
-sync()
+# -1 if something could not be written
+sync(): int
 {
+	r := 0;
 	for(p := 0; p < NIOBUF; p++) {
 		if(!(iobuf[p].flags & BMOD))
 			continue;
 
 		if(iobuf[p].flags & BMOD){
-			twrite(iobuf[p]);
+			if(twrite(iobuf[p]) < 0)
+				r = -1;
 			iobuf[p].flags &= ~(BMOD|BIMM);
 		}
 	}
+	return r;
 }
 
 
@@ -3781,8 +3788,11 @@ freesect(p: ref Iosect)
 deverror(name: string, xf: ref Xfs, addr,n,nret: int): int
 {
 	if(nret < 0) {
-		if(iodebug)
-			chat(sys->sprint("%s errstr=\"%r\"...", name));
+		# the volume is served no more, and what was still to be
+		# written to it is lost: nothing else says so to whoever
+		# closed a file since
+		sys->fprint(sys->fildes(2), "dossrv: %s: %s error at sector %d: %r: no longer served; changes not yet written are lost\n",
+			xf.name, name, addr);
 		xf.dev = nil;
 		return -1;
 	}

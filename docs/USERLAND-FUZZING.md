@@ -210,6 +210,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `outlinefont` (`pdf`) | a glyph far larger than its page was made whole: a page took 9 seconds |
 | `mermaid` | an axis title with no closing quote an array bounds error; a Gantt chart of some hundred thousand years never finished; a pie's angles wrong from a value of 5826 |
 | `mk` | in Limbo: `${V}` was `V` with a `~` after it; `-k` ended at the first error, of an assertion; an error in a mkfile with a hundred or so backquoted commands before it was waited for ever; an array bounds error for a name past 1000 characters or `${V:%x}`. In C: the same names written past their buffers; `-k` exited 0 after errors. Both: a character of several bytes at the end of a buffer dropped the rest of its line; a mkfile that includes itself (`tools/mkfuzz`, `CASES`) |
+| `git/pull` `git/fetch` | new commits could not be pulled into a clone with one branch: git's second ACK was taken for the pack |
 | `git/commit` | a branch whose file was empty or could not be read had the new commit written over it with no parent: its history was no branch's |
 | `mdhtml` | a NUL in the text dropped the rest of its line's HTML, end tags too, from `htmlsafe` as well |
 | `limbo` | `a = array[] of {a[1], a[0]}` read the new array: both compilers (`limbo_arrayinit_test`); `len` of a constant with a NUL in it counted to the NUL (`limbo_fold_test`) |

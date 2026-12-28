@@ -426,7 +426,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on" && !(framepg != nil && noscripts(framepg.doc, frameel));
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0, 0);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting, nil), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0, 0, nil, nil, nil);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -600,7 +600,10 @@ rebuild(p: ref Pg)
 	layout->setscrolls(p.scrolls);
 	layout->setpins(p.pins);
 	layout->setcolstate(p.state);
+	layout->settouched(p.touched);
 	layout->lay(p.root, p.width, p.height);
+	if(!p.wheeling)
+		autos(p, layout->autoscrolls());
 	phase("rebuild: laid out");
 	fitimages(p, p.root);
 	phase("rebuild: images fitted");
@@ -625,6 +628,45 @@ rebuild(p: ref Pg)
 		cqpass(p);
 	for(; held != nil; held = tl held)
 		hold(p, hd held, outs);
+}
+
+# what a layout has scrolled itself, and has gone from where it was
+autos(p: ref Pg, l: list of (int, int, int))
+{
+	if(p.autos == nil && l == nil)
+		return;
+	for(n := l; n != nil; n = tl n) {
+		(k, x, y) := hd n;
+		(ox, oy) := (0, 0);
+		for(o := p.autos; o != nil; o = tl o)
+			if((hd o).t0 == k)
+				(nil, ox, oy) = hd o;
+		if((x != ox || y != oy) && k != 0) {
+			for(m := p.automoved; m != nil && hd m != k; m = tl m)
+				;
+			if(m == nil)
+				p.automoved = k :: p.automoved;
+		}
+	}
+	p.autos = l;
+	# (it stays there when it has no target to go to any more)
+	for(n = l; n != nil; n = tl n)
+		if((hd n).t0 > 0)
+			for(t := p.scrolls; ; t = tl t)
+				if(t == nil || (hd t).t0 == (hd n).t0) {
+					if(t == nil)
+						p.scrolls = hd n :: p.scrolls;
+					else if((hd t).t1 != (hd n).t1 || (hd t).t2 != (hd n).t2) {
+						sl: list of (int, int, int);
+						for(o := p.scrolls; o != nil; o = tl o)
+							if((hd o).t0 == (hd n).t0)
+								sl = hd n :: sl;
+							else
+								sl = hd o :: sl;
+						p.scrolls = sl;
+					}
+					break;
+				}
 }
 
 # what its window shows of p, held as far as it has been
@@ -674,6 +716,21 @@ loadanchors(): int
 hold(p: ref Pg, h: ref Scrollanchor->Held, was: array of byte)
 {
 	(dx, dy) := scrollanchor->moved(p.root, inwindow(p), h);
+	for(al := p.autos; al != nil; al = tl al)	# (or is where its scroll-initial-target has it)
+		if((hd al).t0 == h.scroller) {
+			for(t := p.touched; t != nil && hd t != h.scroller; t = tl t)
+				;
+			if(t == nil)
+				return;
+		}
+	if(h.scroller != 0)
+		for(tl1 := layout->snaptargets(p.doc); tl1 != nil; tl1 = tl tl1)
+			if((hd tl1).t0 == h.scroller) {	# (it has gone with what it is snapped to: Scroll Snap 1 6.2)
+				if((hd tl1).t1 != 0)
+					dx = 0;
+				if((hd tl1).t2 != 0)
+					dy = 0;
+			}
 	if(dx == 0 && dy == 0 || switched(p, h.scroller, was))
 		return;
 	if(h.scroller == 0) {
@@ -800,10 +857,11 @@ movetimes(p: ref Pg): int
 	new := style->timelinesasked(p.doc);
 	if(new == nil && p.asks == nil)
 		return 0;
+	fresh := new;
 	for(l := p.asks; l != nil; l = tl l) {	# (those not styled since)
 		a := hd l;
 		styled := a.n >= p.doc.n || a.n >= len p.computed.st || p.computed.st[a.n] == nil;
-		for(m := new; m != nil && !styled; m = tl m)
+		for(m := fresh; m != nil && !styled; m = tl m)
 			styled = (hd m).n == a.n && (hd m).pse == a.pse;
 		if(!styled)
 			new = a :: new;
@@ -814,9 +872,9 @@ movetimes(p: ref Pg): int
 	moved := 0;
 	for(l = p.asks; l != nil; l = tl l) {
 		(a, b) := (timeof(p.times, (hd l).key), timeof(times, (hd l).key));
-		if(a == nil && b == nil || a != nil && b != nil && a.p == b.p && a.atend == b.atend)
+		if(a == nil && b == nil || a != nil && b != nil && a.p == b.p && a.atend == b.atend && sameoffs(a.offs, b.offs))
 			continue;
-		if(a != nil && b != nil && (a.p < 0.0 && b.p < 0.0 || a.p > 1.0 && b.p > 1.0))
+		if(a != nil && b != nil && sameoffs(a.offs, b.offs) && (a.p < 0.0 && b.p < 0.0 || a.p > 1.0 && b.p > 1.0))
 			continue;	# (before it, or past it)
 		moved = 1;
 		dom->restyle(p.doc, (hd l).n);
@@ -824,6 +882,14 @@ movetimes(p: ref Pg): int
 	p.times = times;
 	style->settimes(times);
 	return moved;
+}
+
+sameoffs(a, b: list of real): int
+{
+	for(; a != nil && b != nil; (a, b) = (tl a, tl b))
+		if(hd a != hd b)
+			return 0;
+	return a == nil && b == nil;
 }
 
 timeof(l: list of ref Style->Tltime, key: string): ref Style->Tltime
@@ -3536,7 +3602,7 @@ Fontsrc: adt {
 plockp(p: ref Pg)
 {
 	plock();
-	layout->snapping(1);	# (whoever held it last may have been killed as it scrolled)
+	layout->snapping(!p.wheeling);	# (whoever held it last may have been killed as it scrolled)
 	{
 		layout->fontmod()->useset(p.fonts);
 	} exception e {
@@ -7084,7 +7150,7 @@ curenv(): ref Env
 {
 	if(curpg != nil)
 		return curpg.env;
-	return ref Env(1024, 768, pxscale, 0, 0, 0, 0, 0, 0, 0);
+	return ref Env(1024, 768, pxscale, 0, 0, 0, 0, 0, 0, 0, nil);
 }
 
 # ---- an svg's text (SVG 2 §11) ----

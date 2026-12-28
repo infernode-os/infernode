@@ -260,6 +260,8 @@ page1(h: ref Js->Host): string
 			ev.reply <-= hook("event", array[] of {strv("click"), num(real ev.node), num(real ev.x), num(real ev.y), num(real ev.only)});
 		Press =>
 			ev.reply <-= hook("event", array[] of {strv("press"), num(real ev.node), num(real ev.x), num(real ev.y), undef});
+		Wheel =>
+			ev.reply <-= hook("event", array[] of {strv("wheel"), num(real ev.node), num(real ev.x), num(real ev.y), strv(string ev.dx + " " + string ev.dy)});
 		Input =>
 			ev.reply <-= hook("event", array[] of {strv("input"), num(real ev.node), undef, undef, undef});
 		Submit =>

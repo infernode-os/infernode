@@ -1329,7 +1329,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		} else if(prefix(pseudo, "picker") && pseudo != "picker-icon") {
 			if((pseudo = pickername(pseudo)) == nil)
 				return nil;
-		} else if(pseudo == "scroll-marker" || pseudo == "column::scroll-marker")
+		} else if(pseudo == "scroll-marker" || pseudo == "scroll-marker-group" || pseudo == "column::scroll-marker")
 			pseudo += pestates;
 		if(pseudo == "slotted") {
 			# A::slotted(B) (CSS Scoping §3.2.2): B a light node, A the
@@ -1657,7 +1657,7 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				}
 				if(!knownpseudo(nm))
 					return (nil, i, nil);	# an unknown pseudo-class invalidates the rule
-				if(pseudo == "scroll-button" || pseudo == "scroll-marker" || pseudo == "column::scroll-marker") {
+				if(pseudo == "scroll-button" || pseudo == "scroll-marker" || pseudo == "scroll-marker-group" || pseudo == "column::scroll-marker") {
 					# a state of the pseudo-element, not of its
 					# element (::scroll-button(up):enabled,
 					# ::scroll-marker:target-current): kept with its
@@ -1669,6 +1669,10 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					return (nil, i, nil);
 				s = ref Simple(Spseudo, nm, 0, nil, 0, 0, 0, nil);
 			Kfunction =>
+				if((ps := pestatefn(pt)) != nil && (pseudo == "scroll-button" || pseudo == "scroll-marker" || pseudo == "scroll-marker-group" || pseudo == "column::scroll-marker")) {
+					pestates += "|" + ps;
+					continue;
+				}
 				s = pseudofn(pt, parent);
 				if(ishighlight(pseudo) && !(pseudo == "search-text" && lower(pt.s) == "not" && tostring(pt.kids) == ":current"))
 					return (nil, i, nil);
@@ -1772,6 +1776,43 @@ pefollows(pseudo: string): int
 	return !ishighlight(pseudo);
 }
 
+# :is(:hover, :focus) and the like of a pseudo-element, as pestates has
+# it: is(hover,focus); nil if it is of anything but pseudo-classes
+pestatefn(t: ref Tok): string
+{
+	nm := lower(t.s);
+	if(nm != "is" && nm != "where" && nm != "not")
+		return nil;
+	r := "";
+	want := 0;	# 0 a colon, 1 a name, 2 a comma
+	for(i := 0; i < len t.kids; i++) {
+		k := t.kids[i];
+		case k.kind {
+		Kws =>
+			;
+		Kcolon =>
+			if(want != 0)
+				return nil;
+			want = 1;
+		Kident =>
+			if(want != 1 || !knownpseudo(lower(k.s)))
+				return nil;
+			r += lower(k.s);
+			want = 2;
+		Kcomma =>
+			if(want != 2)
+				return nil;
+			r += ",";
+			want = 0;
+		* =>
+			return nil;
+		}
+	}
+	if(want != 2)
+		return nil;
+	return nm + "(" + r + ")";
+}
+
 ishighlight(pseudo: string): int
 {
 	case pseudo {
@@ -1809,7 +1850,7 @@ pseudoclasses := array[] of {
 	"only-child", "only-of-type", "open", "optional", "out-of-range", "past",
 	"paused", "picture-in-picture", "placeholder-shown", "playing",
 	"popover-open", "read-only", "read-write", "required", "root", "scope",
-	"target", "target-current", "target-within", "user-invalid", "user-valid", "valid", "visited", "xr-overlay",
+	"target", "target-after", "target-before", "target-current", "target-within", "user-invalid", "user-valid", "valid", "visited", "xr-overlay",
 };
 
 knownpseudo(nm: string): int

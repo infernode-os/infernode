@@ -1864,6 +1864,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		Style->SNblock =>	axis = "block";
 		Style->SNinline =>	axis = "inline";
 		Style->SNboth =>	axis = "both";
+		Style->SNboth | Style->SNpair =>	axis = "pair";
 		}
 		if(st.snaptype & Style->SNmandatory)
 			axis += " mandatory";
@@ -1908,6 +1909,14 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.tryord == 0)
 			return f;
 		return o + " " + f;
+	"scroll-snap-stop" =>
+		if(st.snapstop)
+			return "always";
+		return "normal";
+	"scroll-initial-target" =>
+		if(st.initarget)
+			return "nearest";
+		return "none";
 	"scroll-snap-align" =>
 		snaps := array[] of {"none", "start", "end", "center"};
 		return two(snaps[st.snapalign & 3], snaps[st.snapalign >> 2 & 3]);

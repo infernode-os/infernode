@@ -2470,6 +2470,8 @@ webparts(family: string, weight, style: int, slant, stretch, size: real, vars: l
 	# again without any that could not be
 	faces: list of ref Web;
 	best := 0;
+	if((family = webname(family)) == nil)
+		return (nil, 0);
 	for(;;) {
 		(faces, best) = choose(family, weight, style, slant, stretch);
 		if(faces == nil)
@@ -2630,8 +2632,21 @@ choose(family: string, weight, style: int, slant, stretch: real): (list of ref W
 }
 
 # whether a family is one the document downloaded
+# The name @font-face rules are looked for by: none for a generic
+# family, which no rule defines; a quoted one is a name like any other
+# (Style's families keeps its quote)
+webname(f: string): string
+{
+	if(generic(f))
+		return nil;
+	if(f != nil && f[0] == '"')
+		return f[1:];
+	return f;
+}
+
 isweb(family: string): int
 {
+	family = webname(family);
 	for(l := webfaces; l != nil; l = tl l)
 		if((hd l).family == family && !(hd l).bad)
 			return 1;

@@ -3488,11 +3488,18 @@ Session.scrollto(s: self ref Session, x, y: int)
 	if(x < 0 && x < (lx := s.pageleft()))
 		x = lx;
 	lock(s);
+	(ox, oy) := (s.scrollx, s.scroll);
 	s.scroll = y;
 	s.scrollx = x;
 	if(s.pg != nil)
 		(s.pg.wx, s.pg.wy) = (x, y);
 	restyled := viewat(s.pg, x, y);
+	if((pg := s.pg) != nil && !pg.wheeling && (x != ox || y != oy) && pg.root != nil && pg.root.st != nil && pg.root.st.snaptype != 0) {
+		# the window comes to rest at a snap position too, once still
+		if(s.wheelbox.t0 != -1)
+			s.wheelbox = (-1, ox, oy);
+		spawn settle(s, pg, ++s.wheeled);
+	}
 	unlock(s);
 	if(restyled)
 		event(s, "update");
@@ -3638,7 +3645,33 @@ Session.hover(s: self ref Session, x, y: int)
 		{
 			while(n > 0 && n < pg.doc.n && pg.doc.nodes[n].kind != Dom->Element)
 				n = pg.doc.nodes[n].parent;
-			changed = pg.hover(n);
+			pname := "";
+			if(n > 0 && n < pg.doc.n)
+				(pname, nil) = markerat(pg, n, x, y);
+			changed = psehover(pg, n, pname);
+			gn := 0;
+			if(n > 0 && pg.computed != nil && pg.computed.smgroup != nil && pg.root != nil) {
+				hb: ref Box;
+				pg.take();
+				{
+					(nil, hb) = layout->boxat(pg.root, Point(x, y));
+				} exception e {
+				"*" =>
+					pg.give();
+					raise e;
+				}
+				pg.give();
+				for(; hb != nil && gn == 0; hb = hb.parent)
+					if(hb.pse == 3)
+						gn = hb.node;
+			}
+			if((gn != 0 || pg.env.pse != nil) && (mst := markst(pg)).group != gn) {
+				restyled(pg.doc, mst.group);
+				restyled(pg.doc, gn);
+				mst.group = gn;
+				changed = 1;
+			}
+			changed |= pg.hover(n);
 			if(changed && r == nil)
 				update(s, pg);	# (with scripts, laid out when next drawn or asked of)
 		} exception e {
@@ -4400,6 +4433,12 @@ Session.pinned(s: self ref Session): int
 
 Session.clickat(s: self ref Session, x, y: int): string
 {
+	return clickon(s, x, y, 0);
+}
+
+# told: its scripts have heard of the click on what scrolls when clicked
+clickon(s: ref Session, x, y, told: int): string
+{
 	if(s.held != nil && s.drag(x, y)) {
 		s.held = nil;
 		return nil;
@@ -4409,36 +4448,34 @@ Session.clickat(s: self ref Session, x, y: int): string
 	s.clicked = ref Point(x, y);
 	if(pg == nil || !trylock(s, 500))
 		return s.click(n);
-	(ok, tx, ty, what) := (0, 0, 0, 0);
-	sc: ref Box;
+	(ok, tx, ty, what, moved) := (0, 0, 0, 0, 0);
 	slider: ref Box;
 	{
-		ax, ay: int;
+		b: ref Box;
 		pg.take();
 		{
-			(nil, b) := layout->boxat(pg.root, Point(x, y));
+			(nil, b) = layout->boxat(pg.root, Point(x, y));
 			if(b != nil && b.node == n && n > 0 && b.kind == Layout->Kreplaced && kindof(pg.doc, n) == "range" && !disabled(pg.doc, n))
 				slider = b;
-			(ok, sc, tx, ty, what) = layout->markeract(pg.root, pg.computed, b, s.scrollx, s.scroll);
-			if(ok && sc != nil) {
-				(ox, oy, nil, nil, nil, nil) := layout->scrollof(sc);
-				(dx, dy) := (0, 0);
-				if(what == 0)
-					(dx, dy) = (tx - ox, ty - oy);
-				(ax, ay) = layout->snapto(sc, tx, ty, dx, dy);
-			}
+			if(!told)
+				(ok, nil, nil, nil, nil) = layout->markeract(pg.root, pg.computed, b, s.scrollx, s.scroll);
 		} exception e {
 		"*" =>
 			pg.give();
 			raise e;
 		}
 		pg.give();
-		if(ok && sc != nil) {
-			keepscroll(pg, layout->scrollkey(sc), ax, ay);
-			keeppin(pg, layout->scrollkey(sc), what);
-			pg.scrolled();
-		} else if(ok)
-			keeppin(pg, 0, what);
+		if(ok && realmof(s) != nil) {
+			# its element hears of the click first, and may have it
+			# do nothing; it is then where it is after that
+			unlock(s);
+			reply := chan[1] of int;
+			if(ask(s, ref Event.Click(n, x, y, 3, reply), reply) || s.pg != pg)
+				return nil;
+			return clickon(s, x, y, 1);
+		}
+		if(ok || told)
+			(ok, tx, ty, what, moved) = activate(s, pg, b);
 	} exception e {
 	"*" =>
 		fault(s, "a scroll marker", e);
@@ -4457,12 +4494,20 @@ Session.clickat(s: self ref Session, x, y: int): string
 		}
 		return s.set(n, layout->slideto(slider, at));
 	}
-	if(!ok)
+	if(!ok) {
+		if(told)
+			return nil;
 		return s.click(n);
-	if(sc == nil) {
+	}
+	if(ok == 2) {
 		s.scrollto(tx, ty);
 		keeppin(pg, 0, what);
 		pg.scrolled();
+	}
+	r := realmof(s);
+	if(moved != 0 && r != nil && r.pg == pg && !r.scrolling) {
+		r.scrolling = 1;
+		spawn telling(r, moved);
 	}
 	event(s, "update");
 	return nil;
@@ -5093,6 +5138,10 @@ Realm: adt {
 	latern:	int;
 	asking:	int;		# a process is passing them on
 	asklk:	chan of int;
+	titled:	int;	# the document's generation when its title was last looked at
+	wheels:	int;	# its scripts listen for wheel events: 1, or 3 if they may take one
+	snapway:	int;	# how its next scroll snaps (hcomputed's snapway)
+	snapped:	Point;	# where the window would have
 };
 
 Canvasreq: adt {
@@ -5211,7 +5260,7 @@ hasscripts(d: ref Doc): int
 newrealm(s: ref Session, g: int, pg: ref Pg): ref Realm
 {
 	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil,
-		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil, nil, 0, 0, chan[1] of int);
+		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil, nil, 0, 0, chan[1] of int, pg.doc.gen, 0, 0, Point(0, 0));
 	pg.timed = 1;	# (lib/js/animate.js)
 	if(pg.animated) {
 		# styled again, for its animations to be the realm's to keep
@@ -6141,6 +6190,11 @@ rmtree(path: string)
 }
 
 # an event to the page's realm, and whether a handler prevented its default
+askfor(s: ref Session, e: ref Event, reply: chan of int)
+{
+	ask(s, e, reply);
+}
+
 ask(s: ref Session, e: ref Event, reply: chan of int): int
 {
 	r := realmof(s);
@@ -6340,12 +6394,34 @@ resnap(r: ref Realm)
 {
 	s := r.s;
 	root := r.pg.root;
-	if(root == nil || root.st == nil || root.st.snaptype == 0 && layout->snaptargets(r.pg.doc) == nil)
+	if(root == nil || root.st == nil)
 		return;
 	(x, y) := (s.scrollx, s.scroll);
+	init := 0;
+	for(al := r.pg.autos; al != nil; al = tl al)
+		if((hd al).t0 == 0) {	# (its scroll-initial-target)
+			for(tl0 := r.pg.touched; tl0 != nil && hd tl0 != 0; tl0 = tl tl0)
+				;
+			if(tl0 == nil) {
+				init = 1;
+				(nil, x, y) = hd al;
+				(w, nil) := r.pg.pagewidth();
+				if(x > w - s.width)
+					x = w - s.width;
+				if(y > (h := r.pg.pageheight()) - s.height)
+					y = h - s.height;
+				if(x < 0)
+					x = 0;
+				if(y < 0)
+					y = 0;
+			}
+		}
+	if(!init && root.st.snaptype == 0 && layout->snaptargets(r.pg.doc) == nil)
+		return;
+	was := r.pg.touched;
 	r.pg.take();
 	{
-		(x, y) = layout->snapview(root, x, y, s.width, s.height, 1);
+		(x, y) = layout->snapview(root, x, y, 0, 0, s.width, s.height, 1);
 	} exception {
 	"*" =>
 		;
@@ -6356,6 +6432,7 @@ resnap(r: ref Realm)
 	(s.scrollx, s.scroll) = (x, y);
 	(r.pg.wx, r.pg.wy) = (x, y);
 	viewat(r.pg, x, y);
+	r.pg.touched = was;
 	alt {
 	r.reqs <-= ref Req.Scroll(x, y) =>
 		;
@@ -6404,6 +6481,10 @@ styled(r: ref Realm)
 	d := r.pg.doc;
 	if(d.gen == r.styled || d.gen == r.laidout)
 		return;
+	if(r.pg.state != nil) {	# (some are by where things are: :target-current)
+		laidout(r);
+		return;
+	}
 	{
 		dolay(r.s, r.pg, Lrestyle, 0, 0);
 	} exception e {
@@ -6438,7 +6519,8 @@ hunlock(id: int)
 	# (laidout), not here: a page's scripts change the document in task
 	# after task, and each was a layout of the whole (BBC: 28 in ten
 	# seconds, 190 ms each)
-	if(r.s.pg == r.pg && r.pg.doc.gen != r.laidout) {
+	if(r.s.pg == r.pg && r.pg.doc.gen != r.titled) {
+		r.titled = r.pg.doc.gen;	# (not when laid out: a task may lay it out itself)
 		t := doctitle(r.pg.doc);
 		if(t != r.pg.title) {
 			r.pg.title = t;
@@ -6613,6 +6695,173 @@ htextrects(id: int, sel: string, show: int): array of int
 	return v;
 }
 
+# the scroll marker or button of n that is at x, y of the page: which
+# it is, "" for none, and the scroller it is for
+markerat(pg: ref Pg, n, x, y: int): (string, int)
+{
+	c := pg.computed;
+	if(c == nil || n <= 0 || n >= len c.st || pg.root == nil)
+		return ("", 0);
+	if((c.scrollmarker == nil || c.scrollmarker[n] == nil) && (c.sbutton == nil || c.sbutton[n] == nil) && (c.colmarker == nil || c.colmarker[n] == nil))
+		return ("", 0);
+	name := "";
+	owner := 0;
+	pg.take();
+	{
+		(nil, b) := layout->boxat(pg.root, Point(x, y));
+		m: ref Box;
+		for(; b != nil && b.node == n; b = b.parent)
+			if(b.pse == 4)
+				m = b;
+		if(m != nil && c.sbutton != nil && (sb := c.sbutton[n]) != nil)
+			for(i := 0; i < len sb && i < len buttonnames; i++)
+				if(sb[i] != nil && m.st == sb[i])
+					(name, owner) = (buttonnames[i], n);
+		if(m != nil && name == "")
+			for(g := m.parent; g != nil; g = g.parent)
+				if(g.pse == 3) {
+					if(c.scrollmarker != nil && c.scrollmarker[n] != nil && !columnmarker(c, m))
+						(name, owner) = ("scroll-marker", g.node);
+					else if(columnmarker(c, m)) {
+						i := 0;
+						for(j := 0; j < len m.parent.kids && m.parent.kids[j] != m; j++)
+							if(m.parent.kids[j].node == n && columnmarker(c, m.parent.kids[j]))
+								i++;
+						(name, owner) = ("column-" + string i, g.node);
+					}
+					break;
+				}
+	} exception e {
+	"*" =>
+		pg.give();
+		raise e;
+	}
+	pg.give();
+	return (name, owner);
+}
+
+buttonnames := array[] of {"scroll-button(block-start)", "scroll-button(inline-start)", "scroll-button(inline-end)", "scroll-button(block-end)"};
+
+markst(pg: ref Pg): ref Style->Psest
+{
+	if(pg.env.pse == nil)
+		pg.env.pse = ref Style->Psest(0, "", 0, "", 0, 0, 0);
+	return pg.env.pse;
+}
+
+psehover(pg: ref Pg, n: int, name: string): int
+{
+	if(name == "")
+		n = 0;
+	if(pg.env.pse == nil && n == 0)
+		return 0;
+	p := markst(pg);
+	if(p.hovern == n && p.hover == name)
+		return 0;
+	old := p.hovern;
+	(p.hovern, p.hover) = (n, name);
+	restyled(pg.doc, old);
+	restyled(pg.doc, n);
+	return 1;
+}
+
+restyled(d: ref Doc, n: int)
+{
+	if(n > 0 && n < d.n)
+		dom->statechanged(d, n);
+}
+
+columnmarker(c: ref Style->Computed, b: ref Box): int
+{
+	return c.colmarker != nil && b.node < len c.colmarker && (cm := c.colmarker[b.node]) != nil && (b.st == cm[0] || b.st == cm[1]);
+}
+
+# the markers of scroller n's group, in the order of what they are of
+markersof(pg: ref Pg, n: int): list of int
+{
+	r: list of int;
+	c := pg.computed;
+	if(c == nil || c.scrollmarker == nil)
+		return nil;
+	for(i := len c.scrollmarker - 1; i > 0; i--)
+		if(c.scrollmarker[i] != nil && (b := markerbox(pg, i, "scroll-marker")) != nil) {
+			for(g := b.parent; g != nil && g.pse != 3; g = g.parent)
+				;
+			if(g != nil && g.node == n)
+				r = i :: r;
+		}
+	return r;
+}
+
+# whether an ancestor of n has a ::scroll-marker-group
+hasmarkers(pg: ref Pg, n: int): int
+{
+	for(p := pg.doc.nodes[n].parent; p > 0; p = pg.doc.nodes[p].parent)
+		if((st := pg.stylefor(p)) != nil && st.smgroup)
+			return 1;
+	return 0;
+}
+
+markerbox(pg: ref Pg, n: int, name: string): ref Box
+{
+	c := pg.computed;
+	want: ref Style->St;
+	if(name == "scroll-marker") {	# (its style may be a copy: blockified in its group)
+		for(l := layout->boxes(pg.root, n); l != nil; l = tl l)
+			if((hd l).pse == 4 && !columnmarker(c, hd l))
+				for(g := (hd l).parent; g != nil; g = g.parent)
+					if(g.pse == 3)
+						return hd l;
+		return nil;
+	} else if(c.sbutton != nil && n < len c.sbutton && (sb := c.sbutton[n]) != nil)
+		for(i := 0; i < len sb && i < len buttonnames; i++)
+			if(buttonnames[i] == name)
+				want = sb[i];
+	if(want == nil)
+		return nil;
+	for(l := layout->boxes(pg.root, n); l != nil; l = tl l)
+		if((hd l).pse == 4 && (hd l).st == want)
+			return hd l;
+	return nil;
+}
+
+# what activating a scroll marker or button does: its scroller scrolled,
+# 1; 2 where the page is to be, to x, y; 0 if it does nothing
+activate(s: ref Session, pg: ref Pg, b: ref Box): (int, int, int, int, int)
+{
+	(ok, ax, ay, what, moved) := (0, 0, 0, 0, 0);
+	sc: ref Box;
+	pg.take();
+	{
+		tx, ty: int;
+		(ok, sc, tx, ty, what) = layout->markeract(pg.root, pg.computed, b, s.scrollx, s.scroll);
+		(ax, ay) = (tx, ty);
+		if(ok && sc != nil) {
+			(ox, oy, nil, nil, nil, nil) := layout->scrollof(sc);
+			(dx, dy) := (0, 0);
+			if(what == 0)
+				(dx, dy) = (tx - ox, ty - oy);
+			(ax, ay) = layout->snapto(sc, tx, ty, dx, dy);
+			if(ax != ox || ay != oy)
+				moved = sc.node;
+		}
+	} exception e {
+	"*" =>
+		pg.give();
+		raise e;
+	}
+	pg.give();
+	if(ok && sc != nil) {
+		keepscroll(pg, layout->scrollkey(sc), ax, ay);
+		keeppin(pg, layout->scrollkey(sc), what);
+		pg.scrolled();
+	} else if(ok) {
+		keeppin(pg, 0, what);
+		ok = 2;
+	}
+	return (ok, ax, ay, what, moved);
+}
+
 hfocus(id, n: int)
 {
 	r := realmbyid(id);
@@ -6624,6 +6873,11 @@ hfocus(id, n: int)
 			return;
 		r.pg.env.active = n;
 	} else {
+		if((ps := r.pg.env.pse) != nil && ps.focusn != 0) {
+			restyled(r.pg.doc, ps.focusn);
+			restyled(r.pg.doc, ps.owner);
+			(ps.focusn, ps.focus, ps.owner, ps.ring) = (0, "", 0, 0);
+		}
 		if(r.pg.env.focus == n)
 			return;
 		r.pg.env.focus = n;
@@ -7245,21 +7499,24 @@ hbox1(r: ref Realm, n, sx, sy: int): (int, int, int, int, int)
 		if((sx != 0 || sy != 0) && !fixedbox(r.pg.root, b))
 			sx = sy = 0;
 		seenbox = b;
+		how := 1;	# (16 more: zoomed, "\0zoom")
+		if(b.st.zoom != 1.0)
+			how += 16;
 		if(b.kind == Layout->Kinline && (fr := inlinerects(b)) != nil) {
 			u := pagerect(r.pg.root, b, hd fr);	# (in vertical text: position-sticky-writing-modes)
 			for(fr = tl fr; fr != nil; fr = tl fr)
 				u = u.combine(pagerect(r.pg.root, b, hd fr));
-			return (1, cssn(u.min.x + sx), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
+			return (how, cssn(u.min.x + sx), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
 		}
 		(x, y, w, h) := physrect(r.pg.root, b, absx(b), absy(b), b.w, b.h);
 		if(b.inl && w == b.w && b.orth == nil && (f := layout->widthfrac(b)) != 0.0) {
 			# (4 and 8 more: a pixel less or more by its width alone, as offsetWidth has it)
 			case cssn(int (real w + f)) - cssn(w) {
-			-1 =>	return (1 + 4, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
-			1 =>	return (1 + 8, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
+			-1 =>	return (how + 4, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
+			1 =>	return (how + 8, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
 			}
 		}
-		return (1, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
+		return (how, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
 	}
 	return (0, 0, 0, 0, 0);
 }
@@ -7526,6 +7783,118 @@ hcomputed(id, n: int, prop: string): string
 			return "1";
 		return "0";
 	}
+	if(prefix(prop, "\u0000markerat ")) {	# the scroll marker or button of n at a point of the page, and its scroller (keys.js)
+		laidout(r);
+		(nil, pa) := sys->tokenize(prop, " ");
+		if(len pa != 3)
+			return "";
+		(mk, mo) := markerat(r.pg, n, int hd tl pa, int hd tl tl pa);
+		if(mk == "")
+			return "";
+		tabs := "";
+		if((os := r.pg.stylefor(mo)) != nil && os.smtabs)
+			tabs = " tabs";
+		return sys->sprint("%s %d%s", mk, mo, tabs);
+	}
+	if(prefix(prop, "\u0000psefocus ")) {	# (keys.js's markfocus)
+		(nil, pa) := sys->tokenize(prop, " ");
+		if(len pa != 4)
+			return "";
+		ps := markst(r.pg);
+		r.pg.env.focus = 0;
+		for(ol := ps.focusn :: ps.owner :: n :: int hd tl tl pa :: nil; ol != nil; ol = tl ol)
+			restyled(d, hd ol);
+		(ps.focusn, ps.focus, ps.owner, ps.ring) = (n, hd tl pa, int hd tl tl pa, int hd tl tl tl pa);
+		d.gen++;
+		return "";
+	}
+	if(prop == "\u0000markers") {	# the elements whose markers are in scroller n's group
+		laidout(r);
+		s := "";
+		for(ml := markersof(r.pg, n); ml != nil; ml = tl ml)
+			if((ss := r.pg.state) != nil && hd ml < len ss && ss[hd ml] & Style->Stcurrent)
+				s += " *" + string hd ml;
+			else
+				s += " " + string hd ml;
+		return s;
+	}
+	if(prop == "\u0000settling") {	# whether n, scrolled by a wheel, is still to snap (settle)
+		if(r.s.wheelbox.t0 == n || r.s.wheelbox.t0 == -1 && n == r.pg.doc.root())
+			return "1";
+		return "";
+	}
+	if(prefix(prop, "\u0000wheels ")) {
+		r.wheels |= int prop[len "\u0000wheels ":];
+		return "";
+	}
+	if(prefix(prop, "\u0000snapway ")) {	# how the next scroll by a script snaps: 1 by how far was said, 2 not at all, 4 only told (dom.js's scrollgo)
+		r.snapway = int prop[len "\u0000snapway ":];
+		return "";
+	}
+	if(prefix(prop, "\u0000snapdest ")) {	# where the window would snap to
+		(nil, w) := sys->tokenize(prop, " ");
+		r.snapway |= 4;
+		hscroll(id, int hd tl w, int hd tl tl w);
+		r.snapway = 0;
+		return sys->sprint("%d %d", cssn(r.snapped.x), cssn(r.snapped.y));
+	}
+	if(prefix(prop, "\u0000gliding ")) {	# whether any scroller is on its way
+		r.pg.wheeling = r.pg.wheeling & 1 | int prop[len "\u0000gliding ":] << 1;
+		return "";
+	}
+	if(prop == "\u0000anymarkers") {	# whether any element has a scroll marker or button (keys.js's taborder)
+		laidout(r);
+		if((c1 := r.pg.computed) != nil && (c1.scrollmarker != nil || c1.sbutton != nil))
+			return "1";
+		return "";
+	}
+	if(prop == "\u0000sbuttons") {	# n's scroll buttons that can be pressed
+		laidout(r);
+		s := "";
+		for(i := 0; i < len buttonnames; i++) {
+			if((bb := markerbox(r.pg, n, buttonnames[i])) == nil)
+				continue;
+			can := 0;
+			r.pg.take();
+			{
+				(can, nil, nil, nil, nil) = layout->markeract(r.pg.root, r.pg.computed, bb, r.s.scrollx, r.s.scroll);
+			} exception e {
+			"*" =>
+				r.pg.give();
+				raise e;
+			}
+			r.pg.give();
+			if(can && ((ss := r.pg.state) == nil || n >= len ss || ss[n] & Style->Stbs << i))
+				s += " " + buttonnames[i];
+		}
+		return s;
+	}
+	if(prefix(prop, "\u0000colfirst ")) {	# the first element that begins in its column, or after it
+		laidout(r);
+		k := 0;
+		r.pg.take();
+		{
+			k = layout->colfirst(r.pg.root, n, int prop[len "\u0000colfirst ":]);
+		} exception e {
+		"*" =>
+			r.pg.give();
+			raise e;
+		}
+		r.pg.give();
+		return string k;
+	}
+	if(prefix(prop, "\u0000activate ")) {	# (its marker's or button's: where the page is to be scrolled to, if that is what scrolls)
+		laidout(r);
+		if((mb := markerbox(r.pg, n, prop[len "\u0000activate ":])) == nil)
+			return "";
+		(ok, tx, ty, nil, moved) := activate(r.s, r.pg, mb);
+		hchanged(id);
+		if(ok == 2)
+			return sys->sprint("page %d %d", tx, ty);
+		if(moved != 0)
+			return string moved;
+		return "";
+	}
 	if(prefix(prop, "\u0000pseat ")) {	# the pseudo-elements of n at a point of the page, the outermost first (internals.js's pseudotarget)
 		laidout(r);
 		(nil, pa) := sys->tokenize(prop, " ");
@@ -7605,13 +7974,49 @@ hcomputed(id, n: int, prop: string): string
 		return layout->transform(t, c.st[n].transform, 1, innertext->lang(d, n));
 	}
 	if(prop == "\u0000cisautos") {	# those whose last size is to be remembered (dom.js)
-		if(!r.pg.cisautos())
+		if(!(r.pg.cisautos() & 1))
 			return "";
 		styled(r);
 		s := "";
 		if((c := r.pg.computed) != nil)
 			for(i := 1; i < len c.st; i++)
 				if(c.st[i] != nil && c.st[i].cisauto)
+					s += " " + string i;
+		return s;
+	}
+	if(prop == "\u0000cvany") {
+		if(r.pg.cisautos() & 2 || r.pg.autos != nil)
+			return "1";
+		return "";
+	}
+	if(prop == "\u0000moved") {	# the scrollers layouts have scrolled since last asked
+		if(r.pg.autos == nil && r.pg.automoved == nil)
+			return "";
+		laidout(r);
+		s := "";
+		for(ml := r.pg.automoved; ml != nil; ml = tl ml)
+			if(hd ml > 0)
+				s = " " + string hd ml + s;
+		r.pg.automoved = nil;
+		return s;
+	}
+	if(prop == "\u0000anchused") {
+		laidout(r);
+		s := "";
+		r.pg.take();
+		for(al := layout->anchused(r.pg.doc); al != nil; al = tl al)
+			s += string hd al + " ";
+		r.pg.give();
+		return s;
+	}
+	if(prop == "\u0000cvautos") {	# those of content-visibility: auto (dom.js's cvauto)
+		if(!(r.pg.cisautos() & 2))
+			return "";
+		styled(r);
+		s := "";
+		if((c := r.pg.computed) != nil)
+			for(i := 1; i < len c.st; i++)
+				if(c.st[i] != nil && c.st[i].cvis == 1)
 					s += " " + string i;
 		return s;
 	}
@@ -7675,6 +8080,11 @@ hcomputed(id, n: int, prop: string): string
 			}
 		return r.pg.timeline(n, tw, range);
 	}
+	if(prop == "\u0000zoom") {	# by it and all round it (dom.js's zoomby)
+		if(r.pg.computed == nil || n >= len r.pg.computed.st || r.pg.computed.st[n] == nil)
+			return "1";
+		return string r.pg.computed.st[n].zoom;
+	}
 	if(prop == "\u0000along") {	# how far along its scroll timeline (dom.js's scrollfinish)
 		for(tl0 := r.pg.times; tl0 != nil; tl0 = tl tl0)
 			if((hd tl0).n == n)
@@ -7737,7 +8147,7 @@ hcomputed(id, n: int, prop: string): string
 			;
 		else if(st == nil && d.nodes[n].kind == Dom->Element) {
 			# it has no box, and a style all the same
-			if(pseid != id || psen != n || psegen != d.gen || psew != which) {
+			if(pseid != id || psen != n || psegen != d.gen || psew != which || psec != c) {
 				psest = nil;
 				{
 					psest = r.pg.pseudoof(n, which);
@@ -7745,11 +8155,15 @@ hcomputed(id, n: int, prop: string): string
 				"*" =>
 					sys->fprint(sys->fildes(2), "charon: styling a pseudo-element: %s\n", e);
 				}
-				(pseid, psen, psegen, psew) = (id, n, d.gen, which);
+				(pseid, psen, psegen, psew, psec) = (id, n, d.gen, which, c);
+				if(which == "scroll-marker" && !hasmarkers(r.pg, n))
+					psest = nil;
 			}
 			st = psest;
 		}
 		if(st == nil) {
+			if(which == "scroll-marker" && !hasmarkers(r.pg, n))
+				return "";	# (in no scroller's group: there is none)
 			if(prop == "content")
 				case which {
 				"before" or "after" =>	return "none";
@@ -8067,6 +8481,7 @@ otherwise(r: ref Realm, id, n: int, st: ref Style->St, pre, prop: string): strin
 	return v;
 }
 
+psec: ref Style->Computed;
 (pseid, psen, psegen) := (0, 0, 0);	# the last pseudo-element with no box asked about
 psew: string;
 psest: ref Style->St;
@@ -8488,6 +8903,10 @@ hmatch(id, n: int, sel: string, scope: int): int
 		return -1;
 	if(scope < 0 || scope >= r.pg.doc.n || r.pg.doc.nodes[scope].kind != Dom->Element)
 		scope = 0;
+	if(r.pg.state != nil && contains(sel, ":target-")) {	# (as the page is laid out and scrolled)
+		laidout(r);
+		style->setstate(r.pg.state);
+	}
 	return matchsels(r, n, a, scope);
 }
 
@@ -8596,13 +9015,31 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 				if(k == nil && !pseudo(r.pg, set >> 1, hd kl))
 					k = hd kl;
 			(fx, fy) := layout->toframe(b, int (real x * d), int (real y * d), 0);
-			(ax, ay) = layout->snapfor(b, k, fx, fy);
+			(ox, oy, nil, nil, nil, nil) := layout->scrollof(b);
+			(dx, dy) := (0, 0);
+			layout->snappaging(r.snapway & 8);
+			if(r.snapway & 1)
+				(dx, dy) = (fx - ox, fy - oy);
+			if(r.snapway & 2)
+				(ax, ay) = layout->scrollto(b, fx, fy);
+			else if(r.snapway & 4)
+				(ax, ay) = layout->snapdest(b, k, fx, fy, dx, dy);
+			else
+				(ax, ay) = layout->snapfor(b, k, fx, fy, dx, dy);
+			layout->snappaging(0);
 		} exception e {
 		"*" =>
+			layout->snappaging(0);
 			r.pg.give();
 			raise e;
 		}
 		r.pg.give();
+		if(r.snapway & 4) {
+			r.snapway = 0;
+			(ax, ay) = layout->toframe(b, ax, ay, 1);
+			return (int (real ax / d), int (real ay / d), 0, 0, 0, 0);
+		}
+		r.snapway = 0;
 		keepscroll(r.pg, layout->scrollkey(b), ax, ay);
 		keeppin(r.pg, layout->scrollkey(b), set >> 1);
 		if(b.st.ellipsis)
@@ -8628,6 +9065,7 @@ viewat(pg: ref Pg, x, y: int): int
 		return 0;
 	(pg.vx, pg.vy) = (x, y);
 	keeppin(pg, 0, 0);
+	touch(pg, 0, x, y);
 	if(pg.state == nil && pg.asks == nil)
 		return 0;
 	pg.scrolled();
@@ -8664,10 +9102,27 @@ scrolledby(pg: ref Pg, n, dx, dy: int)
 	pg.dirs = (n, d) :: l;
 }
 
+# scroller n (0: the page) was scrolled to x, y by a person or a script
+touch(pg: ref Pg, n, x, y: int)
+{
+	for(l := pg.touched; l != nil && hd l != n; l = tl l)
+		;
+	if(l == nil)
+		pg.touched = n :: pg.touched;
+	al: list of (int, int, int);
+	for(a := pg.autos; a != nil; a = tl a)
+		if((hd a).t0 == n)
+			al = (n, x, y) :: al;
+		else
+			al = hd a :: al;
+	pg.autos = al;
+}
+
 # where n's box was scrolled to, for the layouts to come
 keepscroll(pg: ref Pg, n, x, y: int)
 {
 	keeppin(pg, n, 0);
+	touch(pg, n, x, y);
 	sl: list of (int, int, int);
 	for(o := pg.scrolls; o != nil; o = tl o)
 		if((hd o).t0 != n)
@@ -8687,7 +9142,21 @@ userscrolls(st: ref Style->St): int
 Session.wheel(s: self ref Session, x, y, dx, dy: int): int
 {
 	n := s.nodeat(x, y);
-	if(n == 0 || !trylock(s, 200))
+	if(n == 0)
+		return 0;
+	if((wr := realmof(s)) != nil && wr.wheels && s.pg != nil) {	# (its scripts first)
+		d := s.pg.doc;
+		m := n;
+		while(m > 0 && m < d.n && d.nodes[m].kind != Dom->Element)
+			m = d.nodes[m].parent;
+		reply := chan[1] of int;
+		if(wr.wheels & 2) {
+			if(ask(s, ref Event.Wheel(m, x, y, dx, dy, reply), reply))
+				return 1;
+		} else
+			spawn askfor(s, ref Event.Wheel(m, x, y, dx, dy, reply), reply);
+	}
+	if(!trylock(s, 200))
 		return 0;
 	pg := s.pg;
 	took := 0;
@@ -8778,6 +9247,31 @@ settle(s: ref Session, pg: ref Pg, turn: int)
 	moved := 0;
 	(key, x0, y0) := s.wheelbox;
 	s.wheelbox = (0, 0, 0);
+	if(key == -1) {
+		(x, y) := (s.scrollx, s.scroll);
+		pg.take();
+		{
+			(x, y) = layout->snapview(pg.root, x, y, x - x0, y - y0, s.width, s.height, 0);
+		} exception e {
+		"*" =>
+			fault(s, "scrolling", e);
+		}
+		pg.give();
+		if(x != s.scrollx || y != s.scroll) {
+			(s.scrollx, s.scroll) = (x, y);
+			(pg.wx, pg.wy) = (x, y);
+			viewat(pg, x, y);
+			moved = 1;
+		}
+		unlock(s);
+		if(moved) {
+			lazynear(s, y);
+			event(s, scrollevent(x, y));
+			event(s, "update");
+			tellscroll(s);
+		}
+		return;
+	}
 	{
 		n := key;
 		if(n < 0)
@@ -8970,13 +9464,25 @@ hscroll(id, x, y: int)
 		px = lx;
 	r.pg.take();
 	{
-		(px, py) = layout->snapview(r.pg.root, px, py, r.s.width, r.s.height, px == r.s.scrollx && py == r.s.scroll);
+		(dx, dy) := (0, 0);
+		layout->snappaging(r.snapway & 8);
+		if(r.snapway & 1)
+			(dx, dy) = (px - r.s.scrollx, py - r.s.scroll);
+		if(!(r.snapway & 2))
+			(px, py) = layout->snapview(r.pg.root, px, py, dx, dy, r.s.width, r.s.height, px == r.s.scrollx && py == r.s.scroll);
+		layout->snappaging(0);
 	} exception e {
 	"*" =>
+		layout->snappaging(0);
 		r.pg.give();
 		raise e;
 	}
 	r.pg.give();
+	if(r.snapway & 4) {	# (asked only: hcomputed's snapdest)
+		r.snapped = Point(px, py);
+		return;
+	}
+	r.snapway = 0;
 	if(py == r.s.scroll && px == r.s.scrollx)
 		return;
 	r.s.scroll = py;

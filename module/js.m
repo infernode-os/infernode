@@ -256,6 +256,11 @@ Js: module
 			node:	int;
 			x, y:	int;	# page coordinates
 			reply:	chan of int;
+		Wheel =>		# scrolled with the wheel over node n, by dx, dy; reply as Click
+			node:	int;
+			x, y:	int;	# page coordinates
+			dx, dy:	int;
+			reply:	chan of int;
 		Input =>		# a form control's value was changed by the user (the document has the new value)
 			node:	int;
 			reply:	chan of int;

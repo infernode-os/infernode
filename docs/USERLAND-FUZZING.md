@@ -74,6 +74,7 @@ says so.
 | `listen` `styxlisten` `grid/reglisten` `grid/regstyxlisten` `ventisrv` | `listeners_test`, `listen_exhausted_test.sh` |
 | `mk` | both, in C and in Limbo, against each other: `tools/mkfuzz`; `selfbuild_test.sh` |
 | `lockfs` | `lockfs_test`, `listen_exhausted_test.sh` |
+| `iostats` | every time a thousandth of what it was, every rate a thousandfold; a new file's writes given to its directory; 1099511 ms for a request refused |
 | `git/*`, the agent's `git` tool | fuzzed: whole and damaged repositories; random work against a model, given to the host's `git fsck`; `git_remote_test.sh`, against a real server |
 | `pipefs` `mload` `ramfile` `styxmon` `styxchat` `snapd` | fuzzed or read, their faults kept in `cases/` |
 | `mount` `unmount` `bind` | `mounts_test`; `nsmodel_test`, random binds against a model of the name space |
@@ -82,7 +83,6 @@ says so.
 | `yacc` | both, in C and in Limbo, against each other: `tools/yaccfuzz` |
 | `crypt` | `crypt_test`; files cut and changed at random |
 | `os` | `os_test` |
-| `iostats` | `iostats_test.sh`, against a file of known delay |
 | `limbo` | fuzzed with broken source, both compilers against each other: `tools/limbofuzz`; `limbo_refuse_test.sh` |
 | `mk` `yacc` `troff` | later: they read the user's own files |
 
@@ -98,6 +98,7 @@ slow or deep (`bigparse`).
 | `json` `csv` | the agent's tools, services | fuzzed; json against Python's |
 | `xml` | SVG pictures | fuzzed against expat |
 | `sexprs` | keys and certificates (spki) | fuzzed in every form |
+| `iostats` | `iostats_test.sh`, against a file of known delay |
 | `url` | web, git | fuzzed against urlsplit and urljoin |
 | `mailparse` `rfc822` | mail | fuzzed |
 | `readgif` `readpng` `pngload` `readxbitmap` `readpicfile` `imgload` (PPM) | web, mail, documents | fuzzed: files written from pixels in every form of the format must come back as them |
@@ -193,7 +194,6 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `date` `sleep` | a time too large for an int was another time |
 | `xargs` `time` `stream` | a command or file that was not found was success |
 | `daytime` | a date's year was counted to: ten seconds for a cookie or a mail with a year of ten digits; one past 2038 was in the past, and its cookie deleted; `06` was 1906; an `Expires` of 1970, how a site deletes a cookie, was taken for none |
-| `iostats` | every time a thousandth of what it was, every rate a thousandfold; a new file's writes given to its directory; 1099511 ms for a request refused |
 | `sh-std` | `rescue` caught everything, whatever its pattern; an exception raised in its handler was replaced by the first |
 | `ar` | `x` made a member wherever its name said (`../up`); a size below nothing was read for ever; a member over 1MB could not be read in (`r` `d` `m` died), nor an empty archive; one cut short was listed as whole |
 | `archfs` | a length below nothing went round the archive for ever; a name with `/` last ended it; it could not read a name `mkfs` had quoted; a read at an absurd offset or count ended the server |

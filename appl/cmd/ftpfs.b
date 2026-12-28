@@ -25,6 +25,8 @@ include "styx.m";
 
 include "factotum.m";
 
+include "dial.m";
+
 Ftpfs: module
 {
 	init: fn(nil: ref Draw->Context, argv: list of string);
@@ -1202,6 +1204,7 @@ cracktime(month, day, year, hms: string): int
 	if (now == nil)
 		now = time->local(time->now());
 	tm = *now;
+	tm.hour = tm.min = tm.sec = 0;	# an old file has only its day
 	if (month[0] >= '0' && month[0] <= '9') {
 		tm.mon = int month - 1;
 		if (tm.mon < 0 || tm.mon > 11)
@@ -1226,6 +1229,8 @@ cracktime(month, day, year, hms: string): int
 			if (d != nil)
 				tm.sec = int d[1:len d];
 		}
+		if (z != nil)
+			tm.hour %= 12;
 		if (z != nil && str->tolower(z)[0] == 'p')
 			tm.hour += 12;
 	}
@@ -1233,6 +1238,8 @@ cracktime(month, day, year, hms: string): int
 		tm.year = int year;
 		if (tm.year >= 1900)
 			tm.year -= 1900;
+		else if (tm.year < 70)
+			tm.year += 100;		# NT's two figures
 	}
 	else {
 		if (tm.mon > now.mon || (tm.mon == now.mon && tm.mday > now.mday+1))
@@ -1248,17 +1255,22 @@ crackmode(p: string): int
 	10 =>	# unix and new style plan 9
 		case p[0] {
 		'l' =>
-			return CHSYML | 0777;
+			return CHSYML | 8r777;
 		'd' =>
 			flags = Sys->DMDIR;
 		}
 		p = p[1:10];
-	11 =>	# old style plan 9
+	11 =>
+		# ls puts a mark after the mode of a file with an access
+		# list or a label
+		if (str->in(p[10], "+.@"))
+			return crackmode(p[0:10]);
+		# old style plan 9
 		if (p[0] == 'l')
 			flags = Sys->DMDIR;
 		p = p[2:11];
 	* =>
-		return Sys->DMDIR | 0777;
+		return Sys->DMDIR | 8r777;
 	}
 	mode := 0;
 	n := 0;
@@ -1277,6 +1289,45 @@ crackmode(p: string): int
 	return mode | flags;
 }
 
+# what follows a line's first n words and the blanks after them
+after(p: string, n: int): string
+{
+	i := 0;
+	for (;;) {
+		while (i < len p && (p[i] == ' ' || p[i] == '\t'))
+			i++;
+		if (n-- == 0)
+			break;
+		while (i < len p && p[i] != ' ' && p[i] != '\t')
+			i++;
+	}
+	for (j := len p; j > i && (p[j-1] == '\n' || p[j-1] == '\r'); j--)
+		;
+	return p[i:j];
+}
+
+ismonth(s: string): int
+{
+	if (len s != 3)
+		return 0;
+	s = str->tolower(s);
+	for (i := 0; i < 36; i += 3)
+		if (s == months[i:i+3])
+			return 1;
+	return 0;
+}
+
+isnum(s: string): int
+{
+	return s != nil && str->drop(s, "0-9") == nil;
+}
+
+isdate(s: string): int
+{
+	(n, l) := sys->tokenize(s, "/-");
+	return n == 3 && isnum(hd l) && isnum(hd tl l) && isnum(hd tl tl l);
+}
+
 crackdir(p: string): (string, Dir)
 {
 	# (declared and not set, its qid, type and dev were whatever the
@@ -1286,44 +1337,20 @@ crackdir(p: string): (string, Dir)
 
 	(n, l) := sys->tokenize(p, " \t\r\n");
 	f := fields(l, n);
-	if (n > 2 && f[n - 2] == "->")
-		n -= 2;
-	case n {
-	8 =>	# ls -l
-		ln = f[7];
-		d.uid = f[2];
-		d.gid = f[2];
-		d.mode = crackmode(f[0]);
-		d.length = big f[3];
-		(a, nil) = str->splitl(f[6], ":");
-		if (len a != len f[6])
-			d.atime = cracktime(f[4], f[5], nil, f[6]);
-		else
-			d.atime = cracktime(f[4], f[5], f[6], nil);
-	9 =>	# ls -lg
-		ln = f[8];
-		d.uid = f[2];
-		d.gid = f[3];
-		d.mode = crackmode(f[0]);
-		d.length = big f[4];
-		(a, nil) = str->splitl(f[7], ":");
-		if (len a != len f[7])
-			d.atime = cracktime(f[5], f[6], nil, f[7]);
-		else
-			d.atime = cracktime(f[5], f[6], f[7], nil);
-	10 =>	# plan 9
-		ln = f[9];
-		d.uid = f[3];
-		d.gid = f[4];
-		d.mode = crackmode(f[0]);
-		d.length = big f[5];
-		(a, nil) = str->splitl(f[8], ":");
-		if (len a != len f[8])
-			d.atime = cracktime(f[6], f[7], nil, f[8]);
-		else
-			d.atime = cracktime(f[6], f[7], f[8], nil);
-	4 =>	# NT
-		ln = f[3];
+	# The name is the rest of the line after the time, blanks and all
+	# (taken for the last word, "my file" was "file", and could not
+	# be opened): the month says where that is.  ls -l has it fifth,
+	# ls -lg sixth, Plan 9 seventh.
+	for (m := 4; m < 7 && m + 3 < n; m++)
+		if (ismonth(f[m]) && isnum(f[m-1]) && isnum(f[m+1]))
+			break;
+	if (m == 7 || m + 3 >= n) {
+		m = n;
+		if (n >= 8 && n <= 10)
+			m = n - 4;	# a month in another language
+	}
+	if (n >= 4 && isdate(f[0]) && (f[2] == "<DIR>" || isnum(f[2]))) {	# NT
+		ln = after(p, 3);
 		d.uid = anon;
 		d.gid = anon;
 		if (f[2] == "<DIR>") {
@@ -1336,12 +1363,36 @@ crackdir(p: string): (string, Dir)
 		}
 		(n, l) = sys->tokenize(f[0], "/-");
 		if (n == 3)
-			d.atime = cracktime(hd l, hd tl l, f[2], f[1]);
+			d.atime = cracktime(hd l, hd tl l, hd tl tl l, f[1]);
+	}
+	else if (m < n) {
+		ln = after(p, m + 3);
+		if (f[0][0] == 'l') {
+			for (i := 0; i + 4 <= len ln; i++)
+				if (ln[i:i+4] == " -> ") {
+					ln = ln[0:i];
+					break;
+				}
+		}
+		u := 2;
+		if (m == 6)
+			u = 3;
+		d.uid = f[u];
+		d.gid = f[m-2];
+		d.mode = crackmode(f[0]);
+		d.length = big f[m-1];
+		(a, nil) = str->splitl(f[m+2], ":");
+		if (len a != len f[m+2])
+			d.atime = cracktime(f[m], f[m+1], nil, f[m+2]);
+		else
+			d.atime = cracktime(f[m], f[m+1], f[m+2], nil);
+	}
+	else case n {
 	1 =>	# ls
 		ln = f[0];
 		d.uid = anon;
 		d.gid = anon;
-		d.mode = 0777;
+		d.mode = 8r777;
 		d.atime = 0;
 	* =>
 		return (nil, d);
@@ -1882,7 +1933,14 @@ init(nil: ref Draw->Context, args: list of string)
 		if (debug)
 			sys->print("proxyhost %s\n", proxyhost);
 	} else {
-		d := "tcp!" + hostname + "!ftp";
+		dial := load Dial Dial->PATH;
+		if (dial == nil)
+			nomod(Dial->PATH);
+		d := dial->netmkaddr(hostname, "tcp", "ftp");
+		# the host alone names the server to factotum
+		(nf, fl) := sys->tokenize(hostname, "!");
+		if (nf > 1)
+			hostname = hd tl fl;
 		(rv, ftp) = sys->dial(d, nil);
 		if (debug)
 			sys->print("localdir %s\n", ftp.dir);

@@ -29,8 +29,11 @@ init(bio: Bufio): string
 
 Entry.read(in: ref Iobuf): (ref Entry, string)
 {
-	if((s := in.gets('\n')) == nil)
+	if((s := in.gets('\n')) == nil){
+		if(in.flush() == Bufio->ERROR)
+			return (nil, sys->sprint("error reading log: %r"));
 		return (nil, nil);
+	}
 	if(s[len s-1] == '\n')
 		s = s[0:len s-1];
 

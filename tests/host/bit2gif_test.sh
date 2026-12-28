@@ -216,5 +216,5 @@ if bad:
 print('PASS: %d pictures each way, and what cannot be written refused' % N)
 PY
 python3 -I "$D/t.py" make "$D"
-with_timeout 60 "$EMU" -c1 -g64x64 -pheap=256m -r"$ROOT" /dis/sh.dis "/${D##*/}/run.sh" </dev/null >"$D/log" 2>&1 || true
+SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -g64x64 -pheap=256m -r"$ROOT" /dis/sh.dis "/${D##*/}/run.sh" </dev/null >"$D/log" 2>&1 || true
 python3 -I "$D/t.py" check "$D"

@@ -1,2 +1,6 @@
 run	"basename a/b.c .c; basename -d a/b.c; cleanname a//b/../c"
 out	"b\na\na/c\n"
+
+# a file here whose name begins with # was made the name of a device
+run	"cleanname './#c' 'a/../#p/1' 'a/../../#c' '#c/./x'"
+out	"./#c\n./#p/1\n../#c\n#c/x\n"

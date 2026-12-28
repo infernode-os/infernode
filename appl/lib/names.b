@@ -60,6 +60,8 @@ cleanname(name: string): string
 	}
 	if(out == nil)
 		return ".";
+	if(out[0] == '#' && name[0] != '#')
+		out = "./" + out;	# a file here, and not made a device
 	return out;
 }
 

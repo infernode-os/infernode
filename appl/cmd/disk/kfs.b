@@ -495,9 +495,16 @@ error(s: string)
 panic(s: string)
 {
 	sys->fprint(sys->fildes(2), "kfs: panic: %s\n", s);
-	for(; pids != nil; pids = tl pids)
-		kill(hd pids);
-	raise "panic";
+	if(pids != nil){
+		for(; pids != nil; pids = tl pids)
+			kill(hd pids);
+		# Hang up on the mount.  The connection and its files refer
+		# to each other, so it is not closed when the last process
+		# goes, only when next collected, and what uses the file
+		# system would wait until then.
+		sys->dup(2, 0);
+	}
+	raise "fail:panic";	# "panic" left the process Broken, with the mount
 }
 
 #
@@ -549,6 +556,8 @@ shutdown()
 
 kill(pid: int)
 {
+	if(pid == sys->pctl(0, nil))
+		return;	# what called has more to do
 	fd := sys->open("#p/"+string pid+"/ctl", Sys->OWRITE);
 	if(fd != nil)
 		sys->fprint(fd, "kill");
@@ -770,6 +779,7 @@ checkproc(c: chan of int, flags: int)
 #
 kfs(rfd: ref Sys->FD)
 {
+	pids = sys->pctl(0, nil) :: pids;	# a panic elsewhere ends this too
 	cp := Chan.new(rfd);
 	while((t := Tmsg.read(rfd, cp.msize)) != nil){
 		if(debug)

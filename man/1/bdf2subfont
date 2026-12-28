@@ -89,11 +89,15 @@ return
 an input that cannot be opened,
 .BR fail:open ;
 a font with no ascent and descent,
-.BR fail:metrics .
+.BR fail:metrics ;
+a glyph whose
+.B BBX
+is none,
+.BR fail:format ;
+a range whose glyphs are together more than 65535 pixels wide, or a font
+more than 255 high, the limits of the subfont format,
+.BR fail:toobig .
 .SH BUGS
-A range's strip is at most 65535 pixels wide and its glyphs at most
-255 high, the limits of the subfont format; neither is checked.
-.PP
 Properties other than the two named, and a glyph's rows beyond its
 .BR BBX ,
 are ignored.

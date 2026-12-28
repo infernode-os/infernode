@@ -59,6 +59,7 @@ says so.
 | Command | State |
 |---|---|
 | `gunzip` `gzip` | fuzzed both ways against zlib, damaged input too |
+| `bit2gif` `gif2bit` `bdf2subfont` | `bit2gif_test.sh`, pictures both ways against Python's |
 | `gettar` `lstar` `puttar` `tarfs` | fuzzed against tarfile; damaged archives, names leading out |
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
 | `uudecode` `strings` `xd` `freq` `ndb/query` `m4` | fuzzed for crashes |
@@ -139,6 +140,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `tail` | bytes that are no UTF-8 written changed; `-c` past the file's start printed nothing; a newline at the start of a block read printed the whole file |
 | `tr` `cmp` `wc` `fmt` | `-c` past the map; `-s` that printed; four-byte characters; the indent left out of the length |
 | `gunzip` | the second member of a file left out, silently |
+| `gif2bit` `bit2gif` `bdf2subfont` | an ordinary GIF refused for a small palette; a picture that could not be written emptied the GIF of its name and said nothing; a font too wide written with its glyphs misplaced; failures were success |
 | `gzip` | nothing in gave a file no other program reads |
 | `gettar` `lstar` | "blocksize error" from a pipe; a damaged header ended the one, and the other did not stop; `-R` dropped the leading `/` |
 | `puttar` | the last block kept bytes of an earlier one |

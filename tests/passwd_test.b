@@ -68,7 +68,7 @@ signer: ref Keyring->Authinfo;	# /keydb/signerkey
 
 Old: con "correct horse battery staple";
 New: con "a new and better secret";
-Users := array[] of {"alice", "bob", "carol", "dave", "erin", "frank"};
+Users := array[] of {"alice", "bob", "carol", "dave", "erin", "frank", "grace"};
 
 run(name: string, testfn: ref fn(t: ref T))
 {
@@ -467,6 +467,64 @@ testChange(t: ref T)
 	t.assert(info != nil && info.cert != nil, "gets a certificate");
 	(err, info) = dologin(t, "alice", Old);
 	t.assert(info == nil && err != nil && contains(err, "incorrect"), "and the old password no longer does: " + err);
+}
+
+# The connection cut when the server has made the change and before its
+# answer arrives: passwd said "can't update", and the old secret no
+# longer worked.
+testLostReply(t: ref T)
+{
+	kf := testdir + "/grace.key";
+	if(kr->writeauthinfo(kf, certificate("grace")) < 0)
+		t.fatal(sys->sprint("can't write grace's key file: %r"));
+	addrc := chan of string;
+	spawn cutter(server(t, "/dis/auth/keysrv.dis", nil), "/mnt/keys/grace/secret", addrc);
+	addr := <-addrc;
+	if(addr == nil)
+		t.fatal("can't make a relay");
+	(said, end) := dialog("/dis/auth/passwd.dis", "-s" :: addr :: kf :: nil,
+		("Inferno secret: ", Old) :: ("new secret", New) :: ("confirm: ", New) :: nil);
+	t.assert(eq(readfile("/mnt/keys/grace/secret"), pwdigest("grace", New)), "the server made the change");
+	t.assert(contains(end, "raised fail:"), "passwd fails, not having been told: " + end);
+	t.assert(contains(said, "may have been changed"), "and says the secret may have been changed: " + said);
+	t.assert(!contains(said, "can't update"), "not that it was not: " + said);
+}
+
+# a relay to addr that hangs up in place of passing on the first thing
+# the server says once the file has changed
+cutter(addr, file: string, addrc: chan of string)
+{
+	was := readfile(file);
+	(ok, c) := sys->announce("tcp!127.0.0.1!0");
+	if(ok < 0){
+		addrc <-= nil;
+		return;
+	}
+	buf := array[64] of byte;
+	n := sys->read(sys->open(c.dir+"/local", Sys->OREAD), buf, len buf);
+	(nil, l) := sys->tokenize(string buf[0:n], " \n");
+	addrc <-= "tcp!" + hd l;
+	(lok, nc) := sys->listen(c);
+	(dok, d) := sys->dial(addr, nil);
+	if(lok < 0 || dok < 0)
+		return;
+	a := sys->open(nc.dir+"/data", Sys->ORDWR);
+	spawn pump(a, d.dfd, nil, nil, nil);
+	pump(d.dfd, a, file, was, nc.cfd);
+	sys->fprint(d.cfd, "hangup");
+}
+
+pump(from, dst: ref Sys->FD, file: string, was: array of byte, cfd: ref Sys->FD)
+{
+	buf := array[Sys->ATOMICIO] of byte;
+	while((n := sys->read(from, buf, len buf)) > 0){
+		if(file != nil && !eq(readfile(file), was))
+			break;
+		if(sys->write(dst, buf, n) != n)
+			break;
+	}
+	if(cfd != nil)
+		sys->fprint(cfd, "hangup");
 }
 
 # A wrong old secret is said to be wrong and asked for again; no new
@@ -958,6 +1016,7 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	run("Passwd/Change", testChange);
+	run("Passwd/LostReply", testLostReply);
 	run("Passwd/WrongOld", testWrongOld);
 	run("Passwd/NotSigner", testNotSigner);
 	run("Keysrv/WrongProofs", testWrongProofs);

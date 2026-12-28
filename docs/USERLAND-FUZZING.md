@@ -178,6 +178,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `mailparse` | mail to `Ann <a@x> (was <b@y>)` went to `b@y` |
 | `url` | `http:////evil/x`, which has no host, written as `http://evil/x`; the path `:javascript:x` written as `javascript:x`; `//h/x:` lost its colon |
 | `auth/createuser` `auth/convpasswd` `2fa` | one request `createuser` refused, a name such as `..`, ended it; `convpasswd` died on a bad hash, and an expiry that is no number made an account that never expires; `2fa` failed with success |
+| `auth/passwd` | with the connection cut as the server answered, it said the password could not be changed when it had been; now it says it may have been. `getauthinfo` over the same cuts: nothing found |
 | `xml` | an apostrophe in a comment took the rest of the file; 200000 `&` took over 45 seconds |
 | `sort` `uniq` `grep` `sed` `awk` `cut` `comm` `fmt` `ls` `wc` `xd` `strings` `freq` `seq` `mc` `m4` `dcr` `look` `tsort` `cal` `disdump` `man2txt` `tail` | output that could not be written was success: part of a file, or none of it, on a full disk. `bufio(2)`: a flush after a write that had failed said all was well, so `tr` and the others that look there could miss it |
 | `sexprs` | `parse` died on text beyond ASCII; quoted bytes changed when packed; lists nested without limit |

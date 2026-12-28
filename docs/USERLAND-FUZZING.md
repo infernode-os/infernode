@@ -267,6 +267,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `dbfs` `rawdbfs` | removing neighbouring records, or writing one of 10000 bytes, made a `rawdbfs` file unreadable; `dbfs` lost every record to a full disk, ended at an odd count of bytes with no newline, and left records out of its listing; `rawdbfs` gave a record it could not read as an empty one |
 | `vacput` `vacget` | one large file in 170 stored as its last block alone, success said and the archive not to be restored; `vacget -p` stopped at a directory not to be written in; `vacput -b` of a small number an array bounds error |
 | `install/*` | a package made and removed files wherever its names said (`../up`); updates left files behind or removed the wrong ones |
+| `install/create` `inst` | a package made without a file it was told to hold, and owners asked for with `-u` and not set, were success |
 | `wav2iaf` | a chunk of odd length before the sound, and nothing came out or it never ended; a file cut short, or from a pipe, lost its sound; `raw2iaf` and `auplay` too, a failure was success |
 | `install/applylog` `updatelog` `mergelog` | a server's log made, copied and removed files outside the tree; a removed file was never removed from clients; `mergelog` could not run; `updatelog` logged every file as removed, some of the time, after a check for read errors was added |
 | `stat` `fstat` `dirread` | a directory's mode was equal to no int and not below zero, though it printed as one (`syscall_edge_test`) |

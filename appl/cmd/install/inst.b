@@ -437,6 +437,8 @@ werr(s: string)
 warn(s: string)
 {
 	fprint(stderr, "%s: %s\n", argv0, s);
+	if(tflag || uflag)
+		nerr++;	# the dates and owners asked for
 }
 
 usage()

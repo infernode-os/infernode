@@ -36,3 +36,14 @@ file v/b	"b\n"
 out	"errors\na\n"
 status	fail
 err	"/nosuch: not in the archive"
+# a package made without a file its proto names was success
+run	"install/create -o -t 1000 -p proto -s v P > p1; echo $status; mkdir r; install/inst -r r p1; echo $status; ls r/a r/c"
+file proto	"a\nnosuch\nc\n"
+file v/a	"a\n"
+file v/c	"c\n"
+out	"errors\n\nr/a\nr/c\n"
+# owners asked for and not set were success
+run	"install/create -o -t 1000 -N nosuchuser -p proto -s v P > p1; mkdir r; install/inst -r r p1; echo $status; rm -rf r; mkdir r; install/inst -u -r r p1; echo $status; cat r/a"
+file proto	"a\n"
+file v/a	"a\n"
+out	"\nerrors\na\n"

@@ -186,7 +186,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | proto files | names `mkproto` quoted were read with their quotes by `create`, `ckproto` and `fs`; a mode `d755` was ignored by `fs`; `mkproto`, `ckproto`, `proto2list` and `disk/ftl` failed with success, `ftl` for an image cut short too |
 | `parseman(2)`: `man`, `wm/man`, `man2txt` | `.RS 99999999999` was made, in blanks; `\^` and `\0`, and every escape in a heading or after `.L`, were printed as written |
 | `man2html` | a last line with no newline, and text joined to its macro, were left out |
-| `disk/kfs` | a write its disk refused left the process broken and the mount open: everything using the file system waited for ever; a file block it could not read was given as zeros, and a directory with an unreadable block was taken for empty and removed with its files |
+| `disk/kfs` | a write its disk refused left the process broken and the mount open: everything using the file system waited for ever; a file block it could not read was given as zeros, and a directory with an unreadable block was taken for empty and removed with its files; `kfscmd 'check f'` or `w` on a read-only mount ended it, and was success |
 | `disk/mkfs` | the mode, owner, group and source of a proto file's line were ignored, all of them |
 | `man2html` `man2txt` `uuencode` | a file that could not be opened was success |
 | `dict` | the first word of an index was never found, nor what `*`, `?` and `\|` allow; the last entry of `oeis` and `pga` was not shown; `[ ` in a `roget` entry was printed for ever; an entry that ends within a tag, or a last command with no newline, crashed it |

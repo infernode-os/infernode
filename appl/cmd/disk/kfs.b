@@ -714,6 +714,10 @@ consinit(c: chan of int)
 					wc <-= (0, "illegal check flag: "+hd tl fld);
 					break;
 				}
+				if(readonly && f & (Ctag|Cfree|Cream|Cbad|Ctouch)){
+					wc <-= (0, Eronly);
+					break;
+				}
 			}
 			consoleout = chan of string;
 			spawn checkproc(checkend, f);

@@ -38,6 +38,7 @@ says so.
 | `sed` `grep` `tr` `sort` `uniq` `comm` `wc` `cmp` `tail` `cut` `fmt` | boot, `lib/sh`, the agent's `exec` | fuzzed against models |
 | `awk` | scripts, `lib/sh` | `tools/awkfuzz`, against onetrue-awk |
 | `echo` `cat` `tee` `ls` `basename` `cleanname` `seq` `look` `diff` | boot, `lib/sh` | fuzzed |
+| `dial` | `dial_cmd_test.sh` |
 | `sh` (syntax, quoting, globbing), `sh-expr`, `sh-mpexpr`, `sh-string`, `sh-csv`, `test` | everything | fuzzed |
 | `mv` `rm` `cp` `fcp` `mkdir` `chmod` `touch` `du` | boot, profile | fuzzed against a model, on the host's files and memfs(4)'s |
 | `ftest` | boot, profile | read, and used by the kinds of the row above |
@@ -60,7 +61,7 @@ says so.
 
 | Command | State |
 |---|---|
-| `gunzip` `gzip` | fuzzed both ways against zlib, damaged input too |
+| `gunzip` `gzip` | fuzzed both ways against zlib, damaged input too; `gzip_test.sh` |
 | `bit2gif` `gif2bit` `bdf2subfont` | `bit2gif_test.sh`, pictures both ways against Python's |
 | `gettar` `lstar` `puttar` `tarfs` | fuzzed against tarfile; damaged archives, names leading out |
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
@@ -88,6 +89,7 @@ says so.
 | `yacc` | both, in C and in Limbo, against each other: `tools/yaccfuzz` |
 | `crypt` | `crypt_test`; files cut and changed at random |
 | `os` | `os_test` |
+| `rcmd` | `rcmd_test.sh` |
 | `sendmail` | `sendmail_test.sh`, headers of every form, 300 random addresses among them |
 | `wav2iaf` `raw2iaf` `auplay` | `wav2iaf_test.sh`, against Python's reading |
 | `limbo` | fuzzed with broken source, both compilers against each other: `tools/limbofuzz`; `limbo_refuse_test.sh` |
@@ -155,7 +157,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `tr` `cmp` `wc` `fmt` | `-c` past the map; `-s` that printed; four-byte characters; the indent left out of the length |
 | `gunzip` | the second member of a file left out, silently |
 | `gif2bit` `bit2gif` `bdf2subfont` | an ordinary GIF refused for a small palette; a picture that could not be written emptied the GIF of its name and said nothing; a font too wide written with its glyphs misplaced; failures were success |
-| `gzip` | nothing in gave a file no other program reads |
+| `gzip` | nothing in gave a file no other program reads; the file removed on a full disk, its copy empty; `a/x` and `b/x` both made `x.gz`, the first lost; an empty directory removed; never a failing status |
 | `gettar` `lstar` | "blocksize error" from a pipe; a damaged header ended the one, and the other did not stop; `-R` dropped the leading `/` |
 | `puttar` | the last block kept bytes of an earlier one |
 | `ls` `wc` `tail` `strings` `freq` `cut` `disdep` `uudecode` `puttar` | succeeded with a file they could not read. `freq` added a second file's counts to the first's, and ended at a character past U+FFFF |
@@ -221,12 +223,14 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `memfs` | a file's version never changed; exclusive use was not kept; a write of no bytes lengthened the file; a file ending at the end of a block was charged for the next; `-m x` was a store with no room |
 | `wikifs` | a new page waited 200 seconds for a lock it held itself, where files can be exclusive |
 | `listen` `styxlisten` | ended for good at the first call they had no descriptor for, which any caller could bring about; `-P x` was no limit on one address; `styxlisten -k ''` ended in an exception |
+| `dial` | succeeded whatever became of its command, one that was not there included |
 | `mount` `unmount` | `mount -S` broke at the first message over 9000 bytes; `unmount` that had failed, or was called wrongly, ended as though it had worked. `bind` and the kernel's unions agree with their model |
 | `sh-file2chan` | any error in a command ended the server, and the file was gone for everyone; a negative tag left the reader waiting for good; commands given as words were refused |
 | `sh-tk` | `''` was taken for window 0: `tk del ''`, as a script with an unset variable quoted gives, closed it |
 | `ssl(3)` (encrypted mounts, `crypt`) | a record that came in pieces and failed its check was freed twice, which ended the emulator (`ssl_record_test`) |
 | `crypt` | a file cut short was decrypted as far as it went, and that was success; so was output that could not be written; an empty key was taken |
 | `os` | the last of a command's standard error was lost, one run in seven; it never ended once no one read its output |
+| `rcmd` | arguments joined with blanks: `rcmd host rm 'my file'` removed `my` and `file`; the certificate named for the machine never looked at |
 | `trfs` `mntgen` | each `trfs` unmounted left a process and its export; a name looked for below one of `mntgen`'s directories left that listed for good |
 | `dbfs` `rawdbfs` | removing neighbouring records, or writing one of 10000 bytes, made a `rawdbfs` file unreadable; `dbfs` lost every record to a full disk, ended at an odd count of bytes with no newline, and left records out of its listing |
 | `vacput` `vacget` | one large file in 170 stored as its last block alone, success said and the archive not to be restored; `vacget -p` stopped at a directory not to be written in; `vacput -b` of a small number an array bounds error |
@@ -277,6 +281,7 @@ driver: keys, clicks and its files, held to a model.
 | `vid9p(4)` `wm/camera` | `tests/host/vid9p_size_test.sh`, `tests/host/wm_camera_test.sh` | clips of odd sizes sheared, 4:4:4 or ten-bit ones served as 4:2:0; a feed of an odd size ended the camera's window |
 | `wm/matrix` | `tests/matrix_test.b`, `tests/host/matrix_compose_test.sh` | a composition dropped, or a bad one reported as taken; a watch on a file with no end filled the heap; a last line with no newline ended the window |
 | `wm/page` | `tests/page/drive.sh`, run by `tests/host/page_test.sh` | a stream of documents cut in the wrong places |
+| `ns2mmd` | `ns_topology_test.sh`; 20,000 random lines | a machine named in letters an address could have (`cafe`) drawn as two |
 | `wm/scene` | random scenes and views; `tests/scene_test.b` | a map zoomed in on one end of a line ended it; `NaN` or `Infinity` in a file left it drawing for ever |
 | `wm/deb` `debug(2)` | random sessions; `tests/debug_test.b` | a stack read by two threads through one offset came back empty or ended it |
 | `wm/rt` | `tests/host/wm_rt_test.sh` | "Write .dis" reported done and wrote nothing; a module with no types ended it |

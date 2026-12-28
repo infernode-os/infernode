@@ -326,6 +326,8 @@ directory corresponding to the connection.
 The standard input and output of the command
 is redirected to the network connection (standard
 error is unaffected).
+.I Dial
+fails if the command does.
 .SH EXAMPLES
 Run a custom login daemon and an echo server that
 logs incoming connections:

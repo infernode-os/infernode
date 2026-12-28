@@ -1039,10 +1039,10 @@ jobs:
           - shard: 2
             tests: >-
               amd64_jit_code_leak_test audiodev_test audiomix_test audiolevel_test audioring_test kernelpins_test wifijoin_restart_test kernrandom_test awk_builtins_test awk_conformance_test calendar9p_test calendar_today_test kfscheck_test alphabet_test gefs_test gefs_crash_test gefsroot_test
-              cpu_boundary_test cpu_devices_test dialogue_test emu_root_test emu_rwlock_test
+              cpu_boundary_test rcmd_test cpu_devices_test dialogue_test emu_root_test emu_rwlock_test
               libkern_copy_test
               ethermedium_arp_test genet_rxlen_test icmp6_ndopt_test icmp_netlog_test
-              virtio_used_test ether4330_bounds_test dns_reply_test usbclass_selftest_test
+              virtio_used_test ether4330_bounds_test dns_reply_test gzip_test usbclass_selftest_test
               usbdwc_bounds_test udp_len_test iproute_guard_test arp_enter_test ptclcsum_guard_test
               usbxhci_trblen_test ip6reasm_test ipifc_guard_test devip_guard_test tcp_isn_test
               bt9p_selftest_test devhci_frame_test iostats_test
@@ -1050,7 +1050,7 @@ jobs:
               emulator_leader_lifecycle_test exec_confinement_test
               font_regression_test ipchecksum_test ipint_release_test iproute_test bit2gif_test
               jit_interp_handoff_test jit_real_test jsfs_test
-              listen_announce_test listen_plain_test listen_caller_test owner_none_test listen_exhausted_test wav2iaf_test listen_rate_fairness_test net_import_test mail9p_test
+              listen_announce_test listen_plain_test listen_caller_test owner_none_test listen_exhausted_test dial_cmd_test wav2iaf_test listen_rate_fairness_test net_import_test mail9p_test
               modifier_mouse_emulation_test mount_clone_walk_test
               nsaudit_metadata_test nosystemkeyboard_test android_extract_test prof_test profile_legacykey_test
               refadt_zero_test sdl3_keyboard_test

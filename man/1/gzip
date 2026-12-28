@@ -47,6 +47,10 @@ option causes
 .B gzip
 to report the compression ratio of each file that
 it compresses.
+.B Gzip
+refuses a directory, and keeps a
+.I file
+whose compressed copy it could not write.
 .PP
 .B Gunzip
 performs the opposite operation to

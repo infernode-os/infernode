@@ -14,6 +14,8 @@
 #    marked so; a snapshot the same as the last writes nothing, one
 #    changed (a mount gone) writes a chart without it, each ended by a
 #    line holding only a form feed; -a draws a local mount (memfs) too
+#  - a machine named in letters an address could have (cafe), mounted by
+#    name and by address, is one machine; it was drawn as two
 #  - wm/page -s shows each document of a stream in the last one's place:
 #    a chart, then one with more boxes, by pixel (SDL emulator)
 #
@@ -30,6 +32,9 @@ P="$ROOT/.ns_topology_test"
 trap 'rm -rf "$P".*' EXIT
 PORT=$(freeport 2)
 FF=$(printf '\f')
+
+mkdir "$P.ndb"
+printf 'database=\n\tfile=/lib/ndb/local\nip=10.1.1.1 sys=cafe\n' > "$P.ndb/local"
 
 cat > "$P.sh" <<ISH
 load std expr
@@ -57,6 +62,8 @@ ns | ns2mmd -a > /.ns_topology_test.all
 unmount /n/plain
 ns > /.ns_topology_test.ns2
 {cat /.ns_topology_test.ns; echo; cat /.ns_topology_test.ns2; echo} | ns2mmd > /.ns_topology_test.changed
+bind /.ns_topology_test.ndb /lib/ndb
+{echo 'mount tcp!cafe!video /mnt/a'; echo 'mount tcp!10.1.1.1!5640 /mnt/b'} | ns2mmd > /.ns_topology_test.named
 echo done > /.ns_topology_test.done
 echo halt > /dev/sysctl
 ISH
@@ -95,6 +102,9 @@ second=$(awk -v ff="$FF" 'n == 1; $0 == ff {n++}' "$P.changed" 2>/dev/null || tr
 echo "$second" | grep '/n/plain' >/dev/null && fail "the second chart still has the mount that went" ||
 	echo "PASS: the second chart without the mount that went"
 grep -q '/n/mem' "$P.all" && echo "PASS: -a draws a local mount too" || fail "-a: no /n/mem in $(cat "$P.all" | tr '\n' ' ')"
+
+grep -q '^    h0\["cafe<br/>10.1.1.1"\]$' "$P.named" && ! grep -q 'h1' "$P.named" && echo "PASS: cafe, by name and by address, one machine" ||
+	fail "a machine named cafe: $(tr '\n' ' ' < "$P.named")"
 
 # wm/page -s, by pixel: a chart of two boxes, then one of three
 syms=$(nm "$EMU" 2>/dev/null || true)

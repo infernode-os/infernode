@@ -51,6 +51,7 @@ says so.
 | `sleep` `kill` `time` `stream` `env` `ns` `ps` `broke` | scripts | read, by hand |
 | `dd` | few | fuzzed against a model |
 | `ed` | scripts, `diff -e` | fuzzed against a model |
+| `ftpfs` | `ftpfs_test.b`, listings of every form a server gives |
 | `units` `calc` | few | fuzzed against models |
 | `sum` `md5sum` `sha1sum` | checking what was fetched | fuzzed against Python's |
 | `p` | few | read: it waits for a person |
@@ -72,6 +73,7 @@ says so.
 | `install/updatelog` `applylog` `mergelog` | fuzzed: three clients kept as a server is, against a model; logs from a stranger |
 | `dossrv` | fuzzed on FAT12, 16 and 32 volumes made and checked here, against a model; damaged volumes; `dossrv_test.b`, `dossrv_hostile_test.sh` |
 | `memfs` | `memfs_test`; `memfs_model_test`, against a model |
+| `slack9p` | `slack9p_test.sh`, a Slack that answers late, or no more |
 | `listen` `styxlisten` `grid/reglisten` `grid/regstyxlisten` `ventisrv` | `listeners_test`, `listen_exhausted_test.sh` |
 | `mk` | both, in C and in Limbo, against each other: `tools/mkfuzz`; `selfbuild_test.sh` |
 | `lockfs` | `lockfs_test`, `listen_exhausted_test.sh` |
@@ -80,11 +82,13 @@ says so.
 | `snapd` | `snapd_test.sh`, a store that goes before it has kept a snapshot |
 | `mount` `unmount` `bind` | `mounts_test`; `nsmodel_test`, random binds against a model of the name space |
 | `trfs` `mntgen` | `trfs_test`; `/n/local` and `/n`, random changes above and beneath compared |
+| `calendar9p` `ics` | `ics_test.b`, `calendar_today_test.sh`; 15,000 random rules against Python's dateutil |
 | `dbfs` `rawdbfs` | `dbfs_test`, against a model, with restarts and a full disk |
 | `yacc` | both, in C and in Limbo, against each other: `tools/yaccfuzz` |
 | `crypt` | `crypt_test`; files cut and changed at random |
 | `os` | `os_test` |
 | `rcmd` | `rcmd_test.sh` |
+| `sendmail` | `sendmail_test.sh`, headers of every form, 300 random addresses among them |
 | `wav2iaf` `raw2iaf` `auplay` | `wav2iaf_test.sh`, against Python's reading |
 | `limbo` | fuzzed with broken source, both compilers against each other: `tools/limbofuzz`; `limbo_refuse_test.sh` |
 | `mk` `yacc` `troff` | later: they read the user's own files |
@@ -135,9 +139,12 @@ says what was wrong. A kind with no file there yet still has open faults.
 | Where | Fault |
 |---|---|
 | `regex(2)` | a negated class matched newline |
+| `slack9p` | a late answer given to another read: one workspace's history read from another's feed; a socket whose network had gone "up" for good, its messages lost |
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
+| `ftpfs` | a file with a blank in its name listed as its last word, with no size, and not opened by either name; `tcp!host!port` refused; `ls`'s `+` or `.` after a mode making a directory a file |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `sendmail` | a `To:` or `Cc:` line in a message's text was sent to as well; `Bob <bob@x.org>` refused, continued lines and a second `Cc:` left out; an empty `To:` ended it; what was not sent was a success |
 | `bufio(2)` (nearly every filter) | `puts` lost the end of a string whose last character lay across the buffer's end; on a file open to read and write: a read at the end was an error, a write after a seek back followed by a read went on from the wrong place, a flush after a read gave old bytes; `ungetb` at the end of a file raised an exception; `gets` dropped a bad byte at a buffer's end; the array given to `aopen` was written to |
 | `sh-std` | `${split '' x}` lost x; `${index 0 ...}` was the first element |
 | `sh-expr` | `!` was inverted; radix 1 filled memory; the least integer printed as `-(` |
@@ -166,6 +173,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `json` | `set` of a member there already removed it |
 | `readgif` | an interlaced picture below the screen's top was an array bounds error; a transparent colour went on to the next picture; a bad file left a process |
 | `webgrab` | a form's password sent again to every picture in the answer; https fetched in clear; a line break in a picture's name a header; a page over 8K damaged; a long name an exception; the proxy never worked; success when cut short |
+| `calendar9p` `ics` | rules not supported (a second Monday) expanded on the wrong days, a monthly day before the event's start, `WKST` ignored; on the days the clocks change, today without its own all-day event, or with the night before's; an event of several days listed on its first alone |
 | `readpng` | a stream cut into small IDATs died or waited for good; a transparent grey of two or four bits cleared another; small interlaced images lost their alpha |
 | `pngload` | a large image cut short waited for good |
 | `readpicfile` | a size past memory was never answered |

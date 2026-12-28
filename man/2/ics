@@ -71,9 +71,13 @@ with
 .BR COUNT ,
 .BR UNTIL ,
 .B BYDAY
-(weekly) and
+and
+.B WKST
+(weekly),
 .B BYMONTHDAY
-(monthly).
+(monthly) and
+.B BYMONTH
+(yearly, the start's own month).
 An event in local time recurs at the same time of day across a change
 of daylight saving; one in UTC recurs in UTC.
 .PP
@@ -109,9 +113,20 @@ date alone, and an error.
 .SH SEE ALSO
 .IR calendar9p (4)
 .SH BUGS
-A positional
+A rule that chooses its days in another way is not expanded: a
 .B BYDAY
-.RB ( 2MO )
-is not expanded, nor a
+that is not weekly
+.RB ( 2MO ,
+the second Monday), a
 .B BYMONTHDAY
-that is a list or counts from the month's end.
+that is a list or counts from the month's end,
+.BR BYSETPOS .
+Its event has its
+.B DTSTART
+alone.
+.br
+.B EXDATE
+and
+.B RECURRENCE-ID
+are not read: an occurrence cancelled or moved by itself is still given
+where the rule puts it.

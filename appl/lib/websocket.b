@@ -124,7 +124,7 @@ client(fd: ref Sys->FD, url: string, hdrs: list of ref Header): (ref Conn, strin
 	if(sys->write(fd, b, len b) != len b)
 		return (nil, sys->sprint("websocket: write: %r"));
 
-	c := ref Conn(fd, url, nil, nil, array[RBUFSIZE] of byte, 0, 0, chan[1] of int, 0, 0);
+	c := ref Conn(fd, url, nil, nil, array[RBUFSIZE] of byte, 0, 0, chan[1] of int, 0, 0, 0);
 	(status, headers, herr) := readhdr(c);
 	if(herr != nil)
 		return (nil, herr);
@@ -305,6 +305,7 @@ readframe(c: ref Conn): (int, int, array of byte, int, string)
 	h := readn(c, 2);
 	if(h == nil)
 		return (0, 0, nil, 0, "websocket: connection closed");
+	c.heard++;
 	(b0, b1) := (int h[0], int h[1]);
 	fin := (b0>>7) & 1;
 	op := b0 & 16rF;

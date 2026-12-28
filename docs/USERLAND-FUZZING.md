@@ -50,6 +50,7 @@ says so.
 | `sleep` `kill` `time` `stream` `env` `ns` `ps` `broke` | scripts | read, by hand |
 | `dd` | few | fuzzed against a model |
 | `ed` | scripts, `diff -e` | fuzzed against a model |
+| `ftpfs` | `ftpfs_test.b`, listings of every form a server gives |
 | `units` `calc` | few | fuzzed against models |
 | `sum` `md5sum` `sha1sum` | checking what was fetched | fuzzed against Python's |
 | `p` | few | read: it waits for a person |
@@ -128,6 +129,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 |---|---|
 | `regex(2)` | a negated class matched newline |
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
+| `ftpfs` | a file with a blank in its name listed as its last word, with no size, and not opened by either name; `tcp!host!port` refused; `ls`'s `+` or `.` after a mode making a directory a file |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
 | `bufio(2)` (nearly every filter) | `puts` lost the end of a string whose last character lay across the buffer's end; on a file open to read and write: a read at the end was an error, a write after a seek back followed by a read went on from the wrong place, a flush after a read gave old bytes; `ungetb` at the end of a file raised an exception; `gets` dropped a bad byte at a buffer's end; the array given to `aopen` was written to |

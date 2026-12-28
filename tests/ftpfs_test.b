@@ -20,12 +20,16 @@ implement FtpfsTest;
 #   mount waited for ever.
 # - a file the server refused to store was reported as written, and
 #   the refusal printed on standard output.
+# - a name with a blank in it was listed as its last word, and could
+#   not be opened; and only a bare host name could be dialled.
 #
 
 include "sys.m";
 	sys: Sys;
 
 include "draw.m";
+
+include "daytime.m";
 
 include "testing.m";
 	testing: Testing;
@@ -175,6 +179,9 @@ LISTING: con
 	"-rw-r--r-- 1 u g 6 Jan  1 00:00 f\r\n" +
 	"drwxr-xr-x 2 u g 4096 Jan  1 00:00 crash3\r\n";
 
+listing := LISTING;	# what LIST in / gives
+address := 0;	# ftpfs is given tcp!host!port, not a name
+
 redirect := 0;	# PASV names the third party's address
 thirdhit := 0;	# the third party was connected to
 thirds: list of string;	# where third parties listen
@@ -313,13 +320,14 @@ ftpconn(fd: ref Sys->FD)
 					continue;
 				}
 				if(cwd == "/")
-					say(d, LISTING);
+					say(d, listing);
 				else if(madedir && (cwd == "/d" || cwd == "//d"))
 					say(d, "drwxr-xr-x 2 u g 0 Jan  1 00:00 newdir\r\n");
 				d = nil;
 			}
 			say(fd, "226 done\r\n");
 		"RETR" =>
+			cmds = l :: cmds;
 			say(fd, "150 here\r\n");
 			if(havedc) {
 				d := accept(dc);
@@ -480,7 +488,10 @@ start(t: ref T): ref Fs
 	spawn collect(op[0], stdout);
 	spawn collect(ep[0], stderr);
 	done := chan[1] of int;
-	args := "-q" :: "-m" :: mtpt :: "-a" :: "test@" :: NAME :: nil;
+	host := NAME;
+	if(address)
+		host = "tcp!127.0.0.1!" + ftpport;
+	args := "-q" :: "-m" :: mtpt :: "-a" :: "test@" :: host :: nil;
 	for(; extraargs != nil; extraargs = tl extraargs)
 		args = hd extraargs :: args;
 	spawn runftpfs("ftpfs" :: args, op[1], ep[1], done);
@@ -810,6 +821,82 @@ testRefusedRemove(t: ref T)
 	fs.stop();
 }
 
+# Every form of listing line, with the name, size, mode and year it
+# means.  A name was a line's last word: "my file.txt" was "file.txt",
+# of no size, and neither name could be opened.
+Line: adt {
+	l:	string;
+	name:	string;
+	length:	int;
+	mode:	int;
+	when:	string;		# year, month from 0, day, hour
+};
+
+testListing(t: ref T)
+{
+	daytime := load Daytime Daytime->PATH;
+	if(daytime == nil)
+		t.skip("no daytime");
+	D := Sys->DMDIR;
+	lines := array[] of {
+		Line("-rw-r--r-- 1 u g 77 Jan  2  2020 my file.txt", "my file.txt", 77, 8r644, "2020 0 2 0"),
+		Line("-rw-r--r-- 1 u g 3 Jan  2  2020 a  b", "a  b", 3, 8r644, "2020 0 2 0"),
+		Line("drwxr-xr-x 2 u g 4096 Dec 31  2019 my dir", "my dir", 0, D|8r755, "2019 11 31 0"),
+		Line("-rw-r--r-- 1 u 12 Feb  3  2021 no group", "no group", 12, 8r644, "2021 1 3 0"),
+		Line("--rw-r--r-- M 2 u g 13 Mar  4  2021 of plan 9", "of plan 9", 13, 8r644, "2021 2 4 0"),
+		Line("lrwxrwxrwx 1 u g 5 Jan  2  2020 a link -> to it", "a link", 5, 8r777, "2020 0 2 0"),
+		Line("-rw-r--r-- 1 u g 5 Jan  2  2020 x -> y", "x -> y", 5, 8r644, "2020 0 2 0"),
+		Line("drwxr-xr-x+ 2 u g 4096 Jan  2  2020 acl", "acl", 0, D|8r755, "2020 0 2 0"),
+		Line("-rw-r-----. 1 u g 6 Jan  2  2020 label", "label", 6, 8r640, "2020 0 2 0"),
+		Line("-rw-r--r-- 1 u g 7 Dez  2  2020 german", "german", 7, 8r644, nil),
+		Line("12-28-20  12:24PM  99 nt file.txt", "nt file.txt", 99, 8r666, "2020 11 28 12"),
+		Line("01-02-2021  02:24PM  <DIR> nt dir", "nt dir", 0, D|8r777, "2021 0 2 14"),
+		Line("bare", "bare", 0, 8r777, nil),
+	};
+	listing = "total 728\r\n";
+	for(i := 0; i < len lines; i++)
+		listing += lines[i].l + "\r\n";
+	redirect = 0;
+	cmds = nil;
+	fs := start(t);
+	(l, ok) := lswithin(fs.mtpt, 5000);
+	t.assert(ok, "the directory is listed");
+	t.asserteq(len l, len lines, "an entry a line");
+	for(i = 0; i < len lines; i++) {
+		w := lines[i];
+		for(e := l; e != nil && (hd e).name != w.name; e = tl e)
+			;
+		if(e == nil) {
+			t.error(sys->sprint("%q is not listed as %q", w.l, w.name));
+			continue;
+		}
+		d := hd e;
+		if(!(w.mode & D))
+			t.asserteq(int d.length, w.length, w.l + ": its size");
+		t.assert(d.mode == w.mode, sys->sprint("%s: mode %uo, not %uo", w.l, d.mode, w.mode));
+		if(w.when != nil) {
+			tm := daytime->local(d.mtime);
+			t.assertseq(sys->sprint("%d %d %d %d", tm.year+1900, tm.mon, tm.mday, tm.hour), w.when, w.l + ": its time");
+		}
+	}
+	t.assertseq(readfile(fs.mtpt + "/my file.txt"), "hello\n", "a file with a blank in its name is read");
+	t.assert(saw("RETR my file.txt"), "and asked for by its whole name");
+	fs.stop();
+	listing = LISTING;
+}
+
+# The host is an address as dial(2) takes one, as the manual has it.
+testAddress(t: ref T)
+{
+	redirect = 0;
+	address = 1;
+	fs := start(t);
+	(l, ok) := lswithin(fs.mtpt, 5000);
+	t.assert(ok && names(l) == "crash3 d f ", "tcp!host!port is mounted: " + names(l));
+	fs.stop();
+	address = 0;
+}
+
 # A listing that fails once does not change how every later one is
 # asked for: after any failed "LIST -la" the server was taken for one
 # that has no long listing, for good.
@@ -882,6 +969,11 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Names", testNames);
 	run("RefusedRemove", testRefusedRemove);
 	run("ListAgain", testListAgain);
+	run("Listing", testListing);
+	address = 0;
+	listing = LISTING;
+	run("Address", testAddress);
+	address = 0;
 	run("Stall", testStall);
 
 	# let the server's listener go

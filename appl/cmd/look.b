@@ -80,12 +80,14 @@ init(nil: ref Draw->Context, args: list of string)
 		'n' =>
 			compare = ncomp;
 		't' =>
-			tab = (arg->earg())[0];
+			tab = -1;	# the entire line
+			if((t := arg->earg()) != nil)
+				tab = t[0];
 		'x' =>
 			exact++;
 		'r' =>
 			range++;
-			lastkey = rcanon(arg->earg());
+			lastkey = arg->earg();
 		* =>
 			arg->usage();
 		}
@@ -109,6 +111,8 @@ init(nil: ref Draw->Context, args: list of string)
 		filename = hd args;
 	if(!iflag)
 		key = rcanon(orig);
+	if(range)
+		lastkey = rcanon(lastkey);
 	if(debug)
 		sys->fprint(sys->fildes(2), "orig %s key %s %s\n", orig, key, filename);
 	dfile = bufio->open(filename, Sys->OREAD);
@@ -136,7 +140,7 @@ init(nil: ref Draw->Context, args: list of string)
 		if(range){
 			if(compare(key, word) <= 0 && compare(word, lastkey) <= 0)
 				bout.puts(entry);
-		}else if(!exact || acomp(word, orig) == 0)
+		}else if(!exact || acomp(word, key) == 0)
 			bout.puts(entry);
 	Matches:
 		while((entry = dfile.gets('\n')) != nil){
@@ -157,7 +161,7 @@ init(nil: ref Draw->Context, args: list of string)
 					break Matches;
 				bout.puts(entry);
 			0 =>
-				if(!exact || acomp(word, orig) == 0)
+				if(!exact || acomp(word, key) == 0)
 					bout.puts(entry);
 			* =>
 				break Matches;
@@ -282,9 +286,7 @@ rcanon(s: string): string
 			s[o] = r;
 		o++;
 	}
-	if(o != i)
-		return s[0:o];
-	return s;
+	return s[0:o];
 }
 
 sgn(v: int): int
@@ -331,7 +333,7 @@ ncomp(s: string, t: string): int
 		if(is[--i] != '0')
 			return -ssgn;
 	while(j > 0)
-		if(it[--i] != '0')
+		if(it[--j] != '0')
 			return tsgn;
 	if(a)
 		return sgn(a)*ssgn;

@@ -42,3 +42,7 @@ status	fail
 run	"sed '{{{{{{{{{{{{{{{{{{{{{p'"
 status	fail
 err	"too many {"
+# a comma and no address after it: dereference of nil
+run	"sed '/a/,'"
+status	fail
+err	"no second address: /a/,"

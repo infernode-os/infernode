@@ -207,6 +207,8 @@ nextline:
 				ad2 = ref Addr.None();
 			* =>
 				if (s != "" && (s[0] == ',' || s[0] == ';')) {
+					if (len s == 1)
+						fatal("no second address: " + linebuf);
 					(s, ad2) = address(s[1:]);
 				}
 				else {

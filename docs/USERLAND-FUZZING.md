@@ -115,6 +115,7 @@ slow or deep (`bigparse`).
 | `mailparse` `rfc822` | mail | fuzzed |
 | `readgif` `readpng` `pngload` `readxbitmap` `readpicfile` `imgload` (PPM) | web, mail, documents | fuzzed: files written from pixels in every form of the format must come back as them |
 | `webgrab` | `webgrab_test.sh`, a server that misleads it |
+| `webget` (its ftp) | `webget_ftp_test.sh`, a server that misleads it or cuts it off |
 | `readjpg` `readwebp` | the same | fuzzed against Pillow's decoders |
 | `readavif` `readsvg` | the same | fuzzed for crashes (AVIF's pixels are not decoded) |
 | `brotli` | web | fuzzed against Python's |
@@ -191,6 +192,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `readpicfile` | a size past memory was never answered |
 | `imgload` | most forms of a PPM's header refused, and samples not scaled to its maximum |
 | `readxbitmap` | `0X01` and `0x1` refused |
+| `webget` | ftp: dialled whatever machine the server's PASV reply named, and gave what that said as the file; a transfer cut off was given as the whole file |
 | `readgif` `readxbitmap` `readavif` | sizes that wrap, or are gigabytes, an exception in the caller |
 | `brotli` | data without its last bytes came back whole, the end made up |
 | `outlinefont` | a number outside a table ended whatever drew with the font; a font of 1200 bytes filled the heap, by parts that name one another |

@@ -114,8 +114,9 @@ dummyloop:	# just for breaking out of on error
 			err = "passive mode protocol botch: " + msg;
 			break dummyloop;
 		}
-		# dial data port
-		daddr := "tcp!" + paddr + "!" + pport;
+		# dial data port, on the server itself: the address in its reply
+		# could be any machine this one can reach
+		daddr := "tcp!" + u.host + "!" + pport;
 		W->log(c, sys->sprint("ftp: dialing data %s", daddr));
 		(ok2, dnet) := sys->dial(daddr, nil);
 		if(ok2 < 0) {
@@ -139,7 +140,18 @@ dummyloop:	# just for breaking out of on error
 W->log(c, "reading from dio now");
 		err = W->getdata(dio, mrep, W->fixaccept(r.types), u);
 W->log(c, "done reading from dio now, err=" + err);
-		B->dio.close();
+		if(err == "") {
+			# the end of the data is the end of the file only if
+			# the server says so
+			b := array[Sys->ATOMICIO] of byte;
+			while(B->dio.read(b, len b) > 0)
+				;
+			B->dio.close();
+			dio = nil;
+			(code, msg) = getreply(c, io);
+			if(code != Success)
+				err = "transfer not finished: " + msg;
+		}
 		if(err == "")
 			W->okprefix(r, mrep);
 		break dummyloop;

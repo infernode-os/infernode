@@ -40,7 +40,7 @@ done
 
 printf 'infernosite=\n\tdns=127.0.0.1\n' > "$dir/ndb"
 
-names="good0 rcode6 good1 shorta good2 overrun good3 otherq good4 wrongport good5 bigttl good6"
+names="good0 rcode6 good1 shorta good2 overrun good3 otherq good4 wrongport good5 bigttl good6 nodata good7"
 script="ndb/dns -h -r -p $port -f /$name/ndb
 sleep 1
 "
@@ -70,7 +70,7 @@ else
 fi
 
 # the resolver went on answering after each reply it had to refuse
-for n in good0 good1 good2 good3 good4 good5 good6; do
+for n in good0 good1 good2 good3 good4 good5 good6 good7; do
 	if answer $n | grep -q '192\.0\.2\.1'; then
 		:
 	else

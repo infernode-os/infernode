@@ -120,6 +120,7 @@ slow or deep (`bigparse`).
 | `mdhtml` | the wiki, werc sites | fuzzed: what it makes of a stranger's Markdown (`htmlsafe`), read as a browser reads it, has no tag, attribute or address of the writer's |
 | `rlayout` `mermaid` `parseman` | documents | fuzzed for crashes and time |
 | `styx` `styxservers` | 9P | `styx_pack_test`, `styxservers_hostile_test` |
+| `chatsrv` `auxi/rdbgsrv` | driven through their mounts; `chatsrv` found sound; `rdbgsrv_test.sh`, a serial line and a board of the test's own |
 | `asn1` `x509` | TLS | `x509_total_test`, `x509_chain_test.sh` |
 
 `tests/imgprobe.b` is the same for the image decoders, with
@@ -145,6 +146,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `ftpfs` | a file with a blank in its name listed as its last word, with no size, and not opened by either name; `tcp!host!port` refused; `ls`'s `+` or `.` after a mode making a directory a file |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
+| `auxi/rdbgsrv` | never worked: its first 9P message ended it; an `o` of noise before the board's `ok` was waited past for ever |
 | `sendmail` | a `To:` or `Cc:` line in a message's text was sent to as well; `Bob <bob@x.org>` refused, continued lines and a second `Cc:` left out; an empty `To:` ended it; what was not sent was a success |
 | `bufio(2)` (nearly every filter) | `puts` lost the end of a string whose last character lay across the buffer's end; on a file open to read and write: a read at the end was an error, a write after a seek back followed by a read went on from the wrong place, a flush after a read gave old bytes; `ungetb` at the end of a file raised an exception; `gets` dropped a bad byte at a buffer's end; the array given to `aopen` was written to |
 | `sh-std` | `${split '' x}` lost x; `${index 0 ...}` was the first element |

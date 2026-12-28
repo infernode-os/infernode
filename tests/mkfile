@@ -56,6 +56,7 @@ TARG=\
 	awk_test.dis\
 	asyncio_test.dis\
 	speechfake.dis\
+	serialfar.dis\
 	mickeytap.dis\
 	webrefuse.dis\
 	audiodev_test.dis\

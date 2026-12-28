@@ -76,6 +76,7 @@ says so.
 | `install/mkproto` `ckproto` `proto2list`, `fs`'s `proto`, `disk/ftl` | `proto_test.sh`: a tree of awkward names described by the one and read back by the others |
 | `install/updatelog` `applylog` `mergelog` | fuzzed: three clients kept as a server is, against a model; logs from a stranger |
 | `dossrv` | fuzzed on FAT12, 16 and 32 volumes made and checked here, against a model; damaged volumes; `dossrv_test.b`, `dossrv_hostile_test.sh` |
+| `auth/createuser` `auth/convpasswd` `2fa` | `accounts_test.sh`: names and password files that are not what they should be |
 | `memfs` | `memfs_test`; `memfs_model_test`, against a model |
 | `slack9p` | `slack9p_test.sh`, a Slack that answers late, or no more |
 | `listen` `styxlisten` `grid/reglisten` `grid/regstyxlisten` `ventisrv` | `listeners_test`, `listen_exhausted_test.sh` |
@@ -168,6 +169,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `convcs(2)` | bytes of GB2312 and EUC-JP outside their tables ended the reader |
 | `mailparse` | mail to `Ann <a@x> (was <b@y>)` went to `b@y` |
 | `url` | `http:////evil/x`, which has no host, written as `http://evil/x`; the path `:javascript:x` written as `javascript:x`; `//h/x:` lost its colon |
+| `auth/createuser` `auth/convpasswd` `2fa` | one request `createuser` refused, a name such as `..`, ended it; `convpasswd` died on a bad hash, and an expiry that is no number made an account that never expires; `2fa` failed with success |
 | `xml` | an apostrophe in a comment took the rest of the file; 200000 `&` took over 45 seconds |
 | `sexprs` | `parse` died on text beyond ASCII; quoted bytes changed when packed; lists nested without limit |
 | `dbm(2)`, `dbm/*` | a last line with no newline lost its last character; keys of one hash crashed `store` where the page promises an error; a value too large to replace another lost the old one; a damaged file crashed or looped |

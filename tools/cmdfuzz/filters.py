@@ -300,9 +300,11 @@ def cmp(r):
 	if r.random() < .3:
 		b = b[:r.randint(0, len(b))]
 	fl = r.choice(["", "", "-l", "-s", "-L"])
+	at = [r.randint(0, 20) for _ in range(r.choice([0, 0, 1, 2]))]
+	ats = " ".join(r.choice(["%d", "0x%x", "0%o"]) % x for x in at)
 
 	def model(f):
-		a, b = f["f1"], f["f2"]
+		a, b = f["f1"][(at + [0, 0])[0]:], f["f2"][(at + [0, 0])[1]:]
 		o = []
 		for i in range(min(len(a), len(b))):
 			if a[i] != b[i]:
@@ -315,7 +317,7 @@ def cmp(r):
 		if len(a) != len(b) and fl != "-s":
 			o.append("EOF on %s after %d bytes" % (("f2", len(b)) if len(a) > len(b) else ("f1", len(a))))
 		return out(o), a == b
-	return Case("cmp %s f1 f2" % fl, {"f1": a, "f2": b}, remake=model)
+	return Case("cmp %s f1 f2 %s" % (fl, ats), {"f1": a, "f2": b}, remake=model)
 
 
 @kind

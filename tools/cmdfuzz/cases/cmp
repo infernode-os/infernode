@@ -10,3 +10,16 @@ file f1	"a\nb"
 file f2	"axb"
 out	"f1 f2 differ: char 2 line 1\n"
 status	fail
+# offsets in hexadecimal and octal: both were read as decimal, 0x3 as 0
+run	"cmp f f 0x3 3; cmp f f 012 10; cmp f f 0xa 012"
+file f	"abcdefghijklmnop"
+out	""
+run	"cmp f f 0x3 0"
+file f	"abcdefghijklmnop"
+status	fail
+out	"f f differ: char 1\n"
+# not a number: it was 0
+run	"cmp f f 3z 0"
+file f	"abcdefghijklmnop"
+status	fail
+err	"bad offset"

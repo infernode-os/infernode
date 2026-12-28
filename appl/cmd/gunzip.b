@@ -67,14 +67,14 @@ gunzipf(file: string): int
 		return 0;
 	}
 
-	(nil, ofile) := str->splitr(file, "/");
-	n := len ofile;
-	if(n < 4 || ofile[n-3:] != ".gz"){
+	(nil, name) := str->splitr(file, "/");
+	n := len name;
+	if(n < 4 || name[n-3:] != ".gz"){
 		fprint(stderr, "%s: .gz extension required: %s\n", argv0, file);
 		bin.close();
 		return 0;
-	} else
-		ofile = ofile[:n-3];
+	}
+	ofile := file[:len file-3];	# beside the file it replaces
 	bout := bufio->create(ofile, Bufio->OWRITE, 8r666);
 	if(bout == nil){
 		fprint(stderr, "%s: can't open %s: %r\n", argv0, ofile);

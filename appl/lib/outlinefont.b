@@ -2602,7 +2602,7 @@ ligwith(f: ref Face, gid: int): int
 					# DejaVu's)
 					if(first && nc >= 2 && lo + 6 <= len data && (g.gclass == 0 || classof(data, g.gclass, getu16be(data, lo + 4)) != 3))
 						return 1;
-					for(m := 1; m < nc && lo + 4 + m*2 <= len data; m++)
+					for(m := 1; m < nc && lo + 4 + m*2 <= len data && g.more(); m++)
 						if(getu16be(data, lo + 4 + (m-1)*2) == gid)
 							return 1;
 				}

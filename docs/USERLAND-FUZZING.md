@@ -74,7 +74,6 @@ says so.
 | `listen` `styxlisten` `grid/reglisten` `grid/regstyxlisten` `ventisrv` | `listeners_test`, `listen_exhausted_test.sh` |
 | `mk` | both, in C and in Limbo, against each other: `tools/mkfuzz`; `selfbuild_test.sh` |
 | `lockfs` | `lockfs_test`, `listen_exhausted_test.sh` |
-| `iostats` | every time a thousandth of what it was, every rate a thousandfold; a new file's writes given to its directory; 1099511 ms for a request refused |
 | `git/*`, the agent's `git` tool | fuzzed: whole and damaged repositories; random work against a model, given to the host's `git fsck`; `git_remote_test.sh`, against a real server |
 | `pipefs` `mload` `ramfile` `styxmon` `styxchat` `snapd` | fuzzed or read, their faults kept in `cases/` |
 | `mount` `unmount` `bind` | `mounts_test`; `nsmodel_test`, random binds against a model of the name space |
@@ -224,6 +223,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `logfile` | after 2GB written it ended, and what waited for it waited for good |
 | `newuser` | a new user was given the private key of the home it copies (`newuser_test.sh`) |
 | `lockfs` | a client made, emptied and renamed files outside the directory; a fid not open read and wrote past the lock; a wait given up took the lock for good (`lockfs_test`) |
+| `iostats` | every time a thousandth of what it was, every rate a thousandfold; a new file's writes given to its directory; 1099511 ms for a request refused |
 | `telnet` | nothing it showed went down a pipe; a far end could fill memory with one option (`telnet_test`) |
 | `ndb/dnsquery` `csquery` `regquery` `ipquery` `mkhash` | an IPv6 address was asked for wrongly; no answer was success; several values on a line ended `mkhash` |
 

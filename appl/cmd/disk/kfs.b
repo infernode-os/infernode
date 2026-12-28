@@ -381,7 +381,7 @@ init(nil: ref Draw->Context, args: list of string)
 	daytime = load Daytime Daytime->PATH;
 
 	styx->init();
-
+	sys->pctl(Sys->FORKFD, nil);	# so that hangup closes no one else's
 
 	arg := load Arg Arg->PATH;
 	if(arg == nil)
@@ -462,12 +462,13 @@ init(nil: ref Draw->Context, args: list of string)
 		d.print();
 	d.put();
 
-	sys->pctl(Sys->FORKFD|Sys->NEWPGRP, nil);
+	sys->pctl(Sys->NEWPGRP, nil);
 
 	sys->pctl(Sys->NEWFD, wrenfd.fd :: 0 :: 1 :: 2 :: nil);
 	wrenfd = sys->fildes(wrenfd.fd);
 	thedevice.fd = wrenfd;
 
+	pids = sys->pctl(0, nil) :: nil;	# this one waits for those it starts
 	c := chan of int;
 
 	if(Buffering){
@@ -487,24 +488,26 @@ init(nil: ref Draw->Context, args: list of string)
 error(s: string)
 {
 	sys->fprint(sys->fildes(2), "kfs: %s\n", s);
-	for(; pids != nil; pids = tl pids)
-		kill(hd pids);
+	hangup();
 	raise "fail:error";
 }
 
 panic(s: string)
 {
 	sys->fprint(sys->fildes(2), "kfs: panic: %s\n", s);
-	if(pids != nil){
-		for(; pids != nil; pids = tl pids)
-			kill(hd pids);
-		# Hang up on the mount.  The connection and its files refer
-		# to each other, so it is not closed when the last process
-		# goes, only when next collected, and what uses the file
-		# system would wait until then.
-		sys->dup(2, 0);
-	}
+	hangup();
 	raise "fail:panic";	# "panic" left the process Broken, with the mount
+}
+
+# End the other processes and hang up on the mount.  The connection and
+# its files refer to each other, so it is not closed when the last process
+# goes, only when next collected, and what uses the file system would wait
+# until then.
+hangup()
+{
+	for(; pids != nil; pids = tl pids)
+		kill(hd pids);
+	sys->dup(2, 0);
 }
 
 #
@@ -2026,6 +2029,8 @@ rwstat(cp: ref Chan, f: ref Tmsg.Wstat): ref Rmsg
 superok(set: int): int
 {
 	sb := Superb.get(thedevice, Bread|Bmod|Bimm);
+	if(sb == nil)
+		panic("superok: super block");
 	ok := sb.fsok;
 	sb.fsok = set;
 	if(debug)

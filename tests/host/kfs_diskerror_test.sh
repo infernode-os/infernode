@@ -50,5 +50,8 @@ grep -q '^keep' "$D/fill.out"; check $? "the file system is served" "$(cat "$D/m
 grep -q 'kfs: panic: error writing block' "$D/fill.out"; check $? "the disk refuses a write" "$(tail -3 "$D/fill.out")"
 grep -q '^not filled' "$D/fill.out"; check $? "the program writing is told" "$(tail -3 "$D/fill.out")"
 grep -q '^hung up' "$D/fill.out" && grep -q '^finished' "$D/fill.out"; check $? "and so is the next" "$(tail -3 "$D/fill.out")"
+(trap '' XFSZ; ulimit -f 0
+	with_timeout 20 "$EMU" -c1 -r"$ROOT" /dis/sh.dis "$T/make.sh" < /dev/null 2>&1) | cat > "$D/start.out"
+grep -q "kfs: panic: can't ream disk" "$D/start.out" && grep -q 'mount failed' "$D/start.out"; check $? "a disk that refuses the first write fails the mount" "$(tail -3 "$D/start.out")"
 [ $rc = 0 ] && echo "PASS: kfs_diskerror_test"
 exit $rc

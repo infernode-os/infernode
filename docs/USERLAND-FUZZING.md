@@ -151,7 +151,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `regex(2)` | a negated class matched newline |
 | `limbo` (both), `yacc`, `date` `pwd` `ns` `ps` `env` `basename` `cleanname` `calc` `man2html` `ndb/query` | output that could not be written reported as success; the compiler left a module cut short |
 | `slack9p` | a late answer given to another read: one workspace's history read from another's feed; a socket whose network had gone "up" for good, its messages lost |
-| `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
+| `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$`; `/a/,` ended it |
 | `ftpfs` | a file with a blank in its name listed as its last word, with no size, and not opened by either name; `tcp!host!port` refused; `ls`'s `+` or `.` after a mode making a directory a file |
 | `disk/mkfs` `disk/mkext` | a file whose read failed replaced the good copy already there by the part of it read; files left out, and the status success |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |

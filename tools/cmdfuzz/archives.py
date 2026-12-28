@@ -183,7 +183,7 @@ def arbad(r):
 	b = bytes(b)
 	if r.random() < .3:
 		b = mutate(r, b)
-	if r.random() < .2:
+	if r.random() < .2 and b:
 		b = b[:r.randrange(len(b))]
 	op = r.choice(["x", "x", "ox", "t", "tv", "p", "d", "m", "r"])
 	arg = " a" if op in ("d", "m", "r") else ""
@@ -614,7 +614,7 @@ def tarbad(r):
 	b = bytes(b)
 	if r.random() < .3:
 		b = mutate(r, b)
-	if r.random() < .2:
+	if r.random() < .2 and b:
 		b = b[:r.randrange(len(b))]
 	if r.random() < .3:
 		return Case("lstar", {"in": b})

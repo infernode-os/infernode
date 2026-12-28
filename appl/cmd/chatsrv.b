@@ -82,10 +82,11 @@ init(nil: ref Draw->Context, nil: list of string)
 
 chatsrv(tree: ref Tree)
 {
+Serve:
 	while((tmsg := <-tc) != nil){
 		pick tm := tmsg {
 		Readerror =>
-			break;
+			break Serve;	# a break alone leaves only the pick
 		Flush =>
 			cancelpending(tm.tag);
 			srv.reply(ref Rmsg.Flush(tm.tag));

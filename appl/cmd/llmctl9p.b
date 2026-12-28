@@ -181,10 +181,11 @@ verbs(): string
 
 serveloop(tc: chan of ref Tmsg, srv: ref Styxserver, tree: ref Tree)
 {
+Serve:
 	while((tmsg := <-tc) != nil) {
 		pick tm := tmsg {
 		Readerror =>
-			break;
+			break Serve;	# a break alone leaves only the pick
 
 		Flush =>
 			srv.reply(ref Rmsg.Flush(tm.tag));

@@ -1,10 +1,14 @@
-load std
+load std expr
+port=$1
+run /tests/inferno/storefactotum.rc
 
 root=/tmp/brick-ft-test
 mkdir -p /mnt/factotum $root/savebrick/config $root/saveprofile
-# The missing parent makes the encrypted keyfile's temporary create fail.
-# Factotum may start empty, but sync must return that persistence error.
-auth/factotum -f $root/no/such/factotum.keys -p testpass
+# The keys already in the secstore cannot be read, so nothing may be saved
+# over them.  Factotum starts empty, but sync must return that error.
+auth/secstore-setup -k testpass123 -u keeper -s $root/savestore >/dev/null
+echo damaged > $root/savestore/keeper/factotum
+storefactotum $root/savestore $port
 sleep 1
 echo 3333333333333333333333333333333333333333333333333333333333333333 > $root/savebrick/config/spki
 echo 'pub 4444444444444444444444444444444444444444444444444444444444444444' > $root/savebrick/config/sdg

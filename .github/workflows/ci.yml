@@ -1019,7 +1019,7 @@ jobs:
               amd64_jit_typecom_slab_test commands_test devletters_test mountflags_test dhcp_client_test
               dis_parser_bounds_test editor_capability_test
               exec_fork_no_panic_test exec_timeout_kill_test
-              factotum_keepkeys_test factotum_keyfile_test gpsfs_test llmclient_pool_test llmctl_test
+              gpsfs_test llmclient_pool_test llmctl_test
               llmsrv_flush_test llmsrv_models_stall_test location_test sensor_test video_test sdrfs_test
               sdr_demod_test
               timesync_test mail9p_imap_test oauth_test network_capability_test pathmanage_test

@@ -89,8 +89,7 @@ by a public hash of
 .I keydir
 and purpose; only the certificate is written to
 .IR keydir .
-Making or replacing a key requires factotum to have an encrypted keyfile or
-secstore persistence backend, and the command fails if a synchronous save
+Making or replacing a key requires factotum to be saving its keys to secstore, and the command fails if a synchronous save
 cannot be proved.
 .B -R
 replaces the TLS identity.

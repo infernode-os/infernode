@@ -76,8 +76,9 @@ jobs:
     runs-on: ubuntu-24.04
     # 46 to 53 minutes on 2026-11-23's PRs (the suite 14, wallet and
     # secstore 9, the agent harness 8, apt-get 6): at 55 a slow runner
-    # cancelled it, and it is a required check
-    timeout-minutes: 75
+    # cancelled it, and it is a required check.  64 on 2026-12-26 with the
+    # suite 21; the suite may now take 35
+    timeout-minutes: 90
     permissions:
       contents: read
     env:
@@ -637,7 +638,9 @@ jobs:
         START=$SECONDS
         while kill -0 $EMU_PID 2>/dev/null; do
           grep -q "^Total:" test-output.txt 2>/dev/null && break
-          [ $((SECONDS-START)) -ge 1500 ] && { echo "Backstop hit (1500s) with no Total: line — possible hang."; break; }
+          # 2100: the good runs of 2026-12-26 took 1250 to 1460 s, and two on
+          # master were cut off at 1500 among the last sh tests, still passing
+          [ $((SECONDS-START)) -ge 2100 ] && { echo "Backstop hit (2100s) with no Total: line — possible hang."; break; }
           sleep 2
         done
         kill -9 $EMU_PID 2>/dev/null || true
@@ -1323,7 +1326,9 @@ jobs:
         START=$SECONDS
         while kill -0 $EMU_PID 2>/dev/null; do
           grep -q "^Total:" test-output.txt 2>/dev/null && break
-          [ $((SECONDS-START)) -ge 1500 ] && { echo "Backstop hit (1500s) with no Total: line — possible hang."; break; }
+          # 2100: the good runs of 2026-12-26 took 1250 to 1460 s, and two on
+          # master were cut off at 1500 among the last sh tests, still passing
+          [ $((SECONDS-START)) -ge 2100 ] && { echo "Backstop hit (2100s) with no Total: line — possible hang."; break; }
           sleep 2
         done
         kill -9 $EMU_PID 2>/dev/null || true

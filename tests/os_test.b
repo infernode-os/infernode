@@ -128,16 +128,22 @@ All: con 1<<30;
 testErrors(t: ref T)
 {
 	lost := 0;
-	was := sys->millisec();
+	least := 16r7fffffff;
 	for(i := 0; i < runs; i++){
+		was := sys->millisec();
 		(s, o, e) := host(sys->sprint("echo out%d; echo err%d >&2", i, i), All);
+		if((ms := sys->millisec() - was) < least)
+			least = ms;
 		if(s != nil || o != sys->sprint("out%d\n", i))
 			t.error(sys->sprint("run %d: status '%s', output '%s'", i, s, o));
 		if(e != sys->sprint("err%d\n", i))
 			lost++;
 	}
 	t.asserteq(lost, 0, sys->sprint("of %d runs, those whose standard error was lost", runs));
-	t.assert(sys->millisec() - was < runs*250, "and none kept its output open after it ended");
+	# os's timer, holding the output, kept every run half a second.  Not
+	# their time together: starting a command takes longer the larger
+	# emu has grown (260 ms late in the suite under the sanitizers)
+	t.assert(least < 500, sys->sprint("and its output is not kept open after it ended (the quickest took %d ms)", least));
 }
 
 testMuch(t: ref T)

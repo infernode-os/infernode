@@ -130,6 +130,26 @@ sysinit(void)
 	Tdir = dtype(freeheap, Sys_Dir_size, dmap, sizeof(dmap));
 }
 
+/*
+ * A builtin's result goes where the program's variable is ("g =
+ * sys->open(...)" stores straight into g; sys->pipe fills the caller's
+ * own array).  The old value is taken out before it is destroyed:
+ * dropping the last reference to an FD closes the file with the VM let
+ * go (freeFD), and another Prog reading g then took a reference to a
+ * cell about to be freed: its copy named whatever the cell was given
+ * out as next, and dropping the copy freed it again (alloc:D2B).
+ * As setret in libinterp/draw.c.
+ */
+static void
+setret(void **ret, void *v)
+{
+	void *old;
+
+	old = *ret;
+	*ret = v;
+	destroy(old);
+}
+
 void
 freeFD(Heap *h, int swept)
 {
@@ -234,8 +254,7 @@ Sys_open(void *fp)
 	F_Sys_open *f;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	release();
 	fd = kopen(string2c(f->s), f->mode);
 	acquire();
@@ -273,10 +292,8 @@ Sys_pipe(void *fp)
 		return;
 
 	sfd = (Sys_FD**)a->data;
-	destroy(sfd[0]);
-	destroy(sfd[1]);
-	sfd[0] = H;
-	sfd[1] = H;
+	setret((void**)&sfd[0], H);
+	setret((void**)&sfd[1], H);
 	sfd[0] = mkfd(fd[0]);
 	sfd[1] = mkfd(fd[1]);
 	*f->ret = 0;
@@ -289,8 +306,7 @@ Sys_fildes(void *fp)
 	int fd;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	release();
 	fd = kdup(f->fd, -1);
 	acquire();
@@ -317,8 +333,7 @@ Sys_create(void *fp)
 	F_Sys_create *f;
 
 	f = fp;
-	destroy(*f->ret);
-	*f->ret = H;
+	setret((void**)f->ret, H);
 	release();
 	fd = kcreate(string2c(f->s), f->mode, f->perm);
 	acquire();
@@ -742,10 +757,8 @@ Sys_dial(void *fp)
 	release();
 	f->ret->t0 = kdial(a, l, dir, &cfd);
 	acquire();
-	destroy(f->ret->t1.dfd);
-	f->ret->t1.dfd = H;
-	destroy(f->ret->t1.cfd);
-	f->ret->t1.cfd = H;
+	setret((void**)&f->ret->t1.dfd, H);
+	setret((void**)&f->ret->t1.cfd, H);
 	if(f->ret->t0 == -1)
 		return;
 
@@ -766,10 +779,8 @@ Sys_announce(void *fp)
 	release();
 	f->ret->t0 = kannounce(a, dir);
 	acquire();
-	destroy(f->ret->t1.dfd);
-	f->ret->t1.dfd = H;
-	destroy(f->ret->t1.cfd);
-	f->ret->t1.cfd = H;
+	setret((void**)&f->ret->t1.dfd, H);
+	setret((void**)&f->ret->t1.cfd, H);
 	if(f->ret->t0 == -1)
 		return;
 
@@ -790,10 +801,8 @@ Sys_listen(void *fp)
 	f->ret->t0 = klisten(d, dir);
 	acquire();
 
-	destroy(f->ret->t1.dfd);
-	f->ret->t1.dfd = H;
-	destroy(f->ret->t1.cfd);
-	f->ret->t1.cfd = H;
+	setret((void**)&f->ret->t1.dfd, H);
+	setret((void**)&f->ret->t1.cfd, H);
 	if(f->ret->t0 == -1)
 		return;
 

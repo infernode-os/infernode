@@ -182,6 +182,7 @@ TARG=\
 	alt_nilchan_test.dis\
 	lock_stress_test.dis\
 	pgrp_race_test.dis\
+	sysret_race_test.dis\
 	prog_owner_test.dis\
 	prog_user_test.dis\
 	user_race_test.dis\

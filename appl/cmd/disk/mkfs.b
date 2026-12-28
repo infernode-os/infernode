@@ -565,7 +565,7 @@ getpath(p: string): string
 
 getname(p: string): (string, string)
 {
-	for(i := 0; i < len p && (p[0] == ' ' || p[0] == '\t'); i++)
+	for(i := 0; i < len p && (p[i] == ' ' || p[i] == '\t'); i++)
 		;
 	s := "";
 	quoted := 0;
@@ -624,11 +624,11 @@ getmode(p: string): (int, string)
 		m |= Sys->DMDIR;
 		s = s[1:];
 	}
-	if(s[0] == 'a'){
+	if(s != nil && s[0] == 'a'){
 		m |= Sys->DMAPPEND;
 		s = s[1:];
 	}
-	if(s[0] == 'l'){
+	if(s != nil && s[0] == 'l'){
 		m |= Sys->DMEXCL;
 		s = s[1:];
 	}

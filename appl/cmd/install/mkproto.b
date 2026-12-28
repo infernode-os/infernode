@@ -25,6 +25,7 @@ Mkproto: module
 
 not: list of string;
 bout: ref Iobuf;
+failed := 0;
 
 init(nil: ref Draw->Context, argv: list of string)
 {
@@ -46,12 +47,16 @@ init(nil: ref Draw->Context, argv: list of string)
 		for ( ; argv != nil; argv = tl argv)
 			visit(hd argv, hd argv, 0);
 	}
-	bout.flush();
+	if(bout.flush() < 0)
+		warn(sys->sprint("write error: %r"));
+	if(failed)
+		raise "fail:errors";
 }
 
 warn(s: string)
 {
 	sys->fprint(sys->fildes(2), "mkproto: %s\n", s);
+	failed = 1;
 }
 
 visit(fulln: string, reln: string, depth: int)
@@ -68,6 +73,10 @@ visit(fulln: string, reln: string, depth: int)
 	(ok, d) := sys->stat(fulln);
 	if(ok < 0){
 		warn(sys->sprint("cannot stat %s: %r", fulln));
+		return;
+	}
+	if (depth >= 0 && special(reln)) {
+		warn(sys->sprint("%q has a name no proto file can give", fulln));
 		return;
 	}
 	if (depth >= 0)
@@ -89,5 +98,19 @@ visitf(nil: string, reln: string, nil: Sys->Dir, depth: int)
 {
 	for (i := 0; i < depth; i++)
 		bout.putc('\t');
-	bout.puts(sys->sprint("%q\n", reln));
+	s := sys->sprint("%q", reln);
+	if (s[0] == '#')	# else a comment
+		s = "'"+s+"'";
+	bout.puts(s+"\n");
+}
+
+# these mean something else, quoted or not (proto(6))
+special(name: string): int
+{
+	if (name == "+" || name == "*" || name == "%" || name[0] == '$')
+		return 1;
+	for (i := 0; i < len name; i++)
+		if (name[i] == '\n')
+			return 1;
+	return 0;
 }

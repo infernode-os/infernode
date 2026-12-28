@@ -71,6 +71,8 @@ init(drawctxt: ref Draw->Context, argv: list of string)
 			doauth = 0;
 		'f' =>
 			keyfile = arg->earg();
+			if (keyfile == nil)
+				arg->usage();
 			if (! (keyfile[0] == '/' || (len keyfile > 2 &&  keyfile[0:2] == "./")))
 				keyfile = "/usr/" + user() + "/keyring/" + keyfile;
 		'i' =>

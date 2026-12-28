@@ -175,7 +175,7 @@ ftlread(buf : array of byte, n : int, offset : int) : int
 
 	if(n <= 0 || n%Bsize || offset%Bsize) {
 		fprint(stderr, "ftl: bad read\n");
-		exit;
+		raise "fail:error";
 	}
 	ftl = ftls;
 	nb = n/Bsize;
@@ -210,7 +210,7 @@ ftlwrite(buf : array of byte, n : int, offset : int) : int
 	ftl = ftls;
 	if(n <= 0 || n%Bsize || offset%Bsize) {
 		fprint(stderr, "ftl: bad write\n");
-		exit;
+		raise "fail:error";
 	}
 	nb = n/Bsize;
 	offset /= Bsize;
@@ -260,7 +260,7 @@ mkftl(fname : string, base : int, size : int, eshift : int, op : string) : ref F
 		size = limit-base;
 	if(base >= limit || size > limit || base+size > limit || eshift < 8 || (1<<eshift) > size) {
 		fprint(stderr, "bad flash space parameters");
-		exit;
+		raise "fail:error";
 	}
 	if(FTLDEBUG || ftl.trace || trace)
 		print("%s flash %s #%x:#%x limit #%x\n", op, fname, base, size, limit);
@@ -281,7 +281,7 @@ mkftl(fname : string, base : int, size : int, eshift : int, op : string) : ref F
 	ftl.unit = array[ftl.nunit] of ref Terase;
 	if(ftl.vbm == nil || ftl.unit == nil) {
 		fprint(stderr, "out of mem");
-		exit;
+		raise "fail:error";
 	}
 	for(i=0; i<ftl.nblock; i++)
 		ftl.vbm[i] = 0;
@@ -320,7 +320,7 @@ mkftl(fname : string, base : int, size : int, eshift : int, op : string) : ref F
 	}
 	if(ftl.xfer < 0 && ftl.nunit <= 0 || ftl.xfer >= 0 && ftl.nunit <= 1) {
 		fprint(stderr, "ftl: no valid flash data units");
-		exit;
+		raise "fail:error";
 	}
 	if(ftl.xfer < 0)
 		fprint(stderr, "ftl: no transfer unit: device is WORM\n");
@@ -458,7 +458,7 @@ scavengeproc(arg : ref Ftl)
 		if(ftl.detach == Deferred){
 			ftlfree(ftl);
 			fprint(stderr, "scavenge out of memory\n");
-			exit;
+			raise "fail:error";
 		}
 		if(FTLDEBUG || ftl.trace || trace)
 			print("ftl: scavenge %d\n", ftl.nfree);
@@ -562,13 +562,13 @@ eraseinit(ftl : ref Ftl, offset : int, id : int, nerase : int)
 	nov = ((ftl.segsize/Bsize)*4 + BAMoffset + Bsize - 1)/Bsize;	# number of overhead blocks (header, and BAM itself) 
 	if(nov*Bsize >= ftl.segsize) {
 		fprint(stderr, "ftl -- too small for files");
-		exit;
+		raise "fail:error";
 	}
 	eraseflash(ftl, offset);
 	m = array[ERASEHDRLEN] of byte;
 	if(m == nil) {
 		fprint(stderr, "nomem\n");
-		exit;
+		raise "fail:error";
 	}
 	memset(m, 16rFF, len m);
 	m[O_LINKTUPLE+0] = byte 16r13;
@@ -601,7 +601,7 @@ eraseinit(ftl : ref Ftl, offset : int, id : int, nerase : int)
 	bam = array[nov] of byte;
 	if(bam == nil) {
 		fprint(stderr, "nomem");
-		exit;
+		raise "fail:error";
 	}
 	for(i=0; i<nov; i += 4)
 		PUT4(bam[i:], ControlBlock);	# reserve them 
@@ -619,7 +619,7 @@ eraseload(ftl : ref Ftl, x : int, offset : int) : ref Terase
 	m = array[ERASEHDRLEN] of byte;
 	if(m == nil) {
 		fprint(stderr, "nomem");
-		exit;
+		raise "fail:error";
 	}
 	getflash(ftl, m, offset, ERASEHDRLEN);
 	if(memcmp(m[O_ORGTUPLE+3:], array of byte "FTL100\0", 7) != 0 ||
@@ -631,7 +631,7 @@ eraseload(ftl : ref Ftl, x : int, offset : int) : ref Terase
 	if(e == nil){
 		m = nil;
 		fprint(stderr, "nomem");
-		exit;
+		raise "fail:error";
 	}
 	e.x = x;
 	e.id = GET2(m[O_ID:]);
@@ -740,7 +740,7 @@ main(argv : list of string)
 
 	if (len argv != 5) {
 		fprint(stderr, "usage: %s flashsize secsize kfsfile flashfile\n", hd argv);
-		exit;
+		raise "fail:error";
 	}
 	flashsize = atoi(hd tl argv);
 	secsize = atoi(hd tl tl argv);
@@ -748,11 +748,11 @@ main(argv : list of string)
 	fd2 = create(hd tl tl tl tl argv, OWRITE, 8r644);
 	if (fd1 == nil || fd2 == nil) {
 		fprint(stderr, "bad io files\n");
-		exit;
+		raise "fail:error";
 	}
 	if(secsize == 0 || secsize > flashsize || secsize&(secsize-1) || 0&(secsize-1) || flashsize == 0 || flashsize != Nolimit && flashsize&(secsize-1)) {
 		fprint(stderr, "ftl: bad sizes\n");
-		exit;
+		raise "fail:error";
 	}
 	for(k=0; k<32 && (1<<k) != secsize; k++)
 			;
@@ -760,7 +760,7 @@ main(argv : list of string)
 	buf = array[BUFSIZE] of byte;
 	if (flashm == nil) {
 		fprint(stderr, "ftl: no mem for flash\n");
-		exit;
+		raise "fail:error";
 	}
 	ftls = mkftl("FLASH", 0, Nolimit, k, "format");
 	for (;;) {
@@ -769,11 +769,14 @@ main(argv : list of string)
 			break;
 		if (ftlwrite(buf, r, offset) != r) {
 			fprint(stderr, "ftl: ftlwrite failed - input file too big\n");
-			exit;
+			raise "fail:error";
 		}
 		offset += r;
 	}
-	write(fd2, flashm, flashsize);
+	if(write(fd2, flashm, flashsize) != flashsize) {
+		fprint(stderr, "ftl: error writing %s: %r\n", hd tl tl tl tl argv);
+		raise "fail:error";
+	}
 	fd1 = fd2 = nil;
 	ftlstat(offset);
 	# ftls = mkftl("FLASH", 0, Nolimit, k, "init"); 
@@ -787,18 +790,18 @@ main(argv : list of string)
 			break;
 		if (ftlread(buf, r, offset) != r) {
 			fprint(stderr, "ftl: ftlread failed\n");
-			exit;
+			raise "fail:error";
 		}
 		if (memcmp(buf, buf1, r) != 0) {
 			fprint(stderr, "ftl: bad read\n");
-			exit;
+			raise "fail:error";
 		}
 		offset += r;
 	}
 	fd1 = nil;
 	if (offset != sz) {
 		fprint(stderr, "ftl: bad final offset\n");
-		exit;
+		raise "fail:error";
 	}
 	exit;
 }

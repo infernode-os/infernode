@@ -277,7 +277,7 @@ readline(proto: ref Proto, indent: int): ref File
 		return nil;
 	}
 	proto.indent = spc;
-	(nil, toks) := sys->tokenize(s, " \t\n");
+	toks := str->unquoted(s);
 	f := ref File(nil, ~0, nil, nil, nil, 0, nil);
 	(f.name, toks) = (getname(hd toks, 0), tl toks);
 	if(toks == nil)
@@ -352,7 +352,7 @@ getmode(s: string): int
 		m |= Sys->DMEXCL;
 		i++;
 	}
-	(xmode, t) := str->toint(s, 8);
+	(xmode, t) := str->toint(s[i:], 8);
 	if(t != nil){
 		# report(aux.errorc, "bad mode specification %q", s);
 		return ~0;

@@ -353,11 +353,11 @@ getmode(w: ref Proto, p: string): (int, string)
 		m |= Sys->DMDIR;
 		s = s[1:];
 	}
-	if(s[0] == 'a'){
+	if(s != nil && s[0] == 'a'){
 		m |= Sys->DMAPPEND;
 		s = s[1:];
 	}
-	if(s[0] == 'l'){
+	if(s != nil && s[0] == 'l'){
 		m |= Sys->DMEXCL;
 		s = s[1:];
 	}

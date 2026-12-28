@@ -71,6 +71,7 @@ says so.
 | `9660srv` | fuzzed on images made here: plain, Rock Ridge, Joliet, Plan 9's; damaged images |
 | `fs`'s `bundle` and `unbundle`, the typed shell's too | fuzzed both ways; damaged bundles, names leading out |
 | `install/create` `inst` `info` `wrap` `arch` | fuzzed against the tree installed; damaged packages, names leading out |
+| `install/mkproto` `ckproto` `proto2list`, `fs`'s `proto`, `disk/ftl` | `proto_test.sh`: a tree of awkward names described by the one and read back by the others |
 | `install/updatelog` `applylog` `mergelog` | fuzzed: three clients kept as a server is, against a model; logs from a stranger |
 | `dossrv` | fuzzed on FAT12, 16 and 32 volumes made and checked here, against a model; damaged volumes; `dossrv_test.b`, `dossrv_hostile_test.sh` |
 | `memfs` | `memfs_test`; `memfs_model_test`, against a model |
@@ -166,8 +167,10 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `xml` | an apostrophe in a comment took the rest of the file; 200000 `&` took over 45 seconds |
 | `sexprs` | `parse` died on text beyond ASCII; quoted bytes changed when packed; lists nested without limit |
 | `dbm(2)`, `dbm/*` | a last line with no newline lost its last character; keys of one hash crashed `store` where the page promises an error; a value too large to replace another lost the old one; a damaged file crashed or looped |
+| proto files | names `mkproto` quoted were read with their quotes by `create`, `ckproto` and `fs`; a mode `d755` was ignored by `fs`; `mkproto`, `ckproto`, `proto2list` and `disk/ftl` failed with success, `ftl` for an image cut short too |
 | `parseman(2)`: `man`, `wm/man`, `man2txt` | `.RS 99999999999` was made, in blanks |
 | `man2html` | a last line with no newline, and text joined to its macro, were left out |
+| `disk/mkfs` | the mode, owner, group and source of a proto file's line were ignored, all of them |
 | `man2html` `man2txt` `uuencode` | a file that could not be opened was success |
 | `dict` | the first word of an index was never found, nor what `*`, `?` and `\|` allow; the last entry of `oeis` and `pga` was not shown; `[ ` in a `roget` entry was printed for ever; an entry that ends within a tag, or a last command with no newline, crashed it |
 | `adict` | a match chosen by its number opened the one after; Next at the last entry left the window on nothing; on macOS it ran Acme's `Dict` for `dict` and found nothing |

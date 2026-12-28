@@ -67,6 +67,40 @@ const pic = (w, h) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="ht
 	k.srcset = pic(10, 10) + ' 10w, ' + pic(99, 99) + ' 99w';
 	await k.decode();
 	check('chosen by its width', k.currentSrc === pic(10, 10), true);
+	await (async () => {
+		// what is scrolled, and what that drives
+		const frame = () => new Promise((r) => requestAnimationFrame(r));
+		const made = (html) => { const d = document.createElement('div'); d.innerHTML = html; document.body.append(d); return d.firstElementChild; };
+		const g = made('<div style="display:grid;height:300px"><div style="overflow:scroll;height:100%"><p style="height:900px;margin:0"></p></div></div>');
+		check('a row no taller than its grid', g.firstElementChild.offsetHeight, 300);
+		const z = made('<div style="zoom:2;position:relative"><p style="position:absolute;top:10px;left:5px;width:20px;height:30px;margin:0"></p></div>').firstElementChild;
+		check('its own pixels, zoomed', [z.offsetTop, z.offsetLeft, z.offsetWidth, z.offsetHeight], [10, 5, 20, 30]);
+		made('<style>@keyframes going { from { opacity: 0.5 } to { opacity: 1 } }' +
+			'#sc { overflow: scroll; height: 100px; width: 100px } #tr { height: 20px; margin: 300px 0; timeline-trigger: --tr view() contain; animation: going 9s both; animation-trigger: --tr play-forwards reset }</style>');
+		const sc = made('<div id=sc><div id=tr></div></div>'), a = sc.firstElementChild.getAnimations()[0];
+		check('awaiting its trigger', [a.playState, a.currentTime, getComputedStyle(sc.firstElementChild).opacity], ['paused', 0, '0.5']);
+		sc.scrollTop = 260;
+		await frame(), await frame();
+		check('tripped', a.playState, 'running');
+		sc.scrollTop = 0;
+		await frame(), await frame();
+		check('and out of its range', [a.playState, a.currentTime], ['paused', 0]);
+		const two = made('<p style="margin:0">x</p>'), by = (p) => two.animate(p, {timeline: new ScrollTimeline({source: sc})});
+		const both = [by({opacity: [0, 1]}), by({left: ['0px', '10px']})];
+		sc.scrollTop = 260;
+		await frame(), await frame();
+		check('two that one scroller drives', both.map((x) => Math.round(x.overallProgress * 100)), [50, 50]);
+		const seen = [], o = two.animate({color: 'red'}, 10);
+		o.onfinish = () => seen.push('finish');
+		o.oncancel = () => seen.push('cancel');
+		await o.ready;
+		(o.finish(), o.cancel());
+		requestAnimationFrame(() => { Promise.resolve().then(() => seen.push('microtask')); });
+		requestAnimationFrame(() => seen.push('frame'));
+		await frame(), await frame();
+		check('no maximum below nothing', getComputedStyle(made('<p style="max-width:-1%;max-height:-1px"></p>')).maxWidth, 'none');
+		check('told in order', seen, ['finish', 'cancel', 'microtask', 'frame']);
+	})();
 })().catch((e) => { fails++; console.log('FAIL threw ' + e + '\n' + (e && e.stack)); }).then(() => {
 	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
 	console.log(document.title);

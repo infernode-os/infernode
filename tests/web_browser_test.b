@@ -1150,12 +1150,15 @@ testFullscreen(t: ref T)
 		t.fatal("scripts on: " + err);
 	u := DIR + "full.html";
 	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	for(i := 0; i < 200 && !contains(rd("title"), "ready"); i++)
+		sys->sleep(50);
+	t.assert(contains(rd("title"), "ready"), "its script has run: " + rd("title"));
 	sess.clickat(50, 10);
-	for(i := 0; i < 60 && !contains(rd("title"), " in "); i++)
+	for(i = 0; i < 200 && !contains(rd("title"), " in "); i++)
 		sys->sleep(50);
 	t.assert(contains(rd("title"), "none in true"), "fills the view: " + rd("title"));
 	t.asserteq(sess.escape(), 1, "Escape is the view's");
-	for(i = 0; i < 60 && !contains(rd("title"), " out "); i++)
+	for(i = 0; i < 200 && !contains(rd("title"), " out "); i++)
 		sys->sleep(50);
 	t.assert(contains(rd("title"), "none in true out 100"), "left by Escape: " + rd("title"));
 	t.asserteq(sess.escape(), 0, "and then nobody's");

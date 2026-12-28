@@ -2071,6 +2071,7 @@ Anim: adt {
 	back:	int;	# played backwards
 	tline:	array of ref Tok;	# animation-timeline: nil for auto, the document's
 	range:	array of ref Tok;	# animation-range, nil for normal
+	trig:	string;	# animation-trigger, nil for none
 };
 
 # ---- scroll-driven animations (Scroll-driven Animations 1) ----
@@ -2124,7 +2125,7 @@ lenctx(st: ref St): ref Ctx
 		env.dpr *= st.zoom;
 		k *= st.zoom;
 	}
-	return ref Ctx(16.0*k, st.fontsize, 19.2*k, env, 0, nil, 400, 0, 1.0, 0, nil);
+	return ref Ctx(st.fontsize, 16.0*k, lineheightpx(st), env, 0, st.family, st.weight, st.fontstyle != FSnormal, 1.0, uprightic(st), nil);
 }
 
 # view-timeline-inset, or view()'s: one or two of auto or a length
@@ -2199,7 +2200,7 @@ tlparse(v: array of ref Tok, ctx: ref Ctx): ref Tlask
 	if(len x != 1)
 		return nil;
 	z := px(0.0);
-	a := ref Tlask(nil, 0, "", "", TLnamed, "", TLblock, TLnearest, 0, (kw(Lauto), kw(Lauto)), ("", z), ("", z));
+	a := ref Tlask(nil, 0, "", "", TLnamed, "", TLblock, TLnearest, 0, (kw(Lauto), kw(Lauto)), ("", z), ("", z), nil);
 	if(x[0].kind == Kident) {
 		if(!prefix(x[0].s, "--"))
 			return nil;
@@ -2276,8 +2277,59 @@ timelineask(d: ref Doc, n: int, st: ref St, what, range: string): ref Tlask
 # where animation a, that timeline a.tline drives, is: whether it has an
 # effect, and its time
 tlstart: int;	# tltime's last: at its timeline's start
-tltime(a: ref Anim, st: ref St, d: ref Doc, n: int, pse: string): (int, real)
+tloffs: list of real;	# and where the keyframes that are at places of a range are
+
+# A keyframe at a place of a timeline's range (entry 25%) has, until the
+# layout has said where that is, an offset no other has: which range, a
+# million below nothing each, and how far along it.
+Rangeoff: con 1.0e6;
+rangenames := array[] of {"", "cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing", "scroll"};
+rangeoff(nm: string, pct: real): (int, real)
 {
+	for(i := 1; i < len rangenames; i++)
+		if(rangenames[i] == nm)
+			return (pct > -1.0e7 && pct < 1.0e7, pct / 100.0 - real i * Rangeoff);
+	return (0, 0.0);
+}
+
+rangeoffs(frames: list of (real, array of ref Decl)): list of (string, Len)
+{
+	r, o: list of (string, Len);
+	for(; frames != nil; frames = tl frames)
+		if((v := (hd frames).t0) < -Rangeoff / 2.0) {
+			i := int (-v / Rangeoff);
+			r = (rangenames[i], Len(Lpx, 0.0, (v + real i * Rangeoff) * 100.0, nil)) :: r;
+		}
+	for(; r != nil; r = tl r)
+		o = hd r :: o;
+	return o;
+}
+
+# the frames with those at places of a range where at has them, or, if
+# they are nowhere, without them
+placed(frames: list of (real, array of ref Decl), at: list of real): list of (real, array of ref Decl)
+{
+	for(l := frames; l != nil; l = tl l)
+		if((hd l).t0 < -Rangeoff / 2.0)
+			break;
+	if(l == nil)
+		return frames;
+	r, o: list of (real, array of ref Decl);
+	for(; frames != nil; frames = tl frames)
+		if((hd frames).t0 >= -Rangeoff / 2.0)
+			r = hd frames :: r;
+		else if(at != nil) {
+			r = (hd at, (hd frames).t1) :: r;
+			at = tl at;
+		}
+	for(; r != nil; r = tl r)
+		o = hd r :: o;
+	return o;
+}
+
+tltime(a: ref Anim, frames: list of (real, array of ref Decl), st: ref St, d: ref Doc, n: int, pse: string): (int, real)
+{
+	tloffs = nil;
 	if(d == nil || n <= 0)
 		return (0, 0.0);
 	ask := tlparse(a.tline, lenctx(st));
@@ -2291,6 +2343,9 @@ tltime(a: ref Anim, st: ref St, d: ref Doc, n: int, pse: string): (int, real)
 			(ask.r0, ask.r1) = (r0, r1);
 	}
 	ask.key = sys->sprint("%d%s %s/%s", n, pse, css->tostring(a.tline), css->tostring(a.range));
+	ask.offs = rangeoffs(frames);
+	for(ol := ask.offs; ol != nil; ol = tl ol)
+		ask.key += sys->sprint(" %s %g", (hd ol).t0, (hd ol).t1.pct);
 	tlasks = ask :: tlasks;
 	if(a.autodur)
 		a.dur = 1.0;	# (any: all of the range)
@@ -2303,6 +2358,7 @@ tltime(a: ref Anim, st: ref St, d: ref Doc, n: int, pse: string): (int, real)
 		total = 0.0;
 	for(l := tltimes; l != nil; l = tl l)
 		if((t := hd l).key == ask.key) {
+			tloffs = t.offs;
 			whole0 := a.delay + total;	# (0 to 1 is all of it, its delay too)
 			if(whole0 <= 0.0) {
 				if(t.p < 0.0)
@@ -2352,7 +2408,16 @@ keyframes(prelude, blk: array of ref Tok): (string, list of (real, array of ref 
 		offs: list of real;
 		ok := 1;
 		for(cl := commas(sel); cl != nil; cl = tl cl) {
-			c := trim(hd cl);
+			c := nows(hd cl);
+			if(len c == 2 && c[0].kind == Kident && c[1].kind == Kpercent) {
+				(is, o) := rangeoff(lower(c[0].s), c[1].n);
+				if(!is) {
+					ok = 0;
+					break;
+				}
+				offs = o :: offs;
+				continue;
+			}
 			if(len c != 1) {
 				ok = 0;
 				break;
@@ -2410,22 +2475,26 @@ animdecls(mds: array of ref Md, st: ref St, idx: ref Index, d: ref Doc, n: int, 
 	for(; anims != nil; anims = tl anims) {
 		a := hd anims;
 		frames: list of (real, array of ref Decl);
+		kfthere = 0;
 		frames = keyframesof(a, idx);
+		if(kfthere)	# (with no frames in them too: it is an animation)
+			playingseen = 1;
 		if(frames == nil)
 			continue;
-		playingseen = 1;
 		now := animnow;
 		if(a.paused)
 			now = 0.0;	# paused from the start: its current time stays 0
 		if(a.tline != nil) {
 			held := a.paused;
 			ok: int;
-			(ok, now) = tltime(a, st, d, n, pse);
+			(ok, now) = tltime(a, frames, st, d, n, pse);
 			if(!ok)
 				continue;
 			if(held)
 				now = 0.0;
-		}
+			frames = placed(frames, tloffs);
+		} else
+			frames = placed(frames, nil);
 		(on, p, before) := animsample(a, now);
 		if(!on) {
 			# current all the same (Web Animations 1 4.5.6): yet to
@@ -2550,7 +2619,7 @@ transdecls(mds: array of ref Md, st: ref St, d: ref Doc, n: int): list of ref Md
 		}
 		if(t.dst == nil)
 			continue;
-		a := ref Anim("", t.dur, t.delay, t.tf, 1.0, 0, 3, 0, 0, nil, 0, 0, nil, nil);
+		a := ref Anim("", t.dur, t.delay, t.tf, 1.0, 0, 3, 0, 0, nil, 0, 0, nil, nil, nil);
 		elapsed := 1.0/60.0;
 		if(elapsed >= t.delay + t.dur) {
 			(t.src, t.dst) = (nil, nil);	# done
@@ -2864,13 +2933,14 @@ motioned(mds: array of ref Md, st: ref St, parent: ref St, ctx: ref Ctx, idx: re
 			if(frames == nil && a != nil)
 				frames = keyframesof(a, idx);
 			if(a == nil)
-				a = ref Anim(name, 0.0, 0.0, nil, 1.0, 0, 0, 0, 1, nil, 0, 0, nil, nil);
+				a = ref Anim(name, 0.0, 0.0, nil, 1.0, 0, 0, 0, 1, nil, 0, 0, nil, nil, nil);
 			if(frames == nil)
 				continue;
 			p := 0.0;
 			before := 0;
 			comp, ease: string;
 			if(hd f == "A") {
+				frames = placed(frames, nil);
 				p = real nthof(f, 2);
 				before = nthof(f, 3) == "1";
 				comp = nthof(f, 4);
@@ -2889,7 +2959,8 @@ motioned(mds: array of ref Md, st: ref St, parent: ref St, ctx: ref Ctx, idx: re
 				a.fill = animfill(nthof(f, 11));
 				comp = nthof(f, 12);
 				ease = nthof(f, 13);
-				(ok, now) := tltime(a, st, d, n, pse);
+				(ok, now) := tltime(a, frames, st, d, n, pse);
+				frames = placed(frames, tloffs);
 				if((hl := nthof(f, 5)) != "") {
 					total := a.dur;
 					if(a.count > 0.0)
@@ -3094,7 +3165,7 @@ animtold(anims: list of ref Anim, mds: array of ref Md, idx: ref Index): string
 			s += "\u001e";
 		s += a.name + "\u001f" + string keyframed(a, idx) + "\u001f" + dur + "\u001f" + sys->sprint("%.17g", a.delay) + "\u001f" + tf + "\u001f" +
 			count + "\u001f" + (array[] of {"normal", "reverse", "alternate", "alternate-reverse"})[a.dir] + "\u001f" +
-			(array[] of {"none", "backwards", "forwards", "both"})[a.fill] + "\u001f" + string a.paused + "\u001f" + tl0 + "\u001f" + r0 + "\u001f" + r1 + "\u001f" + comp;
+			(array[] of {"none", "backwards", "forwards", "both"})[a.fill] + "\u001f" + string a.paused + "\u001f" + tl0 + "\u001f" + r0 + "\u001f" + r1 + "\u001f" + comp + "\u001f" + a.trig;
 		j++;
 	}
 	return s;
@@ -3658,13 +3729,13 @@ movedvalue(a: ref Anim, frames: list of (real, array of ref Decl), pn: string, p
 	}
 	if(n == 0)
 		return nil;
-	if(offs[0] != 0.0) {
+	if(offs[0] > 0.0) {
 		for(j := n; j > 0; j--)
 			(offs[j], vals[j], tfs[j]) = (offs[j-1], vals[j-1], tfs[j-1]);
 		(offs[0], vals[0], tfs[0]) = (0.0, underneath(pn, acc, st), nil);
 		n++;
 	}
-	if(offs[n-1] != 1.0) {
+	if(offs[n-1] < 1.0) {
 		(offs[n], vals[n], tfs[n]) = (1.0, underneath(pn, acc, st), nil);
 		n++;
 	}
@@ -3676,7 +3747,7 @@ movedvalue(a: ref Anim, frames: list of (real, array of ref Decl), pn: string, p
 		return summed(pn, vals[0], added);
 	while(i < n-2 && p >= offs[i+1])
 		i++;
-	if(p >= 1.0) {
+	if(p >= 1.0 && offs[n-1] == 1.0) {
 		if(offs[n-2] == 1.0)
 			return summed(pn, vals[n-1], added);
 		i = n-2;
@@ -4315,13 +4386,13 @@ animvalue(a: ref Anim, frames: list of (real, array of ref Decl), pn: string, p:
 		n++;
 	}
 	# a missing 0% or 100% is the value underneath (CSS Animations 1 §3)
-	if(offs[0] != 0.0) {
+	if(offs[0] > 0.0) {
 		for(j := n; j > 0; j--)
 			(offs[j], vals[j], tfs[j]) = (offs[j-1], vals[j-1], tfs[j-1]);
 		(offs[0], vals[0], tfs[0]) = (0.0, underlying(mds, pn, st), nil);
 		n++;
 	}
-	if(offs[n-1] != 1.0) {
+	if(offs[n-1] < 1.0) {
 		(offs[n], vals[n], tfs[n]) = (1.0, underlying(mds, pn, st), nil);
 		n++;
 	}
@@ -4331,7 +4402,7 @@ animvalue(a: ref Anim, frames: list of (real, array of ref Decl), pn: string, p:
 	i := 0;
 	while(i < n-2 && p >= offs[i+1])
 		i++;
-	if(p >= 1.0) {
+	if(p >= 1.0 && offs[n-1] == 1.0) {
 		i = n-2;
 		while(i > 0 && offs[i] == 1.0)
 			i--;
@@ -4575,7 +4646,7 @@ initialvalue(pn: string): string
 # (its shorthand and longhands in cascade order).
 animations(mds: array of ref Md, st: ref St): list of ref Anim
 {
-	names, durs, tfs, delays, counts, dirs, fills, plays, tls, r0s, r1s: list of array of ref Tok;
+	names, durs, tfs, delays, counts, dirs, fills, plays, tls, r0s, r1s, trigs: list of array of ref Tok;
 	seen := 0;
 	by: ref Decl;
 	for(i := 0; i < len mds; i++) {
@@ -4590,7 +4661,7 @@ animations(mds: array of ref Md, st: ref St): list of ref Anim
 			continue;
 		case nm {
 		"animation" =>
-			(tls, r0s, r1s) = (nil, nil, nil);
+			(tls, r0s, r1s, trigs) = (nil, nil, nil, nil);
 			by = d;
 			(names, durs, tfs, delays, counts, dirs, fills, plays) = animshort(v);
 			seen = 1;
@@ -4599,6 +4670,7 @@ animations(mds: array of ref Md, st: ref St): list of ref Anim
 				continue;
 			(names, by, seen) = (commas(v), d, 1);
 		"animation-timeline" =>	tls = commas(v);
+		"animation-trigger" =>	trigs = commas(v);
 		"animation-range" =>
 			(r0s, r1s) = (nil, nil);
 			if(ident(v) == "inherit")
@@ -4625,6 +4697,18 @@ animations(mds: array of ref Md, st: ref St): list of ref Anim
 	for(l := r; l != nil; l = tl l)
 		(hd l).decl = by;
 	timelined(r, names, tls, r0s, r1s);
+	if(trigs != nil) {
+		j := 0;
+		for((l, names) = (r, names); l != nil && names != nil; names = tl names) {
+			nv := trim(hd names);
+			if(len nv == 1 && nv[0].s == (hd l).name) {
+				if((t := css->tostring(trim(nth1(trigs, j)))) != "none")
+					(hd l).trig = t;
+				l = tl l;
+			}
+			j++;
+		}
+	}
 	return r;
 }
 
@@ -4758,7 +4842,7 @@ mkanims(names, durs, tfs, delays, counts, dirs, fills, plays: list of array of r
 			j++;
 			continue;
 		}
-		a := ref Anim(nv[0].s, 0.0, 0.0, nil, 1.0, 0, 0, 0, 0, nil, 0, 0, nil, nil);
+		a := ref Anim(nv[0].s, 0.0, 0.0, nil, 1.0, 0, 0, 0, 0, nil, 0, 0, nil, nil, nil);
 		if((t := trim(nth1(durs, j))) != nil)
 			a.dur = seconds(t);
 		a.autodur = len t == 0 || t[0].kind == Kident;
@@ -5760,7 +5844,7 @@ inrange(pn: string, r: array of ref Tok): array of ref Tok
 	}
 	if(pn == "font-weight" && len r == 1 && r[0].kind == Knumber && (r[0].n < 1.0 || r[0].n > 1000.0))
 		return array[] of {num1(fmax(1.0, fmin(1000.0, r[0].n)))};
-	if(pn == "zoom" && len r == 1 && r[0].kind == Knumber && r[0].n <= 0.0)
+	if(pn == "zoom" && len r == 1 && r[0].kind == Knumber && r[0].n <= 1e-6)
 		return array[] of {num1(1.0)};
 	if(nonneg(pn))
 		return atleast0(r);
@@ -6145,6 +6229,8 @@ interpropn(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 				t /= 1000.0;
 			return array[] of {ref Tok(Kdimension, "s", s + (t - s) * q, 0, nil)};
 		}
+	"zoom" =>	# a percentage is a number of it
+		(a, b) = (zoomnum(a), zoomnum(b));
 	"letter-spacing" or "word-spacing" or "vertical-align" =>
 		# normal and baseline are a length of none
 		zero := array[] of {ref Tok(Kdimension, "px", 0.0, 0, nil)};
@@ -15231,6 +15317,16 @@ zoomlh := 0.0;	# the parent's line's height, for the next cascade1: at its own s
 zoominit: ref St;	# the initial values at a zoom, that of the last styled
 zoominitz: real;
 
+zoomnum(v: array of ref Tok): array of ref Tok
+{
+	x := nows(v);
+	if(ident(v) == "normal")
+		return array[] of {num1(1.0)};
+	if(len x == 1 && x[0].kind == Kpercent)
+		return array[] of {num1(x[0].n / 100.0)};
+	return v;
+}
+
 zoomvalue(v: array of ref Tok, ctx: ref Ctx): (int, real)
 {
 	if(len v != 1)
@@ -24216,8 +24312,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(!ok)
 			(ok, l) = calcsize(v, ctx);
 		saidsize(st, nm, v, l, ok);
-		if(!ok || l.kind == Lauto)
-			return 0;
+		if(!ok || l.kind == Lauto || l.kind == Lpx && (l.px < 0.0 && l.pct == 0.0 || l.pct < 0.0 && l.px == 0.0))
+			return 0;	# (none negative: max-width-089)
 		if(nm == "max-width")
 			st.maxwidth = l;
 		else

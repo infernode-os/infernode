@@ -4623,13 +4623,13 @@ splitinline(box: ref Box, kids: list of ref Box): list of ref Box
 				# here, the block carries them
 				k.idec = ref Deco(box.st, k, 1) :: k.idec;
 			}
-			if(box.st.position == Style->Prelative && !isoof(k) && (moves(box.st) || !box.st.zauto)) {
+			if((box.st.position == Style->Prelative || box.st.position == Style->Psticky) && !isoof(k) && (moves(box.st) || !box.st.zauto)) {
 				# the inline's offset moves the block in it too (CSS 2.2
 				# §9.4.3; position-relative-001): an anonymous block
 				# between them, offset as the inline is
 				a := anonblock(box, k :: nil);
 				a.st = ref *a.st;
-				a.st.position = Style->Prelative;
+				a.st.position = box.st.position;	# (or sticks as it does: view-timeline-sticky-inline-ancestor)
 				(a.st.top, a.st.right, a.st.bottom, a.st.left) = (box.st.top, box.st.right, box.st.bottom, box.st.left);
 				(a.st.z, a.st.zauto) = (box.st.z, box.st.zauto);	# and stacked as it is (zindex-affects-block-in-inline)
 				k = a;
@@ -9119,7 +9119,7 @@ ir(x: real): int
 # Truncated, they fit with the remainder to spare.
 floorres(v: Len, basis: int): int
 {
-	f := v.resolve(real basis);
+	f := v.resolve(real basis) + 0.002;	# (a hair under a whole pixel is that pixel: an easing's last digits)
 	w := int f;	# (rounds)
 	if(real w > f)
 		w--;
@@ -9239,6 +9239,8 @@ specw(b: ref Box, v: Len, cbw: int): int
 		w := res(v, cbw);
 		if(v.kind == Style->Lpx && v.pct != 0.0)
 			w = floorres(v, cbw);
+		if(w < 0 && cbw >= 0)
+			w = 0;	# (a calculation's: CSS Values 4 10.12)
 		if(!b.st.borderbox)
 			w += hextra(b);
 		return w;
@@ -18578,7 +18580,8 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				if(k.kind == Kreplaced && truereplaced(k) && (k.st.height.pct != 0.0 || k.st.maxheight.pct != 0.0) &&
 				   nspan == 1 && a0 < n && t[a0].lo.kind == Tauto)
 					mn = k.mt + k.mb;	# a replaced box with a percentage height: its automatic minimum, which an auto track's base size takes, is zero (compressible, Sizing 3 §5.2.2); a min-content track still takes its height (replaced-element-016)
-				else if(!seethrough(k.st.overflowy) && k.st.minheight.kind == Style->Lauto && k.st.height.kind == Style->Lauto &&
+				else if(!seethrough(k.st.overflowy) && k.st.minheight.kind == Style->Lauto &&
+				   (k.st.height.kind == Style->Lauto || k.st.height.kind == Style->Lpx && k.st.height.pct != 0.0) &&
 				   nspan == 1 && a0 < n && t[a0].lo.kind == Tauto)
 					mn = k.mt + k.mb + vextra(k);	# a scroll container's automatic minimum is zero (§6.6; grid-item-min-size-auto-overflow-001)
 				else if(k.st.minheight.kind == Style->Lpx && k.st.minheight.pct != 0.0 &&
@@ -49562,7 +49565,7 @@ hitctx(b: ref Box, o: Point, clip: Rect, p: Point): (int, ref Box)
 		layers = revlayers(sortlayers(collectlayers(b, r.min, noclip, nil)));
 	inner := innerclip(b, r, clip);
 	for(l := layers; l != nil; l = tl l)
-		if((hd l).z >= 0 && (hd l).lb == nil) {	# (a positioned inline box's content is found in its block's lines)
+		if((hd l).z >= 0 && (hd l).lb == nil && !cornered(hd l, p)) {	# (a positioned inline box's content is found in its block's lines)
 			(n, x) := hitctx((hd l).box, (hd l).o, layerclip(inner, hd l), p);
 			if(x != nil)
 				return (n, x);
@@ -49571,12 +49574,23 @@ hitctx(b: ref Box, o: Point, clip: Rect, p: Point): (int, ref Box)
 	if(hx != nil && hx != b)
 		return (hn, hx);
 	for(l = layers; l != nil; l = tl l)
-		if((hd l).z < 0 && (hd l).lb == nil) {
+		if((hd l).z < 0 && (hd l).lb == nil && !cornered(hd l, p)) {
 			(n, x) := hitctx((hd l).box, (hd l).o, layerclip(inner, hd l), p);
 			if(x != nil)
 				return (n, x);
 		}
 	return (hn, hx);
+}
+
+# whether p is in a round corner cut off the layer by a box it overflows
+cornered(l: ref Lyr, p: Point): int
+{
+	for(r := l.rc; r != nil; r = tl r) {
+		(b, br) := hd r;
+		if(p.in(br) && !inround(br, radii(b), p))
+			return 1;
+	}
+	return 0;
 }
 
 revlayers(l: list of ref Lyr): list of ref Lyr
@@ -49704,7 +49718,11 @@ findin(b: ref Box, p, o: Point): (int, ref Box, int)
 inspan(f: ref Frag, r: Rect, p: Point): int
 {
 	q := array[8] of real;
-	q[0:] = radii(f.box)[0:8];
+	b := f.box;
+	(w, h) := (b.w, b.h);
+	(b.w, b.h) = (r.dx(), r.dy());	# (its corners are of the piece's size: it has none of its own)
+	q[0:] = radii(b)[0:8];
+	(b.w, b.h) = (w, h);
 	(left, right) := (f.first, f.last);
 	if(f.box.st.dirrtl)
 		(left, right) = (right, left);
@@ -53789,16 +53807,109 @@ tlparent(b: ref Box): ref Box
 	return b.parent;
 }
 
-# the scroller around b, nil for the viewport
-tlscroller(b: ref Box): ref Box
+# the scroller around b that scrolls along axis, nil for the viewport,
+# and the axis: block and inline are those of the nearest scroller,
+# whichever is found (scroll-timeline-source-single-axis-progress)
+tlscroller(b: ref Box, axis: int): (ref Box, int)
 {
+	ax := axis;
 	for(b = tlparent(b); b != nil && (b.parent != nil || b.shell != nil); b = tlparent(b)) {
-		if(isscroller(b) && b.kind != Kinline)
-			return b;
+		s := b;
 		if(b.orth != nil && isscroller(b.orth))
-			return b.orth;
+			s = b.orth;
+		else if(!isscroller(b) || b.kind == Kinline)
+			continue;
+		if(ax != Style->TLx && ax != Style->TLy) {
+			ax = Style->TLx;
+			if(tldown(s, axis) == (s.shell == nil))
+				ax = Style->TLy;
+		}
+		if(tlalong(s, ax))
+			return (s, ax);
 	}
-	return nil;
+	return (nil, axis);
+}
+
+# whether scroller b, one box of its shell's two or alone, is one along
+# axis: not where its overflow is clipped (overflow-x: scroll,
+# overflow-y: clip)
+tlalong(b: ref Box, axis: int): int
+{
+	(o, over) := (b.st.overflowx, b.st.overflowy);
+	if(tldown(b, axis))
+		(o, over) = (over, o);
+	return o != Style->Oclip || over == Style->Oclip || over == Style->Ovisible;
+}
+
+# whether axis of b, a scroller, is down its frame
+tldown(b: ref Box, axis: int): int
+{
+	turned := b.shell != nil;
+	case axis {
+	Style->TLblock =>	return turned || !vert(b.st.wmode);
+	Style->TLinline =>	return !turned && vert(b.st.wmode);
+	Style->TLx =>	return turned;
+	}
+	return !turned;
+}
+
+# a sticky box a view timeline's subject is in, along the timeline's
+# axis from the edge it scrolls from: its place in the scroller, its
+# size, how near its port's edges it may come (Noinset: any), and how
+# far it may go
+Tlstick: adt {
+	at, size, near, far, back, on:	real;
+};
+Noinset: con -1.0e9;
+tlsticks: list of ref Tlstick;
+
+# how far those move the subject with s scrolled
+tlshift(s, port: real): real
+{
+	sum := 0.0;
+	for(l := tlsticks; l != nil; l = tl l) {	# (outermost first)
+		k := hd l;
+		at := k.at + sum - s;
+		d := 0.0;
+		if(k.near > Noinset && at < k.near)
+			d = k.near - at;
+		if(k.far > Noinset && at + d + k.size > port - k.far)
+			d = port - k.far - at - k.size;
+		if(d > 0.0 && d > k.on)
+			d = max1(k.on, 0.0);
+		if(d < 0.0 && d < -k.back)
+			d = -max1(k.back, 0.0);
+		sum += d;
+	}
+	return sum;
+}
+
+max1(a, b: real): real
+{
+	if(a > b)
+		return a;
+	return b;
+}
+
+# how far is scrolled when place at of the subject's scroller meets
+# line edge of its port: the first such, or the last (it may stay there)
+tlmeets(at, edge, port: real, last: int): real
+{
+	if(tlsticks == nil)
+		return at - edge;
+	(lo, hi) := (at - edge - 1.0e6, at - edge + 1.0e6);
+	for(i := 0; i < 60; i++) {
+		m := (lo + hi) / 2.0;
+		g := at + tlshift(m, port) - m - edge;
+		if(g > 1.0e-6 || last && g > -1.0e-6)
+			lo = m;
+		else
+			hi = m;
+	}
+	m := (lo + hi) / 2.0;
+	if(math->fabs(m - math->rint(m)) < 1.0e-4)
+		m = math->rint(m);
+	return m;
 }
 
 timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
@@ -53806,6 +53917,7 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 	tlsaid = "";
 	(kind, axis, in) := (a.kind, a.axis, a.inset);
 	b, sc: ref Box;
+	along := -1;	# the axis, once its scroller has settled that
 	case kind {
 	Style->TLscroll =>
 		case a.from {
@@ -53818,7 +53930,7 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 		Style->TLnearest =>
 			if((b = tlboxof(root, a.n, a.pse)) == nil)
 				return nil;
-			sc = tlscroller(b);
+			(sc, along) = tlscroller(b, axis);
 		}
 		if(sc == nil && (a.from == Style->TLself || a.from == Style->TLnode && a.el != curdoc.root()))
 			return nil;
@@ -53854,7 +53966,7 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 	if(kind == Style->TLview) {
 		if(b == nil)
 			return nil;
-		sc = tlscroller(b);
+		(sc, along) = tlscroller(b, axis);
 	}
 	if(sc != nil && sc.orth != nil && isscroller(sc.orth))
 		sc = sc.orth;
@@ -53885,7 +53997,9 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 	turned := sc != nil && sc.shell != nil;
 	vertical := vert(st.wmode);
 	down := 0;	# the frame's y
-	case axis {
+	if(along < 0)
+		along = axis;
+	case along {
 	Style->TLblock =>	down = turned || !vertical;
 	Style->TLinline =>	down = !turned && vertical;
 	Style->TLy =>	down = !turned;
@@ -53905,8 +54019,8 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 	if(down)
 		(pos, port, all, rev) = (sy, ch, sh, ry);
 	most := real (all - port);
-	if(most <= 0.0)
-		return nil;	# nothing to scroll: inactive
+	if(most <= 0.0 && (kind != Style->TLview || sc == nil))
+		return nil;	# nothing to scroll: inactive (a view timeline's subject is somewhere in it all the same: contain-alignment)
 	s := real pos;
 	if(rev)
 		s = -s;
@@ -53918,13 +54032,18 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 	if(kind == Style->TLview) {
 		(x, y) := (0, 0);
 		p := b;
-		for(; p != nil && p != sc; p = p.parent)
+		sticks: list of (ref Stuck, int, int);
+		for(; p != nil && p != sc; p = p.parent) {
+			for(sl := stuck; sl != nil; sl = tl sl)
+				if((hd sl).box == p && p.shell == nil)
+					sticks = (hd sl, x, y) :: sticks;
 			if(p.shell != nil && p.parent == nil) {
 				# (turned about: from its shell's corner)
 				p = p.shell;
 				(x, y) = (p.x, p.y);
 			} else
 				(x, y) = (x + p.x, y + p.y);
+		}
 		(w, h) := (b.w, b.h);
 		if(sc != nil) {
 			(ax, ay) := scrollxy(sc);
@@ -53934,22 +54053,53 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 			(off, size) = (real y, real h);
 		else
 			(off, size) = (real x, real w);
+		tlsticks = nil;
+		for(; sticks != nil; sticks = tl sticks) {
+			(sk, ix, iy) := hd sticks;
+			ks := sk.box.st;
+			k := ref Tlstick(real (y - iy), real sk.box.h, Noinset, Noinset, real sk.up, real sk.room);
+			(e0, e1) := (ks.top, ks.bottom);
+			if(!down) {
+				k = ref Tlstick(real (x - ix), real sk.box.w, Noinset, Noinset, real sk.left, real sk.right);
+				(e0, e1) = (ks.left, ks.right);
+			}
+			if(e0.kind != Style->Lauto)
+				k.near = real res(e0, port);
+			if(e1.kind != Style->Lauto)
+				k.far = real res(e1, port);
+			if(k.near == Noinset && k.far == Noinset)
+				continue;
+			if(rev)
+				k = ref Tlstick(real port - (k.at + k.size), k.size, k.far, k.near, k.on, k.back);
+			tlsticks = k :: tlsticks;
+		}
+		sticks = nil;
+		rl: list of ref Tlstick;
+		for(; tlsticks != nil; tlsticks = tl tlsticks)
+			rl = hd tlsticks :: rl;
+		tlsticks = rl;
 		if(rev)
 			off = real port - (off + size);
-		(i0, i1) = (tlinset(in.t0, st, port, down, rev), tlinset(in.t1, st, port, down, !rev));
-		from = off - (real port - i1);
-		till = off + size - i0;
+		(i0, i1) = (tlinset(in.t0, st, port, down, rev, turned), tlinset(in.t1, st, port, down, !rev, turned));
+		from = tlmeets(off, real port - i1, real port, 0);
+		till = tlmeets(off + size, i0, real port, 1);
 	}
 	vp := real port - i0 - i1;
 	r := array[2] of real;
-	for(e := 0; e < 2; e++) {
+	offs: list of real;	# (the last first)
+	want := a.offs;
+	for(e := 0; e < 2 || want != nil; e++) {
 		(nm, at) := a.r0;
-		if(e)
+		if(e == 1)
 			(nm, at) = a.r1;
+		else if(e > 1) {
+			(nm, at) = hd want;
+			want = tl want;
+		}
 		(lo, hi) := (from, till);
 		if(kind == Style->TLview) {
-			c0 := off + size - (real port - i1);	# it is all in, at its end edge
-			c1 := off - i0;	# and at its start edge
+			c0 := tlmeets(off + size, real port - i1, real port, size > vp);	# it is all in, at its end edge
+			c1 := tlmeets(off, i0, real port, size <= vp);	# and at its start edge
 			case nm {
 			"contain" =>
 				(lo, hi) = (c0, c1);
@@ -53963,20 +54113,33 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 				lo = c1;
 				if(size > vp)
 					lo = c0;
-			"entry-crossing" =>	hi = c0;
-			"exit-crossing" =>	lo = c1;
+			"entry-crossing" =>
+				hi = c0;
+				if(size > vp)
+					hi = tlmeets(off + size, real port - i1, real port, 0);
+			"exit-crossing" =>
+				lo = c1;
+				if(size > vp)
+					lo = tlmeets(off, i0, real port, 1);
 			"scroll" =>	(lo, hi) = (0.0, most);
 			}
 		}
-		r[e] = lo + at.px + at.pct / 100.0 * (hi - lo);
+		pl := lo + at.px + at.pct / 100.0 * (hi - lo);
 		if(at.kind == Style->Lcalc)
-			r[e] = lo + real res(at, int (hi - lo));
+			pl = lo + real res(at, int (hi - lo));
+		if(e < 2)
+			r[e] = pl;
+		else
+			offs = pl :: offs;
 	}
 	(w0, w1) := (from, till);
 	if(w1 <= w0)
 		w1 = w0 + 1.0;
-	tlsaid = said + sys->sprint("%g %g %.17g %.17g %.17g %g %g", i0, i1, (s - from) / (w1 - w0), (r[0] - from) / (w1 - w0), (r[1] - from) / (w1 - w0), from, till);
-	t := ref Style->Tltime(a.key, a.n, 0.0, 0);	# where it is
+	tlsaid = said + sys->sprint("%g %g %.17g %.17g %.17g %g %g %d", i0, i1, (s - from) / (w1 - w0), (r[0] - from) / (w1 - w0), (r[1] - from) / (w1 - w0), from, till, s <= 0.0 || s >= most);
+	t := ref Style->Tltime(a.key, a.n, 0.0, 0, nil);	# where it is
+	if(r[1] > r[0])
+		for(; offs != nil; offs = tl offs)
+			t.offs = (hd offs - r[0]) / (r[1] - r[0]) :: t.offs;
 	if(r[1] > r[0])
 		t.p = (s - r[0]) / (r[1] - r[0]);
 	else if(s >= r[0])
@@ -53985,7 +54148,7 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 		t.p = -1.0;
 	if(t.p > 0.999999 && t.p < 1.000001) {
 		t.p = 1.0;
-		if(s >= most)
+		if(s >= most)	# (as far as it scrolls)
 			t.atend |= 1;
 		if(s <= 0.0)
 			t.atend |= 2;
@@ -53994,10 +54157,15 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 }
 
 # one of a view timeline's insets: auto is the scroller's scroll-padding
-tlinset(l: Len, st: ref St, port, down, end: int): real
+tlinset(l: Len, st: ref St, port, down, end, turned: int): real
 {
 	if(l.kind == Style->Lauto) {
 		(pt, pr, pb, pl) := scrollpads(st, port, port);
+		if(turned) {	# (down is across, from the right but in sideways-lr)
+			down = !down;
+			if(!down && st.wmode != Style->WMslr)
+				end = !end;
+		}
 		if(down) {
 			if(end)
 				return real pb;
@@ -54007,6 +54175,8 @@ tlinset(l: Len, st: ref St, port, down, end: int): real
 			return real pr;
 		return real pl;
 	}
+	if(l.kind == Style->Lcalc)
+		return real res(l, port);
 	return l.px + l.pct / 100.0 * real port;
 }
 

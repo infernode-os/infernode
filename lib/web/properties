@@ -724,7 +724,7 @@ animation-range-start | normal | <range-start>#
 animation-range-end | normal | <range-end>#
 animation-range := animation-range-start animation-range-end | range | [ <range-start:animation-range-start> <range-end:animation-range-end>? ]#
 animation := animation-duration animation-timing-function animation-delay animation-iteration-count animation-direction animation-fill-mode animation-play-state animation-name animation-timeline animation-range-start animation-range-end | layers | [ [ auto | <time[0]> ]:animation-duration~auto || <easing:animation-timing-function>~ease || <time:animation-delay>~0s || [ infinite | <number[0]> ]:animation-iteration-count~1 || [ normal | reverse | alternate | alternate-reverse ]:animation-direction~normal || [ none | forwards | backwards | both ]:animation-fill-mode~none || [ running | paused ]:animation-play-state~running || [ none | <keyframes-name> ]:animation-name~none ]#
-animation-trigger | none | [ none | [ <dashed-ident> <trigger-action>{1,2} ]+ ]#
+animation-trigger | none | [ none | [ <dashed-ident> <trigger-action>{1,2} ] ]#
 <trigger-action> = none | play | play-once | play-forwards | play-backwards | pause | reset | replay
 trigger-scope | none | none | all | <dashed-ident>#
 timeline-scope | none | none | all | <dashed-ident>#
@@ -735,7 +735,7 @@ view-timeline-name | none | [ none | <dashed-ident> ]#
 view-timeline-axis | block | <axis>#
 view-timeline-inset | auto | <view-inset>#
 view-timeline := view-timeline-name view-timeline-axis view-timeline-inset | layers | [ [ none | <dashed-ident> ]:view-timeline-name [ <axis:view-timeline-axis>~block || <view-inset:view-timeline-inset>~auto ]? ]#
-timeline-trigger := timeline-trigger-name timeline-trigger-source timeline-trigger-activation-range-start timeline-trigger-activation-range-end timeline-trigger-active-range-start timeline-trigger-active-range-end | trigger | [ [ <dashed-ident:timeline-trigger-name> <timeline:timeline-trigger-source>? | <timeline:timeline-trigger-source> ] [ <range-start:timeline-trigger-activation-range-start> <range-end:timeline-trigger-activation-range-end>? ]? [ / [ auto | <range-start> ]:timeline-trigger-active-range-start [ auto | <range-end> ]:timeline-trigger-active-range-end? ]? ]#
+timeline-trigger := timeline-trigger-name timeline-trigger-source timeline-trigger-activation-range-start timeline-trigger-activation-range-end timeline-trigger-active-range-start timeline-trigger-active-range-end | trigger | [ none | [ [ <dashed-ident:timeline-trigger-name> <timeline:timeline-trigger-source>? | <timeline:timeline-trigger-source> ] [ <range-start:timeline-trigger-activation-range-start> <range-end:timeline-trigger-activation-range-end>? ]? [ / [ auto | <range-start> ]:timeline-trigger-active-range-start [ auto | <range-end> ]:timeline-trigger-active-range-end? ]? ] ]#
 timeline-trigger-name | none | [ none | <dashed-ident> ]#
 timeline-trigger-source | auto | <timeline>#
 timeline-trigger-activation-range-start | normal | <range-start>#

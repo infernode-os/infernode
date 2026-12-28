@@ -5093,6 +5093,7 @@ Realm: adt {
 	latern:	int;
 	asking:	int;		# a process is passing them on
 	asklk:	chan of int;
+	titled:	int;	# the document's generation when its title was last looked at
 };
 
 Canvasreq: adt {
@@ -5211,7 +5212,7 @@ hasscripts(d: ref Doc): int
 newrealm(s: ref Session, g: int, pg: ref Pg): ref Realm
 {
 	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil,
-		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil, nil, 0, 0, chan[1] of int);
+		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil, nil, 0, 0, chan[1] of int, pg.doc.gen);
 	pg.timed = 1;	# (lib/js/animate.js)
 	if(pg.animated) {
 		# styled again, for its animations to be the realm's to keep
@@ -6438,7 +6439,8 @@ hunlock(id: int)
 	# (laidout), not here: a page's scripts change the document in task
 	# after task, and each was a layout of the whole (BBC: 28 in ten
 	# seconds, 190 ms each)
-	if(r.s.pg == r.pg && r.pg.doc.gen != r.laidout) {
+	if(r.s.pg == r.pg && r.pg.doc.gen != r.titled) {
+		r.titled = r.pg.doc.gen;	# (not when laid out: a task may lay it out itself)
 		t := doctitle(r.pg.doc);
 		if(t != r.pg.title) {
 			r.pg.title = t;
@@ -7245,21 +7247,24 @@ hbox1(r: ref Realm, n, sx, sy: int): (int, int, int, int, int)
 		if((sx != 0 || sy != 0) && !fixedbox(r.pg.root, b))
 			sx = sy = 0;
 		seenbox = b;
+		how := 1;	# (16 more: zoomed, "\0zoom")
+		if(b.st.zoom != 1.0)
+			how += 16;
 		if(b.kind == Layout->Kinline && (fr := inlinerects(b)) != nil) {
 			u := pagerect(r.pg.root, b, hd fr);	# (in vertical text: position-sticky-writing-modes)
 			for(fr = tl fr; fr != nil; fr = tl fr)
 				u = u.combine(pagerect(r.pg.root, b, hd fr));
-			return (1, cssn(u.min.x + sx), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
+			return (how, cssn(u.min.x + sx), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
 		}
 		(x, y, w, h) := physrect(r.pg.root, b, absx(b), absy(b), b.w, b.h);
 		if(b.inl && w == b.w && b.orth == nil && (f := layout->widthfrac(b)) != 0.0) {
 			# (4 and 8 more: a pixel less or more by its width alone, as offsetWidth has it)
 			case cssn(int (real w + f)) - cssn(w) {
-			-1 =>	return (1 + 4, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
-			1 =>	return (1 + 8, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
+			-1 =>	return (how + 4, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
+			1 =>	return (how + 8, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
 			}
 		}
-		return (1, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
+		return (how, cssn(x + sx), cssn(y + sy), cssn(w), cssn(h));
 	}
 	return (0, 0, 0, 0, 0);
 }
@@ -7674,6 +7679,11 @@ hcomputed(id, n: int, prop: string): string
 				break;
 			}
 		return r.pg.timeline(n, tw, range);
+	}
+	if(prop == "\u0000zoom") {	# by it and all round it (dom.js's zoomby)
+		if(r.pg.computed == nil || n >= len r.pg.computed.st || r.pg.computed.st[n] == nil)
+			return "1";
+		return string r.pg.computed.st[n].zoom;
 	}
 	if(prop == "\u0000along") {	# how far along its scroll timeline (dom.js's scrollfinish)
 		for(tl0 := r.pg.times; tl0 != nil; tl0 = tl tl0)

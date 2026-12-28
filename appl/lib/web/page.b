@@ -674,6 +674,14 @@ loadanchors(): int
 hold(p: ref Pg, h: ref Scrollanchor->Held, was: array of byte)
 {
 	(dx, dy) := scrollanchor->moved(p.root, inwindow(p), h);
+	if(h.scroller != 0)
+		for(tl1 := layout->snaptargets(p.doc); tl1 != nil; tl1 = tl tl1)
+			if((hd tl1).t0 == h.scroller) {	# (it has gone with what it is snapped to: Scroll Snap 1 6.2)
+				if((hd tl1).t1 != 0)
+					dx = 0;
+				if((hd tl1).t2 != 0)
+					dy = 0;
+			}
 	if(dx == 0 && dy == 0 || switched(p, h.scroller, was))
 		return;
 	if(h.scroller == 0) {
@@ -800,10 +808,11 @@ movetimes(p: ref Pg): int
 	new := style->timelinesasked(p.doc);
 	if(new == nil && p.asks == nil)
 		return 0;
+	fresh := new;
 	for(l := p.asks; l != nil; l = tl l) {	# (those not styled since)
 		a := hd l;
 		styled := a.n >= p.doc.n || a.n >= len p.computed.st || p.computed.st[a.n] == nil;
-		for(m := new; m != nil && !styled; m = tl m)
+		for(m := fresh; m != nil && !styled; m = tl m)
 			styled = (hd m).n == a.n && (hd m).pse == a.pse;
 		if(!styled)
 			new = a :: new;
@@ -814,9 +823,9 @@ movetimes(p: ref Pg): int
 	moved := 0;
 	for(l = p.asks; l != nil; l = tl l) {
 		(a, b) := (timeof(p.times, (hd l).key), timeof(times, (hd l).key));
-		if(a == nil && b == nil || a != nil && b != nil && a.p == b.p && a.atend == b.atend)
+		if(a == nil && b == nil || a != nil && b != nil && a.p == b.p && a.atend == b.atend && sameoffs(a.offs, b.offs))
 			continue;
-		if(a != nil && b != nil && (a.p < 0.0 && b.p < 0.0 || a.p > 1.0 && b.p > 1.0))
+		if(a != nil && b != nil && sameoffs(a.offs, b.offs) && (a.p < 0.0 && b.p < 0.0 || a.p > 1.0 && b.p > 1.0))
 			continue;	# (before it, or past it)
 		moved = 1;
 		dom->restyle(p.doc, (hd l).n);
@@ -824,6 +833,14 @@ movetimes(p: ref Pg): int
 	p.times = times;
 	style->settimes(times);
 	return moved;
+}
+
+sameoffs(a, b: list of real): int
+{
+	for(; a != nil && b != nil; (a, b) = (tl a, tl b))
+		if(hd a != hd b)
+			return 0;
+	return a == nil && b == nil;
 }
 
 timeof(l: list of ref Style->Tltime, key: string): ref Style->Tltime

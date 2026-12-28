@@ -1687,7 +1687,9 @@ triggertext(name, src, when, active: string): string
 	s := "";
 	if(name != "none")
 		s = name;
-	if(src != "auto" || s == "")
+	else if(src == "auto")
+		s = "none";
+	if(src != "auto")
 		s = sp(s) + src;
 	if(when != "normal")
 		s += " " + when;

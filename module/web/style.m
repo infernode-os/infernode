@@ -579,6 +579,7 @@ Style: module
 		el:	int;	# TLnode: the scroller or view()'s subject
 		inset:	(Len, Len);
 		r0, r1:	(string, Len);	# animation-range: a range's name, "" for all of the timeline, and how far along it
+		offs:	list of (string, Len);	# its keyframes that are at places of a range (entry 25%)
 	};
 	# where it is, as the last layout has it: 0 where it begins, 1
 	# where it ends; atend: 1 is the timeline's own end, at which it is
@@ -588,6 +589,7 @@ Style: module
 		n:	int;
 		p:	real;
 		atend:	int;	# 1: at the end of its timeline, and 2: at its start, as its range ends
+		offs:	list of real;	# where the ask's offs are, the same way; nil if its range has no length
 	};
 	settimes:	fn(l: list of ref Tltime);
 	timelineask:	fn(d: ref Dom->Doc, n: int, st: ref St, what, range: string): ref Tlask;	# what a script asks of n's: animation-timeline's text, and animation-range's

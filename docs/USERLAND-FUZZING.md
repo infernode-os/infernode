@@ -37,7 +37,7 @@ says so.
 |---|---|---|
 | `sed` `grep` `tr` `sort` `uniq` `comm` `wc` `cmp` `tail` `cut` `fmt` | boot, `lib/sh`, the agent's `exec` | fuzzed against models |
 | `awk` | scripts, `lib/sh` | `tools/awkfuzz`, against onetrue-awk |
-| `echo` `cat` `tee` `ls` `basename` `cleanname` `seq` `look` `diff` | boot, `lib/sh` | fuzzed |
+| `echo` `cat` `tee` `ls` `basename` `cleanname` `seq` `look` `diff` | boot, `lib/sh` | fuzzed; `cleanname` gave a file `./#c` the name of a device, `#c` |
 | `dial` | `dial_cmd_test.sh` |
 | `sh` (syntax, quoting, globbing), `sh-expr`, `sh-mpexpr`, `sh-string`, `sh-csv`, `test` | everything | fuzzed |
 | `mv` `rm` `cp` `fcp` `mkdir` `chmod` `touch` `du` | boot, profile | fuzzed against a model, on the host's files and memfs(4)'s |

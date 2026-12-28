@@ -323,7 +323,7 @@ def cmp(r):
 @kind
 def names(r):
 	def path():
-		return r.choice(["", "/", "//", "#", "#c", "./"]) + "/".join(r.choice(["a", "b", "..", ".", "", "é", "x.b"]) for _ in range(r.randint(1, 6)))
+		return r.choice(["", "/", "//", "#", "#c", "./"]) + "/".join(r.choice(["a", "b", "..", ".", "", "é", "x.b", "#c"]) for _ in range(r.randint(1, 6)))
 	p = path()
 	k = r.randrange(3)
 	if k == 0:
@@ -341,6 +341,8 @@ def names(r):
 						continue
 				o.append(e)
 			w = ("/" if root else "") + "/".join(o) or "."
+			if w[0] == "#":
+				w = "./" + w	# a file's name is not made a device's
 		else:
 			w = None
 		return Case("cleanname -- " + q(p), want=None if w is None else out([w]), ok=True)

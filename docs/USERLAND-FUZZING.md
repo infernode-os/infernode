@@ -58,6 +58,7 @@ says so.
 
 | Command | State |
 |---|---|
+| `webgrab` | `webgrab_test.sh`, a server that misleads it |
 | `gunzip` `gzip` | fuzzed both ways against zlib, damaged input too |
 | `gettar` `lstar` `puttar` `tarfs` | fuzzed against tarfile; damaged archives, names leading out |
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
@@ -139,6 +140,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `tail` | bytes that are no UTF-8 written changed; `-c` past the file's start printed nothing; a newline at the start of a block read printed the whole file |
 | `tr` `cmp` `wc` `fmt` | `-c` past the map; `-s` that printed; four-byte characters; the indent left out of the length |
 | `gunzip` | the second member of a file left out, silently |
+| `webgrab` | a form's password sent again to every picture in the answer; https fetched in clear; a line break in a picture's name a header; a page over 8K damaged; a long name an exception; the proxy never worked; success when cut short |
 | `gzip` | nothing in gave a file no other program reads |
 | `gettar` `lstar` | "blocksize error" from a pipe; a damaged header ended the one, and the other did not stop; `-R` dropped the leading `/` |
 | `puttar` | the last block kept bytes of an earlier one |

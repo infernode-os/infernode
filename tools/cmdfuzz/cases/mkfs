@@ -1,3 +1,21 @@
 # archfs could not read a name mkfs had quoted.
 run	"mkdir -p t; echo + > proto; echo hi > 't/a b'; disk/mkfs -a -s t proto > in; mkdir m; archfs -m m in; cat 'm/a b'; unmount m"
 out	"hi\n"
+# a file asked for that is not in the archive was success
+run	"mkdir o; disk/mkfs -a -s v proto > ar; disk/mkext -d o /a /nosuch < ar"
+file proto	"+\n"
+file v/a	"a\n"
+status	fail
+err	"/nosuch: not in the archive"
+# the directory over a name with no / was taken to be /, whose mode it went to change
+run	"mkdir o; disk/mkfs -a -s v proto > ar; disk/mkext -d o /a < ar; cat o/a"
+file proto	"+\n"
+file v/a	"a\n"
+out	"a\n"
+err	"processing proto\nfile system made\ndone"
+# a block size that is none: negative array size
+run	"mkdir o; disk/mkfs -z x -s v -d o proto"
+file proto	"+\n"
+file v/a	"a\n"
+status	fail
+err	"usage"

@@ -10,6 +10,9 @@
 #  - two clients in turn through listen -A {vid9p clip}: each reads the
 #    feed's fmt
 #  - with both gone, no Vid9p process is left
+#  - chatsrv, countfs and llmctl9p end at a message that is no 9P message:
+#    their "break" left only the pick, and each waited for ever for a
+#    reader that had gone
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -32,6 +35,13 @@ with open(sys.argv[1], 'wb') as f:
     for i in range(8):
         f.write(b'FRAME\n' + bytes([100 + i]) * (w*h) + bytes([128]) * (2*(w//2)*(h//2)))
 PY
+# a Tversion, then a message shorter than its own size field
+python3 - "$P.d/bad" <<'PY'
+import struct, sys
+v = struct.pack('<IH', 8192, 6) + b'9P2000'
+with open(sys.argv[1], 'wb') as f:
+    f.write(struct.pack('<IBH', len(v) + 7, 100, 65535) + v + b'\x03\x00\x00\x00zzzz')
+PY
 
 cat > "$P.sh" <<ISH
 load std expr
@@ -49,6 +59,11 @@ cat /n/v2/0/fmt > /.vid9p_hangup_test.second
 unmount /n/v2
 sleep 1
 ps | grep -i vid9p > /.vid9p_hangup_test.ps
+for(p in chatsrv countfs llmctl9p) {
+	/dis/\$p.dis < /.vid9p_hangup_test.d/bad > /dev/null &
+}
+sleep 1
+ps | grep -i 'chatsrv|countfs|llmctl9p' > /.vid9p_hangup_test.badps
 echo done > /.vid9p_hangup_test.done
 echo halt > /dev/sysctl
 ISH
@@ -66,6 +81,11 @@ else
 		fail "the second client read '$(cat "$P.second" 2>/dev/null)'"
 	[ -s "$P.ps" ] && fail "vid9p left behind its clients: $(cat "$P.ps")" ||
 		echo "PASS: no vid9p process left once its clients have gone"
+	for p in chatsrv countfs llmctl9p; do
+		[ -f "$ROOT/dis/$p.dis" ] || fail "dis/$p.dis not built"
+	done
+	[ -s "$P.badps" ] && fail "left after a message that is none: $(cat "$P.badps")" ||
+		echo "PASS: no server left after a message that is none"
 fi
 
 if [ $failed = 0 ]; then echo "vid9p_hangup_test: ALL PASS"; exit 0; fi

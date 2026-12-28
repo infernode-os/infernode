@@ -8,6 +8,9 @@ include "draw.m";
 
 include "arg.m";
 
+include "string.m";
+	str: String;
+
 BUF: con 65536;
 stderr: ref Sys->FD;
 
@@ -41,6 +44,11 @@ init(nil: ref Draw->Context, args: list of string)
 		}
 	args = arg->argv();
 	arg = nil;
+	str = load String String->PATH;
+	if(str == nil){
+		sys->fprint(stderr, "cmp: cannot load %s: %r\n", String->PATH);
+		raise "fail:load";
+	}
 	if(args == nil)
 		usage();
 
@@ -62,7 +70,7 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	if(args != nil){
-		o := big hd args;
+		o := offset(hd args);
 		if(sys->seek(f1, o, 0) < big 0){
 			sys->fprint(stderr, "cmp: seek by offset1 failed: %r\n");
 			raise "fail:seek 1";
@@ -71,9 +79,9 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	if(args != nil){
-		o := big hd args;
+		o := offset(hd args);
 		if(sys->seek(f2, o, 0) < big 0){
-			sys->fprint(stderr, "cmp: seek by offset2 failed: %r");
+			sys->fprint(stderr, "cmp: seek by offset2 failed: %r\n");
 			raise "fail:seek 2";
 		}
 		args = tl args;
@@ -146,6 +154,24 @@ init(nil: ref Draw->Context, args: list of string)
 	exit;
 }
 
+
+# 0x hexadecimal, 0 octal, else decimal
+offset(s: string): big
+{
+	base := 10;
+	t := s;
+	if(len s > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')){
+		base = 16;
+		t = s[2:];
+	}else if(len s > 1 && s[0] == '0')
+		base = 8;
+	(o, rest) := str->tobig(t, base);
+	if(t == nil || rest != nil || str->in(t[0], "+- \t")){
+		sys->fprint(stderr, "cmp: bad offset '%s'\n", s);
+		raise "fail:usage";
+	}
+	return o;
+}
 
 usage() 
 {

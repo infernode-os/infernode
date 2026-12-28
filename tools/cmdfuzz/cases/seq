@@ -1,2 +1,12 @@
 run	"seq 1 2 5"
 out	"1\n3\n5\n"
+# past the end, by up to half a step
+run	"seq 1 3 9; seq 2 2 1; seq 10 -4 1; seq 0 .25 1; seq 0 .1 1 | tail -1"
+out	"1\n4\n7\n10\n6\n2\n0\n.25\n.5\n.75\n1\n1\n"
+# a format with no point: array bounds error
+run	"seq -f 4 1 3"
+status	fail
+err	"usage"
+# zeros before the sign: 0-5
+run	"seq -w -- -5 105 100; seq -f 6.1 -- -2.5 2.5 0"
+out	"-05\n100\n-002.5\n0000.0\n"

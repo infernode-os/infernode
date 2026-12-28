@@ -81,8 +81,13 @@ init(nil: ref Draw->Context, args: list of string)
 	bin = bufio->fopen(sys->fildes(0), Sys->OREAD);
 	if(bin == nil)
 		error(sys->sprint("can't access standard input: %r"));
+	missing := args;
 	while((p := bin.gets('\n')) != nil){
 		if(p == "end of archive\n"){
+			for(; missing != nil; missing = tl missing){
+				warn(hd missing+": not in the archive");
+				bad = 1;
+			}
 			fprint(stderr, "done\n");
 			if(bad)
 				quit("errors");
@@ -121,6 +126,7 @@ init(nil: ref Draw->Context, args: list of string)
 		if(name == "/")
 			continue;
 		if(args != nil){
+			missing = others(name, missing);
 			if(!selected(name, args)){
 				if(bytes != big 0)
 					seekpast(bytes);
@@ -188,6 +194,16 @@ selected(s: string, args: list of string): int
 		if(fileprefix(hd args, s))
 			return 1;
 	return 0;
+}
+
+# the names asked for that s is not one of
+others(s: string, names: list of string): list of string
+{
+	l: list of string;
+	for(; names != nil; names = tl names)
+		if(!fileprefix(hd names, s))
+			l = hd names :: l;
+	return l;
 }
 
 mkdirs(basedir, name: string)
@@ -369,6 +385,8 @@ parent(name : string) : string
 			slash = i;
 	if (slash > 0)
 		return name[0:slash];
+	if (slash < 0)
+		return ".";
 	return "/";
 }
 

@@ -52,7 +52,7 @@ says so.
 | `sleep` `kill` `time` `stream` `env` `ns` `ps` `broke` | scripts | read, by hand |
 | `dd` | few | fuzzed against a model |
 | `ed` | scripts, `diff -e` | fuzzed against a model |
-| `ftpfs` | `ftpfs_test.b`, listings of every form a server gives |
+| `ftpfs` | `ftpfs_test.b`, listings of every form a server gives, and a server that cuts transfers short or refuses them |
 | `units` `calc` | few | fuzzed against models |
 | `sum` `md5sum` `sha1sum` | checking what was fetched | fuzzed against Python's |
 | `p` | few | read: it waits for a person |
@@ -128,7 +128,7 @@ slow or deep (`bigparse`).
 | `mdhtml` | the wiki, werc sites | fuzzed: what it makes of a stranger's Markdown (`htmlsafe`), read as a browser reads it, has no tag, attribute or address of the writer's |
 | `rlayout` `mermaid` `parseman` | documents | fuzzed for crashes and time |
 | `styx` `styxservers` | 9P | `styx_pack_test`, `styxservers_hostile_test` |
-| `chatsrv` `auxi/rdbgsrv` | driven through their mounts; `chatsrv` found sound; `rdbgsrv_test.sh`, a serial line and a board of the test's own |
+| `chatsrv` `auxi/rdbgsrv` | driven through their mounts; `chatsrv` waited for ever after a message that was none, as `countfs` and `llmctl9p` did (`vid9p_hangup_test.sh`); `rdbgsrv_test.sh`, a serial line and a board of the test's own |
 | `asn1` `x509` | TLS | `x509_total_test`, `x509_chain_test.sh` |
 
 `tests/imgprobe.b` is the same for the image decoders, with
@@ -152,7 +152,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `limbo` (both), `yacc`, `date` `pwd` `ns` `ps` `env` `basename` `cleanname` `calc` `man2html` `ndb/query` | output that could not be written reported as success; the compiler left a module cut short |
 | `slack9p` | a late answer given to another read: one workspace's history read from another's feed; a socket whose network had gone "up" for good, its messages lost |
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$`; `/a/,` ended it |
-| `ftpfs` | a file with a blank in its name listed as its last word, with no size, and not opened by either name; `tcp!host!port` refused; `ls`'s `+` or `.` after a mode making a directory a file |
+| `ftpfs` | a file with a blank in its name listed as its last word, with no size, and not opened by either name; `tcp!host!port` refused; `ls`'s `+` or `.` after a mode making a directory a file; a second append to a file written over the first; a file whose listing or transfer the server cut short or refused "does not exist", so `>>` made it anew and its contents went |
 | `disk/mkfs` `disk/mkext` | a file whose read failed replaced the good copy already there by the part of it read; files left out, and the status success |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |
@@ -165,7 +165,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |
 | `tail` | bytes that are no UTF-8 written changed; `-c` past the file's start printed nothing; a newline at the start of a block read printed the whole file |
-| `tr` `cmp` `wc` `fmt` | `-c` past the map; `-s` that printed; four-byte characters; the indent left out of the length |
+| `tr` `cmp` `wc` `fmt` | `-c` past the map; `-s` that printed; four-byte characters; the indent left out of the length; an offset of `cmp` in hexadecimal or octal was read as decimal, `0x3` as 0 |
 | `gunzip` | the second member of a file left out, silently |
 | `gif2bit` `bit2gif` `bdf2subfont` | an ordinary GIF refused for a small palette; a picture that could not be written emptied the GIF of its name and said nothing; a font too wide written with its glyphs misplaced; failures were success |
 | `gzip` | nothing in gave a file no other program reads; the file removed on a full disk, its copy empty; `a/x` and `b/x` both made `x.gz`, the first lost; an empty directory removed; never a failing status |
@@ -205,13 +205,14 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `webget` | ftp: dialled whatever machine the server's PASV reply named, and gave what that said as the file; a transfer cut off was given as the whole file |
 | `readgif` `readxbitmap` `readavif` | sizes that wrap, or are gigabytes, an exception in the caller |
 | `brotli` | data without its last bytes came back whole, the end made up |
-| `outlinefont` | a number outside a table ended whatever drew with the font; a font of 1200 bytes filled the heap, by parts that name one another |
+| `outlinefont` | a number outside a table ended whatever drew with the font; so did a CFF table longer than 2^31; a font of 1200 bytes filled the heap, by parts that name one another |
 | `pdf` | a form, a soft mask, a page tree or a name tree that holds itself was work without end; a CID font's widths, a stream's length or a colour table's last index an exception in the caller; images of less than 8 bits a sample and stencils drawn wrong |
 | `outlinefont` (`pdf`) | a glyph far larger than its page was made whole: a page took 9 seconds |
 | `mermaid` | an axis title with no closing quote an array bounds error; a Gantt chart of some hundred thousand years never finished; a pie's angles wrong from a value of 5826 |
 | `mk` | in Limbo: `${V}` was `V` with a `~` after it; `-k` ended at the first error, of an assertion; an error in a mkfile with a hundred or so backquoted commands before it was waited for ever; an array bounds error for a name past 1000 characters or `${V:%x}`. In C: the same names written past their buffers; `-k` exited 0 after errors. Both: a character of several bytes at the end of a buffer dropped the rest of its line; a mkfile that includes itself (`tools/mkfuzz`, `CASES`) |
 | `git/pull` `git/fetch` | new commits could not be pulled into a clone with one branch: git's second ACK was taken for the pack |
 | `git/commit` | a branch whose file was empty or could not be read had the new commit written over it with no parent: its history was no branch's |
+| `look` | with `-n`, a line whose number had more digits than the one sought ended it; the key did not end at a tab; `-x` found no word with a capital |
 | `mdhtml` | a NUL in the text dropped the rest of its line's HTML, end tags too, from `htmlsafe` as well |
 | `limbo` | `a = array[] of {a[1], a[0]}` read the new array: both compilers (`limbo_arrayinit_test`); `len` of a constant with a NUL in it counted to the NUL (`limbo_fold_test`) |
 | `limbo` | died of source with an error in it: a call of an undeclared function in a `case` label, a range or exception label of the wrong type, `(a, 1) := x`, a pick adt in a cast, `include "";`, an expression of 4096 characters quoted, 61 blocks deep, a directory name of 256, `return;` in a function with a value that is inlined, a type that is itself (`g: g->a`); succeeded after errors and a fatal one. Refused what is Limbo: fifty `else if`s, `int "12x"` (`tools/limbofuzz/cases`, `limbo_fold_test`) |
@@ -233,6 +234,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `ed` | a file of 65536 lines, or with a line over 4096 bytes, was damaged; one that could not be read whole was written over with the part that was; a pattern that is none matched, so `g/[/d` removed lines; `s/x*/-/g` and `?` search differed from the page |
 | `edit`, the agent's `edit` tool | with the disk full the whole file was lost; a character that is not ASCII lying across an 8K boundary, and every byte that is not UTF-8, was changed though not in the edit |
 | `units` | `inch*foot + acre` was refused; `x^1000000000` was that many multiplications; a last line with no newline was dropped |
+| `md/fmt` `ns2mmd` `tokenize` `randpass` `dbm/list` `dbm/keys` `auth/getpk` `install/proto2list` | output that could not be written was success; `md/fmt` and `ns2mmd` took a failed read for the end of the text |
 | `calc` | digits past 64 bits wrapped (24 digits of pi were -7.2e-05); `max(1,2)!` was `max((1,2)!)`; `//` rounded what it divided; truth went by 32 bits; a comment took its newline with it; Infinity in another base, a `)` in braces and endless calls did not end |
 | `wm/editor`'s paste, Lucifer's chat and document views, Matrix, Slack, contacts, maps, `alphabet` | a character that is not ASCII lying across two reads became replacement characters |
 | `date` `sleep` | a time too large for an int was another time |
@@ -240,9 +242,11 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `stream` `raw2iaf` `auplay` `sdr/rawiq` | what they copied cut short, by a disk full or a read that failed, with success reported |
 | `daytime` | a date's year was counted to: ten seconds for a cookie or a mail with a year of ten digits; one past 2038 was in the past, and its cookie deleted; `06` was 1906; an `Expires` of 1970, how a site deletes a cookie, was taken for none |
 | `sh-std` | `rescue` caught everything, whatever its pattern; an exception raised in its handler was replaced by the first |
+| `xd` | eight bytes with the top bit set ended it (`-8x`), and so did wide and narrow formats together (`-8o -bd`) |
 | `ar` | `x` made a member wherever its name said (`../up`); a size below nothing was read for ever; a member over 1MB could not be read in (`r` `d` `m` died), nor an empty archive; one cut short was listed as whole |
 | `archfs` | a length below nothing went round the archive for ever; a name with `/` last ended it; it could not read a name `mkfs` had quoted; a read at an absurd offset or count ended the server |
 | `disk/mkext` | a name with `..` in it, or none of `/` first, was made outside the directory given |
+| `gettar` `disk/mkext` `install/inst` | a file asked for by name that is not in the archive was success |
 | `fs`: `unbundle` | made a file wherever its name said (`../up`); a directory left out by a filter ended at its first directory's end, and what followed was put in the wrong place; a bundle cut short was waited on for ever |
 | `9660srv` | a directory whose listing is over 8K lost a file at each 8K; what lies past 2GB was read from elsewhere; a Rock Ridge field of no length, or one continued in itself, was read for ever, and one longer than its record ended the server; a name with a `/` in it was given as it was, and nothing in its directory could be listed |
 | `dossrv` | a long name's runes were cut to bytes for its short one, so a name in Ā ended its directory there and one in ǥ was a removed entry; an entry with no date, or one past the 12th month, ended the server when listed; `>>` to a file of 2GB or more cut it to what was added; a file removed or truncated while open was written on, in the next file's entry and clusters; removing a file took its neighbour's long name; runes past U+FFFF were kept as others; names over 195 characters lost entries; `..` failed past a directory's first cluster; four hundred like names took 22 s to make (now 2) |
@@ -297,6 +301,7 @@ success with part of the answer; `tests/host/read_error_test.sh` has them.
 | Command | What a failed read did |
 |---|---|
 | `sh`, `mk`, `localcron` | the part of a line read so far was taken for the whole: a script's `rm -r /x/old`, cut there, was `rm -r /x` |
+| `tcs`, web pages, mail | `iso-8859-10` read đ as Đ; `ibm866` lost its box drawing and the Ukrainian letters, `windows-1251` its euro sign |
 | `gzip` `gunzip` `yacc` `getcsv` | never returned |
 | `sort` `uniq` `cut` `fmt` `tr` `xd` `mc` `m4` `sed` `awk` `grep` `strings` `diff` `comm` `getlines` `xargs` and others | success, with part of the output |
 | `sendmail` | sent the part of the message it had read |
@@ -330,6 +335,7 @@ driver: keys, clicks and its files, held to a model.
 | `wm/deb` `debug(2)` | random sessions; `tests/debug_test.b` | a stack read by two threads through one offset came back empty or ended it |
 | `wm/rt` | `tests/host/wm_rt_test.sh` | "Write .dis" reported done and wrote nothing; a module with no types ended it |
 | `mdb` `dis(2)` | damaged modules; `tests/host/mdb_test.sh`, `tests/dis_hostile_test.b` | a write at an address went to the file's start; a damaged module or a bad command ended them |
+| `seq` | its `-f` and steps that do not end on the last number, against Python | it went half a step past the end (`seq 1 3 9` ended with 10); `-f 4` ended it |
 | `string(2)` | random numbers against Python | `:` to `@` taken as digits past 9; an exponent not read as decimal |
 | `nn/*` | random nets, examples and options; `output_full_test.sh`, `read_error_test.sh` | with a disk full or a file that could not be read to its end they reported success: `nn/fit` learned from half the examples, `nn/apply` answered with half a net |
 | `wm/wallet` | `tests/host/wm_wallet_test.sh` | the network shown was not the one in use |

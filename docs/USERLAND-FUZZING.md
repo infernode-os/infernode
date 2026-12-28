@@ -252,6 +252,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sh-file2chan` | any error in a command ended the server, and the file was gone for everyone; a negative tag left the reader waiting for good; commands given as words were refused |
 | `sh-tk` | `''` was taken for window 0: `tk del ''`, as a script with an unset variable quoted gives, closed it |
 | `ssl(3)` (encrypted mounts, `crypt`) | a record that came in pieces and failed its check was freed twice, which ended the emulator (`ssl_record_test`) |
+| `bt9p` | forgetting one device when the keys file could not be read deleted every pairing, and said it had worked |
 | `crypt` | a file cut short was decrypted as far as it went, and that was success; so was output that could not be written; an empty key was taken |
 | `os` | the last of a command's standard error was lost, one run in seven; it never ended once no one read its output |
 | `rcmd` | arguments joined with blanks: `rcmd host rm 'my file'` removed `my` and `file`; the certificate named for the machine never looked at |

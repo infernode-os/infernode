@@ -4544,6 +4544,8 @@ loadkeys()
 			break;
 		n += m;
 	}
+	if(n != len buf)
+		sys->fprint(stderr, "bt9p: %s: not read to its end: %r\n", keyfile);
 	fd := sys->open(factdir + "/ctl", Sys->OWRITE);
 	if(fd == nil){
 		sys->fprint(stderr, "bt9p: %s: %s/ctl: %r\n", keyfile, factdir);
@@ -4588,7 +4590,7 @@ loadkeys()
 		}
 		loaded++;
 	}
-	if(dups > 0){
+	if(dups > 0 && n == len buf){
 		out := "";
 		for(; kept != nil; kept = tl kept)
 			out += hd kept + "\n";
@@ -4754,20 +4756,20 @@ dropkeylines(proto: string, who: string): string
 	if(keyfile == nil)
 		return nil;
 	kf := sys->open(keyfile, Sys->OREAD);
-	if(kf == nil)
-		return nil;
+	if(kf == nil){
+		e := sys->sprint("%r");
+		if(sys->stat(keyfile).t0 < 0 && contains(sys->sprint("%r"), "does not exist"))
+			return nil;	# no key was ever written there
+		return sys->sprint("%s: %s", keyfile, e);
+	}
 	(ok, d) := sys->fstat(kf);
 	if(ok < 0 || d.length > big (1024*1024))
-		return nil;
+		return sys->sprint("%s: not a keys file", keyfile);
 	buf := array[int d.length] of byte;
-	n := 0;
-	while(n < len buf){
-		m := sys->read(kf, buf[n:], len buf - n);
-		if(m <= 0)
-			break;
-		n += m;
-	}
-	(nil, lines) := sys->tokenize(string buf[0:n], "\n");
+	# all of it, or it is not written back: the keys not read would go
+	if(sys->readn(kf, buf, len buf) != len buf)
+		return sys->sprint("%s: not read to its end; the key is still there", keyfile);
+	(nil, lines) := sys->tokenize(string buf, "\n");
 	out := "";
 	want := sys->sprint("addr=%q", who);
 	for(; lines != nil; lines = tl lines){

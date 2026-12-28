@@ -2,13 +2,13 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29365 of 30759. Of the 1394 it fails, 698 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29368 of 30759. Of the 1391 it fails, 695 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 146 | 118 |
-| Not looked into yet (Chromium passes) | 163 | 163 |
-| Features Charon lacks | 403 | 288 |
+| Bugs, known | 145 | 117 |
+| Not looked into yet (Chromium passes) | 162 | 162 |
+| Features Charon lacks | 402 | 287 |
 | Needs the user's decision (data, fonts) | 17 | 17 |
 | Needs more of the test harness | 44 | 11 |
 | Sub-pixel placement (held) | 79 | 78 |
@@ -196,8 +196,6 @@ Charon passes 29365 of 30759. Of the 1394 it fails, 698 pass in Chrome or Edge (
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html`
 - Safe center of an abspos against its inset-modified containing block, as -001 (1)
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
-- Scroll anchoring in a scroller within one (1)
-  - **C** `css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical.html`
 - Scroll-driven animations: a case of their ranges or triggers (3)
   - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-both.tentative.html`
   - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-none.tentative.html`
@@ -228,7 +226,7 @@ Charon passes 29365 of 30759. Of the 1394 it fails, 698 pass in Chrome or Edge (
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (163)
+- Not looked into yet (162)
   - **C** `css/css-borders/border-shape/border-shape-outline-with-border-double-ellipse.html`
   - **C** `css/css-borders/border-shape/border-shape-stroke-from-border.html`
   - **C** `css/css-conditional/container-queries/custom-layout-container-001.https.html`
@@ -361,7 +359,6 @@ Charon passes 29365 of 30759. Of the 1394 it fails, 698 pass in Chrome or Edge (
   - **C** `mathml/relations/html5-tree/href-click-001.html`
   - **C** `mathml/relations/html5-tree/href-click-002.html`
   - **C** `mathml/relations/html5-tree/link-color-001.html`
-  - **C** `svg/animations/set-animation-end-2.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-img-element.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-last-wins.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-overflow-clamped-nonzero-origin.html`
@@ -551,9 +548,8 @@ Charon passes 29365 of 30759. Of the 1394 it fails, 698 pass in Chrome or Edge (
   - **C** `css/css-anchor-position/position-try-tree-scoped-pseudo.html`
 - Animation events: a page's animations are drawn at one moment (1)
   - **C** `css/css-animations/animation-delay-011.html`
-- Animation of an SVG shape, SMIL, and the Web Animations API (3)
+- Animation of an SVG shape, SMIL, and the Web Animations API (2)
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-neutral-keyframe-svg-smil.html`
-  - **C** `css/css-masking/clip-path/animations/clip-path-animation-set-effect.html`
   - **C** `css/css-masking/clip-path/animations/clip-path-animation-view-transition-mixed-change.html`
 - Animations and transitions on paper (1)
   - **C** `css/printing/page-overflow-crash-print.html`

@@ -2850,6 +2850,18 @@ known(a: array of ref X): int
 	return 1;
 }
 
+# whether each is of percentages alone (abs(5%), hypot(3%, 4%): progress-computed)
+pctonly(a: array of ref X): int
+{
+	for(i := 0; i < len a; i++)
+		if(a[i].op == Xnum) {
+			if(a[i].u != "%")
+				return 0;
+		} else if(len a[i].k == 0 || !pctonly(a[i].k))
+			return 0;
+	return 1;
+}
+
 allpct(a: array of ref X): int
 {
 	for(i := 0; i < len a; i++)
@@ -3022,6 +3034,10 @@ mathfn(t: ref Tok): ref X
 			raise Bad;
 		ty = ty1;
 	}
+	if(f == "progress" && pctof == 0 && !pctonly(a))	# (its result has no percentage to be of anything: progress-invalid)
+		for(i = 0; i < len a; i++)
+			if(a[i].op == Xnum && a[i].u == "%")
+				raise Bad;
 	case f {
 	"sin" or "cos" or "tan" =>
 		if(!isa(ty, NUM) && !isa(ty, ANG))
@@ -3618,8 +3634,6 @@ colourfn(t: ref Tok): string
 	if(f == "alpha") {
 		if(!rel)
 			return nil;
-		if(len k == 0)
-			return out + ")";
 		if(len k != 2 || k[0].kind != Kdelim || k[0].s != "/")
 			return nil;
 		chans = "alpha" :: nil;

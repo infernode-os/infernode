@@ -1349,7 +1349,20 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			if(i < len v && v[i].kind == Kcolon) {
 				tail: array of ref Simple;
 				(tail, i, pseudo) = compound(v, i, nil);
-				if(len tail > 0 || pseudo == nil || pseudo == "slotted" || pseudo == "part")
+				if(len tail > 0 && pseudo == nil) {
+					# :is() and :where(), which what follows a
+					# pseudo-element makes nothing (slotted-parsing)
+					for(k = 0; k < len tail; k++)
+						if(tail[k].kind != Spseudo || tail[k].name != "is" && tail[k].name != "where")
+							return nil;
+					(tail, nil, nil) = compound(tokenize(":is()"), 0, nil);
+					if(len tail == 0)
+						return nil;
+					nb := array[len b + len tail] of ref Simple;
+					nb[0:] = b;
+					nb[len b:] = tail;
+					cps = nb :: tl cps;
+				} else if(len tail > 0 || pseudo == nil || pseudo == "slotted" || pseudo == "part" || pseudo == "first-line" || pseudo == "first-letter")
 					return nil;	# only a pseudo-element of B may follow
 				if(prefix(pseudo, "picker") && pseudo != "picker-icon" && (pseudo = pickername(pseudo)) == nil)
 					return nil;
@@ -1955,9 +1968,10 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 		}
 	"host" or "host-context" =>
 		# :host(<compound>)
-		nsdepth++;
+		deep := nsdepth;
+		nsdepth = 0;	# (the default namespace is its compound's: featureless-007)
 		s.sub = parsesellist(trim(args), nil);
-		nsdepth--;
+		nsdepth = deep;
 		if(len s.sub != 1 || len s.sub[0].parts != 1 || s.sub[0].pseudo != nil)
 			return nil;
 	"active-view-transition-type" =>

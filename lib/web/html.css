@@ -50,6 +50,8 @@ dialog:modal { position: fixed; overflow: auto; inset-block: 0;
 dialog::backdrop { display: block; position: fixed; inset: 0; background: rgba(0,0,0,0.1); }
 [popover]:popover-open::backdrop { display: block; position: fixed; inset: 0;
 	pointer-events: none !important; background: transparent; }
+[inert] { interactivity: inert !important; }
+dialog:modal, :fullscreen { interactivity: auto; }
 /* Fullscreen §7 */
 :fullscreen:not(:root) { position: fixed !important; inset: 0 !important; margin: 0 !important; box-sizing: border-box !important;
 	min-width: 0 !important; max-width: none !important; min-height: 0 !important; max-height: none !important;
@@ -75,7 +77,7 @@ ruby { display: ruby; }
 ruby, rt { text-indent: 0; }
 rt { display: ruby-text; line-height: normal; text-emphasis: none; }
 ruby > rt { font-size: 50%; text-align: start; }
-:link { color: #0000EE; }
+:link { color: LinkText; }
 :visited { color: #551A8B; }
 :link, :visited { text-decoration: underline; cursor: pointer; }
 :focus-visible { outline: auto -webkit-focus-ring-color; }

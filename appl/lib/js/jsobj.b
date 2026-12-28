@@ -110,6 +110,8 @@ getproto(h: int): int
 	return oproto[h];
 }
 
+fixedprotos: list of int;	# a host's objects whose prototype is as it was made (WebIDL's immutable ones)
+
 setproto(h, p: int): int
 {
 	if(okind[h] == Kproxy)
@@ -120,8 +122,9 @@ setproto(h, p: int): int
 		return 0;
 	if((oflags[h] & Oext) == 0)
 		return 0;
-	if(h == iobjproto && 0)
-		return 0;
+	for(l := fixedprotos; l != nil; l = tl l)
+		if(hd l == h)
+			return 0;
 	for(q := p; q >= 0; q = oproto[q]) {
 		if(q == h)
 			return 0;

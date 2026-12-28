@@ -9,7 +9,7 @@
 # A module whose top level awaits runs as an async function would.
 #
 
-Mstatus_new, Mstatus_linking, Mstatus_linked, Mstatus_evaluating, Mstatus_evaluated: con iota;
+Mstatus_new, Mstatus_linking, Mstatus_linked, Mstatus_evaluating, Mstatus_evalasync, Mstatus_evaluated: con iota;
 
 Mod: adt {
 	id:	int;
@@ -28,10 +28,18 @@ Mod: adt {
 	resolved:	list of (string, int);	# specifier to module id
 	ns:	int;		# its namespace object, or -1
 	meta:	int;
-	promise:	int;	# an async module's evaluation, or -1
+	promise:	int;	# its own code's run, if that is async, or -1
 	async:	int;
 	inline:	int;	# a page's inline script: its URL is the page's, and not its name
+	# (§16.2.1.6: [[DFSIndex]], [[DFSAncestorIndex]], [[CycleRoot]],
+	# [[PendingAsyncDependencies]], [[AsyncEvaluationOrder]] (0 unset, -1
+	# done), [[AsyncParentModules]], [[TopLevelCapability]]'s promise or -1)
+	dfs, anc, root, pending, order:	int;
+	parents:	list of int;
+	whole:	int;
+	wired:	int;	# its imports, and its imports', point where they should; or the pass that is doing it, less than 0
 };
+npass := 0;
 
 mods: array of ref Mod;
 nmod := 0;
@@ -39,6 +47,11 @@ loader: ref fn(referrer, specifier: string): (string, string, string);
 # a host's: start fetching these imports of referrer, all at once, before
 # the loader asks for them one by one (a page's modules over the network)
 prefetcher: ref fn(referrer: string, specifiers: list of string);
+# a host that fetches modules itself (a page's: modules.js): import() of
+# a specifier and its type, by the script at referrer, module id's if it
+# is one; and what it adds to a module's import.meta
+importhost: ref fn(spec, kind, referrer: string, id: int): V;
+metahost: ref fn(url: string, meta: int);
 
 setloader(l: ref fn(referrer, specifier: string): (string, string, string))
 {
@@ -57,6 +70,7 @@ markmods()
 		marko(m.ns);
 		marko(m.meta);
 		marko(m.promise);
+		marko(m.whole);
 		markcode(m.code);
 	}
 }
@@ -151,6 +165,15 @@ loadmodule(url, src: string, inline: int): ref Mod
 		else if(kind == "text")
 			src = "export default " + jsonquote(src) + ";";
 	}
+	m = parsemodule(url, src, inline);
+	loadimports(m);
+	return m;
+}
+
+# a module's record from its source: what it imports is not loaded yet
+parsemodule(url, src: string, inline: int): ref Mod
+{
+	m: ref Mod;
 	mt0 := sys->millisec();
 	nscripts++;
 	scriptchars += len src;
@@ -181,7 +204,7 @@ loadmodule(url, src: string, inline: int): ref Mod
 		mods = a;
 	}
 	id := nmod++;
-	m = ref Mod(id, url, nil, nil, -1, Mstatus_new, undef, 0, nil, nil, nil, nil, nil, nil, -1, -1, -1, 0, inline);
+	m = ref Mod(id, url, nil, nil, -1, Mstatus_new, undef, 0, nil, nil, nil, nil, nil, nil, -1, -1, -1, 0, inline, 0, 0, -1, 0, 0, nil, -1, 0);
 	mods[id] = m;
 	if(kc != nil) {
 		m.code = kc;
@@ -208,6 +231,12 @@ loadmodule(url, src: string, inline: int): ref Mod
 			}
 		}
 	}
+	return m;
+}
+
+loadimports(m: ref Mod)
+{
+	url := m.url;
 	if(prefetcher != nil && m.requested != nil)
 		prefetcher(url, revstrs(m.requested));
 	for(l := revstrs(m.requested); l != nil; l = tl l) {
@@ -233,7 +262,6 @@ loadmodule(url, src: string, inline: int): ref Mod
 			dep = loadmodule(rurl, rsrc, 0);
 		m.resolved = (spec, dep.id) :: m.resolved;
 	}
-	return m;
 }
 
 # a JSON module's source, as an expression the module exports: checked as JSON first
@@ -448,7 +476,9 @@ modslot(m: ref Mod, name: string): int
 linkmodule(m: ref Mod)
 {
 	instantiate(m);
-	wire(m, nil);
+	npass++;
+	for(l := wire(m, nil); l != nil; l = tl l)
+		mods[hd l].wired = 1;
 }
 
 instantiate(m: ref Mod)
@@ -479,8 +509,9 @@ instantiate(m: ref Mod)
 
 wire(m: ref Mod, done: list of int): list of int
 {
-	if(hasint(done, m.id))
+	if(m.wired == 1 || m.wired == -npass)
 		return done;
+	m.wired = -npass;
 	done = m.id :: done;
 	for(l := m.resolved; l != nil; l = tl l)
 		done = wire(mods[(hd l).t1], done);
@@ -517,38 +548,198 @@ wire(m: ref Mod, done: list of int): list of int
 
 # ---- evaluation ----
 
-evaluatemodule(m: ref Mod)
+nasync := 0;	# modules given an [[AsyncEvaluationOrder]]
+evstack: list of int;
+
+# Evaluate (§16.2.1.6.1.3): the promise of m's evaluation
+evaluatemodule(m: ref Mod): int
 {
-	if(m.status == Mstatus_evaluated || m.status == Mstatus_evaluating) {
+	if((m.status == Mstatus_evalasync || m.status == Mstatus_evaluated) && m.root >= 0)
+		m = mods[m.root];
+	if(m.whole >= 0)
+		return m.whole;
+	pr := newpromise(ipromisector);
+	m.whole = pr;
+	was := evstack;
+	evstack = nil;
+	sp0 := sp;
+	nf := nframe;
+	{
+		innerevaluate(m, 0);
+	} exception {
+	"js:throw" =>
+		err := thrown;
+		sp = sp0;
+		nframe = nf;
+		for(; evstack != nil; evstack = tl evstack) {
+			x := mods[hd evstack];
+			x.status = Mstatus_evaluated;
+			x.failed = 1;
+			x.err = err;
+		}
+		evstack = was;
+		rejectpromise(pr, err);
+		return pr;
+	}
+	evstack = was;
+	if(m.status == Mstatus_evaluated)	# (by now, or before: one imported and done)
+		resolvepromise(pr, undef);
+	return pr;
+}
+
+innerevaluate(m: ref Mod, index: int): int
+{
+	if(m.status == Mstatus_evalasync || m.status == Mstatus_evaluated) {
 		if(m.failed)
 			throwv(m.err);
-		return;
+		return index;
 	}
+	if(m.status == Mstatus_evaluating)
+		return index;
 	m.status = Mstatus_evaluating;
-	{
-		for(l := revres(m.resolved); l != nil; l = tl l) {
-			dep := mods[(hd l).t1];
-			evaluatemodule(dep);
-			# an async dependency: wait for it
-			if(dep.async && dep.promise >= 0)
-				waitpromise(dep.promise);
+	m.dfs = m.anc = index++;
+	m.pending = 0;
+	evstack = m.id :: evstack;
+	for(l := revres(m.resolved); l != nil; l = tl l) {
+		r := mods[(hd l).t1];
+		index = innerevaluate(r, index);
+		if(r.status == Mstatus_evaluating) {
+			if(r.anc < m.anc)
+				m.anc = r.anc;
+		} else {
+			if(r.root >= 0)
+				r = mods[r.root];
+			if(r.failed)
+				throwv(r.err);
 		}
-		g := m.g;
-		if(m.async) {
-			pr := newpromise(ipromisector);
-			m.promise = pr;
-			g.promise = pr;
-			asyncstep(g, Rnext, undef);
-		} else
-			resumegen(g, Rnext, undef, -1);
-	} exception e {
-	"js:throw" =>
-		m.failed = 1;
-		m.err = thrown;
-		m.status = Mstatus_evaluated;
-		raise e;
+		if(r.order > 0) {
+			m.pending++;
+			r.parents = m.id :: r.parents;
+		}
 	}
+	if(m.pending > 0 || m.async) {
+		m.order = ++nasync;
+		if(m.pending == 0)
+			executeasync(m);
+	} else
+		resumegen(m.g, Rnext, undef, -1);
+	if(m.dfs == m.anc)
+		for(;;) {
+			x := mods[hd evstack];
+			evstack = tl evstack;
+			x.root = m.id;
+			if(x.order == 0)
+				x.status = Mstatus_evaluated;
+			else
+				x.status = Mstatus_evalasync;
+			if(x == m)
+				break;
+		}
+	return index;
+}
+
+executeasync(m: ref Mod)
+{
+	pr := newpromise(ipromisector);
+	m.promise = pr;
+	m.g.promise = pr;
+	ok := nativefn("", 1, modfulfilled);
+	setcap(ok, array[] of {num(real m.id)});
+	sp0 := sp;
+	push(objv(ok));
+	no := nativefn("", 1, modrejected);
+	setcap(no, array[] of {num(real m.id)});
+	performthen(pr, objv(ok), objv(no), -1);
+	sp = sp0;
+	asyncstep(m.g, Rnext, undef);
+}
+
+modfulfilled(nil: V, nil, nil: int, nil: V, f: int): V
+{
+	m := mods[int capof(f, 0).n];
+	if(m.status == Mstatus_evaluated)
+		return undef;	# (failed meanwhile)
+	evaluated(m);
+	for(l := byorder(ready(m, nil)); l != nil; l = tl l) {
+		x := mods[hd l];
+		if(x.status == Mstatus_evaluated)
+			continue;
+		if(x.async) {
+			executeasync(x);
+			continue;
+		}
+		sp0 := sp;
+		nf := nframe;
+		{
+			resumegen(x.g, Rnext, undef, -1);
+			evaluated(x);
+		} exception {
+		"js:throw" =>
+			err := thrown;
+			sp = sp0;
+			nframe = nf;
+			failmodule(x, err);
+		}
+	}
+	return undef;
+}
+
+evaluated(m: ref Mod)
+{
+	m.order = -1;
 	m.status = Mstatus_evaluated;
+	if(m.whole >= 0)
+		resolvepromise(m.whole, undef);
+}
+
+# GatherAvailableAncestors: those that waited for m alone
+ready(m: ref Mod, l: list of int): list of int
+{
+	for(p := m.parents; p != nil; p = tl p) {
+		x := mods[hd p];
+		if(hasint(l, x.id) || x.root >= 0 && mods[x.root].failed)
+			continue;
+		if(--x.pending == 0) {
+			l = x.id :: l;
+			if(!x.async)
+				l = ready(x, l);
+		}
+	}
+	return l;
+}
+
+byorder(l: list of int): list of int
+{
+	r: list of int;
+	for(; l != nil; l = tl l) {
+		b: list of int;
+		for(; r != nil && mods[hd r].order < mods[hd l].order; r = tl r)
+			b = hd r :: b;
+		r = hd l :: r;
+		for(; b != nil; b = tl b)
+			r = hd b :: r;
+	}
+	return r;
+}
+
+modrejected(nil: V, a, n: int, nil: V, f: int): V
+{
+	failmodule(mods[int capof(f, 0).n], arg(a, n, 0));
+	return undef;
+}
+
+failmodule(m: ref Mod, err: V)
+{
+	if(m.status == Mstatus_evaluated)
+		return;
+	m.failed = 1;
+	m.err = err;
+	m.status = Mstatus_evaluated;
+	m.order = -1;
+	for(p := m.parents; p != nil; p = tl p)
+		failmodule(mods[hd p], err);
+	if(m.whole >= 0)
+		rejectpromise(m.whole, err);
 }
 
 revres(l: list of (string, int)): list of (string, int)
@@ -596,9 +787,9 @@ runmodule(src, url: string, inline: int)
 {
 	m := loadmodule(url, src, inline);
 	linkmodule(m);
-	evaluatemodule(m);
-	if(m.async && m.promise >= 0)
-		waitpromise(m.promise);
+	p := evaluatemodule(m);
+	promisedata(p).handled = 1;
+	waitpromise(p);
 }
 
 # ---- namespace objects (§10.4.6) ----
@@ -742,6 +933,8 @@ importmeta(c: ref Code): V
 	if(m.meta < 0) {
 		m.meta = newobj(Kord, -1);
 		defown(m.meta, intern("url"), Adefault, strv(m.url));
+		if(metahost != nil)
+			metahost(m.url, m.meta);
 	}
 	return objv(m.meta);
 }
@@ -757,6 +950,7 @@ dynimport(spec, opts: V): V
 		referrer = mods[code.modid].url;
 	{
 		s := tostring(spec);
+		kind := "";
 		if(opts.t != Tundef) {
 			if(opts.t != Tobj)
 				typeerr("the second argument to import() must be an object");
@@ -773,11 +967,20 @@ dynimport(spec, opts: V): V
 						if(v.t != Tstr)
 							typeerr("import attribute values must be strings");
 						if(keystr(ks[i]) == "type")
-							s += "\u0000" + str(v.x);
+							kind = str(v.x);
+						else if(importhost != nil)
+							typeerr("import attribute '" + keystr(ks[i]) + "' is not supported");
 					}
 				}
 			}
 		}
+		if(importhost != nil) {
+			v := importhost(s, kind, referrer, code.modid);
+			sp = sp0;
+			return v;
+		}
+		if(kind != "")
+			s += "\u0000" + kind;
 		# load, link and evaluate in a job of its own, after the caller
 		f := nativefn("", 0, importjob);
 		setcap(f, array[] of {objv(pr), strv(s), strv(referrer)});
@@ -807,17 +1010,13 @@ importjob(nil: V, nil, nil: int, nil: V, f: int): V
 			url += "\u0000" + kind;
 		m := loadmodule(url, src, 0);
 		linkmodule(m);
-		evaluatemodule(m);
-		if(m.async && m.promise >= 0) {
-			# resolve when its evaluation does
-			ns := namespace(m);
-			ok := nativefn("", 1, returnvalue);
-			setcap(ok, array[] of {objv(ns)});
-			(res, rej) := resolvingfns(pr);
-			performthencap(m.promise, objv(ok), undef, pr, objv(res), objv(rej));
-			return undef;
-		}
-		resolvepromise(pr, objv(namespace(m)));
+		whole := evaluatemodule(m);
+		# resolve when its evaluation does
+		ns := namespace(m);
+		ok := nativefn("", 1, returnvalue);
+		setcap(ok, array[] of {objv(ns)});
+		(res, rej) := resolvingfns(pr);
+		performthencap(whole, objv(ok), undef, pr, objv(res), objv(rej));
 	} exception e {
 	"js:throw" =>
 		rejectpromise(pr, thrown);

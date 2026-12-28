@@ -445,7 +445,10 @@ image(st: ref St, t: ref Css->Tok): string
 			"grad" =>	k = ref Css->Tok(k.kind, "deg", k.n * 0.9, 0, nil);
 			"rad" =>	k = ref Css->Tok(k.kind, "deg", k.n * 180.0 / Math->Pi, 0, nil);
 			}
-			s += css->tostring(array[] of {k});
+			if(k.s == "deg")
+				s += num(k.n) + "deg";
+			else
+				s += css->tostring(array[] of {k});
 		* =>
 			s += css->tostring(array[] of {k});
 		}
@@ -916,6 +919,8 @@ shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 	Style->SHimage or Style->SHurl =>
 		if(sh.img.kind == Css->Kurl)
 			s = "url(\"" + sh.img.s + "\")";
+		else if(sh.kind == Style->SHimage && len sh.img.s > 9 && sh.img.s[len sh.img.s - 9:] == "-gradient")
+			s = image(st, sh.img);
 		else
 			return nil;	# (an image written back: not kept)
 	Style->SHcmds =>
@@ -926,6 +931,15 @@ shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 	if(b != "")
 		s += " " + b;
 	return s;
+}
+
+# overflow on one axis, o the other's: visible only beside visible or
+# clip (Overflow 3 3.1)
+overflowed(v, o: int): int
+{
+	if(v != Style->Ovisible || o == Style->Ovisible || o == Style->Oclip)
+		return v;
+	return Style->Oauto;
 }
 
 filters(st: ref St, fl: array of Style->Filt): string
@@ -1521,9 +1535,17 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.zauto)
 			return "auto";
 		return string st.z;
-	"overflow-x" =>	return pick1(overflows, st.overflowx);
-	"overflow-y" =>	return pick1(overflows, st.overflowy);
-	"overflow-clip-margin" =>	return length(real st.clipmargin);
+	"overflow-x" =>	return pick1(overflows, overflowed(st.overflowx, st.overflowy));
+	"overflow-y" =>	return pick1(overflows, overflowed(st.overflowy, st.overflowx));
+	"overflow-clip-margin" =>
+		if(st.clipbox == Style->CBpadding)
+			return length(real st.clipmargin);
+		s := "content-box";
+		if(st.clipbox == Style->CBborder)
+			s = "border-box";
+		if(st.clipmargin == 0)
+			return s;
+		return s + " " + length(real st.clipmargin);
 	"visibility" =>	return pick1(visibilities, st.visibility);
 	"opacity" =>	return num(st.opacity);
 	"color" =>	return colourof(st, "color", st.color);
@@ -2388,8 +2410,10 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 	"text-emphasis" =>
 		return value(st, "text-emphasis-style", w, h, ps) + " " + value(st, "text-emphasis-color", w, h, ps);
 	"text-wrap" =>
-		if(st.textwrap == 0 || value(st, "text-wrap-mode", w, h, ps) == "nowrap")
+		if(st.textwrap == 0)
 			return value(st, "text-wrap-mode", w, h, ps);
+		if(value(st, "text-wrap-mode", w, h, ps) == "nowrap")
+			return "nowrap " + value(st, "text-wrap-style", w, h, ps);
 		return value(st, "text-wrap-style", w, h, ps);
 	"font-variant" =>
 		if(st.fvlig == nil && st.fvcaps == nil && st.fvnum == nil && st.fvea == nil && st.fvpos == nil && st.fvalt == nil && !st.smallcaps)

@@ -77,6 +77,7 @@ Page: module
 		dirs:	list of (int, int);	# which ways each scroller (a node; 0 the page) was last scrolled by an amount: sides, as Style->CSscrolled has them
 		boxasked:	int;	# its styles ask what state a scroller is in (@container scroll-state())
 		wheeling:	int;	# being scrolled by a person's wheel: what it is laid out again for meanwhile does not snap it
+		shiftx:	int;	# as shift, across
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
@@ -87,6 +88,7 @@ Page: module
 		stylefor:	fn(p: self ref Pg, n: int): ref Style->St;	# element n's computed style as the document now is (its sheets read again), restyling nothing else
 		moved:	fn(p: self ref Pg): list of string;	# style->moved and style->mixes, of the Style its styles are made by
 		timeline:	fn(p: self ref Pg, n: int, what, range: string): string;	# layout->timelineof, as it is scrolled now
+		underlying:	fn(p: self ref Pg, n: int, pse, pn: string): string;	# style->underlying
 		refused:	fn(p: self ref Pg, n: int, what: string);	# a transition of n's told of that is not to be: style->refused
 		mixes:	fn(p: self ref Pg, prop, a, b: string): int;
 		smiltick:	fn(p: self ref Pg, now: real);	# its SVG animations' clock, in seconds (smil.js): what they animate as it then is
@@ -233,7 +235,7 @@ Page: module
 	drawnroot:	fn(p: ref Pg, n: int): ref Layout->Box;	# the layout of what is in a canvas that draws elements, if n is
 	drawnelement:	fn(p: ref Pg, canvas, n: int, src: array of real): (ref Draw->Image, array of real);	# n, a drawable element in a canvas, painted: what of it src covers (x, y, w, h in its CSS pixels from its border box's corner; nil: its border box, one empty: all it paints near); with its width and height in CSS pixels, how many of the picture's pixels one is, the picture's corner in those, the size the canvas's bitmap is shown at in them, and its mix-blend-mode
 	canvasfilter:	fn(p: ref Pg, n: int, decls: string): (string, string);	# the filter as Svgdrawn takes it, and the <filter>s it names
-	canvascolour:	fn(p: ref Pg, n: int, s: string): (int, int);	# ok, RGBA
+	canvascolour:	fn(p: ref Pg, n: int, s: string): (int, int, string);	# ok, RGBA, and as it is written if it is of no old kind
 	decodeimage:	fn(data: array of byte, ctype, url: string): ref Draw->Image;
 	# whether the document at from may have url loaded, or the browser
 	# taken to it: one from the network may not have a file: address or

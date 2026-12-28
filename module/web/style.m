@@ -547,6 +547,7 @@ Style: module
 		kept:	list of (string, string);	# properties nothing here is made of, where declared or inherited: the value's text
 		tftoks:	array of ref Css->Tok;	# transform's functions as they were given, or mixed
 		wfrac:	real;	# font-weight: what of it weight has not (150.25)
+		trysig:	string;	# what tries was made of: position-try-order and -fallbacks, with the @position-try rules they name
 	};
 
 	# Scroll-driven animations (Scroll-driven Animations 1): the
@@ -792,6 +793,7 @@ Style: module
 	moved:	fn(d: ref Dom->Doc): list of string;
 	motion:	fn(): int;
 	playing:	fn(): int;	# whether an animation was given its time here since last asked
+	beneath:	fn(d: ref Dom->Doc, n: int, pse, pn: string): string;	# what n has beneath its animations, "" when not known
 	refused:	fn(d: ref Dom->Doc, n: int, what: string);	# the scripts make no transition of it: its pseudo-element's name, \u001f, the property, \u001f, to what
 	unmoved:	fn(d: ref Dom->Doc);	# d is shown no more
 	mixes:	fn(prop, a, b: string): int;
@@ -827,6 +829,7 @@ Style: module
 	# a length (or number) as an attribute of an element st styles has
 	# it, in its own px; 0 for a percentage or what is none
 	attrlength:	fn(v: string, st, root: ref St, env: ref Env): (int, real);
+	cqfor:	fn(d: ref Dom->Doc, n: int, c: ref Computed);	# whose containers attrcalc's cq units are of; nil, 0, nil when done
 	attrcalc:	fn(v: string, st, root: ref St, env: ref Env): (int, real, real);
 	absurl:	fn(v: array of ref Css->Tok, base: string): array of ref Css->Tok;	# a value with its URLs whole
 	resolveurl:	fn(base, rel: string): string;	# RFC 3986 reference resolution

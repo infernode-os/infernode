@@ -120,7 +120,7 @@
 
 <counter-name> = <custom-ident-not-none>
 <counter()> = counter( <counter-name> [ , <counter-style>~decimal ]? ) | counters( <counter-name> , <string> [ , <counter-style>~decimal ]? )
-<counter-style> = <counter-style-name> | symbols( [ cyclic | numeric | alphabetic | symbolic~ | fixed ]? [ <string> | <image> ]+ )
+<counter-style> = <counter-style-name> | symbols( [ cyclic | symbolic~ | fixed ]? [ <string> | <image> ]+ ) | symbols( [ numeric | alphabetic ] [ <string> | <image> ] [ <string> | <image> ]+ )
 <content-item> = <string> | <counter()> | <quote> | <image> | contents | leader( [ dotted | solid | space | <string> ] ) | attr( <any> ) | target-counter( <any> ) | target-text( <any> ) | target-counters( <any> )
 <quote> = open-quote | close-quote | no-open-quote | no-close-quote
 
@@ -186,7 +186,7 @@ padding-inline := padding-inline-start padding-inline-end | box | <lp0>{1,2}=
 inset := top right bottom left | box | <inset>{1,4}=
 inset-block := inset-block-start inset-block-end | box | <inset>{1,2}=
 inset-inline := inset-inline-start inset-inline-end | box | <inset>{1,2}=
-margin-trim | none | none | [ block || inline ]! | [ block-start || inline-start || block-end || inline-end ]
+margin-trim | none | none | block-start~ && block-end>block | block | block-start | block-end
 box-sizing | content-box | content-box | border-box
 aspect-ratio | auto | auto || <ratio>
 box-decoration-break | slice | slice | clone

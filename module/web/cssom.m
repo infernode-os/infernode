@@ -18,5 +18,6 @@ Cssom: module
 	# the longhands value() answers, in alphabetical order
 	names:	fn(): array of string;
 	colour:	fn(st: ref Style->St, c: int): string;	# a pixel's, st's own for currentcolor
+	num:	fn(v: real): string;
 	length:	fn(px: real): string;	# device pixels as "npx"
 };

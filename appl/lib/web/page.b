@@ -426,7 +426,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on" && !(framepg != nil && noscripts(framepg.doc, frameel));
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0, 0);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -572,9 +572,12 @@ rebuild(p: ref Pg)
 		return;
 	pt0 = sys->millisec();	# (not the time since the last)
 	held: list of ref Scrollanchor->Held;
-	if(p.root != nil && !incq && (p.wy > 0 || p.scrolls != nil) && loadanchors()) {
+	outs: array of byte;	# what was out of flow
+	if(p.root != nil && !incq && (p.wy != 0 || p.wx != 0 || p.scrolls != nil) && loadanchors()) {
 		curdoc = p.doc;
-		held = scrollanchor->choice(p.root, p.wy + p.shift, p.height);
+		held = scrollanchor->choice(p.root, inwindow(p));
+		if(held != nil)
+			outs = outofflow(p);
 	}
 	if(p.computed == nil || p.doc.nchanged != 0 || len p.computed.st < p.doc.n)
 		styleagain(p);
@@ -621,7 +624,43 @@ rebuild(p: ref Pg)
 	if(!incq)
 		cqpass(p);
 	for(; held != nil; held = tl held)
-		hold(p, hd held);
+		hold(p, hd held, outs);
+}
+
+# what its window shows of p, held as far as it has been
+inwindow(p: ref Pg): Rect
+{
+	o := Point(p.wx + p.shiftx, p.wy + p.shift);
+	return Rect(o, o.add(Point(p.width, p.height)));
+}
+
+# which elements are out of flow, as last styled: 1 in it, 2 out, 0 not styled
+outofflow(p: ref Pg): array of byte
+{
+	c := p.styled;
+	if(c == nil)
+		return nil;
+	a := array[len c.st] of {* => byte 0};
+	for(i := 0; i < len a; i++)
+		if((s := c.st[i]) != nil)
+			a[i] = byte (1 + (s.position == Style->Pabsolute || s.position == Style->Pfixed));
+	return a;
+}
+
+# whether anything in scroller n (0: the page) has gone in or out of
+# flow: a scroller is then left where it is (Scroll Anchoring 2.3)
+switched(p: ref Pg, n: int, was: array of byte): int
+{
+	now := outofflow(p);
+	for(i := 0; i < len was && i < len now; i++)
+		if(was[i] != now[i] && was[i] != byte 0 && now[i] != byte 0) {
+			if(n <= 0)
+				return 1;
+			for(a := i; a != 0 && a < p.doc.n; a = p.doc.nodes[a].parent)
+				if(a == n)
+					return 1;
+		}
+	return 0;
 }
 
 loadanchors(): int
@@ -632,13 +671,14 @@ loadanchors(): int
 }
 
 # a scroller moved by as much as its anchor has gone
-hold(p: ref Pg, h: ref Scrollanchor->Held)
+hold(p: ref Pg, h: ref Scrollanchor->Held, was: array of byte)
 {
-	d := scrollanchor->moved(p.root, p.wy + p.shift, h);
-	if(d == 0)
+	(dx, dy) := scrollanchor->moved(p.root, inwindow(p), h);
+	if(dx == 0 && dy == 0 || switched(p, h.scroller, was))
 		return;
 	if(h.scroller == 0) {
-		p.shift += d;
+		p.shiftx += dx;
+		p.shift += dy;
 		if(p.wy + p.shift < 0)
 			p.shift = -p.wy;
 		return;
@@ -647,7 +687,7 @@ hold(p: ref Pg, h: ref Scrollanchor->Held)
 		(sx, sy, cw, nil, nil, nil) := layout->scrollof(hd l);
 		if((hd l).pse != 0 || cw == 0)
 			continue;
-		(ax, ay) := layout->scrollto(hd l, sx, sy + d);
+		(ax, ay) := layout->scrollto(hd l, sx + dx, sy + dy);
 		sl: list of (int, int, int);
 		for(o := p.scrolls; o != nil; o = tl o)
 			if((hd o).t0 != h.scroller)
@@ -2472,6 +2512,14 @@ Pg.refused(p: self ref Pg, n: int, what: string)
 	pdone(p);
 }
 
+Pg.underlying(p: self ref Pg, n: int, pse, pn: string): string
+{
+	plockp(p);
+	r := style->beneath(p.doc, n, pse, pn);
+	pdone(p);
+	return r;
+}
+
 Pg.smiltick(p: self ref Pg, now: real)
 {
 	plockp(p);
@@ -2499,7 +2547,9 @@ Pg.lengthof(p: self ref Pg, n: int, v: string): string
 			if((rn := p.doc.root()) != 0 && rn < len c.st)
 				root = c.st[rn];
 		}
+		style->cqfor(p.doc, n, p.computed);
 		(ok, l, nil) := style->attrcalc(v, st, root, p.env);
+		style->cqfor(nil, 0, nil);
 		if(ok)
 			r = string l;
 	} exception e {
@@ -5512,15 +5562,19 @@ Pg.nodesat(p: self ref Pg, x, y: int): list of int
 	p.take();
 	{
 		layout->passhit(0);
-		n := nodeat1(p, x, y);
+		n: int;
 		b: ref Box;
 		for(i := 0; i < 1000; i++) {
-			if(n > 0 && (l == nil || hd l != n))
-				l = n :: l;
-			layout->passhit(1);
 			(n, b) = layout->boxat(p.root, Point(x, y));
-			if(b == nil)
+			if(i > 0 && b == nil)
 				break;
+			under := n :: nil;
+			if(b != nil && b.kind == Layout->Kreplaced && n == b.node && n > 0 && n < p.doc.n)
+				under = pictured(p, n, b, 1);	# (each shape of an svg there: elementsFromPoint-svg)
+			for(; under != nil; under = tl under)
+				if(hd under > 0 && (l == nil || hd l != hd under))
+					l = hd under :: l;
+			layout->passhit(1);
 		}
 		layout->passhit(0);
 	} exception e {
@@ -5538,26 +5592,36 @@ Pg.nodesat(p: self ref Pg, x, y: int): list of int
 nodeat1(p: ref Pg, x, y: int): int
 {
 	(n, b) := layout->boxat(p.root, Point(x, y));
+	if(b == nil || b.kind != Layout->Kreplaced || n != b.node || n <= 0 || n >= p.doc.n)
+		return n;
+	return hd pictured(p, n, b, 0);
+}
+
+# what was hit in a picture, n's, where boxat last found its box b: an
+# image map's area or the shape in an svg, else the picture; with all,
+# every shape there, the topmost first, and then the picture
+pictured(p: ref Pg, n: int, b: ref Box, all: int): list of int
+{
 	d := p.doc;
-	if(b != nil && b.kind == Layout->Kreplaced && n == b.node && n > 0 && n < d.n && d.nodes[n].ns == Dom->HTML &&
+	if(d.nodes[n].ns == Dom->HTML &&
 	   d.nodes[n].tag == Dom->Timg && d.hasattr(n, "usemap")) {
 		o := layout->hitoff();
 		z := zdpr(b.st);
 		a := mapped(d, d.attr(n, "usemap"), real (o.x - b.bl - b.pl) / z, real (o.y - b.bt - b.pt) / z,
 			real (b.w - b.bl - b.pl - b.pr - b.br) / z, real (b.h - b.bt - b.pt - b.pb - b.bb) / z);
 		if(a > 0)
-			return a;
-		return n;
+			return a :: nil;
+		return n :: nil;
 	}
-	if(b == nil || b.kind != Layout->Kreplaced || n != b.node || n <= 0 || n >= d.n ||
-	   d.nodes[n].ns != Dom->SVG || d.nodes[n].name != "svg" || p.computed == nil)
-		return n;
+	if(d.nodes[n].ns != Dom->SVG || d.nodes[n].name != "svg" || p.computed == nil)
+		return n :: nil;
 	o := layout->hitoff();
 	z := zdpr(b.st);
 	(px, py) := (real (o.x - b.bl - b.pl) / z, real (o.y - b.bt - b.pt) / z);
 	(w, h) := (real (b.w - b.bl - b.pl - b.pr - b.br) / z, real (b.h - b.bt - b.pt - b.pb - b.bb) / z);
 	(ocur, oview) := (curpg, svgview);
 	r := 0;
+	(svgall, svghits) = (all, nil);
 	{
 		curpg = p;
 		svgview = viewport(d, n, w, h);
@@ -5573,10 +5637,16 @@ nodeat1(p: ref Pg, x, y: int): int
 		;
 	}
 	(curpg, svgview) = (ocur, oview);
+	l := n :: nil;
 	if(r > 0)
-		return r;
-	return n;
+		l = r :: l;
+	for(; svghits != nil; svghits = tl svghits)
+		l = hd svghits :: l;
+	svgall = 0;
+	return l;
 }
+svgall := 0;	# every shape at the point is wanted
+svghits: list of int;	# those found, the last first
 
 # the <area> of the image map called name (#name) at x, y of an image w
 # by h (HTML 4.8.14.2), the first of them; 0 for none
@@ -5745,6 +5815,10 @@ svgunder1(d: ref Doc, cs: ref Style->Computed, k: int, x, y: real, depth: int): 
 	o := svghitk;
 	r := svgunder2(d, cs, k, x, y, depth);
 	svghitk = o;
+	if(svgall && r > 0) {
+		svghits = r :: svghits;
+		r = 0;
+	}
 	return r;
 }
 
@@ -5787,7 +5861,11 @@ svgunder2(d: ref Doc, cs: ref Style->Computed, k: int, x, y: real, depth: int): 
 		if((t := usedby(d, k)) == 0)
 			return 0;
 		(x, y) = (x - svgnum(d, cs, k, "x", svgview.t0), y - svgnum(d, cs, k, "y", svgview.t1));
-		if(svgunder1(d, cs, t, x, y, depth + 1) != 0)
+		all := svgall;
+		svgall = 0;
+		in := svgunder1(d, cs, t, x, y, depth + 1);
+		svgall = all;
+		if(in != 0)
 			return k;	# (what it copies is in a tree of its own)
 		return 0;
 	"rect" or "circle" or "ellipse" or "path" or "polygon" or "polyline" or "line" or "image" or "text" or "foreignObject" =>
@@ -7557,15 +7635,38 @@ canvasfilter(p: ref Pg, n: int, decls: string): (string, string)
 	return (t, defs);
 }
 
-canvascolour(p: ref Pg, n: int, s: string): (int, int)
+# rgb() and its like, of no other colour: said as they always were (rgb(none none none) is #000000)
+oldcolour(v: ref Css->Tok): int
+{
+	case lower(v.s) {
+	"rgb" or "rgba" or "hsl" or "hsla" or "hwb" =>
+		for(i := 0; i < len v.kids; i++)
+			if(v.kids[i].kind == Css->Kident)
+				return lower(v.kids[i].s) != "from";
+		return 1;
+	}
+	return 0;
+}
+
+canvascolour(p: ref Pg, n: int, s: string): (int, int, string)
 {
 	cur := 16rFF;
 	if(p.computed != nil && n > 0 && n < len p.computed.st && p.computed.st[n] != nil)
 		cur = p.computed.st[n].color;
-	(ok, c) := style->colorin(css->tokenize(s), cur);
+	v := css->tokenize(s);
+	(ok, c) := style->colorin(v, cur);
 	if(c == Style->Ccurrent)
 		c = cur;
-	return (ok, c);
+	if(!ok)
+		return (0, 0, nil);
+	(i, j) := (0, len v);
+	while(i < j && v[i].kind == Css->Kws)
+		i++;
+	while(j > i && v[j-1].kind == Css->Kws)
+		j--;
+	if(j != i + 1 || v[i].kind != Css->Kfunction || oldcolour(v[i]) || (e := style->exactcolour(v[i], cur)) == nil)
+		return (1, c, nil);
+	return (1, c, style->exacttext(e));
 }
 
 bidi: Bidi;

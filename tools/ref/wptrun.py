@@ -10,7 +10,7 @@ and compared pixel for pixel, within the test's <meta name=fuzzy>
 allowance.  A test that needs script to reach its final state (class
 reftest-wait, or any <script> but testharness) is loaded as a browser
 session with its scripts run, and painted once its root has no class
-reftest-wait (or after 3 s).  WPTJS=0 renders them without scripts and
+reftest-wait (or after 9 s).  WPTJS=0 renders them without scripts and
 reports them as needs-js, counted apart: a pass then would be luck.
 
 The pages are served over HTTP from wptroot by a server this script

@@ -700,6 +700,9 @@ event(e: string)
 			shownt = sess.title;
 			tkclient->settitle(top, sess.title + " — Charon");
 		}
+	"url" =>
+		# a page's script has given it another address (pushState)
+		showurl();
 	"scroll" =>
 		# a page's script scrolled
 		(ys, xs) := split(rest);
@@ -731,6 +734,15 @@ shown()
 	scrollto(sess.scroll);
 	endedit(0);
 	redraw();
+}
+
+# the page's address where it is shown, unless another is being typed there
+showurl()
+{
+	if(tk->cmd(top, "focus") == ".bar.url")
+		return;
+	tk->cmd(top, ".bar.url delete 0 end");
+	tk->cmd(top, ".bar.url insert 0 " + tk->quote(sess.url));
 }
 
 # ---- user actions ----

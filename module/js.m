@@ -116,7 +116,7 @@ Js: module
 		match:	ref fn(id, n: int, sel: string, scope: int): int;	# scope: what :scope is, 0 the root
 		select:	ref fn(id, root: int, sel: string, all: int): (int, list of int);
 		# markup parsed as the body of a document of its own
-		parse:	ref fn(id: int, markup: string, whole: int): ref Dom->Doc;	# whole: a document (2: XML), not a body's content
+		parse:	ref fn(id: int, markup: string, whole: int): ref Dom->Doc;	# whole: a document (2: XML, 3: HTML that runs no scripts), not a body's content (4: of such a document)
 		viewport:	ref fn(id: int): (int, int, int, int);	# width, height, scroll x, scroll y
 		# element n's scroll container: where it is scrolled to, its
 		# client and scroll sizes (x, y, cw, ch, sw, sh); with set, scrolled
@@ -170,6 +170,13 @@ Js: module
 		# sent: nil, or why the host refuses it (a session whose posts
 		# wait for approval).  nil function: all are sent.
 		maysend:	ref fn(id: int, method, url: string): string;
+		# The session's history, called unlocked.  op "": where in it the
+		# page is, of how many, and the state it left there.  "push" and
+		# "replace": an entry of this document at url with state, n the
+		# realm's count of what it has said; "go": n entries on (0: the
+		# page again); "manual" and "auto": whether the view stays where
+		# it is as entries of the document are gone between
+		history:	ref fn(id: int, op, url, state: string, n: int): (int, int, string);
 	};
 
 	Shared: adt {
@@ -267,6 +274,10 @@ Js: module
 		Resize =>
 		Scroll =>
 			node:	int;	# what scrolled (0: the page)
+		History =>	# Back or Fwd came to another entry of this document
+			url, state:	string;
+			pos, length:	int;	# which entry of the session's it is, of how many
+			seq:	int;	# the last the realm had said of its own then
 		Message =>		# from a worker of this realm's, or (0) what made this one
 			from:	int;
 			data:	string;

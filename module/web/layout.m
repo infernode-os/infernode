@@ -335,6 +335,9 @@ Layout: module
 	setpins:	fn(l: list of (int, int));	# scrollers (scrollkey; 0 the viewport) last scrolled to show a node, or column -1-n: its marker is the current one
 	markeract:	fn(root: ref Box, c: ref Style->Computed, b: ref Box, vx, vy: int): (int, ref Box, int, int, int);	# what a click on b does, if it is a scroll marker or a scroll button (1): scrolls box (nil: the page) to x, y, for setpins' node (0: a button)
 	scrollto:	fn(b: ref Box, x, y: int): (int, int);
+	fsaspect:	fn(st: ref Style->St): real;	# font-size-adjust's number, of its font where it is from-font
+	anchframe:	fn();	# a frame has been shown: the fallbacks its boxes fitted by are the ones they keep to (Anchor Position 1)
+	anchtries:	fn(): int;	# whether any box of the last layout has fallbacks
 	isfixedcb:	fn(st: ref Style->St): int;	# whether a box of it holds the fixed boxes in it
 	markersize:	fn(b: ref Box): (int, int);	# what an outside marker takes, -1 where it is nothing
 	widthfrac:	fn(b: ref Box): real;	# the fraction of a pixel b's width was rounded by
@@ -348,7 +351,8 @@ Layout: module
 	# scroll targets, the ways a scroller with buttons can be scrolled
 	snapping:	fn(on: int);	# whether a layout leaves its scrollers at their snap positions: not one made while they are being scrolled
 	snapto:	fn(b: ref Box, x, y, dx, dy: int): (int, int);	# where a scroller scrolled to x, y comes to rest (Scroll Snap 1): scrolled there; dx, dy the way a person was scrolling it, 0 for none
-	snapview:	fn(root: ref Box, x, y, w, h: int): (int, int);	# where the window, w by h, scrolled to x, y comes to rest
+	snapview:	fn(root: ref Box, x, y, w, h, stay: int): (int, int);	# where the window, w by h, scrolled to x, y comes to rest; stay: it was there, and goes with what it was snapped to
+	snaptargets:	fn(d: ref Dom->Doc): list of (int, int, int);	# what each scroller of d's is snapped to, across and down: scrollkeys, 0 the viewport or nothing
 	snapfor:	fn(b, k: ref Box, x, y: int): (int, int);	# the same, scrolled to show k, which it snaps to if k has a snap position
 	scrollmargins:	fn(b: ref Box): (int, int, int, int);	# scroll-margin: top, right, bottom, left
 	scrollpads:	fn(st: ref Style->St, w, h: int): (int, int, int, int);	# scroll-padding of a scrollport w by h, the same

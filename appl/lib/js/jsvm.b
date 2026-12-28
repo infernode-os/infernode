@@ -1957,8 +1957,6 @@ isprivkey(k: int): int
 
 privfind(h, a: int): (int, V, int)
 {
-	if(okind[h] == Kproxy)
-		return (0, undef, 0);
 	sh := oshape[h];
 	slot := slotof(sh, a);
 	if(slot < 0)
@@ -2012,8 +2010,8 @@ privadd(o: V, a: int, v: V, attrs: int)
 	if(o.t != Tobj)
 		typeerr("cannot define private member on " + show(o));
 	h := o.x;
-	if(okind[h] == Kproxy)
-		typeerr("cannot define private member on a proxy");
+	if(okind[h] == Kproxy)	# (its own, not its target's: 7.3.28.  Its shape no other object's, by which a property of theirs would be found in it)
+		ownshape(h);
 	if(privhas(h, a))
 		typeerr("cannot initialize " + atomstr[a] + " twice on the same object");
 	sh := addkey(oshape[h], a, attrs);

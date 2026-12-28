@@ -103,6 +103,7 @@ P: adt {
 	stopped:	int;
 	marks:	list of int;	# <?start name=..> and <?marker name=..>, the first last
 	patches:	list of ref Patch;
+	scripts:	int;	# (the scripting flag)
 };
 
 # a <template for=name> being parsed, whose contents go where a marker of
@@ -135,10 +136,22 @@ parsestring(s, url: string): ref Doc
 {
 	if(sys == nil)
 		init();
+	return parsewith(s, url, scriptingon);
+}
+
+parsescriptless(s, url: string): ref Doc
+{
+	if(sys == nil)
+		init();
+	return parsewith(s, url, 0);
+}
+
+parsewith(s, url: string, scripts: int): ref Doc
+{
 	p := ref P(
 		Doc.new(url), normnl(s), 0, Sdata, nil,
 		Minitial, Minitial, nil, array[64] of int, 0, array[16] of ref Afe, 0,
-		0, 0, 1, 0, nil, 0, 0, 0, nil, nil);
+		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, scripts);
 	run(p);
 	return p.d;
 }
@@ -554,6 +567,19 @@ normnl(s: string): string
 
 charset(data: array of byte, transport: string): string
 {
+	if((cs := declared(data, transport)) != nil)
+		return cs;
+	# Undeclared: §13.2.3.2 step 9 leaves the default to the locale and
+	# the implementation; browsers in a Western locale take
+	# windows-1252.  Valid UTF-8 is far too unlikely by chance to be
+	# anything else, so it decides.
+	if(validutf8(data))
+		return "utf-8";
+	return "windows-1252";
+}
+
+declared(data: array of byte, transport: string): string
+{
 	if(len data >= 3 && data[0] == byte 16rEF && data[1] == byte 16rBB && data[2] == byte 16rBF)
 		return "utf-8";
 	if(len data >= 2 && data[0] == byte 16rFE && data[1] == byte 16rFF)
@@ -572,13 +598,7 @@ charset(data: array of byte, transport: string): string
 		if(done || n == len data)
 			break;
 	}
-	# Undeclared: §13.2.3.2 step 9 leaves the default to the locale and
-	# the implementation; browsers in a Western locale take
-	# windows-1252.  Valid UTF-8 is far too unlikely by chance to be
-	# anything else, so it decides.
-	if(validutf8(data))
-		return "utf-8";
-	return "windows-1252";
+	return nil;
 }
 
 # well-formed UTF-8 throughout (RFC 3629): no stray continuation or
@@ -1916,7 +1936,27 @@ insertelem(p: ref P, t: ref Tok): int
 	n := newelem(p, t, HTML);
 	insert(p, n);
 	push(p, n);
+	if(p.form != 0)
+		case t.tag {
+		Tbutton or Tfieldset or Tinput or Tobject or Toutput or Tselect or Ttextarea or Timg =>
+			informof(p, n);
+		}
 	return n;
+}
+
+# n's form is the one open, though n is not in it (a form in a table,
+# round its rows, is closed at once and they come after it): marked for
+# who asks whose it is, with the form's number (HTML 13.2.6.1, "create an
+# element for a token")
+informof(p: ref P, n: int)
+{
+	d := p.d;
+	if(d.hasattr(n, "form") && d.nodes[n].tag != Timg || stackhas(p, Ttemplate))
+		return;
+	for(a := d.nodes[n].parent; a != 0; a = d.nodes[a].parent)
+		if(a == p.form)
+			return;
+	d.setattr(n, "\u0000form", string p.form);
 }
 
 synth(name: string): ref Tok
@@ -2530,7 +2570,7 @@ inhead(p: ref P, t: ref Tok)
 			rawtext(p, t, Srcdata);
 			return;
 		Tnoscript =>
-			if(scriptingon) {
+			if(p.scripts) {
 				rawtext(p, t, Srawtext);
 				return;
 			}
@@ -2873,7 +2913,7 @@ bodystart(p: ref P, t: ref Tok)
 	Tnoembed =>
 		rawtext(p, t, Srawtext);
 	Tnoscript =>
-		if(scriptingon)
+		if(p.scripts)
 			rawtext(p, t, Srawtext);
 		else {
 			reconstruct(p);

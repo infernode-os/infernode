@@ -247,6 +247,7 @@ forgetdoc(d: ref Doc)
 {
 	if(d == nil)
 		return;
+	nosnapped(d, 1);
 	# the pictures made of its pictures (other pages' are made again)
 	scaled = nil;
 	subimages = nil;
@@ -325,6 +326,11 @@ forgetdoc(d: ref Doc)
 		(ancs, ancdefs, ancfols, ancmine, stuckv) = (nil, nil, nil, nil, nil);
 		ancicb = nil;
 	}
+	lp: list of ref Lastpos;
+	for(pl := lastpos; pl != nil; pl = tl pl)
+		if((hd pl).doc != d)
+			lp = hd pl :: lp;
+	lastpos = lp;
 	if(curdoc == d) {
 		curdoc = nil;
 		curcomp = nil;
@@ -6382,8 +6388,10 @@ lay(root: ref Box, width, height: int)
 	ancdefs = nil;
 	ancfols = nil;
 	ancfixed = 0;
+	ctscopes = nil;
 	if(anchseen)
 		findanchors(root, nil);
+	ctscopes = nil;
 	l := ref L(width, height, root, nil);
 	# a vertical root fills the viewport's height, its inline size
 	rootshell = root;
@@ -6469,6 +6477,8 @@ lay(root: ref Box, width, height: int)
 	applyscrolls(root);
 	if(snaps)
 		snapall(root);
+	else if(snappeds != nil)
+		nosnapped(curdoc, 0);
 	(lastroot, lastvw, lastvh) = (root, width, height);
 	ancwhere = nil;
 	if(ancs != nil)
@@ -6876,6 +6886,14 @@ orthsize(b: ref Box, cbw, cbh: int): (int, int)
 		if(p.st.rowgap.kind == Style->Lpx)
 			g = res(p.st.rowgap, a);
 		a = (a - g * (p.st.flexlines - 1)) / p.st.flexlines;
+	}
+	else if(!forced && a >= 0 && isabs(b) && b.st.height.kind == Style->Lauto && (b.st.top.kind != Style->Lauto || b.st.bottom.kind != Style->Lauto)) {
+		# what its insets leave of the containing block (anchor-center-htb-vrl)
+		if(b.st.top.kind != Style->Lauto)
+			a -= res(b.st.top, cbh);
+		if(b.st.bottom.kind != Style->Lauto)
+			a -= res(b.st.bottom, cbh);
+		a = max(0, a);	# (orthlay has its margins off it)
 	}
 	if(a < 0 && b.parent != nil && islanes(b.parent) && lanesdown(b.parent) && orthsub(b, 1) != nil)
 		a = 0;	# a subgrid of column lanes, down them: its min-content (column-subgrid-orthogonal-writing-mode-001)
@@ -7700,7 +7718,10 @@ inflowend(b: ref Box, sx, sy: int): (int, int)
 			(dx, dy) = reloffset(k, b.w - hextra(b), -1);
 		if((e := sx + k.x - dx + k.w + k.mr) > ix && mc == nil)
 			ix = e;
-		if((e = sy + k.y - dy + k.h + k.mb) > iy && mc == nil)
+		mb := k.mb;
+		if(b.kind == Kblock && b.inend > 0 && mb > 0 && !isfloat(k))
+			mb = 0;	# (inend has the last one, collapsed with those in it: scrollable-overflow-padding)
+		if((e = sy + k.y - dy + k.h + mb) > iy && mc == nil)
 			iy = e;
 	}
 	if(mc != nil && mc.n > 1)
@@ -8054,6 +8075,54 @@ Snaparea: adt {
 
 nosnap := 0;
 
+# What each scroller is snapped to, along each axis (by scrollkey, 0
+# nothing; key 0, the viewport): after a layout it stays with that,
+# wherever it has gone (6.2), and a page's scripts are told when it is
+# another (Scroll Snap 2 4).
+Snapped: adt {
+	doc:	ref Doc;
+	key, x, y:	int;
+};
+snappeds: list of ref Snapped;
+snapgot := array[2] of {* => 0};	# what the last snapwithin came to rest on, across and down
+
+snappedof(d: ref Doc, key: int): ref Snapped
+{
+	for(l := snappeds; l != nil; l = tl l)
+		if((hd l).key == key && (hd l).doc == d)
+			return hd l;
+	return nil;
+}
+
+nowsnapped(d: ref Doc, key, x, y: int)
+{
+	keep: list of ref Snapped;
+	for(l := snappeds; l != nil; l = tl l)
+		if((hd l).key != key || (hd l).doc != d)
+			keep = hd l :: keep;
+	if(x != 0 || y != 0)
+		keep = ref Snapped(d, key, x, y) :: keep;
+	snappeds = keep;
+}
+
+nosnapped(d: ref Doc, viewtoo: int)
+{
+	keep: list of ref Snapped;
+	for(l := snappeds; l != nil; l = tl l)
+		if((hd l).doc != d || !viewtoo && (hd l).key == 0)
+			keep = hd l :: keep;
+	snappeds = keep;
+}
+
+snaptargets(d: ref Doc): list of (int, int, int)
+{
+	r: list of (int, int, int);
+	for(l := snappeds; l != nil; l = tl l)
+		if((hd l).doc == d)
+			r = ((hd l).key, (hd l).x, (hd l).y) :: r;
+	return r;
+}
+
 snapping(on: int)
 {
 	nosnap = !on;
@@ -8066,8 +8135,15 @@ snapall(b: ref Box)
 	if(!istag(b, Dom->Thtml) &&	# (what the root says is the viewport's: snapview)
 	   b.st.snaptype != 0 && b.orth == nil && isscroller(b) && b.kind != Kinline && b.kind != Ktext) {
 		(x, y) := scrollxy(b);
-		snapto(b, x, y, 0, 0);
-	}
+		(x, y) = scrollto(b, x, y);
+		if((areas := snapareas(b)) != nil) {
+			(x, y) = snappos(b, x, y, 0, 0, areas, snappedof(curdoc, scrollkey(b)));
+			nowsnapped(curdoc, scrollkey(b), snapgot[0], snapgot[1]);
+			scrollto(b, x, y);
+		} else
+			nowsnapped(curdoc, scrollkey(b), 0, 0);
+	} else if(snappeds != nil && b.node != 0 && isscroller(b) && !istag(b, Dom->Thtml))
+		nowsnapped(curdoc, scrollkey(b), 0, 0);
 	for(i := 0; i < len b.kids; i++)
 		snapall(b.kids[i]);
 	if(b.orth != nil)
@@ -8130,22 +8206,34 @@ snapamong(b: ref Box, x, y, dx, dy: int, areas: list of ref Snaparea): (int, int
 {
 	if(areas == nil)
 		return (x, y);
-	(x, y) = snappos(b, x, y, dx, dy, areas);
+	(x, y) = snappos(b, x, y, dx, dy, areas, nil);
+	nowsnapped(curdoc, scrollkey(b), snapgot[0], snapgot[1]);
 	return scrollto(b, x, y);
 }
 
-snapview(root: ref Box, x, y, w, h: int): (int, int)
+snapview(root: ref Box, x, y, w, h, stay: int): (int, int)
 {
-	if(root == nil || root.st == nil || (ty := root.st.snaptype) == 0 || root.orth != nil)
+	if(root == nil || root.st == nil)
 		return (x, y);
+	if((ty := root.st.snaptype) == 0 || root.orth != nil) {
+		nowsnapped(curdoc, 0, 0, 0);
+		return (x, y);
+	}
 	l: list of ref Snaparea;
 	for(il := inner(root); il != nil; il = tl il)
 		l = snapwalk(hd il, root, root.x, root.y, l);
-	if(l == nil)
+	if(l == nil) {
+		nowsnapped(curdoc, 0, 0, 0);
 		return (x, y);
+	}
 	setdoc(root);
 	(pw, nil) := width(root);
-	return snapwithin(l, ty, x, y, 0, 0, w, h, scrollpads(root.st, w, h), leftof(root), max(0, pw - w), 0, max(0, height(root) - h), root.st.dirrtl, 0);
+	was: ref Snapped;
+	if(stay)
+		was = snappedof(curdoc, 0);
+	(x, y) = snapwithin(l, ty, x, y, 0, 0, w, h, scrollpads(root.st, w, h), leftof(root), max(0, pw - w), 0, max(0, height(root) - h), root.st.dirrtl, 0, was);
+	nowsnapped(curdoc, 0, snapgot[0], snapgot[1]);
+	return (x, y);
 }
 
 # the offsets a scroller goes between: with mandatory snapping, its
@@ -8160,13 +8248,13 @@ scrollends(b: ref Box): (int, int, int, int)
 	if(ry)
 		(y0, y1) = (ch - sh, 0);
 	if(b.orth == nil && b.st.snaptype & Style->SNmandatory && (areas := snapareas(b)) != nil) {
-		(x0, y0) = snappos(b, x0, y0, 0, 0, areas);
-		(x1, y1) = snappos(b, x1, y1, 0, 0, areas);
+		(x0, y0) = snappos(b, x0, y0, 0, 0, areas, nil);
+		(x1, y1) = snappos(b, x1, y1, 0, 0, areas, nil);
 	}
 	return (x0, x1, y0, y1);
 }
 
-snappos(b: ref Box, x, y, dx, dy: int, areas: list of ref Snaparea): (int, int)
+snappos(b: ref Box, x, y, dx, dy: int, areas: list of ref Snaparea, was: ref Snapped): (int, int)
 {
 	ty := b.st.snaptype;
 	(nil, nil, cw, ch, sw, sh) := scrollof(b);
@@ -8187,17 +8275,35 @@ snappos(b: ref Box, x, y, dx, dy: int, areas: list of ref Snaparea): (int, int)
 		m |= Style->SNx;
 	if(sy)
 		m |= Style->SNy;
-	return snapwithin(areas, m | ty & (Style->SNinline | Style->SNblock), x, y, dx, dy, cw, ch, (pt, pr, pb, pl), xlo, xhi, ylo, yhi, b.st.dirrtl, ry && b.kind != Kflex);
+	return snapwithin(areas, m | ty & (Style->SNinline | Style->SNblock), x, y, dx, dy, cw, ch, (pt, pr, pb, pl), xlo, xhi, ylo, yhi, b.st.dirrtl, ry && b.kind != Kflex, was);
 }
 
 # x and y brought to snap positions of the areas in a scrollport cw by
-# ch with those paddings; rx, ry: the axis starts at the far end
-snapwithin(areas: list of ref Snaparea, ty, x, y, dx, dy, cw, ch: int, pads: (int, int, int, int), xlo, xhi, ylo, yhi, rx, ry: int): (int, int)
+# ch with those paddings; rx, ry: the axis starts at the far end; was:
+# what it rested on before a layout, which it goes with
+snapwithin(areas: list of ref Snaparea, ty, x, y, dx, dy, cw, ch: int, pads: (int, int, int, int), xlo, xhi, ylo, yhi, rx, ry: int, was: ref Snapped): (int, int)
 {
 	(pt, pr, pb, pl) := pads;
 	sx := ty & (Style->SNx | Style->SNinline);
 	sy := ty & (Style->SNy | Style->SNblock);
-	if(sx && sy && ty & Style->SNmandatory && dx == 0 && dy == 0) {
+	snapgot[0] = snapgot[1] = 0;
+	wx, wy: list of ref Snaparea;
+	if(was != nil) {
+		if(sx)
+			wx = areaof1(areas, was.x, 0);
+		if(sy)
+			wy = areaof1(areas, was.y, 1);
+		if(wx != nil && wy != nil && (hd wx).b != (hd wy).b) {
+			# moved so that they are not in view together: one is
+			# kept (snap-to-different-targets)
+			(ar, br) := ((hd wx).r, (hd wy).r);
+			tx := snapaxis(wx, 0, x, 0, pl, cw - pl - pr, xlo, xhi, -16r3fffffff, 16r3fffffff, 1, rx);
+			ty1 := snapaxis(wy, 1, y, 0, pt, ch - pt - pb, ylo, yhi, -16r3fffffff, 16r3fffffff, 1, ry);
+			if(ar.max.y <= ty1 + pt || ar.min.y >= ty1 + ch - pb || br.max.x <= tx + pl || br.min.x >= tx + cw - pr)
+				wx = nil;
+		}
+	}
+	if(wx == nil && wy == nil && sx && sy && ty & Style->SNmandatory && dx == 0 && dy == 0) {
 		# nothing to snap to in view along either axis: both go to the
 		# area nearest (scroll-snap-initial-layout-000)
 		near: ref Snaparea;
@@ -8216,15 +8322,108 @@ snapwithin(areas: list of ref Snaparea, ty, x, y, dx, dy, cw, ch: int, pads: (in
 		}
 		if(near != nil && near.align & 3 && near.align >> 2 & 3) {
 			one := near :: nil;
+			snapgot[0] = snapgot[1] = scrollkey(near.b);
 			return (snapaxis(one, 0, x, 0, pl, cw - pl - pr, xlo, xhi, near.r.min.y, near.r.max.y, 1, rx),
 				snapaxis(one, 1, y, 0, pt, ch - pt - pb, ylo, yhi, near.r.min.x, near.r.max.x, 1, ry));
 		}
 	}
-	if(sy)
+	if(wy != nil)
+		y = snapaxis(wy, 1, y, 0, pt, ch - pt - pb, ylo, yhi, -16r3fffffff, 16r3fffffff, 1, ry);
+	else if(sy)
 		y = snapaxis(areas, 1, y, dy, pt, ch - pt - pb, ylo, yhi, x + pl, x + cw - pr, ty & Style->SNmandatory, ry);
-	if(sx)
+	if(wx != nil)
+		x = snapaxis(wx, 0, x, 0, pl, cw - pl - pr, xlo, xhi, -16r3fffffff, 16r3fffffff, 1, rx);
+	else if(sx)
 		x = snapaxis(areas, 0, x, dx, pl, cw - pl - pr, xlo, xhi, y + pt, y + ch - pb, ty & Style->SNmandatory, rx);
+	ax, ay: list of ref Snaparea;
+	if(sy)
+		ay = snapsat(areas, 1, y, pt, ch - pt - pb, ylo, yhi, x + pl, x + cw - pr, ry);
+	if(sx)
+		ax = snapsat(areas, 0, x, pl, cw - pl - pr, xlo, xhi, y + pt, y + ch - pb, rx);
+	if(wy != nil)
+		snapgot[1] = was.y;
+	else
+		snapgot[1] = snapchoice(ay, ax);
+	if(wx != nil)
+		snapgot[0] = was.x;
+	else
+		snapgot[0] = snapchoice(ax, ay);
 	return (x, y);
+}
+
+areaof1(l: list of ref Snaparea, key, down: int): list of ref Snaparea
+{
+	if(key == 0)
+		return nil;
+	for(; l != nil; l = tl l)
+		if((hd l).b != nil && scrollkey((hd l).b) == key) {
+			al := (hd l).align >> 2 & 3;
+			if(down)
+				al = (hd l).align & 3;
+			if(al != 0)
+				return hd l :: nil;
+		}
+	return nil;
+}
+
+# the areas snapped to at that offset, the first in the tree last
+snapsat(l: list of ref Snaparea, down, at, pad, size, lo, hi, c0, c1, rtl: int): list of ref Snaparea
+{
+	r: list of ref Snaparea;
+	for(; l != nil; l = tl l) {
+		if((hd l).b == nil)
+			continue;
+		(ok, p) := snapplace(hd l, down, at, pad, size, lo, hi, c0, c1, rtl);
+		if(ok && p == at)
+			r = hd l :: r;
+	}
+	b: list of ref Snaparea;
+	for(; r != nil; r = tl r)
+		b = hd r :: b;
+	return b;
+}
+
+# Of several areas a scroller rests on along an axis, the one it is
+# snapped to (6.2, "multiple aligned snap areas"): one with the focus in
+# it, or the URL's target, else one in no other, else one it rests on
+# along the other axis too, else the first in the tree.
+snapchoice(l, other: list of ref Snaparea): int
+{
+	if(l == nil)
+		return 0;
+	best: ref Snaparea;
+	bs := -1;
+	for(il := l; il != nil; il = tl il) {
+		a := hd il;
+		s := 0;
+		if(layenv != nil && layenv.focus > 0 && nodein(layenv.focus, a.b.node))
+			s |= 8;
+		if(layenv != nil && layenv.target > 0 && layenv.target == a.b.node)
+			s |= 4;
+		inner1 := 1;
+		for(ol := l; ol != nil; ol = tl ol)
+			if((hd ol).b.node != a.b.node && nodein((hd ol).b.node, a.b.node))
+				inner1 = 0;
+		if(inner1)
+			s |= 2;
+		for(ol = other; ol != nil; ol = tl ol)
+			if((hd ol).b == a.b)
+				s |= 1;
+		if(s >= bs)
+			(best, bs) = (a, s);
+	}
+	return scrollkey(best.b);
+}
+
+# whether n is a or in it
+nodein(n, a: int): int
+{
+	if(curdoc == nil || a <= 0)
+		return 0;
+	for(; n > 0 && n < curdoc.n; n = curdoc.nodes[n].parent)
+		if(n == a)
+			return 1;
+	return 0;
 }
 
 # down: the axis; at, the offset asked for, in lo..hi; pad, the
@@ -8235,28 +8434,9 @@ snapaxis(l: list of ref Snaparea, down, at, way, pad, size, lo, hi, c0, c1, must
 	best := at;
 	bd := -1;
 	for(; l != nil; l = tl l) {
-		a := hd l;
-		(p0, p1, q0, q1) := (a.r.min.x, a.r.max.x, a.r.min.y, a.r.max.y);
-		al := a.align >> 2 & 3;
-		if(down) {
-			(p0, p1, q0, q1) = (q0, q1, p0, p1);
-			al = a.align & 3;
-		}
-		if(rtl)	# (the axis runs the other way in this frame)
-			al = swapside(al);
-		if(al == 0 || q1 <= c0 || q0 >= c1)
+		(ok, p) := snapplace(hd l, down, at, pad, size, lo, hi, c0, c1, rtl);
+		if(!ok)
 			continue;
-		p := p0 - pad;
-		case al {
-		2 =>	p = p1 - pad - size;
-		3 =>	p = (p0 + p1 - size) / 2 - pad;
-		}
-		if(p1 - p0 > size && p0 <= at + pad && p1 >= at + pad + size)
-			p = at;	# larger than the snapport, and filling it: anywhere in it (§6.2.1)
-		if(p < lo)
-			p = lo;
-		if(p > hi)
-			p = hi;
 		if(way > 0 && p <= at - way || way < 0 && p >= at - way)
 			continue;	# (behind where a person's scroll began)
 		dist := p - at;
@@ -8268,6 +8448,33 @@ snapaxis(l: list of ref Snaparea, down, at, way, pad, size, lo, hi, c0, c1, must
 			(bd, best) = (dist, p);
 	}
 	return best;
+}
+
+# where a scroller at at is to be for area a to be at its snap position
+snapplace(a: ref Snaparea, down, at, pad, size, lo, hi, c0, c1, rtl: int): (int, int)
+{
+	(p0, p1, q0, q1) := (a.r.min.x, a.r.max.x, a.r.min.y, a.r.max.y);
+	al := a.align >> 2 & 3;
+	if(down) {
+		(p0, p1, q0, q1) = (q0, q1, p0, p1);
+		al = a.align & 3;
+	}
+	if(rtl)	# (the axis runs the other way in this frame)
+		al = swapside(al);
+	if(al == 0 || q1 <= c0 || q0 >= c1)
+		return (0, 0);
+	p := p0 - pad;
+	case al {
+	2 =>	p = p1 - pad - size;
+	3 =>	p = (p0 + p1 - size) / 2 - pad;
+	}
+	if(p1 - p0 > size && p0 <= at + pad && p1 >= at + pad + size)
+		p = at;	# larger than the snapport, and filling it: anywhere in it (§6.2.1)
+	if(p < lo)
+		p = lo;
+	if(p > hi)
+		p = hi;
+	return (1, p);
 }
 
 snapareas(b: ref Box): list of ref Snaparea
@@ -9159,20 +9366,14 @@ stretchmargins(b: ref Box): (int, int)
 {
 	(mt, mb) := (b.mt, b.mb);
 	p := b.parent;
+	while(p != nil && p.kind == Kblock && p.parent != nil && (p.node == 0 || p.node == p.parent.node) && p.bt + p.pt + p.bb + p.pb == 0 && !p.inl && !isbfc(p))
+		p = p.parent;	# (an anonymous block is no containing block: block-height-011)
 	if(p == nil || p.kind != Kblock || p.inl || isbfc(p) || isoof(b) || !isblocklevel(b))
 		return (mt, mb);
-	first, last: ref Box;
-	for(i := 0; i < len p.kids; i++) {
-		k := p.kids[i];
-		if(isoof(k) || k.kind == Ktext)
-			continue;
-		if(first == nil)
-			first = k;
-		last = k;
-	}
-	if(first == b && p.bt + p.pt == 0)
+	# (whether or not it is the first or last there: block-height-004)
+	if(p.bt + p.pt == 0)
 		mt = 0;
-	if(last == b && p.bb + p.pb == 0)
+	if(p.bb + p.pb == 0)
 		mb = 0;
 	return (mt, mb);
 }
@@ -12305,7 +12506,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 					if(ch >= 0 && !wrap)
 						hch = ch;
 					imposeh(l, k, clamph(k, lc - k.mt - k.mb, ch), cw, hch);
-				} else if(ch < 0 && !wrap && (stretchkw(ks.height) || stretchkw(ks.minheight) || stretchkw(ks.maxheight))) {
+				} else if((ch < 0 || wrap) && (stretchkw(ks.height) || stretchkw(ks.minheight) || stretchkw(ks.maxheight))) {
 					# stretch, its container's height known only from its lines
 					# (keyword-sizes-on-flex-item-001)
 					sh := spech(k, ks.height, lc);
@@ -12344,9 +12545,16 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 				k.y = b.bt + b.pt + ln.pos + cpos + k.mt;
 				crossautos(k, ks.mt.kind == Style->Lauto, ks.mb.kind == Style->Lauto, cpos, lc - outer, 1);
 			} else {
-				if(al == Style->ALstretch && ks.width.kind == Style->Lauto &&
+				kw := wrap && (stretchkw(ks.width) || stretchkw(ks.minwidth) || stretchkw(ks.maxwidth));	# (of its line: flex-line-003)
+				if(kw || al == Style->ALstretch && ks.width.kind == Style->Lauto &&
 				   ks.ml.kind != Style->Lauto && ks.mr.kind != Style->Lauto) {
-					nw := clampw(k, lc - k.ml - k.mr, cw);
+					nw := lc - k.ml - k.mr;
+					if(kw) {
+						if(ks.width.kind != Style->Lauto && !stretchkw(ks.width) && (nw = specw(k, ks.width, cw)) < 0)
+							nw = k.w;
+						nw = clampw(k, nw, lc);
+					} else
+						nw = clampw(k, nw, cw);
 					if(k.kind == Ktable && nw < k.w)
 						nw = k.w;	# no narrower than its columns (table-as-item-stretch-cross-size-4)
 					if(nw != k.w && wrap) {
@@ -13495,7 +13703,10 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	for(i = 0; i < len colsizing; i++)
 		colsizing[i].extra -= cshim[i];
 	(sizerows, sizerowsh, sizerowsgap) = (orows, orowsh, orowsgap);
+	if(st.dirrtl && !islanes(b))
+		trackdown = 1.0/128.0;
 	cpos := trackpos(cols, colgap, cw, st.justifycontent, st.safe & 2);
+	trackdown = 0.0;
 	for(i = 0; i < len items; i++) {
 		g := items[i];
 		k := g.box;
@@ -13573,10 +13784,13 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 	} else if(ch < 0 && rowpct) {
 		# percentage rows in a container whose height they decide:
 		# auto for that height, then resolved against it (§7.2.1)
-		(again, nil) := tracks(st.gridrows, gh, rowgap);
-		again = growtracks(again, len rows, st.autorows, gh);
+		gp := gh;
+		if((gc := containh(b)) >= 0)
+			gp = gc - vextra(b);	# (under size containment, as if empty: contain-size-grid-004)
+		(again, nil) := tracks(st.gridrows, gp, rowgap);
+		again = growtracks(again, len rows, st.autorows, gp);
 		collapsefit(again, items, 0);
-		sizetracks(again, rowsizing, 0, gh, rowgap, b);
+		sizetracks(again, rowsizing, 0, gp, rowgap, b);
 		rows = again;
 	}
 	if(ch < 0 && !rowpct && sfr > 0.0 && b.subrh == nil && (fmn := frbound(b, gh, cbh)) >= 0) {
@@ -13650,7 +13864,10 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 				items[i].extra -= cshim[i];
 			sizerows = nil;
 			seconds = oseconds;
+			if(st.dirrtl && !islanes(b))
+				trackdown = 1.0/128.0;
 			cpos = trackpos(cols, colgap, cw, st.justifycontent, st.safe & 2);
+			trackdown = 0.0;
 			for(i = 0; i < len items; i++) {
 				g := items[i];
 				k := g.box;
@@ -13853,7 +14070,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 			} else
 				imposeh(l, k, sth, aw, ah);
 		} else if(ks.height.pct != 0.0 || ks.minheight.pct != 0.0 || ks.maxheight.pct != 0.0 ||
-		   stretchkw(ks.minheight) || stretchkw(ks.maxheight) || heightmatters(k)) {
+		   stretchkw(ks.height) || stretchkw(ks.minheight) || stretchkw(ks.maxheight) || heightmatters(k)) {
 			# the area's height is definite for it (Grid 2 §6.6); a
 			# replaced item of auto width takes its width from the
 			# height that gives it, through its ratio (an svg logo at
@@ -18844,6 +19061,10 @@ intrinsiclo(t: ref Track): int
 }
 
 # track start positions, with justify/align-content distribution
+# what a half is rounded down by: the columns of a right-to-left grid,
+# whose places are taken from its right (content-alignment-rtl-001)
+trackdown := 0.0;
+
 trackpos(t: array of ref Track, gap, avail, align, safe: int): array of int
 {
 	n := len t;
@@ -18888,17 +19109,17 @@ trackpos(t: array of ref Track, gap, avail, align, safe: int): array of int
 	p := start;
 	any := 0;
 	for(i = 0; i < n; i++) {
-		pos[i] = ir(p);
+		pos[i] = ir(p - trackdown);
 		t[i].endp = pos[i];
 		if(t[i].fit == 2)
 			continue;	# collapsed: nothing, and no gutter
-		t[i].endp = ir(p + t[i].base);	# the track's own end: distributed space is not the track's (grid-content-distribution-with-collapsed-tracks-002)
+		t[i].endp = ir(p + t[i].base - trackdown);	# the track's own end: distributed space is not the track's (grid-content-distribution-with-collapsed-tracks-002)
 		p += t[i].base + real gap + extra;
 		any = 1;
 	}
 	if(any)
 		p -= real gap + extra;
-	pos[n] = ir(p);
+	pos[n] = ir(p - trackdown);
 	return pos;
 }
 
@@ -21711,6 +21932,36 @@ ancmine: list of ref Abs;	# those positioned() has still to lay out
 ancc: Point;	# the middle of the default anchor, for anchor-center
 ancarea := 0;	# the area is a position-area: what overflows it may go on to its containing block's edge
 
+ctscopes: list of (int, ref Box);	# what stands for an element with no box in scopes
+
+# the anchor-scopes of the display: contents elements b is in, up to
+# what its parent box is of, the innermost first
+contentscopes(b: ref Box, scopes: list of (list of string, ref Box)): list of (list of string, ref Box)
+{
+	if(b.node <= 0 || b.pse != 0 || curcomp == nil || b.node >= curdoc.n)
+		return scopes;
+	r: list of int;
+	for(n := curdoc.nodes[b.node].parent; n > 0 && n < len curcomp.st; n = curdoc.nodes[n].parent) {
+		st := curcomp.st[n];
+		if(st == nil || st.display != Style->Dcontents)
+			break;
+		if(st.ancscope != nil)
+			r = n :: r;
+	}
+	for(; r != nil; r = tl r) {
+		k: ref Box;
+		for(l := ctscopes; l != nil && k == nil; l = tl l)
+			if((hd l).t0 == hd r)
+				k = (hd l).t1;
+		if(k == nil) {
+			k = ref *b;
+			ctscopes = (hd r, k) :: ctscopes;
+		}
+		scopes = (curcomp.st[hd r].ancscope, k) :: scopes;
+	}
+	return scopes;
+}
+
 findanchors(b: ref Box, scopes: list of (list of string, ref Box))
 {
 	if(b.orth != nil) {
@@ -21721,6 +21972,7 @@ findanchors(b: ref Box, scopes: list of (list of string, ref Box))
 	if(st != nil && b.kind != Ktext && b.shell == nil && (b.node > 0 || b.pse != 0) && (b.parent == nil || b.parent.st != st)) {
 		if(b.ast != nil)
 			b.st = b.ast;
+		scopes = contentscopes(b, scopes);
 		if(st.ancscope != nil)
 			scopes = (st.ancscope, b) :: scopes;
 		if(st.ancname != nil || st.anch != 0)
@@ -22595,8 +22847,12 @@ areaspan(t, clo, chi, alo, ahi: int): (int, int, int)
 # base with what a fallback's style t changes
 trymerge(base, t: ref St): ref St
 {
-	if(base.xposed && !t.xposed)
+	if(base.xposed && !t.xposed) {
+		o := xccw;
+		xccw = base.wmode == Style->WMslr;	# (in the frame it is in: try-tactic-wm)
 		t = xpose(t);
+		xccw = o;
+	}
 	n := ref *base;
 	(n.top, n.right, n.bottom, n.left) = (t.top, t.right, t.bottom, t.left);
 	(n.mt, n.mr, n.mb, n.ml) = (t.mt, t.mr, t.mb, t.ml);
@@ -22812,6 +23068,59 @@ pagefollows(n: int): int
 	return 0;
 }
 
+# the fallback that last fitted a box, which it keeps to for as long as
+# it fits, and when none does: its last successful position option
+# (Anchor Position 1 6.5).  What a layout finds counts once a frame has
+# been shown of it.
+Lastpos: adt {
+	doc:	ref Doc;
+	node, pse:	int;
+	sig:	string;	# St.trysig: other fallbacks begin again
+	ok:	int;	# as Box.tried, -1 none yet
+	cur:	int;	# in the last layout, -1 if none fitted
+};
+lastpos: list of ref Lastpos;
+
+lastposof(k: ref Box, sig: string): ref Lastpos
+{
+	for(l := lastpos; l != nil; l = tl l) {
+		p := hd l;
+		if(p.doc == curdoc && p.node == k.node && p.pse == k.pse) {
+			if(p.sig != sig)
+				(p.sig, p.ok, p.cur) = (sig, -1, -1);
+			return p;
+		}
+	}
+	p := ref Lastpos(curdoc, k.node, k.pse, sig, -1, -1);
+	lastpos = p :: lastpos;
+	return p;
+}
+
+anchtries(): int
+{
+	return lastpos != nil;
+}
+
+anchframe()
+{
+	if(lastpos == nil || laying != 0 || curdoc == nil || curcomp == nil)
+		return;
+	r: list of ref Lastpos;
+	n := 0;
+	for(l := lastpos; l != nil; l = tl l) {
+		p := hd l;
+		if(p.doc == curdoc) {
+			if(p.node < 0 || p.node >= len curcomp.st || curcomp.st[p.node] == nil || curcomp.st[p.node].display == Style->Dnone)
+				continue;	# (shown again, it begins again)
+			if(p.cur >= 0)
+				p.ok = p.cur;
+		} else if(n++ >= 256)
+			continue;
+		r = p :: r;
+	}
+	lastpos = r;
+}
+
 layanch(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 {
 	k := a.box;
@@ -22824,8 +23133,8 @@ layanch(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 	# with a default anchor, its containing block is as far as that
 	# scrolls (Position 4 2.1: the scrollable containing block)
 	whole := 0;
-	if(isscroller(cb) && cb.kind != Kinline && cb.parent != nil && k.st.position == Style->Pabsolute && base.posarea == 0 &&
-	   (a.area == nil || a.flexsp != 0 && a.flexsp != 4) && defanchor(l, k, cb, base) != nil) {
+	was := pr;
+	if(isscroller(cb) && cb.kind != Kinline && cb.parent != nil && k.st.position == Style->Pabsolute && defanchor(l, k, cb, base) != nil) {
 		whole = 1;
 		(ex, ey) := inflowend(cb, 0, 0);
 		(sx, sy) := inflowstart(cb, 0, 0);
@@ -22837,8 +23146,22 @@ layanch(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			pr.min.y = min(pr.min.y, sy - cb.pt);
 	}
 	cr := pr;
-	if(a.area != nil && (a.flexsp == 0 || a.flexsp == 4))
+	ownarea := a.area;
+	if(a.area != nil && (a.flexsp == 0 || a.flexsp == 4)) {
 		cr = *a.area;
+		if(whole) {
+			# a grid area's edges that are the padding box's go as far as it does
+			if(cr.min.x == was.min.x)
+				cr.min.x = pr.min.x;
+			if(cr.min.y == was.min.y)
+				cr.min.y = pr.min.y;
+			if(cr.max.x == was.max.x)
+				cr.max.x = pr.max.x;
+			if(cr.max.y == was.max.y)
+				cr.max.y = pr.max.y;
+			a.area = ref cr;
+		}
+	}
 	(oarea, ofsp) := (a.area, a.flexsp);
 	n := len base.tries;
 	c := array[n+1] of ref St;
@@ -22867,6 +23190,17 @@ layanch(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 				(c[j], c[j-1]) = (c[j-1], c[j]);
 				(ord[j], ord[j-1]) = (ord[j-1], ord[j]);
 				(room[j], room[j-1]) = (room[j-1], room[j]);
+			}
+	}
+	last: ref Lastpos;
+	if(n > 0 && (last = lastposof(k, base.trysig)).ok >= 0) {
+		# the one that last fitted first, and kept if none does
+		for(i = 0; i <= n && ord[i] != last.ok; i++)
+			;
+		if(i <= n)
+			for(; i > 0; i--) {
+				(c[i], c[i-1]) = (c[i-1], c[i]);
+				(ord[i], ord[i-1]) = (ord[i-1], ord[i]);
 			}
 	}
 	def: ref Box;
@@ -22903,13 +23237,26 @@ layanch(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			if(r.max.y == cr.max.y && k.st.bottom.kind == Style->Lauto)
 				r.max.y += max(0, sh - ch);
 		}
+		(ox, oy) := (r, r);
 		r = insetroom(k.st, r);
 		(mw, mh) := (k.w + k.ml + k.mr, k.h + k.mt + k.mb);
-		over = mw > r.dx() || mh > r.dy();
-		if(k.st.left.kind == Style->Lauto && k.st.right.kind == Style->Lauto && mw <= cr.dx())
-			over = mh > r.dy();
+		overx := mw > r.dx();
+		overy := mh > r.dy();
+		# where it would have been in the flow: the room is what is
+		# left from there (position-try-custom-property)
+		if(k.st.left.kind == Style->Lauto && k.st.right.kind == Style->Lauto)
+			overx = k.x - k.ml < ox.min.x || k.x + k.w + k.mr > ox.max.x;
+		if(k.st.top.kind == Style->Lauto && k.st.bottom.kind == Style->Lauto)
+			overy = k.y - k.mt < oy.min.y || k.y + k.h + k.mb > oy.max.y;
+		over = overx || overy;
 		if(!over || n == 0)
 			break;
+	}
+	a.area = ownarea;
+	if(last != nil) {
+		last.cur = -1;
+		if(!over)
+			last.cur = k.tried;
 	}
 	if(k.st.position == Style->Pfixed && cb == l.root && def != nil) {
 		if(onpage(def, cb)) {
@@ -23077,7 +23424,7 @@ selfover(k, c: ref Box): int
 	if(k.orth == nil)
 		return vert(ki.st.wmode) && lrmode(ki.st.wmode) != lrmode(c.st.wmode);
 	if(vert(ki.st.wmode))
-		return ki.st.dirrtl;	# its inline axis down a horizontal page
+		return ki.st.dirrtl != (ki.st.wmode == Style->WMslr);	# its inline axis down a horizontal page
 	return (c.st.wmode == Style->WMvrl || c.st.wmode == Style->WMsrl) != ki.st.dirrtl;
 }
 
@@ -23125,6 +23472,12 @@ safearea(r, pr: Rect, horiz: int): Rect
 	c := r.min.y + r.max.y;
 	n := min(c - 2*pr.min.y, 2*pr.max.y - c);
 	return Rect((r.min.x, (c - n) / 2), (r.max.x, (c + n) / 2));
+}
+
+# a table, written across what it is in or not
+tablebox(k: ref Box): int
+{
+	return k.kind == Ktable || k.orth != nil && k.orth.kind == Ktable;
 }
 
 layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
@@ -23290,7 +23643,7 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		# both insets set: the width is what they leave, except for a
 		# table, whose auto width is always its own (CSS 2.1 §17.5.2);
 		# auto margins then centre it (position-absolute-center-006)
-		if(!lauto && !rauto && k.kind != Ktable && jal == Style->ALnormal) {
+		if(!lauto && !rauto && !tablebox(k) && jal == Style->ALnormal) {
 			w = cbw - left - right - k.ml - k.mr;
 			# its lines in the containing block's width unrounded
 			# (overflow-wrap-shaping-001)
@@ -23473,7 +23826,7 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 	h := k.h;
 	# (a table is its content's height: auto margins centre it in what
 	# the insets leave; position-absolute-center-007)
-	if((st.height.kind == Style->Lauto && aal == Style->ALnormal && !truereplaced(k) && !(st.aspect > 0.0) && k.kind != Ktable || stretchkw(st.height)) && !tauto && !bauto) {
+	if((st.height.kind == Style->Lauto && aal == Style->ALnormal && !truereplaced(k) && !(st.aspect > 0.0) && !tablebox(k) || stretchkw(st.height)) && !tauto && !bauto) {
 		# (an auto height with a ratio comes from the width: aspect-ratio/abspos-003)
 		# the insets make it definite: laid out again at it, should its
 		# content care (a flex container's items stretch to it:
@@ -24423,13 +24776,13 @@ replacedsize0(b: ref Box, cbw, cbh: int): (int, int)
 		if(!(cbw < 0 && st.width.pct != 0.0)) {
 			w = res(st.width, cbw);
 			if(st.borderbox)
-				w -= hextra(b);
+				w = max(0, w - hextra(b));	# (no smaller than its borders and padding: box-sizing-squashed)
 		}
 	}
 	if(st.height.kind == Style->Lpx && (st.height.pct == 0.0 || cbh >= 0) && b != asauto) {
 		h = res(st.height, cbh);
 		if(st.borderbox)
-			h -= vextra(b);
+			h = max(0, h - vextra(b));
 	}
 	else if(b == stretchbox && stretchbh >= 0)
 		h = stretchbh - vextra(b);
@@ -24561,10 +24914,16 @@ replacedsize0(b: ref Box, cbw, cbh: int): (int, int)
 		else
 			h = ih;
 	}
+	# a ratio of border boxes: the constraints are of those too (replaced-element-042)
+	(bx, by) := (0, 0);
+	if(ratio > 0.0 && !cont && bbratio(b, ratio, iw, ih))
+		(bx, by) = (hextra(b), vextra(b));
+	(tw, th) := (w + bx, h + by);
 	if(w < 0)
 		w = 0;
 	if(h < 0)
 		h = 0;
+	(tw0, th0) := (w, h);
 	if(ratio > 0.0 && w > 0) {
 		# a keyword min or max height: the height the width gives
 		# through the ratio (replaced-min-height-min-content)
@@ -24609,6 +24968,24 @@ replacedsize0(b: ref Box, cbw, cbh: int): (int, int)
 			nh -= vextra(b);
 		if(nh < 0)
 			nh = 0;
+		if(bx != 0 || by != 0) {
+			if(w == tw0 && h == th0)
+				(w, h) = (tw, th);
+			else
+				(w, h) = (w + bx, h + by);
+			hr += real by;
+			(nw, nh) = (nw + bx, nh + by);
+			if(fw && plainlen(st.maxwidth) && specw(b, st.maxwidth, cbw) >= 0)
+				mw = max(mw + bx, nw);
+			if(fh && plainlen(st.maxheight) && spech(b, st.maxheight, cbh) >= 0)
+				mh = max(mh + by, nh);
+			# (its borders and padding are no minimum the other
+			# dimension is to be kept to: box-sizing-squashed)
+			if(nw == bx)
+				nw = 0;
+			if(nh == by)
+				nh = 0;
+		}
 		if(mw >= 0 && w > mw && mh >= 0 && h > mh) {
 			if(real mw * real h <= real mh * real w) {
 				w = mw;
@@ -24653,6 +25030,10 @@ replacedsize0(b: ref Box, cbw, cbh: int): (int, int)
 			w = ir(hreal(h, hr) * ratio);
 			if(mw >= 0 && w > mw)
 				w = mw;
+		}
+		if(bx != 0 || by != 0) {
+			(w, h) = (max(0, w - bx), max(0, h - by));
+			hr -= real by;
 		}
 	}
 	if(b != nowidth && ratio > 0.0 && h0 > 0 && st.height.kind != Style->Lauto && (st.minwidth.kind == Style->Lmax || st.minwidth.kind == Style->Lmin) &&
@@ -27524,6 +27905,11 @@ lbbreak(a, b: int): int
 			break;	# normal and loose, in Chinese and Japanese: before 〜 and ゠
 		if(loosecjk)
 			break;
+		if(lbmode == 1)
+			case b {	# loose, in any language: before an iteration mark
+			16r3005 or 16r303B or 16r309D or 16r309E or 16r30FD or 16r30FE =>
+				return 1;
+			}
 		return 0;
 	Bidi->LBBA =>
 		if(lbmode == 1 && (b == 16r2010 || b == 16r2013))
@@ -35490,6 +35876,13 @@ Nfacecache: con 4096;	# (styles, not faces: Wikipedia has thousands)
 faces: array of list of (ref St, ref Typeface);
 facedoc: ref Doc;	# the document the cached styles belong to
 
+fsaspect(st: ref St): real
+{
+	if(st.fsadj >= 0.0)
+		return st.fsadj;
+	return fonts->fontaspect(face(st), st.fsadjkind);
+}
+
 face(st: ref St): ref Typeface
 {
 	h := st.sid % Nfacecache;
@@ -35915,8 +36308,10 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 		curdoc = root.doc;
 	viewport = clip;
 	scrolled = clip.min.sub(origin);
-	if(root == lastroot)
+	if(root == lastroot) {
 		reanchor(scrolled.x, scrolled.y);
+		anchframe();
+	}
 	oclip := dst.clipr;
 	dst.clipr = clip;
 	# the canvas takes the root's background, or else the body's
@@ -36774,30 +37169,13 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 {
 	st := b.st;
 	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
-	tfs := st.tfs;
-	if(tfs == nil && st.translated)
-		tfs = array[] of {ref Style->Tf(Style->TFtranslate, nil, st.tx, st.ty, nil, nil)};
-	tb := r;
-	case st.tbox {
-	Style->SBcontent or Style->SBfill =>
-		tb = shapebox(b, r, Style->SBcontent);
-	}
 	if(scene == nil) {
 		# (nothing past what of dst can be drawn on is made)
 		clip = intersect(clip, intersect(dst.clipr, dst.r));
 		if(!rectok(clip))
 			return;
 	}
-	tb = cutpiece(tb);
-	(tw, th) := (real tb.dx(), real tb.dy());
-	(ox, oy) := (real tb.min.x + st.tox.resolve(tw), real tb.min.y + st.toy.resolve(th));
-	m := shape->transform(moved(b, tfs, r, ox, oy), tw, th, ox, oy, st.toz);
-	if((p := elparent(b)) != nil && p.st.persp >= 0.0) {
-		pr := Rect(o, (o.x + p.w, o.y + p.h));
-		for(q := b.parent; q != nil && q != p; q = q.parent)
-			pr = pr.subpt(Point(q.x, q.y));
-		m = shape->mul(shape->perspective(maxf(p.st.persp, 1.0), real pr.min.x + p.st.perspx.resolve(real p.w), real pr.min.y + p.st.perspy.resolve(real p.h)), m);
-	}
+	m := warpmatrix(b, o);
 	if(!preserves(b) && math->fabs(shape->det(m)) < 1e-12)
 		return;	# not to be inverted: not drawn, whatever is left of it without z (individual-transform-3)
 	outerscene := scene;
@@ -36916,6 +37294,34 @@ warp(dst: ref Image, b: ref Box, o: Point, clip: Rect, canvasbg: ref Box)
 		return;
 	}
 	drawplanes(dst, array[] of {ref Plane(img, m)}, clip);
+}
+
+# what warps b, drawn in its parent's frame (whose border box is at o)
+# untransformed, to where its transform and its parent's perspective
+# show it there
+warpmatrix(b: ref Box, o: Point): array of real
+{
+	st := b.st;
+	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
+	tfs := st.tfs;
+	if(tfs == nil && st.translated)
+		tfs = array[] of {ref Style->Tf(Style->TFtranslate, nil, st.tx, st.ty, nil, nil)};
+	tb := r;
+	case st.tbox {
+	Style->SBcontent or Style->SBfill =>
+		tb = shapebox(b, r, Style->SBcontent);
+	}
+	tb = cutpiece(tb);
+	(tw, th) := (real tb.dx(), real tb.dy());
+	(ox, oy) := (real tb.min.x + st.tox.resolve(tw), real tb.min.y + st.toy.resolve(th));
+	m := shape->transform(moved(b, tfs, r, ox, oy), tw, th, ox, oy, st.toz);
+	if((p := elparent(b)) != nil && p.st.persp >= 0.0) {
+		pr := Rect(o, (o.x + p.w, o.y + p.h));
+		for(q := b.parent; q != nil && q != p; q = q.parent)
+			pr = pr.subpt(Point(q.x, q.y));
+		m = shape->mul(shape->perspective(maxf(p.st.persp, 1.0), real pr.min.x + p.st.perspx.resolve(real p.w), real pr.min.y + p.st.perspy.resolve(real p.h)), m);
+	}
+	return m;
 }
 
 # whether something in b blends with what is under b
@@ -48998,6 +49404,126 @@ boxat(root: ref Box, p: Point): (int, ref Box)
 	return (n, b);
 }
 
+# A box with a transform is clicked where it is drawn: the point is
+# taken back through its matrix into the box's own frame (Transforms 1
+# 13).  Those that share a space (preserve-3d) are each tried, and the
+# one nearest the eye at the point is hit.
+Hitspace: adt {
+	owner:	ref Box;	# whose children's matrices m comes before
+	m:	array of real;
+	p:	Point;		# on the page, or in the frame the space is seen in
+	best:	ref Hitbest;
+};
+Hitbest: adt {
+	n:	int;
+	b:	ref Box;
+	z:	real;
+};
+hitspace: ref Hitspace;
+unwarped: ref Box;	# the one whose own transform has been taken back
+
+hitwarp(b: ref Box, o: Point, clip: Rect, p: Point): (int, ref Box)
+{
+	hs := hitspace;
+	if(hs != nil && elparent(b) != hs.owner)
+		hs = nil;	# (flat in what it is in)
+	if(hs == nil && !p.in(clip))
+		return (0, nil);
+	m := warpmatrix(b, o);
+	at := p;
+	if(hs != nil) {
+		m = shape->mul(hs.m, m);
+		at = hs.p;
+	}
+	keep := preserves(b);
+	(ok, q, z) := unmappoint(m, at);
+	h := array[] of {m[0], m[1], m[3], m[4], m[5], m[7], m[12], m[13], m[15]};
+	det := h[0]*(h[4]*h[8] - h[7]*h[5]) - h[3]*(h[1]*h[8] - h[7]*h[2]) + h[6]*(h[1]*h[5] - h[4]*h[2]);
+	if(b.st.tform & Style->TBhidden && det * shape->det(m) < 0.0)
+		ok = 0;	# its back is to us, and not shown
+	if(!ok && !keep)
+		return (0, nil);
+	(ohs, ouw) := (hitspace, unwarped);
+	mine: ref Hitspace;
+	if(keep) {
+		mine = ref Hitspace(b, m, at, nil);
+		if(hs != nil)
+			mine.best = hs.best;
+		else
+			mine.best = ref Hitbest(0, nil, 0.0);
+	}
+	hitspace = mine;
+	unwarped = b;
+	n := 0;
+	x: ref Box;
+	{
+		(n, x) = hitctx(b, o, noclip, q);
+	} exception e {
+	"*" =>
+		(hitspace, unwarped) = (ohs, ouw);
+		raise e;
+	}
+	(hitspace, unwarped) = (ohs, ouw);
+	if(!ok)
+		x = nil;
+	best: ref Hitbest;
+	if(mine != nil)
+		best = mine.best;
+	else if(hs != nil)
+		best = hs.best;
+	if(best == nil)
+		return (n, x);
+	if(x != nil && (best.b == nil || z > best.z + 0.001))
+		(best.n, best.b, best.z) = (n, x, z);
+	if(hs != nil)
+		return (0, nil);	# (whoever began the space has it)
+	return (best.n, best.b);
+}
+
+# the point of the plane m shows at p, and how near it is
+unmappoint(m: array of real, p: Point): (int, Point, real)
+{
+	(px, py) := (real p.x + 0.5, real p.y + 0.5);
+	# m's plane z = 0: (a x + c y + e, b x + d y + f) / (g x + h y + i)
+	(a, b, g) := (m[0] - px * m[3], m[1] - py * m[3], m[3]);
+	(c, d, h) := (m[4] - px * m[7], m[5] - py * m[7], m[7]);
+	(e, f, i) := (px * m[15] - m[12], py * m[15] - m[13], m[15]);
+	det := a * d - b * c;
+	if(math->fabs(det) < 1e-9)
+		return (0, p, 0.0);
+	x := (e * d - f * c) / det;
+	y := (a * f - b * e) / det;
+	w := g * x + h * y + i;
+	if(w <= 0.0 || math->fabs(x) > 1e8 || math->fabs(y) > 1e8)
+		return (0, p, 0.0);
+	return (1, Point(int math->floor(x), int math->floor(y)), (m[2] * x + m[6] * y + m[14]) / w);
+}
+
+# whether p is within r's rounded corners
+inround(r: Rect, q: array of real, p: Point): int
+{
+	if(!p.in(r))
+		return 0;
+	if(!isround(q) || len q != 8)
+		return 1;
+	q = fitradii(q, r.dx(), r.dy());
+	(x, y) := (real (p.x - r.min.x) + 0.5, real (p.y - r.min.y) + 0.5);
+	(w, h) := (real r.dx(), real r.dy());
+	for(i := 0; i < 4; i++) {
+		(rx, ry) := (q[i], q[i+4]);
+		if(rx <= 0.0 || ry <= 0.0)
+			continue;
+		(cx, cy) := (rx - x, ry - y);	# in from the corner's centre
+		if(i == 1 || i == 2)
+			cx = x - (w - rx);
+		if(i >= 2)
+			cy = y - (h - ry);
+		if(cx > 0.0 && cy > 0.0 && (cx / rx) * (cx / rx) + (cy / ry) * (cy / ry) > 1.0)
+			return 0;
+	}
+	return 1;
+}
+
 # What is under p in b as a stacking context (or a layer of one), in
 # the order paintctx paints it, topmost first: its layers with z-index
 # 0 or more, the last painted first, its flow content, the layers below
@@ -49007,7 +49533,7 @@ boxat(root: ref Box, p: Point): (int, ref Box)
 hitctx(b: ref Box, o: Point, clip: Rect, p: Point): (int, ref Box)
 {
 	st := b.st;
-	if(st.position == Style->Pfixed) {
+	if(st.position == Style->Pfixed && b != unwarped) {
 		# against the viewport the last paint showed, in page
 		# coordinates (viewport is the screen's)
 		o = o.add(scrolled);
@@ -49015,8 +49541,11 @@ hitctx(b: ref Box, o: Point, clip: Rect, p: Point): (int, ref Box)
 		if(rectok(viewport))
 			clip = Rect(scrolled, scrolled.add(viewport.max.sub(viewport.min)));
 	}
+	if(b != unwarped && b.kind != Ktext && (hitspace != nil && elparent(b) == hitspace.owner || st.tfs != nil && b.kind != Kinline ||
+	   st.tform & Style->TBpreserve && preserves(b) || st.translated && (ep := elparent(b)) != nil && ep.st.persp >= 0.0))
+		return hitwarp(b, o, clip, p);
 	fo := o;	# where findin takes it from: it moves it by a translation itself
-	if(st.translated && st.tfs == nil)	# drawn moved, so clicked moved (a drawer off-screen by translateX(-100%))
+	if(st.translated && st.tfs == nil && b != unwarped)	# drawn moved, so clicked moved (a drawer off-screen by translateX(-100%))
 		o = o.add(Point(res(st.tx, b.w), res(st.ty, b.h)));
 	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
 	if(st.clip != nil) {
@@ -49068,12 +49597,18 @@ revlayers(l: list of ref Lyr): list of ref Lyr
 findin(b: ref Box, p, o: Point): (int, ref Box, int)
 {
 	st := b.st;
-	if(st.translated && st.tfs == nil)	# drawn moved, so clicked moved
+	if(st.translated && st.tfs == nil && b != unwarped)	# drawn moved, so clicked moved
 		o = o.add(Point(res(st.tx, b.w), res(st.ty, b.h)));
 	r := Rect((o.x + b.x, o.y + b.y), (o.x + b.x + b.w, o.y + b.y + b.h));
 	org := r.min;
 	if(clipshit(b) && !p.in(r))
 		return (0, nil, 0);	# what overflows a clipping box is not there to click (an sr-only heading's text)
+	round := hasradius(b);
+	if(round && p.in(r) && !inround(r, radii(b), p)) {
+		if(clipshit(b))
+			return (0, nil, 0);	# (nor in the corners cut off it)
+	} else
+		round = 0;	# (in it, for its own background)
 	if(mcs != nil && (mc := mcof(b)) != nil && mc.n > 1)
 		p = mcmap(mc, org, p);	# where the flow has what its column shows
 	if(b.orth != nil) {
@@ -49111,6 +49646,10 @@ findin(b: ref Box, p, o: Point): (int, ref Box, int)
 			for(k := len ln.frags - 1; k >= 0; k--) {
 				f := ln.frags[k];
 				fr := Rect((org.x + f.x, org.y + f.y), (org.x + f.x + f.w, org.y + f.y + f.h));
+				if(f.box != nil && f.box.kind == Kmarker) {	# (its box, not its glyphs alone: marker-hit-testing)
+					fr.min.y = min(fr.min.y, org.y + ln.y);
+					fr.max.y = max(fr.max.y, org.y + ln.y + ln.h);
+				}
 				if(f.kind == Fatomic) {
 					if(islayer(f.box))
 						continue;
@@ -49123,6 +49662,8 @@ findin(b: ref Box, p, o: Point): (int, ref Box, int)
 					continue;
 				if(f.kind != Fspan)
 					return (f.box.node, f.box, 1);
+				if(hasradius(f.box) && !inspan(f, fr, p))
+					continue;
 				if(span == nil || f.w * f.h < span.w * span.h)
 					span = f;
 			}
@@ -49150,12 +49691,28 @@ findin(b: ref Box, p, o: Point): (int, ref Box, int)
 	over := isfloat(b) || ispositioned(b) || b.inl || b.kind == Kreplaced;
 	if(weak != nil)
 		return (wn, weak, over);
-	if(p.in(r) && hittable(b)) {
+	if(p.in(r) && hittable(b) && !round) {
 		if(b.kind == Kreplaced)
 			hitoffset = p.sub(r.min);
 		return (b.node, b, over);
 	}
 	return (0, nil, 0);
+}
+
+# whether p is within the corners of an inline box's fragment: only its
+# first and last have them, at that end
+inspan(f: ref Frag, r: Rect, p: Point): int
+{
+	q := array[8] of real;
+	q[0:] = radii(f.box)[0:8];
+	(left, right) := (f.first, f.last);
+	if(f.box.st.dirrtl)
+		(left, right) = (right, left);
+	if(!left)
+		q[0] = q[4] = q[3] = q[7] = 0.0;
+	if(!right)
+		q[1] = q[5] = q[2] = q[6] = 0.0;
+	return inround(r, q, p);
 }
 
 # k in its parent's flow, the parent's border box at o: a stacking
@@ -49179,6 +49736,15 @@ hittable(b: ref Box): int
 {
 	for(l := passedover; l != nil; l = tl l)
 		if(hd l == b)
+			return 0;
+	st := b.st;
+	for(k := b; k != nil && k.pse != 0; k = k.parent)
+		if(k.pse == 3 && k != b) {
+			st = k.st;	# (a scroll marker is as inert as its group, not as the element it is for: scroll-marker-inert-002)
+			break;
+		}
+	for(kl := st.kept; kl != nil; kl = tl kl)
+		if((hd kl).t0 == "interactivity" && (hd kl).t1 == "inert")
 			return 0;
 	return b.st.visibility == Style->Vvisible && b.st.pointer;
 }
@@ -53292,8 +53858,9 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 	}
 	if(sc != nil && sc.orth != nil && isscroller(sc.orth))
 		sc = sc.orth;
-	if(sc != nil && !isscroller(sc))
-		return nil;	# (its timeline is inactive)
+	inactive := sc != nil && !isscroller(sc);
+	if(inactive && a.kind != Style->TLnamed)
+		return nil;
 
 	(src, subj) := (0, 0);
 	if(sc != nil && sc != root && sc.node != curdoc.root())
@@ -53305,6 +53872,8 @@ timeline(root: ref Box, a: ref Style->Tlask): ref Style->Tltime
 		(said, subj) = ("view", b.node);
 	said += sys->sprint(" %d %s %d ", src, tlaxes[axis], subj);
 	tlsaid = said;
+	if(inactive)
+		return nil;	# (named for all that: scroll-timeline-name-shadow)
 
 	# the scroller: which of its frame's axes, how far along that it
 	# is, its port and all it scrolls; from the end the axis starts at
@@ -53463,7 +54032,7 @@ tlnamed(a: ref Style->Tlask): (ref Box, int)
 	if(own)
 		for(o := tlboxes; o != nil; o = tl o)
 			if((hd o).n == a.n && (hd o).pse == own) {
-				(has, which) := tlhasname((hd o).b, a.name);
+				(has, which) := tlhasname(flat, a.n, (hd o).b, a.name);
 				if(has)
 					return ((hd o).b, which);
 			}
@@ -53472,13 +54041,13 @@ tlnamed(a: ref Style->Tlask): (ref Box, int)
 			t := hd l;
 			if(t.n != n || t.pse != 0)
 				continue;
-			(ok, i) := tlhasname(t.b, a.name);
+			(ok, i) := tlhasname(flat, a.n, t.b, a.name);
 			if(ok)
 				return (t.b, i);
 			if(tlscopes(t.b, a.name))
-				return tlunder(flat, n, a.name);
+				return tlunder(flat, a.n, n, a.name);
 		}
-	return tlunder(flat, 0, a.name);
+	return tlunder(flat, a.n, 0, a.name);
 }
 
 tlscopes(b: ref Box, name: string): int
@@ -53488,11 +54057,11 @@ tlscopes(b: ref Box, name: string): int
 }
 
 # the last in tree order that has name under n (0: the document), and in
-# no scope of it further in
-tlunder(flat: ref Dom->Flat, n: int, name: string): (ref Box, int)
+# no scope of it further in, as the element an sees it
+tlunder(flat: ref Dom->Flat, an, n: int, name: string): (ref Box, int)
 {
 	for(m := tlboxes; m != nil; m = tl m) {
-		(ok, i) := tlhasname((hd m).b, name);
+		(ok, i) := tlhasname(flat, an, (hd m).b, name);
 		if(!ok)
 			continue;
 		for(u := (hd m).n; u > 1 && u != n; u = tlup(flat, u)) {
@@ -53523,13 +54092,42 @@ tlup(f: ref Dom->Flat, n: int): int
 	return curdoc.nodes[n].parent;
 }
 
-tlhasname(b: ref Box, name: string): (int, int)
+# whether the element an sees x, a name b has, as name: names are of the
+# tree whose rule gave them and seen in that and those within it
+# (view-timeline-name-shadow)
+tlsees(flat: ref Dom->Flat, an: int, b: ref Box, x, name: string): int
+{
+	k := len name;
+	if(len x < k || x[0:k] != name || len x > k + 1)
+		return 0;
+	if(len x == k + 1 && x[k] == 3)	# (a ::part()'s: an outer tree's)
+		return 1;
+	if(len x == k + 1 && x[k] != 2)
+		return 0;
+	if(flat == nil || an >= len flat.scope || b.node >= len flat.scope)
+		return 1;
+	(r, br) := (flat.scope[an], flat.scope[b.node]);
+	if(len x == k + 1)	# (a tree's within b)
+		return r != br;
+	while(r != br) {
+		h := 0;
+		for(l := flat.roots; l != nil; l = tl l)
+			if((hd l).t1 == r)
+				h = (hd l).t0;
+		if(r <= 1 || h <= 0 || h >= len flat.scope || flat.scope[h] == r)
+			return 0;
+		r = flat.scope[h];
+	}
+	return 1;
+}
+
+tlhasname(flat: ref Dom->Flat, an: int, b: ref Box, name: string): (int, int)
 {
 	t := b.st.tline;
 	r := -1;
 	i := 0;
 	for(l := t.sname; l != nil; l = tl l) {
-		if(hd l == name)
+		if(tlsees(flat, an, b, hd l, name))
 			r = i;	# (the last)
 		i++;
 	}
@@ -53537,7 +54135,7 @@ tlhasname(b: ref Box, name: string): (int, int)
 		return (1, r);
 	i = 0;
 	for(l = t.vname; l != nil; l = tl l) {
-		if(hd l == name)
+		if(tlsees(flat, an, b, hd l, name))
 			r = i;
 		i++;
 	}
@@ -55221,11 +55819,20 @@ laymath1(l: ref L, b: ref Box, cbw, cbh: int)
 	h := asc + ir(r.desc);
 	if(h < 0)
 		h = 0;
-	if(fits)
+	if(st.contain & Style->CTsize) {
+		h = 0;	# (as if empty, but for its explicit intrinsic size)
+		if(st.cish.kind == Style->Lpx)
+			h = ir(st.cish.px);
+	}
+	if(fits && st.contain & (Style->CTsize|Style->CTinlinesize)) {
+		b.w = hextra(b);
+		if(st.cisw.kind == Style->Lpx)
+			b.w += ir(st.cisw.px);
+	} else if(fits)
 		b.w = w + hextra(b);
 	room := b.w - hextra(b) - w;
 	dx := 0;
-	if(room > 0 && (!b.inl && mathname(b) == "math" || role == Mfrac || role == Munderover))
+	if(room > 0 && !b.inl && mathname(b) == "math" || role == Mfrac || role == Munderover)	# (these two even where they do not fit)
 		dx = half(room);	# a formula on its own is in the middle
 	else if(room > 0 && (role == Mtoken || b.node == 0) && st.align == Style->Acenter)
 		dx = half(room);

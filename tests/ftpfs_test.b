@@ -319,9 +319,17 @@ ftpconn(fd: ref Sys->FD)
 					say(fd, "425 no data connection\r\n");
 					continue;
 				}
+				if(cwd == "/" && cutlist) {
+					cutlist = 0;
+					d = nil;
+					say(fd, "426 connection closed; transfer aborted\r\n");
+					continue;
+				}
 				if(cwd == "/")
 					say(d, listing);
-				else if(madedir && (cwd == "/d" || cwd == "//d"))
+				if(cwd == "/" && keeping)
+					say(d, sys->sprint("-rw-r--r-- 1 u g %d Jan  1 00:00 k\r\n", len kept));
+				if(madedir && (cwd == "/d" || cwd == "//d"))
 					say(d, "drwxr-xr-x 2 u g 0 Jan  1 00:00 newdir\r\n");
 				d = nil;
 			}
@@ -331,12 +339,20 @@ ftpconn(fd: ref Sys->FD)
 			say(fd, "150 here\r\n");
 			if(havedc) {
 				d := accept(dc);
-				if(d != nil)
+				if(d != nil && cutretr)
+					say(d, "he");
+				else if(d != nil && keeping)
+					say(d, kept);
+				else if(d != nil)
 					say(d, "hello\n");
 				d = nil;
 				havedc = 0;
 			}
-			say(fd, "226 done\r\n");
+			if(cutretr) {
+				cutretr = 0;
+				say(fd, "426 connection closed; transfer aborted\r\n");
+			} else
+				say(fd, "226 done\r\n");
 		"MKD" =>
 			cmds = l :: cmds;
 			madedir = 1;
@@ -347,15 +363,22 @@ ftpconn(fd: ref Sys->FD)
 		"STOR" =>
 			cmds = l :: cmds;
 			say(fd, "150 send\r\n");
+			got := "";
 			if(havedc) {
 				d := accept(dc);
 				buf := array[8192] of byte;
-				while(d != nil && (n := sys->read(d, buf, len buf)) > 0)
+				while(d != nil && (n := sys->read(d, buf, len buf)) > 0) {
 					stored += n;
+					got += string buf[0:n];
+				}
 				d = nil;
 				havedc = 0;
 			}
-			say(fd, "553 not allowed\r\n");
+			if(keeping) {
+				kept = got;
+				say(fd, "226 stored\r\n");
+			} else
+				say(fd, "553 not allowed\r\n");
 		"QUIT" =>
 			say(fd, "221 bye\r\n");
 			return;
@@ -393,6 +416,10 @@ ftpserve(c: Sys->Connection)
 stalling := 0;		# a CWD to d is never answered
 pasvbare := 0;		# PASV's numbers without brackets
 faillists := 0;		# so many LISTs refused
+keeping := 0;		# STOR is taken, for the file k
+kept: string;		# what k holds
+cutretr := 0;		# the next RETR is cut short, and said to be
+cutlist := 0;		# the next LIST of / the same
 madedir := 0;		# MKD newdir has been taken
 lists: list of string;	# each LIST's argument, newest first
 cmds: list of string;	# MKD, DELE, RMD and STOR as they came, newest first
@@ -717,6 +744,86 @@ testRefusedStore(t: ref T)
 	fs.stop();
 }
 
+# what the shell's >> does; the open's error, or nil
+append(f, s: string): string
+{
+	(ok, d) := sys->stat(f);
+	if(ok < 0) {
+		e := sys->sprint("%r");
+		if(contains(e, "does not exist") && sys->create(f, Sys->OWRITE, 8r666) == nil)
+			return sys->sprint("create: %r");
+		if(!contains(e, "does not exist"))
+			return e;
+		(ok, d) = sys->stat(f);
+	}
+	fd := sys->open(f, Sys->OWRITE);
+	if(fd == nil)
+		return sys->sprint("%r");
+	b := array of byte s;
+	sys->seek(fd, d.length, Sys->SEEKSTART);
+	if(sys->write(fd, b, len b) != len b)
+		return sys->sprint("%r");
+	fd = nil;
+	return nil;
+}
+
+# A file stored is as long as what was stored: the length its directory had
+# listed before was still given, and a second append went over the first.
+testAppendTwice(t: ref T)
+{
+	redirect = 0;
+	keeping = 1;
+	kept = "one\n";
+	fs := start(t);
+	f := fs.mtpt + "/k";
+	t.assertseq(append(f, "two\n"), nil, "an append");
+	t.assertseq(append(f, "three\n"), nil, "another");
+	(nil, d) := sys->stat(f);
+	t.assertseq(kept, "one\ntwo\nthree\n", "what the server has");
+	t.asserteq(int d.length, len kept, "its length");
+	fs.stop();
+	keeping = 0;
+}
+
+# A transfer the server cut short is an error, and not the file's absence:
+# a program told "file does not exist" makes the file, and what the server
+# had of it went.
+testCutShort(t: ref T)
+{
+	redirect = 0;
+	keeping = 1;
+	kept = "one\n";
+	fs := start(t);
+	f := fs.mtpt + "/k";
+	# (a file stored: its directory is listed again)
+	fd := sys->open(f, Sys->OWRITE|Sys->OTRUNC);
+	b := array of byte "two\n";
+	sys->write(fd, b, len b);
+	fd = nil;
+	cutlist = 1;
+	(ok, nil) := sys->stat(f);
+	e := sys->sprint("%r");
+	t.assert(ok < 0 && !contains(e, "does not exist"), "a listing cut short: " + e);
+	(ok, nil) = sys->stat(f);
+	t.asserteq(ok, 0, "the file, once it can be listed");
+	fd = sys->open(f, Sys->OWRITE|Sys->OTRUNC);
+	sys->write(fd, b, len b);
+	fd = nil;
+	faillists = 2;	# the long listing and the short
+	(ok, nil) = sys->stat(f);
+	e = sys->sprint("%r");
+	faillists = 0;
+	t.assert(ok < 0 && !contains(e, "does not exist"), "a listing refused: " + e);
+	cutretr = 1;
+	fd = sys->open(f, Sys->OREAD);
+	e = sys->sprint("%r");
+	t.assert(fd == nil && !contains(e, "does not exist"), "a file cut short: " + e);
+	t.assertseq(readfile(f), "two\n", "and read whole after");
+	t.assertseq(kept, "two\n", "what the server has");
+	fs.stop();
+	keeping = 0;
+}
+
 # A PASV reply whose numbers are not in brackets (RFC 1123 4.1.2.6) is
 # one: the split made for that form was dropped, and nothing was listed.
 testPasvBare(t: ref T)
@@ -965,6 +1072,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("FarOffset", testFarOffset);
 	run("RefusedStore", testRefusedStore);
 	run("ShortReply", testShortReply);
+	run("AppendTwice", testAppendTwice);
+	run("CutShort", testCutShort);
 	run("PasvBare", testPasvBare);
 	run("Names", testNames);
 	run("RefusedRemove", testRefusedRemove);

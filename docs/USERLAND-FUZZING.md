@@ -205,7 +205,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `webget` | ftp: dialled whatever machine the server's PASV reply named, and gave what that said as the file; a transfer cut off was given as the whole file |
 | `readgif` `readxbitmap` `readavif` | sizes that wrap, or are gigabytes, an exception in the caller |
 | `brotli` | data without its last bytes came back whole, the end made up |
-| `outlinefont` | a number outside a table ended whatever drew with the font; a font of 1200 bytes filled the heap, by parts that name one another |
+| `outlinefont` | a number outside a table ended whatever drew with the font; so did a CFF table longer than 2^31; a font of 1200 bytes filled the heap, by parts that name one another |
 | `pdf` | a form, a soft mask, a page tree or a name tree that holds itself was work without end; a CID font's widths, a stream's length or a colour table's last index an exception in the caller; images of less than 8 bits a sample and stencils drawn wrong |
 | `outlinefont` (`pdf`) | a glyph far larger than its page was made whole: a page took 9 seconds |
 | `mermaid` | an axis title with no closing quote an array bounds error; a Gantt chart of some hundred thousand years never finished; a pie's angles wrong from a value of 5826 |

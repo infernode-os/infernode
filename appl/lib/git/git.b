@@ -1535,6 +1535,7 @@ Repo.readref(r: self ref Repo, name: string): (Hash, string)
 }
 
 MAXSYMREF: con 5;
+Enoref: con "ref not found: ";
 
 readrefn(r: ref Repo, name: string, depth: int): (Hash, string)
 {
@@ -1545,25 +1546,31 @@ readrefn(r: ref Repo, name: string, depth: int): (Hash, string)
 	if(depth > MAXSYMREF)
 		return (nullhash(), "symbolic ref loop: " + name);
 
-	fd := sys->open(r.path + "/" + name, Sys->OREAD);
-	if(fd != nil) {
-		(ok, dir) := sys->fstat(fd);
-		if(ok >= 0 && (dir.qid.qtype & Sys->QTDIR) == 0) {
-			buf := array [4096] of byte;
-			n := readn(fd, buf, len buf);
-			s := strtrim(string buf[0:n]);
-			if(len s > 5 && s[0:5] == "ref: ")
-				return readrefn(r, strtrim(s[5:]), depth + 1);
-			return parsehash(s);
-		}
+	path := r.path + "/" + name;
+	(ok, dir) := sys->stat(path);
+	if(ok >= 0 && (dir.qid.qtype & Sys->QTDIR) == 0) {
+		(data, nil, err) := readfile(path);
+		if(err != nil)
+			return (nullhash(), "cannot read " + name + ": " + err);
+		s := strtrim(string data);
+		if(len s > 5 && s[0:5] == "ref: ")
+			return readrefn(r, strtrim(s[5:]), depth + 1);
+		h: Hash;
+		(h, err) = parsehash(s);
+		if(err != nil)
+			err = name + " is damaged: " + err;
+		return (h, err);
 	}
 
-	for(l := packedrefs(r.path); l != nil; l = tl l) {
+	(l, perr) := packedrefs(r.path);
+	if(perr != nil)
+		return (nullhash(), perr);
+	for(; l != nil; l = tl l) {
 		(n, h) := hd l;
 		if(n == name)
 			return (h, nil);
 	}
-	return (nullhash(), "ref not found: " + name);
+	return (nullhash(), Enoref + name);
 }
 
 ishash(s: string): int
@@ -1577,11 +1584,15 @@ ishash(s: string): int
 }
 
 # packed-refs' lines are "hash name"; "^hash" is what the tag before is of
-packedrefs(gitdir: string): list of (string, Hash)
+packedrefs(gitdir: string): (list of (string, Hash), string)
 {
-	bio := bufio->open(gitdir + "/packed-refs", Bufio->OREAD);
-	if(bio == nil)
-		return nil;
+	(ok, nil) := sys->stat(gitdir + "/packed-refs");
+	if(ok < 0)
+		return (nil, nil);
+	(data, nil, rerr) := readfile(gitdir + "/packed-refs");
+	if(rerr != nil)
+		return (nil, "cannot read packed-refs: " + rerr);
+	bio := bufio->aopen(data);
 	refs: list of (string, Hash);
 	while((line := bio.gets('\n')) != nil) {
 		line = strtrim(line);
@@ -1592,7 +1603,7 @@ packedrefs(gitdir: string): list of (string, Hash)
 		if(err == nil && len hex == HEXSIZE && validrefname(name))
 			refs = (name, h) :: refs;
 	}
-	return refs;
+	return (refs, nil);
 }
 
 # Each ref once, by name: one both packed and in a file of its own is
@@ -1605,7 +1616,7 @@ Repo.listrefs(r: self ref Repo): list of (string, Hash)
 		(name, nil) := hd l;
 		seen.add(ref IndexEntry(0, nullhash(), name));
 	}
-	for(l = packedrefs(r.path); l != nil; l = tl l) {
+	for((l, nil) = packedrefs(r.path); l != nil; l = tl l) {
 		(name, nil) := hd l;
 		if(seen.find(name) == nil)
 			refs = hd l :: refs;
@@ -1672,11 +1683,13 @@ Repo.headtree(r: self ref Repo): (Hash, Hash, string)
 	if(err != nil)
 		return (nullhash(), nullhash(), err);
 	(h, rerr) := r.readref(name);
-	if(rerr != nil || h.isnil()) {
-		if(!validrefname(name))
-			return (nullhash(), nullhash(), "HEAD: " + rerr);
+	# only a branch that is not there has no commit yet: one that could
+	# not be read was taken for that, and the next commit, with no parent,
+	# was written over it
+	if(rerr != nil && (!validrefname(name) || !isprefix(Enoref, rerr)))
+		return (nullhash(), nullhash(), "HEAD: " + rerr);
+	if(rerr != nil || h.isnil())
 		return (nullhash(), nullhash(), nil);
-	}
 	tree: Hash;
 	(tree, err) = r.committree(h);
 	return (h, tree, err);
@@ -2636,19 +2649,7 @@ writeref(gitdir, name: string, h: Hash): string
 		return "invalid ref name";
 	path := gitdir + "/" + name;
 	mkdirp(path);
-	fd := sys->create(path, Sys->OWRITE, 8r644);
-	if(fd == nil) {
-		# a directory that branches now gone were in
-		(ok, dir) := sys->stat(path);
-		if(ok >= 0 && (dir.qid.qtype & Sys->QTDIR) && sys->remove(path) >= 0)
-			fd = sys->create(path, Sys->OWRITE, 8r644);
-	}
-	if(fd == nil)
-		return sprint("cannot create %s: %r", name);
-	data := array of byte (h.hex() + "\n");
-	if(sys->write(fd, data, len data) != len data)
-		return sprint("cannot write %s: %r", name);
-	return nil;
+	return replacefile(gitdir, name, array of byte (h.hex() + "\n"));
 }
 
 # A new ref, not one there is, nor one that is a directory of another or
@@ -2691,9 +2692,13 @@ removeref(gitdir, name: string): string
 unpackref(gitdir, name: string): string
 {
 	path := gitdir + "/packed-refs";
-	bio := bufio->open(path, Bufio->OREAD);
-	if(bio == nil)
+	(ok, nil) := sys->stat(path);
+	if(ok < 0)
 		return nil;
+	(data, nil, err) := readfile(path);
+	if(err != nil)
+		return "cannot read packed-refs: " + err;
+	bio := bufio->aopen(data);
 	kept := "";
 	found := 0;
 	mine := 0;	# the line before is name's
@@ -2725,11 +2730,15 @@ replacefile(gitdir, name: string, data: array of byte): string
 		sys->remove(path + ".lock");
 		return err;
 	}
-	sys->remove(path);
 	d := sys->nulldir;
-	d.name = name;
-	if(sys->fwstat(fd, d) < 0)
-		return sprint("cannot rename %s.lock: %r", name);
+	(nil, d.name) = str->splitr(name, "/");
+	if(sys->fwstat(fd, d) < 0) {
+		# not every file system renames onto a name in use; and an
+		# empty directory may be there, that branches now gone were in
+		sys->remove(path);
+		if(sys->fwstat(fd, d) < 0)
+			return sprint("cannot rename %s.lock: %r", name);
+	}
 	return nil;
 }
 
@@ -2739,14 +2748,7 @@ writesymref(gitdir, name, target: string): string
 		return "invalid ref name";
 	if(!validrefname(target))
 		return "invalid ref name";
-	p := gitdir + "/" + name;
-	fd := sys->create(p, Sys->OWRITE, 8r644);
-	if(fd == nil)
-		return sprint("cannot create %s: %r", name);
-	d := array of byte ("ref: " + target + "\n");
-	if(sys->write(fd, d, len d) != len d)
-		return sprint("cannot write %s: %r", name);
-	return nil;
+	return replacefile(gitdir, name, array of byte ("ref: " + target + "\n"));
 }
 
 mkdirp(filepath: string)
@@ -3211,9 +3213,10 @@ loadindex(repopath: string): (list of IndexEntry, string)
 		if(ok < 0 || gitsindex(path))
 			return headindex(repopath);
 	}
-	bio := bufio->open(path, Bufio->OREAD);
-	if(bio == nil)
-		return (nil, sprint("open %s: %r", path));
+	(data, nil, rerr) := readfile(path);
+	if(rerr != nil)
+		return (nil, sprint("cannot read %s: %s", path, rerr));
+	bio := bufio->aopen(data);
 
 	rev: list of IndexEntry;
 	for(n := 1; (line := bio.gets('\n')) != nil; n++) {
@@ -3256,12 +3259,8 @@ saveindex(repopath: string, entries: list of IndexEntry): string
 		s += sprint("%06o", e.mode) + " " + e.hash.hex() + " " + e.path + "\n";
 	}
 
-	fd := sys->create(repopath + STAGEFILE, Sys->OWRITE, 8r644);
-	if(fd == nil)
-		return sprint("create index: %r");
-	data := array of byte s;
-	if(sys->write(fd, data, len data) != len data)
-		return sprint("write index: %r");
+	if((err := replacefile(repopath, STAGEFILE[1:], array of byte s)) != nil)
+		return err;
 	retireoldindex(repopath);
 	return nil;
 }

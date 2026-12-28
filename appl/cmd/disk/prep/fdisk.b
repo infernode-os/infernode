@@ -83,6 +83,8 @@ init(nil: ref Draw->Context, args: list of string)
 			rdonly++;
 		's' =>
 			secsize = int arg->earg();
+			if(secsize <= 0)
+				arg->usage();
 		'v' =>
 			printchs++;
 		'w' =>
@@ -119,12 +121,18 @@ init(nil: ref Draw->Context, args: list of string)
 	else
 		rdpart(edit, big 0, big 0);
 
+	autoerr: string;
 	if(doauto)
-		autopart(edit);
+		autoerr = autopart(edit);
+
+	if(dowrite && autoerr != nil)
+		exits(autoerr);
 
 	{
-		if(dowrite)
-			edit.runcmd("w");
+		if(dowrite){
+			if(edit.runcmd("w") != nil)
+				exits("write");
+		}
 
 		if(printflag)
 			edit.runcmd("P");
@@ -139,10 +147,13 @@ init(nil: ref Draw->Context, args: list of string)
 			edit.runcmd(edit.getline());
 		}
 	}exception e{
+	"fail:write" or "fail:restored" or "fail:inconsistent" =>
+		raise e;
 	"*" =>
 		sys->fprint(stderr, "fdisk: exception %q\n", e);
 		if(written)
 			recover(edit);
+		raise e;
 	}
 }
 
@@ -208,6 +219,7 @@ Dospart: adt {
 	primary:	int;
 	lba:	big;	# absolute address
 	size:	big;
+	tab:	big;	# secondary: address of the table that describes it
 };
 
 Recover: adt {
@@ -268,6 +280,8 @@ dosparts: list of ref Dospart;
 
 tag2part(p: ref Part): ref Dospart
 {
+	if(p == nil)
+		return nil;
 	for(l := dosparts; l != nil; l = tl l)
 		if((hd l).p.tag == p.tag)
 			return hd l;
@@ -322,7 +336,7 @@ diskwrite(disk: ref Disk, data: array of byte, ndata: int, sec: big, off: int): 
 partgen := 0;
 parttag := 0;
 
-mkpart(name: string, primary: int, lba: big, size: big, pcpart: ref PCpart): ref Dospart
+mkpart(name: string, primary: int, tab: big, lba: big, size: big, pcpart: ref PCpart): ref Dospart
 {
 	p := ref Dospart;
 	if(name == nil){
@@ -341,13 +355,18 @@ mkpart(name: string, primary: int, lba: big, size: big, pcpart: ref PCpart): ref
 	p.primary = primary;
 	p.p = ref Part;	# TO DO
 	p.p.name = name;
-	p.p.start = lba/sec2cyl;
-	p.p.end = (lba+size)/sec2cyl;
+	# every cylinder the partition touches is taken, its table's too
+	if(primary)
+		p.p.start = lba/sec2cyl;
+	else
+		p.p.start = tab/sec2cyl;
+	p.p.end = (lba+size+sec2cyl-big 1)/sec2cyl;
 	p.p.ctlstart = lba;
 	p.p.ctlend = lba+size;
 	p.p.tag = ++parttag;
 	p.lba = lba;	# absolute lba
 	p.size = size;
+	p.tab = tab;
 	dosparts = p :: dosparts;
 	return p;
 }
@@ -387,7 +406,7 @@ recover(edit: ref Edit)
 			if(edit.part[i].ctlname != nil && sys->fprint(ctlfd, "delpart %s", edit.part[i].ctlname)<0)
 				sys->fprint(stderr, "delpart failed: %s: %r", edit.part[i].ctlname);
 		for(i=0; i<len edit.ctlpart; i++)
-			if(edit.part[i].name != nil && sys->fprint(ctlfd, "delpart %s", edit.ctlpart[i].name)<0)
+			if(edit.ctlpart[i].name != nil && sys->fprint(ctlfd, "delpart %s", edit.ctlpart[i].name)<0)
 				sys->fprint(stderr, "delpart failed: %s: %r", edit.ctlpart[i].name);
 		for(i=0; i<len edit.ctlpart; i++){
 			if(sys->fprint(ctlfd, "part %s %bd %bd", edit.ctlpart[i].name,
@@ -409,6 +428,10 @@ rdpart(edit: ref Edit, lba: big, xbase: big)
 	if(xbase == big 0)
 		xbase = lba;	# extended partition in mbr sets the base
 
+	for(rl := rtabs; rl != nil; rl = tl rl)
+		if((hd rl).lba == mbroffset+lba)
+			sysfatal(sys->sprint("extended partition table at %bd refers to itself", lba));
+
 	table := gettable(edit.disk, mbroffset+lba, lba == big 0);
 	addrecover(table, mbroffset+lba);
 
@@ -422,7 +445,7 @@ rdpart(edit: ref Edit, lba: big, xbase: big)
 		TypeLINUXEXT =>
 			rdpart(edit, xbase+dp.offset, xbase);
 		* =>
-			p := mkpart(nil, lba==big 0, lba+dp.offset, dp.size, ref dp);
+			p := mkpart(nil, lba==big 0, lba, lba+dp.offset, dp.size, ref dp);
 			if((err := edit.addpart(p.p)) != nil)
 				sys->fprint(stderr, "error adding partition: %s\n", err);
 		}
@@ -498,11 +521,11 @@ haveroom(edit: ref Edit, primary: int, start: big): int
 	return n<4;
 }
 
-autopart(edit: ref Edit)
+autopart(edit: ref Edit): string
 {
 	for(i:=0; i<len edit.part; i++)
 		if(tag2part(edit.part[i]).pc.ptype == Type9)
-			return;
+			return nil;
 
 	# look for the biggest gap in which we can put a primary partition
 	start := big 0;
@@ -523,7 +546,7 @@ autopart(edit: ref Edit)
 	}
 	if(bigsize < big 1) {
 		sys->fprint(stderr, "couldn't find space or partition slot for plan 9 partition\n");
-		return;
+		return "no space";
 	}
 
 	# set new partition active only if no others are
@@ -541,15 +564,16 @@ autopart(edit: ref Edit)
 		bigstart += big edit.disk.s;
 		bigsize -= big edit.disk.s;
 	}
-	p := mkpart(nil, 1, bigstart, bigsize, nil);
+	p := mkpart(nil, 1, big 0, bigstart, bigsize, nil);
 	p.p.changed = 1;
 	p.pc.active = active;
 	p.pc.ptype = Type9;
 	edit.changed = 1;
 	if((err := edit.addpart(p.p)) != nil){
 		sys->fprint(stderr, "error adding plan9 partition: %s\n", err);
-		return;
+		return err;
 	}
+	return nil;
 }
 
 namelist: list of string;
@@ -668,9 +692,12 @@ cmdadd(edit: ref Edit, name: string, start: big, end: big): string
 		return "no room for partition";
 	start *= sec2cyl;
 	end *= sec2cyl;
-	if(start == big 0 || name[0] != 'p')
+	if(start == big 0)
 		start += big edit.disk.s;
-	p := mkpart(name, name[0]=='p', start, end-start, nil);
+	tab := start;
+	if(name[0] != 'p')
+		start += big edit.disk.s;
+	p := mkpart(name, name[0]=='p', tab, start, end-start, nil);
 	p.p.changed = 1;
 	p.pc.ptype = Type9;
 	return edit.addpart(p.p);
@@ -683,7 +710,33 @@ cmddel(edit: ref Edit, p: ref Part): string
 
 cmdwrite(edit: ref Edit): string
 {
+	if((err := checkparts(edit)) != nil)
+		return err;
 	wrpart(edit);
+	return nil;
+}
+
+Maxlba: con big 16rFFFFFFFF;	# addresses and sizes are 32 bits in the table
+
+#
+# Look before anything is written: a table must not land in a partition,
+# nor a number be too big for the table.
+#
+checkparts(edit: ref Edit): string
+{
+	last := big 0;
+	for(i:=0; i<len edit.part; i++){
+		p := tag2part(edit.part[i]);
+		if(p.lba > Maxlba || p.size > Maxlba)
+			return sys->sprint("%s is past what the partition table can address", p.p.name);
+		if(p.primary)
+			first := p.lba;
+		else
+			first = p.tab;
+		if(first < last || !p.primary && p.lba <= p.tab)
+			return sys->sprint("%s overlaps the partition or table before it", p.p.name);
+		last = p.lba+p.size;
+	}
 	return nil;
 }
 
@@ -764,11 +817,15 @@ cmdtype(edit: ref Edit, f: array of string): string
 		for(;;) {
 			sys->fprint(stderr, "new partition type [? for list]: ");
 			q = edit.getline();
-			if(q[0] == '?')
+			if(q != nil && q[0] == '?')
 				dumplist();
 			else
 				break;
 		}
+		(nil, l) := sys->tokenize(q, " \t\r\n");
+		if(l == nil)
+			return nil;
+		q = hd l;
 	} else
 		q = f[2];
 
@@ -776,7 +833,9 @@ cmdtype(edit: ref Edit, f: array of string): string
 	for(i:=0; i<len types; i++)
 		if(types[i].desc != nil && types[i].desc == q)
 			break;
-	if(i < len types && p.pc.ptype != i) {
+	if(i == len types)
+		return "unknown partition type";
+	if(p.pc.ptype != i) {
 		p.pc.ptype = i;
 		p.p.changed = 1;
 		edit.changed = 1;
@@ -803,27 +862,36 @@ wrextend(edit: ref Edit, i: int, xbase: big, startlba: big): (int, big)
 {
 	if(i == len edit.part){
 		endlba := edit.disk.secs;
+		if(endlba > Maxlba)
+			endlba = Maxlba;
 		if(startlba < endlba)
 			wrzerotab(edit.disk, mbroffset+startlba);
+		else
+			endlba = startlba;
 		return (i, endlba);
 	}
 
 	p := tag2part(edit.part[i]);
 	if(p.primary){
-		endlba := p.p.start*sec2cyl;
+		endlba := p.lba;
 		if(startlba < endlba)
 			wrzerotab(edit.disk, mbroffset+startlba);
 		return (i, endlba);
 	}
 
 	disk := edit.disk;
-	table := gettable(disk, mbroffset+startlba, 0);
+	table := gettable(disk, mbroffset+p.tab, 0);
 
-	(ni, endlba) := wrextend(edit, i+1, xbase, p.p.end*sec2cyl);
+	pend := p.lba+p.size;
+	(ni, endlba) := wrextend(edit, i+1, xbase, pend);
 
-	tp := wrtentry(disk, table[0:], p.pc.active, p.pc.ptype, startlba, startlba+big disk.s, p.p.end*sec2cyl);
-	if(p.p.end*sec2cyl != endlba)
-		tp += wrtentry(disk, table[tp:], 0, TypeEXTENDED, xbase, p.p.end*sec2cyl, endlba);
+	tp := wrtentry(disk, table[0:], p.pc.active, p.pc.ptype, p.tab, p.lba, pend);
+	if(pend != endlba){
+		next := pend;
+		if(ni != i+1)
+			next = tag2part(edit.part[i+1]).tab;
+		tp += wrtentry(disk, table[tp:], 0, TypeEXTENDED, xbase, next, endlba);
+	}
 
 	for(; tp<TableSize; tp++)
 		table[tp] = byte 0;
@@ -831,7 +899,7 @@ wrextend(edit: ref Edit, i: int, xbase: big, startlba: big): (int, big)
 	table[Omagic] = byte Magic0;
 	table[Omagic+1] = byte Magic1;
 
-	if(puttable(edit.disk, table, mbroffset+startlba) < 0)
+	if(puttable(edit.disk, table, mbroffset+p.tab) < 0)
 		recover(edit);
 	return (ni, endlba);
 }
@@ -852,20 +920,16 @@ wrpart(edit: ref Edit)
 	tp := 0;
 	for(i:=0; i<len edit.part && tp<TableSize; ) {
 		p := tag2part(edit.part[i]);
-		if(p.p.start == big 0)
-			s := big disk.s;
-		else
-			s = p.p.start*sec2cyl;
 		if(p.primary) {
-			tp += wrtentry(disk, table[tp:], p.pc.active, p.pc.ptype, big 0, s, p.p.end*sec2cyl);
+			tp += wrtentry(disk, table[tp:], p.pc.active, p.pc.ptype, big 0, p.lba, p.lba+p.size);
 			i++;
 		}else{
-			(ni, endlba) := wrextend(edit, i, p.p.start*sec2cyl, p.p.start*sec2cyl);
+			(ni, endlba) := wrextend(edit, i, p.tab, p.tab);
 			if(endlba >= big 1024*sec2cyl)
 				t := TypeEXTHUGE;
 			else
 				t = TypeEXTENDED;
-			tp += wrtentry(disk, table[tp:], 0, t, big 0, s, endlba);
+			tp += wrtentry(disk, table[tp:], 0, t, big 0, p.tab, endlba);
 			i = ni;
 		}
 	}

@@ -129,6 +129,8 @@ init(nil: ref Draw->Context, args: list of string)
 			rdonly++;
 		's' =>
 			secsize = int arg->earg();
+			if(secsize <= 0)
+				arg->usage();
 		'w' =>
 			dowrite++;
 		* =>
@@ -173,11 +175,15 @@ init(nil: ref Draw->Context, args: list of string)
 		exits(nil);
 	}
 
+	autoerr: string;
 	if(doauto)
-		autopart(edit);
+		autoerr = autopart(edit);
 
 	if(dowrite) {
-		edit.runcmd("w");
+		if(autoerr != nil)
+			exits(autoerr);
+		if(edit.runcmd("w") != nil)
+			exits("write");
 		exits(nil);
 	}
 
@@ -236,8 +242,7 @@ cmddel(edit: ref Edit, p: ref Part): string
 
 cmdwrite(edit: ref Edit): string
 {
-	wrpart(edit);
-	return nil;
+	return wrpart(edit);
 }
 
 isfrog := array[256] of {
@@ -254,7 +259,7 @@ isfrog := array[256] of {
 cmdokname(nil: ref Edit, elem: string): string
 {
 	for(i := 0; i < len elem; i++)
-		if(int isfrog[elem[i]])
+		if(elem[i] < len isfrog && int isfrog[elem[i]])
 			return "bad character in name";
 	return nil;
 }
@@ -325,12 +330,12 @@ rdpart(edit: ref Edit)
 		sys->fprint(stderr, "syntax error reading partition\n");
 }
 
-autopart(edit: ref Edit)
+autopart(edit: ref Edit): string
 {
 	if(len edit.part > 0) {
 		if(doauto)
 			sys->fprint(stderr, "partitions already exist; not repartitioning\n");
-		return;
+		return nil;
 	}
 
 	secs := edit.disk.secs;
@@ -348,7 +353,7 @@ autopart(edit: ref Edit)
 
 		if(secs <= big 0){
 			sys->fprint(stderr, "ran out of disk space during autopartition.\n");
-			return;
+			return "no space";
 		}
 
 		# assign any minimums for small disks
@@ -396,6 +401,11 @@ autopart(edit: ref Edit)
 		}
 	}
 
+	if(secs < big 0){	# the minimums alone are more than there is
+		sys->fprint(stderr, "ran out of disk space during autopartition.\n");
+		return "no space";
+	}
+
 	for(i:=0; i<len auto; i++)
 		if(auto[i].alloc)
 			sys->print("%s %bud\n", auto[i].name, auto[i].size);
@@ -408,13 +418,14 @@ autopart(edit: ref Edit)
 			sys->fprint(stderr, "addpart %s: %s\n", auto[i].name, err);
 		s += auto[i].size;
 	}
+	return nil;
 }
 
 restore(edit: ref Edit, ctlfd: ref Sys->FD)
 {
 	offset := edit.disk.offset;
 	sys->fprint(stderr, "attempting to restore partitions to previous state\n");
-	if(sys->seek(edit.disk.wfd, big edit.disk.secsize, 0) != big 0){
+	if(sys->seek(edit.disk.wfd, big edit.disk.secsize, 0) != big edit.disk.secsize){
 		sys->fprint(stderr, "cannot restore: error seeking on disk: %r\n");
 		exits("inconsistent");
 	}
@@ -437,7 +448,7 @@ restore(edit: ref Edit, ctlfd: ref Sys->FD)
 	exits("restored");
 }
 
-wrpart(edit: ref Edit)
+wrpart(edit: ref Edit): string
 {
 	disk := edit.disk;
 
@@ -446,10 +457,8 @@ wrpart(edit: ref Edit)
 	for(i:=0; i<len edit.part; i++){
 		a := sys->aprint("part %s %bd %bd\n", 
 			edit.part[i].name, edit.part[i].start, edit.part[i].end);
-		if(n + len a > disk.secsize){
-			sys->fprint(stderr, "partition table bigger than sector (%d bytes)\n", disk.secsize);
-			exits("overflow");
-		}
+		if(n + len a > disk.secsize)
+			return sys->sprint("partition table bigger than sector (%d bytes)", disk.secsize);
 		secbuf[n:] = a;
 		n += len a;
 	}
@@ -466,6 +475,7 @@ wrpart(edit: ref Edit)
 
 	if(edit.ctldiff(disk.ctlfd) < 0)
 		sys->fprint(stderr, "?warning: partitions could not be updated in devsd\n");
+	return nil;
 }
 
 #

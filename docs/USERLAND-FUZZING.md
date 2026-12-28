@@ -69,6 +69,7 @@ says so.
 | `ls` `wc` `tail` `strings` `freq` `cut` `disdep` `uudecode` `puttar` | `cmd_status_test.sh`: every command that takes a file, given one that is not there |
 | `ar` | fuzzed against a model of its keys; damaged archives, names leading out |
 | `archfs` `disk/mkfs` `disk/mkext` | fuzzed against the tree archived; damaged archives, names leading out |
+| `disk/fdisk` `disk/prep` `disk/mbr` | `diskpart_test.sh`, disk images partitioned as other systems do, damaged tables, disks that refuse a write |
 | `9660srv` | fuzzed on images made here: plain, Rock Ridge, Joliet, Plan 9's; damaged images |
 | `fs`'s `bundle` and `unbundle`, the typed shell's too | fuzzed both ways; damaged bundles, names leading out |
 | `install/create` `inst` `info` `wrap` `arch` | fuzzed against the tree installed; damaged packages, names leading out |
@@ -162,6 +163,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `puttar` | the last block kept bytes of an earlier one |
 | `ls` `wc` `tail` `strings` `freq` `cut` `disdep` `uudecode` `puttar` | succeeded with a file they could not read. `freq` added a second file's counts to the first's, and ended at a character past U+FFFF |
 | `tarfs` | files two directories deep not found |
+| `disk/fdisk` `disk/prep` `disk/mbr` | `fdisk -w` moved every partition not on a cylinder boundary, and wrote its tables into the files of logical ones; `mbr` with no `-m` wiped the partition table; an extended table that refers to itself was followed until memory was gone; a table with no CHS numbers, a mistyped partition name or a name past Latin-1 ended them; a size past 32 bits was cut and written; `prep -a` made a partition past the disk's end; `-w` that wrote nothing succeeded |
 | `convcs(2)` | bytes of GB2312 and EUC-JP outside their tables ended the reader |
 | `mailparse` | mail to `Ann <a@x> (was <b@y>)` went to `b@y` |
 | `url` | `http:////evil/x`, which has no host, written as `http://evil/x`; the path `:javascript:x` written as `javascript:x`; `//h/x:` lost its colon |

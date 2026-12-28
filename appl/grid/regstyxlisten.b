@@ -70,6 +70,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			algs = arg->earg() :: algs;
 		'f' =>
 			keyfile = arg->earg();
+			if (keyfile == nil)
+				arg->usage();
 			if (! (keyfile[0] == '/' || (len keyfile > 2 &&  keyfile[0:2] == "./")))
 				keyfile = "/usr/" + user() + "/keyring/" + keyfile;
 		't' =>

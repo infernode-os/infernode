@@ -97,7 +97,7 @@ init(nil: ref Draw->Context, args: list of string)
 	nmbr: int;
 	if(mbrfile == nil){
 		nmbr = ndefmbr;
-		mbr[0:] = defmbr;
+		mbr[0:] = defmbr[0:ndefmbr];	# not over the partition table
 	} else {
 		buf := array[secsize*(disk.s+1)] of {* => byte 0};
 		if((sysfd := sys->open(mbrfile, Sys->OREAD)) == nil)
@@ -114,9 +114,12 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	if(flag9){
+		size := disk.secs-big disk.s;
+		if(size <= big 0 || size > big 16rFFFFFFFF)
+			fatal(sys->sprint("a partition of %bd sectors does not fit the partition table", size));
 		for(i := Toffset; i < secsize; i++)
 			mbr[i] = byte 0;
-		mbr[Toffset:] = PCpart(0, Disks->Type9, big 0, big disk.s, disk.secs-big disk.s).bytes(disk);
+		mbr[Toffset:] = PCpart(0, Disks->Type9, big 0, big disk.s, size).bytes(disk);
 	}
 	mbr[secsize-2] = byte Disks->Magic0;
 	mbr[secsize-1] = byte Disks->Magic1;

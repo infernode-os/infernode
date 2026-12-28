@@ -321,17 +321,17 @@ editctlprint(edit: ref Edit, argv: array of string): string
 	return nil;
 }
 
-Edit.runcmd(edit: self ref Edit, cmd: string)
+Edit.runcmd(edit: self ref Edit, cmd: string): string
 {
 	(nf, fl) := sys->tokenize(cmd, " \t\n\r");
 	if(nf < 1)
-		return;
+		return nil;
 	f := array[nf] of string;
 	for(nf = 0; fl != nil; fl = tl fl)
 		f[nf++] = hd fl;
 	if(len f[0] != 1) {
 		sys->fprint(sys->fildes(2), "?\n");
-		return;
+		return "unknown command";
 	}
 
 	err := "";
@@ -351,6 +351,7 @@ Edit.runcmd(edit: self ref Edit, cmd: string)
 	if(err != nil) 
 		sys->fprint(sys->fildes(2), "?%s\n", err);
 	edit.lastcmd = f[0][0];
+	return err;
 }
 
 isspace(c: int): int

@@ -143,8 +143,13 @@ Layout.read(path: string): (ref Layout, string)
 		return (nil, sys->sprint("%s: %r", path));
 	text := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		text += string buf[0:n];
+	cut := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[cut:], len buf - cut)) > 0){
+		whole := sys->utfbytes(buf, cut + n);
+		text += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
+	}
 	name := path;
 	for(i := len path - 1; i >= 0; i--)
 		if(path[i] == '/'){

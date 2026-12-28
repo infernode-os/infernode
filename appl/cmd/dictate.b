@@ -122,8 +122,12 @@ listener(f: string, recs: chan of string, ready: chan of int)
 	ready <-= sys->pctl(0, nil);
 	buf := array[8192] of byte;
 	part := "";
-	while((n := sys->read(fd, buf, len buf)) > 0){
-		part += string buf[0:n];
+	cut := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[cut:], len buf - cut)) > 0){
+		whole := sys->utfbytes(buf, cut + n);
+		part += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
 		for(;;){
 			i := 0;
 			while(i < len part && part[i] != '\n')

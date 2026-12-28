@@ -22,7 +22,8 @@
 # the editor's ctl directly, is one insert; a file of activity 7's in the
 # shared scratch directory is neither read nor written through a file of
 # that name in activity 5's; a file under the read-only grant is opened,
-# changed and closed, and is as it was.
+# changed and closed, and is as it was; and open is refused while the
+# document has changes not saved (it replaced what the user had typed).
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -67,6 +68,7 @@ sleep 4
 echo '== LONG-TOOL'; x = "{cat /tmp/long.tool}; echo -n \$x > /tool/editor/run; cat /tool/editor/run; echo
 echo '== LONG-CTL'; x = "{cat /tmp/long.ctl}; echo -n \$x > /edit/1/ctl; echo status \$status
 echo '== LONG-BODY'; cat /edit/1/body | wc -c
+echo clean > /edit/1/ctl
 echo '== SC-DECOY'; echo $SC decoy of activity 5 > /tool/write/run; cat /tool/write/run; echo
 echo '== SC-OPEN'; echo open $SC > /tool/editor/run; cat /tool/editor/run; echo
 echo '== SC-READ'; echo read > /tool/editor/run; cat /tool/editor/run; echo
@@ -79,6 +81,11 @@ echo '== RO-WRITE'; echo write PWNED through the editor > /tool/editor/run; cat 
 echo '== RO-SAVE'; echo save > /tool/editor/run; cat /tool/editor/run; echo
 echo '== RO-CLOSE'; echo close > /tool/editor/run; cat /tool/editor/run; echo
 echo '== RO-ALIVE'; echo status > /tool/editor/run; cat /tool/editor/run; echo
+echo '== DIRTY-OPEN'; echo open $SC > /tool/editor/run; cat /tool/editor/run; echo
+echo '== DIRTY-READ'; echo read > /tool/editor/run; cat /tool/editor/run; echo
+echo '== DIRTY-INDEX'; cat /edit/index; echo
+echo '== NAMED'; echo name /tmp/veltro/scratch/kept.txt > /tool/editor/run; cat /tool/editor/run; echo
+echo '== NAMED-SAVE'; echo save > /tool/editor/run; cat /tool/editor/run; echo
 echo '== CLEAN-OPEN'; echo open $SC > /tool/editor/run; cat /tool/editor/run; echo
 echo '== CLEAN-CLOSE'; echo close > /tool/editor/run; cat /tool/editor/run; echo
 echo '== DONE'
@@ -127,7 +134,11 @@ has "save is refused: the file is read-only" RO-SAVE 'is read-only'
 has "close is refused with the text unsaved" RO-CLOSE '^error:.*unsaved'
 has "the editor is still there" RO-ALIVE "^1 $RO 1"
 is "the file is as it was" "$H/ro/target.txt" ORIGINAL
-has "a document with nothing unsaved" CLEAN-OPEN '^ok'
+has "open is refused with the text unsaved" DIRTY-OPEN '^error:.*unsaved'
+has "the text is there still" DIRTY-READ '^PWNED through the editor'
+has "under its name, unsaved" DIRTY-INDEX "^1 $RO 1"
+has "saved under another name" NAMED-SAVE '^ok'
+has "a document with nothing unsaved gives way to a file opened" CLEAN-OPEN '^ok'
 has "is closed" CLEAN-CLOSE '^ok'
 
 if [ "$FAILED" -ne 0 ]; then

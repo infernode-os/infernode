@@ -117,6 +117,7 @@ stderr: ref Sys->FD;
 parts: array of ref Arfile;
 arlen := big 0;	# length of the archive being read; 0 if not known
 failed := 0;
+refused := 0;
 
 comfun: ref fn(a: string, f: array of ref File);
 
@@ -185,6 +186,8 @@ init(nil: ref Draw->Context, args: list of string)
 	bout.flush();
 	if(!allfound)
 		raise "fail: file not found";
+	if(refused)
+		raise "fail:refused";
 	if(failed)
 		raise "fail:errors";
 }
@@ -294,7 +297,7 @@ xcmd(arname: string, files: array of ref File)
 			f.found = 1;
 			if(len files == 0 && !plain(f.name)){
 				sys->fprint(stderr, "ar: %q is no file name for this directory: not extracted\n", f.name);
-				failed = 1;
+				refused = 1;
 				mem.skip(bar);
 				continue;
 			}

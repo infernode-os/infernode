@@ -128,7 +128,7 @@ slow or deep (`bigparse`).
 | `mdhtml` | the wiki, werc sites | fuzzed: what it makes of a stranger's Markdown (`htmlsafe`), read as a browser reads it, has no tag, attribute or address of the writer's |
 | `rlayout` `mermaid` `parseman` | documents | fuzzed for crashes and time |
 | `styx` `styxservers` | 9P | `styx_pack_test`, `styxservers_hostile_test` |
-| `chatsrv` `auxi/rdbgsrv` | driven through their mounts; `chatsrv` found sound; `rdbgsrv_test.sh`, a serial line and a board of the test's own |
+| `chatsrv` `auxi/rdbgsrv` | driven through their mounts; `chatsrv` waited for ever after a message that was none, as `countfs` and `llmctl9p` did (`vid9p_hangup_test.sh`); `rdbgsrv_test.sh`, a serial line and a board of the test's own |
 | `asn1` `x509` | TLS | `x509_total_test`, `x509_chain_test.sh` |
 
 `tests/imgprobe.b` is the same for the image decoders, with

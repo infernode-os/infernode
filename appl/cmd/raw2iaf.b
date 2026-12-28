@@ -32,7 +32,7 @@ Raw2Iaf: module
 usage()
 {
 	sys->fprint(stderr, "usage: %s -8124 -ms -bw -aup -o out in\n", progV);
-	exit;
+	raise "fail:usage";
 }
 
 options(s: string)
@@ -100,7 +100,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		inf = sys->open(inV, Sys->OREAD);
 		if (inf == nil) {
 			sys->fprint(stderr, "%s: could not open %s: %r\n", progV, inV);
-			exit;
+			raise "fail:error";
 		}
 	}
 	if (outV == nil || outV == "-")
@@ -109,7 +109,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		outf = sys->create(outV, Sys->OWRITE, 8r666);
 		if (outf == nil) {
 			sys->fprint(stderr, "%s: could not create %s: %r\n", progV, outV);
-			exit;
+			raise "fail:error";
 		}
 	}
 	s := rateK + "\t" + rateV + "\n"
@@ -117,6 +117,8 @@ init(nil: ref Draw->Context, argv: list of string)
 		+  bitsK + "\t" + bitsV + "\n"
 		+  encK + "\t" + encV;
 	sys->fprint(outf, "%s%s\n\n", s, pad[len s % 4]);
-	if (sys->stream(inf, outf, Sys->ATOMICIO) < 0)
+	if (sys->stream(inf, outf, Sys->ATOMICIO) < 0) {
 		sys->fprint(stderr, "%s: data copy error: %r\n", progV);
+		raise "fail:error";
+	}
 }

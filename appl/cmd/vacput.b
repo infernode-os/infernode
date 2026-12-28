@@ -168,9 +168,9 @@ init(nil: ref Draw->Context, args: list of string)
 	(rok, rscore) := session.write(venti->Roottype, rd);
 	if(rok < 0)
 		fail(sprint("writing root score: %r"));
-	sys->print("vac:%s\n", rscore.text());
 	if(session.sync() < 0)
 		fail(sprint("syncing server: %r"));
+	sys->print("vac:%s\n", rscore.text());	# only now is it kept
 }
 
 readpaths(): ref Strhash[string]

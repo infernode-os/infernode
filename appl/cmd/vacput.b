@@ -28,6 +28,8 @@ Vacput: module {
 	init:	fn(nil: ref Draw->Context, args: list of string);
 };
 
+Minblock: con 512;	# as venti's; one of less has no room for a long name
+
 addr := "$venti";
 dflag: int;
 iflag: int;
@@ -79,6 +81,8 @@ init(nil: ref Draw->Context, args: list of string)
 	args = arg->argv();
 	if(len args == 0)
 		arg->usage();
+	if(blocksize < Minblock || blocksize > venti->Maxlumpsize)
+		fail(sprint("bad block size: must be %d to %d", Minblock, venti->Maxlumpsize));
 	if(iflag && xflag) {
 		warn("cannot have both -i and -x");
 		arg->usage();

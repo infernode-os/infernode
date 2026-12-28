@@ -310,7 +310,9 @@ fflush(f: ref File, last: int): (int, ref Entry)
 	for(i := 0; i < len f.p; i++) {
 		if(!last && !f.p[i].full())
 			return (0, nil);
-		if(last && f.p[i].o == Scoresize) {
+		# one score at the top is the file's; one below it is the first
+		# of another block of scores, with those before it already above
+		if(last && i == len f.p-1 && f.p[i].o == Scoresize) {
 			flags := venti->Entryactive;
 			if(f.dtype == Dirtype)
 				flags |= venti->Entrydir;

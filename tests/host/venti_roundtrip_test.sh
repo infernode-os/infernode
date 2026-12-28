@@ -10,6 +10,13 @@
 # (ventisrv checks what it reads, and the client checks what it is
 # given: tests/venti_verify_test.b).  Under -c1 and -c0.
 #
+# Files of lengths round each place where a pointer block of 512 bytes (10
+# scores) fills, one and two deep, and one of 8192 (170), come back
+# whole: vacput kept only the last block of a file with one block more
+# than fill its pointer blocks, and said it had stored it.  With -p a
+# directory not to be written in is filled first (vacget stopped at it).
+# A block size too small for venti is refused (an array bounds error).
+#
 # Skips (exit 77) when there is no emulator.
 #
 . "$(dirname "$0")/common.sh"
@@ -71,6 +78,49 @@ PY
 	else
 		echo "FAIL: -c$c: a changed block:"; echo "$out"; rc=1
 	fi
+
+	python3 - "$D" <<'PY'
+import os, random, sys
+D = sys.argv[1] + '/512/'
+random.seed(1)
+os.makedirs(D + 'ro')
+data = random.randbytes(341 * 8192)
+def f(n):
+	open(D + 'f%d' % n, 'wb').write(data[:n])
+for k in [*range(23), *range(98, 103)]:
+	f(k * 512)
+f(10 * 512 + 1)
+f(100 * 512 + 1)
+D = sys.argv[1] + '/8192/'
+os.makedirs(D + 'ro')
+for n in (170 * 8192 - 1, 170 * 8192, 171 * 8192 - 1, 171 * 8192, 340 * 8192):
+	f(n)
+open(D + 'zeros', 'wb').write(bytes(100000))
+for D in (sys.argv[1] + '/512/', D):
+	open(D + 'ro/f', 'w').write('inside')
+	os.chmod(D + 'ro/f', 0o444)
+	os.chmod(D + 'ro', 0o555)
+PY
+	: > "$D/data"; : > "$D/index"
+	out=$(run sizes)
+	for b in 512 8192; do
+		if echo "$out" | grep -q "^sizes $b ok" && diff -r "$D/$b" "$D/out$b/$b" >/dev/null; then
+			echo "PASS: -c$c: files of lengths round a full pointer block back whole, blocks of $b"
+		else
+			echo "FAIL: -c$c: files by length, blocks of $b:"; echo "$out" | grep "^sizes $b"; cat "$D/vacget$b.err" 2>/dev/null; rc=1
+		fi
+		if [ "$(ls -ld "$D/out$b/$b/ro" 2>/dev/null | cut -c1-10)" = dr-xr-xr-x ]; then
+			echo "PASS: -c$c: -p keeps a directory's mode"
+		else
+			echo "FAIL: -c$c: -p and a directory's mode"; rc=1
+		fi
+	done
+	if echo "$out" | grep -q '^small bad block size'; then
+		echo "PASS: -c$c: a block size too small refused"
+	else
+		echo "FAIL: -c$c: a block size of 56:"; echo "$out" | grep "small\|array"; rc=1
+	fi
+	chmod u+w "$D/512/ro" "$D/8192/ro" "$D/out512/512/ro" "$D/out8192/8192/ro" 2>/dev/null
 	rm -rf "$D"
 done
 exit $rc

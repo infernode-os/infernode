@@ -165,7 +165,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `sh-mpexpr` | negative numbers lost their sign or a bit in `and`, `or`, `shr` |
 | `sh` | a block holding a word with `"` in it did not survive being made text |
 | `tail` | bytes that are no UTF-8 written changed; `-c` past the file's start printed nothing; a newline at the start of a block read printed the whole file |
-| `tr` `cmp` `wc` `fmt` | `-c` past the map; `-s` that printed; four-byte characters; the indent left out of the length |
+| `tr` `cmp` `wc` `fmt` | `-c` past the map; `-s` that printed; four-byte characters; the indent left out of the length; an offset of `cmp` in hexadecimal or octal was read as decimal, `0x3` as 0 |
 | `gunzip` | the second member of a file left out, silently |
 | `gif2bit` `bit2gif` `bdf2subfont` | an ordinary GIF refused for a small palette; a picture that could not be written emptied the GIF of its name and said nothing; a font too wide written with its glyphs misplaced; failures were success |
 | `gzip` | nothing in gave a file no other program reads; the file removed on a full disk, its copy empty; `a/x` and `b/x` both made `x.gz`, the first lost; an empty directory removed; never a failing status |

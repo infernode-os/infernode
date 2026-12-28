@@ -292,8 +292,12 @@ factotumsrv()
 		dirtyc = chan[1] of int;	# one change is always remembered, whatever persist is doing
 		syncc = chan of chan of string;
 		e := loadkeyfile(keyfilepath);
-		if(e != nil && debug)
-			sys->fprint(sys->fildes(2), "factotum: keyfile: %s\n", e);
+		if(e != nil){
+			# as for secstore: the first key added was saved over
+			# the keys that could not be read
+			nosave = "the keys in " + keyfilepath + " could not be read when factotum started (" + e + ")";
+			sys->fprint(sys->fildes(2), "factotum: keyfile: %s; nothing will be saved there\n", e);
+		}
 		spawn persist();
 	}
 #	keyc := chan of (list of ref Attr, chan of (ref Key, string));
@@ -1614,6 +1618,20 @@ cryptorand(n: int): array of byte
 	return buf;
 }
 
+# There is no key file, or nothing in it: a new installation, unless a
+# save was stopped between its two steps and left the new file beside it.
+newkeyfile(path: string): string
+{
+	new := path + ".tmp";
+	(ok, d) := sys->stat(new);
+	if(ok < 0 || d.length == big 0)
+		return nil;
+	sys->fprint(sys->fildes(2), "factotum: %s is not there: taking %s, left by a save that was interrupted\n", path, new);
+	if((e := renamekeyfile(new, path)) != nil)
+		return e;
+	return loadkeyfile(path);
+}
+
 #
 # Load keys from an encrypted keyfile.
 # Prompts for password via stdout/stderr if keyfilepass is nil.
@@ -1622,8 +1640,12 @@ cryptorand(n: int): array of byte
 loadkeyfile(path: string): string
 {
 	fd := sys->open(path, Sys->OREAD);
-	if(fd == nil)
-		return "keyfile does not exist (new installation)";
+	if(fd == nil){
+		why := sys->sprint("%r");
+		if(sys->stat(path).t0 >= 0 || !contains(why, "does not exist"))
+			return sys->sprint("cannot open %s: %s", path, why);
+		return newkeyfile(path);
+	}
 
 	# Read the whole file. It was read into 64K and no more, though
 	# written at any length: seven post-quantum signing keys are more,
@@ -1640,12 +1662,15 @@ loadkeyfile(path: string): string
 			buf = nbuf;
 		}
 		n := sys->read(fd, buf[total:], len buf - total);
-		if(n <= 0)
+		if(n < 0)
+			return sys->sprint("cannot read %s: %r", path);
+		if(n == 0)
 			break;
 		total += n;
 	}
+	fd = nil;
 	if(total == 0)
-		return "empty keyfile";
+		return newkeyfile(path);
 
 	data := buf[0:total];
 
@@ -1797,6 +1822,7 @@ savekeyfile(path: string): string
 
 	# Write atomically: magic + nonce + ciphertext + tag
 	tmppath := path + ".tmp";
+	sys->remove(tmppath);	# one left there would keep its mode
 	fd := sys->create(tmppath, Sys->OWRITE, 8r600);
 	if(fd == nil)
 		return sys->sprint("cannot create %s: %r", tmppath);
@@ -1813,38 +1839,37 @@ savekeyfile(path: string): string
 	off += len ciphertext;
 	out[off:] = tag;
 
-	n := sys->write(fd, out, len out);
-	fd = nil;
-	if(n != len out){
+	if(sys->write(fd, out, len out) != len out){
+		why := sys->sprint("%r");
+		fd = nil;
 		sys->remove(tmppath);
-		return sys->sprint("write failed: %r");
+		return "write failed: " + why;
 	}
 
-	# Rename tmp to final (atomic on most filesystems)
-	# Inferno doesn't have rename, so remove old + create new
-	sys->remove(path);
-	fd = sys->create(path, Sys->OWRITE, 8r600);
-	if(fd == nil)
-		return sys->sprint("cannot create %s: %r", path);
-	# Re-read tmp and write to final
-	rfd := sys->open(tmppath, Sys->OREAD);
-	if(rfd == nil){
-		fd = nil;
-		return sys->sprint("cannot reopen tmp: %r");
-	}
-	buf := array[len out] of byte;
-	nr := sys->read(rfd, buf, len buf);
-	rfd = nil;
-	if(nr != len out){
-		fd = nil;
-		return "short read from tmp";
-	}
-	n = sys->write(fd, buf, len buf);
+	# a wstat that changes nothing is a request to commit the file (stat(5))
+	sys->fwstat(fd, sys->nulldir);
 	fd = nil;
-	sys->remove(tmppath);
-	if(n != len buf)
-		return sys->sprint("final write failed: %r");
+	return renamekeyfile(tmppath, path);
+}
 
+# Put the new file in the old one's place.  The old one was removed and
+# the new one copied, and with no room for the copy both were gone.
+# Where a file cannot be renamed onto a name in use the old one is
+# removed first; stopped just then, newkeyfile finds the new one.
+renamekeyfile(new, path: string): string
+{
+	d := sys->nulldir;
+	d.name = path;
+	for(i := len path - 1; i >= 0; i--)
+		if(path[i] == '/'){
+			d.name = path[i+1:];
+			break;
+		}
+	if(sys->wstat(new, d) < 0){
+		sys->remove(path);
+		if(sys->wstat(new, d) < 0)
+			return sys->sprint("cannot rename %s to %s: %r", new, path);
+	}
 	if(debug)
 		sys->fprint(sys->fildes(2), "factotum: saved keys to %s\n", path);
 	return nil;
@@ -1930,6 +1955,8 @@ savestatus(): string
 			s += " 2fa";
 		return s + "\n";
 	}
+	if(keyfilepath != nil && nosave != nil)
+		return "notsaving " + nosave + "\n";
 	if(keyfilepath != nil && keyfilepass != nil)
 		return sys->sprint("saving keyfile %q\n", keyfilepath);
 	return "none\n";

@@ -181,6 +181,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `xml` | an apostrophe in a comment took the rest of the file; 200000 `&` took over 45 seconds |
 | `sort` `uniq` `grep` `sed` `awk` `cut` `comm` `fmt` `ls` `wc` `xd` `strings` `freq` `seq` `mc` `m4` `dcr` `look` `tsort` `cal` `disdump` `man2txt` `tail` | output that could not be written was success: part of a file, or none of it, on a full disk. `bufio(2)`: a flush after a write that had failed said all was well, so `tr` and the others that look there could miss it |
 | `sexprs` | `parse` died on text beyond ASCII; quoted bytes changed when packed; lists nested without limit |
+| `auth/factotum -f` | with little room on the disk, adding a key deleted the key file; one that could not be read at the start was written over, unsaid |
 | `dbm(2)`, `dbm/*` | a last line with no newline lost its last character; keys of one hash crashed `store` where the page promises an error; a value too large to replace another lost the old one; a damaged file crashed or looped |
 | `esort` | a full `/tmp` was success with nothing written; not stable past 10000 lines; `-r` did nothing; a last line with no newline was joined to the next |
 | proto files | names `mkproto` quoted were read with their quotes by `create`, `ckproto` and `fs`; a mode `d755` was ignored by `fs`; `mkproto`, `ckproto`, `proto2list` and `disk/ftl` failed with success, `ftl` for an image cut short too |

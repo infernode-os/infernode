@@ -72,6 +72,7 @@ says so.
 | `install/updatelog` `applylog` `mergelog` | fuzzed: three clients kept as a server is, against a model; logs from a stranger |
 | `dossrv` | fuzzed on FAT12, 16 and 32 volumes made and checked here, against a model; damaged volumes; `dossrv_test.b`, `dossrv_hostile_test.sh` |
 | `memfs` | `memfs_test`; `memfs_model_test`, against a model |
+| `slack9p` | `slack9p_test.sh`, a Slack that answers late, or no more |
 | `listen` `styxlisten` `grid/reglisten` `grid/regstyxlisten` `ventisrv` | `listeners_test`, `listen_exhausted_test.sh` |
 | `mk` | both, in C and in Limbo, against each other: `tools/mkfuzz`; `selfbuild_test.sh` |
 | `lockfs` | `lockfs_test`, `listen_exhausted_test.sh` |
@@ -134,6 +135,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | Where | Fault |
 |---|---|
 | `regex(2)` | a negated class matched newline |
+| `slack9p` | a late answer given to another read: one workspace's history read from another's feed; a socket whose network had gone "up" for good, its messages lost |
 | `sed` | an unset group ended it; so did 21 `{`; `$` was the last line of the first file; `y` mapped a character twice; `^` matched past the start under `g`; `w` files kept their old tail; `c` printed nothing at `$` |
 | `grep` `sort` `uniq` `comm` | a last line with no newline was another line, lost its last character or ran into the next; `sort -n` wrapped at 32 bits |
 | `test` | `-a` and `-o` left the side they did not need unread; negative integers |

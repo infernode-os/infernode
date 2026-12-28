@@ -110,6 +110,12 @@ Wait: adt {
 	flushed:	int;
 };
 
+# a write to post, waiting for the Web API
+Posting: adt {
+	m:	ref Tmsg.Write;
+	flushed:	int;
+};
+
 # what a reader of feed or event has had
 Pos: adt {
 	fid:	int;
@@ -147,7 +153,7 @@ Result: adt {
 		data:	string;
 		err:	string;
 	Posted =>
-		m:	ref Tmsg.Write;
+		p:	ref Posting;
 		err:	string;
 	}
 };
@@ -157,6 +163,7 @@ srv: ref Styxserver;
 user: string;
 wss := array[MAXWS] of ref Ws;
 waits: list of ref Wait;
+postings: list of ref Posting;
 poss: list of ref Pos;
 hists: list of ref Hist;
 results: chan of ref Result;
@@ -476,6 +483,9 @@ serve(m: ref Tmsg)
 			if((hd l).m.tag == gm.oldtag)
 				(hd l).flushed = 1;
 		waits = dropflushed(waits);
+		for(pl := postings; pl != nil; pl = tl pl)
+			if((hd pl).m.tag == gm.oldtag)
+				(hd pl).flushed = 1;
 		unlock();
 		srv.default(gm);
 	Clunk =>
@@ -595,7 +605,9 @@ write(m: ref Tmsg.Write, p: big)
 			srv.reply(ref Rmsg.Error(m.tag, "empty message"));
 			return;
 		}
-		spawn post(w, c.id, text, m);
+		po := ref Posting(m, 0);
+		postings = po :: postings;
+		spawn post(w, c.id, text, po);
 	* =>
 		srv.reply(ref Rmsg.Error(m.tag, "permission denied"));
 	}
@@ -774,9 +786,13 @@ ctl(s: string): string
 				# readers waiting on it are told
 				nw: list of ref Wait;
 				for(l := waits; l != nil; l = tl l)
-					if(QWS((hd l).path) == i)
-						srv.reply(ref Rmsg.Error((hd l).m.tag, hd f + ": disconnected"));
-					else
+					if(QWS((hd l).path) == i) {
+						# once: a history on its way was answered again
+						# when it came, and the tag was another read's
+						if(!(hd l).flushed)
+							srv.reply(ref Rmsg.Error((hd l).m.tag, hd f + ": disconnected"));
+						(hd l).flushed = 1;
+					} else
 						nw = hd l :: nw;
 				waits = nw;
 				return nil;
@@ -915,10 +931,17 @@ result(r: ref Result)
 		hists = ref Hist(w.m.fid, b) :: hists;
 		srv.reply(styxservers->readbytes(w.m, b));
 	Posted =>
+		np: list of ref Posting;
+		for(; postings != nil; postings = tl postings)
+			if(hd postings != x.p)
+				np = hd postings :: np;
+		postings = np;
+		if(x.p.flushed)
+			return;
 		if(x.err != nil)
-			srv.reply(ref Rmsg.Error(x.m.tag, x.err));
+			srv.reply(ref Rmsg.Error(x.p.m.tag, x.err));
 		else
-			srv.reply(ref Rmsg.Write(x.m.tag, len x.m.data));
+			srv.reply(ref Rmsg.Write(x.p.m.tag, len x.p.m.data));
 	}
 }
 
@@ -1160,15 +1183,15 @@ history(w: ref Ws, chanid: string, wt: ref Wait)
 	results <-= ref Result.History(wt, s, nil);
 }
 
-post(w: ref Ws, chanid, text: string, m: ref Tmsg.Write)
+post(w: ref Ws, chanid, text: string, p: ref Posting)
 {
 	(tok, terr) := token("slack", w.name);
 	if(tok == nil) {
-		results <-= ref Result.Posted(m, terr);
+		results <-= ref Result.Posted(p, terr);
 		return;
 	}
 	(nil, err) := call(w.api, "chat.postMessage", tok, ("channel", chanid) :: ("text", escape(text)) :: nil);
-	results <-= ref Result.Posted(m, err);
+	results <-= ref Result.Posted(p, err);
 }
 
 #
@@ -1246,8 +1269,67 @@ socket1(ws, api: string, gen: int): string
 	(c, derr) := websocket->dial(url, nil);
 	if(c == nil)
 		return "dial: " + derr;
+	pidc := chan of int;
+	msgs := chan of (ref Websocket->Msg, string);
+	spawn sockreader(c, msgs, pidc);
+	rpid := <-pidc;
+	tick := chan of int;
+	spawn ticker(tick, pidc);
+	tpid := <-pidc;
+	err = socket2(ws, gen, c, msgs, tick);
+	kill(rpid);
+	kill(tpid);
+	return err;
+}
+
+sockreader(c: ref Conn, msgs: chan of (ref Websocket->Msg, string), pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
+	do {
+		(m, err) := c.read();
+		msgs <-= (m, err);
+		if(m == nil)
+			return;
+	} while(1);
+}
+
+ticker(c, pidc: chan of int)
+{
+	pidc <-= sys->pctl(0, nil);
 	for(;;) {
-		(m, rerr) := c.read();
+		sys->sleep(Quiet);
+		c <-= 1;
+	}
+}
+
+# A connection whose network has gone is not closed: it only says no
+# more, and Socket Mode was "up", with no message, for good.  One that
+# has been quiet is pinged, and given up if it is still quiet Quiet later.
+Quiet: con 15000;
+
+socket2(ws: string, gen: int, c: ref Conn, msgs: chan of (ref Websocket->Msg, string), tick: chan of int): string
+{
+	heard := c.heard;
+	pinged := 0;
+	for(;;) {
+		m: ref Websocket->Msg;
+		rerr: string;
+		alt {
+		(m, rerr) = <-msgs =>
+			;
+		<-tick =>
+			if(c.heard != heard) {
+				heard = c.heard;
+				pinged = 0;
+			} else if(pinged)
+				return "no answer: connecting again";
+			else {
+				if((perr := c.ping(nil)) != nil)
+					return "ping: " + perr;
+				pinged = 1;
+			}
+			continue;
+		}
 		if(m == nil)
 			return rerr;
 		if(m.op != Websocket->Otext)
@@ -1280,6 +1362,13 @@ socket1(ws, api: string, gen: int): string
 				c.writetext("{\"envelope_id\":\"" + id + "\"}");
 		}
 	}
+}
+
+kill(pid: int)
+{
+	fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "kill");
 }
 
 killgrp(pid: int)
@@ -1316,8 +1405,12 @@ slacktext(w: ref Ws, s: string): string
 			b = b[1:];
 		if(len a > 1 && a[0] == '@')
 			r += "@" + username(w, a[1:]);
-		else if(len a > 1 && a[0] == '#')
+		else if(len a > 1 && a[0] == '#') {
+			if(b == nil)	# as Slack may send it
+				b = convname(w, a[1:]);
 			r += "#" + b;
+		} else if(len a > 1 && a[0] == '!' && b != nil && hascaret(a))
+			r += b;		# a group or a date: its label
 		else if(len a > 1 && a[0] == '!')
 			r += "@" + a[1:];
 		else if(b != nil)
@@ -1327,6 +1420,22 @@ slacktext(w: ref Ws, s: string): string
 		i = j;
 	}
 	return unescape(r);
+}
+
+hascaret(s: string): int
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '^')
+			return 1;
+	return 0;
+}
+
+convname(w: ref Ws, id: string): string
+{
+	for(i := 0; i < w.nconv; i++)
+		if(w.convs[i].id == id)
+			return w.convs[i].name;
+	return id;
 }
 
 unescape(s: string): string

@@ -42,6 +42,10 @@ sed 's/^#/\//; $d' "$D/script" > "$D/slash"; echo 'metre #' >> "$D/slash"
 { sed '$d' "$D/script"; printf 'all:V:\n\techo made\n'; } > "$D/mkfile"
 : > "$D/db.pag"; : > "$D/db.dir"
 { sed "\$d" "$D/script"; echo dis; } > "$D/dirs"
+# a log of files installed and since removed
+# (64 bytes an entry, so that the read fails between two of them)
+awk 'BEGIN { for(i = 1; i < 400; i++) printf "1064889121 %d d %s%d - 664 sys sys 1064887847 0\n", 1000 + i, "ffffffffffffff", 1000 + i }' > "$D/ilog"
+mkdir "$D/lc" "$D/ls"; : > "$D/lcl"; echo + > "$D/lp"
 # not what gzip makes small
 head -c 30000 /dev/urandom > "$D/noise"
 
@@ -80,12 +84,14 @@ text getcsv {echo $line} < F
 text dbm/store db < F
 slash units F < /dev/null
 dirs fs print {proto F}
+ilog install/updatelog -p lp -r ls F
+ilog install/applylog lcl lc ls < F
 E2
 {
 	echo "load std; bind -b '#s' /chan"
 	echo "cd $T"
 	echo "gzip < noise > noise.gz"
-	for f in text script prog gram page mkfile slash dirs cut noise.gz; do
+	for f in text script prog gram page mkfile slash dirs ilog cut noise.gz; do
 		echo "/dis/tests/readfault.dis $f 8192 bad.$f"
 	done
 	n=0

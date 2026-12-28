@@ -289,6 +289,7 @@ driver: keys, clicks and its files, held to a model.
 | `wm/road` | `tests/host/road_test.sh` | a width past the earth's drew its grid for ever |
 | `vid9p(4)` `wm/camera` | `tests/host/vid9p_size_test.sh`, `tests/host/wm_camera_test.sh` | clips of odd sizes sheared, 4:4:4 or ten-bit ones served as 4:2:0; a feed of an odd size ended the camera's window |
 | `wm/matrix` | `tests/matrix_test.b`, `tests/host/matrix_compose_test.sh` | a composition dropped, or a bad one reported as taken; a watch on a file with no end filled the heap; a last line with no newline ended the window |
+| Matrix's display and service modules (`matrix/*`) | eleven displays drawn on random files, none faulting; `matrix_sysmon_test` Cpu and Plots | the processor's use was always 0% and every process busy (`sysmon-svc`); `line-plot` and `sparkline` stopped moving once their file passed 16K |
 | `wm/page` | `tests/page/drive.sh`, run by `tests/host/page_test.sh` | a stream of documents cut in the wrong places |
 | `ns2mmd` | `ns_topology_test.sh`; 20,000 random lines | a machine named in letters an address could have (`cafe`) drawn as two |
 | `wm/scene` | random scenes and views; `tests/scene_test.b` | a map zoomed in on one end of a line ended it; `NaN` or `Infinity` in a file left it drawing for ever |

@@ -704,6 +704,45 @@ testModel(t: ref T)
 	sys->remove(file);
 }
 
+# A write that failed, in the middle of what was put: the flush at the end
+# says so, though what was left to write went.  It said all was well, and
+# a program that looked there had lost 8K and did not know.
+testLost(t: ref T)
+{
+	sys->bind("#s", "/chan", Sys->MBEFORE);
+	name := sys->sprint("bufiolost.%d", sys->pctl(0, nil));
+	io := sys->file2chan("/chan", name);
+	if(io == nil)
+		t.fatal(sys->sprint("file2chan: %r"));
+	spawn refusefirst(io);
+	b := bufio->open("/chan/" + name, Bufio->OWRITE);
+	if(b == nil)
+		t.fatal(sys->sprint("open: %r"));
+	line := "a line of some length, to be put many times\n";
+	for(i := 0; i < 300; i++)
+		b.puts(line);
+	t.asserteq(b.flush(), Bufio->ERROR, "flush, a write before it refused");
+	b.puts(line);
+	t.asserteq(b.flush(), 0, "and once it has said so, the next");
+	b.close();
+}
+
+refusefirst(io: ref Sys->FileIO)
+{
+	for(n := 0;;) alt {
+	(nil, nil, nil, rc) := <-io.read =>
+		if(rc != nil)
+			rc <-= (nil, "not for reading");
+	(nil, data, nil, wc) := <-io.write =>
+		if(wc == nil)
+			return;
+		if(n++ == 0)
+			wc <-= (0, "no room");
+		else
+			wc <-= (len data, nil);
+	}
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -753,6 +792,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("PutsAcross", testPutsAcross);
 	run("AopenKept", testAopenKept);
 	run("Model", testModel);
+	run("Lost", testLost);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

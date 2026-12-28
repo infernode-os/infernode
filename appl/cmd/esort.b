@@ -18,7 +18,7 @@ Sort: module
 
 usage()
 {
-	sys->fprint(sys->fildes(2), "usage: sort [-n] [file]\n");
+	sys->fprint(sys->fildes(2), "usage: esort [-nr] [file]\n");
 	raise "fail:usage";
 }
 
@@ -34,6 +34,7 @@ lineno := 0;
 stdout: ref Iobuf;
 
 fcmp: ref fn(a, b: string): int;
+forward: ref fn(a, b: string): int;	# what -r reverses
 
 init(nil : ref Draw->Context, args : list of string)
 {
@@ -43,14 +44,14 @@ init(nil : ref Draw->Context, args : list of string)
 	stderr := sys->fildes(2);
 	bufio = load Bufio Bufio->PATH;
 	if (bufio == nil) {
-		sys->fprint(stderr, "sort: cannot load %s: %r\n", Bufio->PATH);
+		sys->fprint(stderr, "esort: cannot load %s: %r\n", Bufio->PATH);
 		raise "fail:bad module";
 	}
 	Iobuf: import bufio;
 	str = load String String->PATH;
 	arg := load Arg Arg->PATH;
 	if (arg == nil) {
-		sys->fprint(stderr, "sort: cannot load %s: %r\n", Arg->PATH);
+		sys->fprint(stderr, "esort: cannot load %s: %r\n", Arg->PATH);
 		raise "fail:bad module";
 	}
 
@@ -69,13 +70,17 @@ init(nil : ref Draw->Context, args : list of string)
 			usage();
 		}
 	}
+	if(rflag){
+		forward = fcmp;
+		fcmp = reverse;
+	}
 	args = arg->argv();
 	if (len args > 1)
 		usage();
 	if (args != nil) {
 		bio = bufio->open(hd args, Bufio->OREAD);
 		if (bio == nil) {
-			sys->fprint(stderr, "sort: cannot open %s: %r\n", hd args);
+			sys->fprint(stderr, "esort: cannot open %s: %r\n", hd args);
 			raise "fail:open file";
 		}
 	}
@@ -88,7 +93,8 @@ init(nil : ref Draw->Context, args : list of string)
 		mergeout(stdout);
 	}else
 		printout(stdout);
-	stdout.close();
+	if(stdout.flush() == Bufio->ERROR)
+		done(sys->sprint("write: %r"));
 	done(nil);
 }
 
@@ -102,6 +108,11 @@ ncmp(a, b: string): int
 	(n, nil) := str->toint(a, 10);
 	(m, nil) := str->toint(b, 10);
 	return n > m;
+}
+
+reverse(a, b: string): int
+{
+	return forward(b, a);
 }
 
 mergesort(a, b: array of string, r: int)
@@ -137,6 +148,8 @@ dofile(bio: ref Iobuf)
 		s := bio.gets('\n');
 		if(s == nil)
 			break;
+		if(s[len s-1] != '\n')
+			s[len s] = '\n';
 		if(nline >= Nline)
 			tempout();
 		if(nline >= len lines)
@@ -150,7 +163,8 @@ printout(b: ref Iobuf)
 {
 	mergesort(lines, array[nline] of string, nline);
 	for (i := 0; i < nline; i++)
-		b.puts(lines[i]);
+		if(b.puts(lines[i]) == Bufio->ERROR)
+			done(sys->sprint("write: %r"));
 	nline = 0;
 }
 
@@ -160,39 +174,46 @@ tempout()
 	tf := tempfile(ntemp);
 	ntemp++;
 	f := bufio->create(tf, Bufio->OWRITE, 8r666);
-	if(f == nil){
-		fprint(fildes(2), "sort:create %s: %r\n", tf);
-		exit;
-	}
+	if(f == nil)
+		done(sys->sprint("create %s: %r", tf));
 	for (i := 0; i < nline; i++)
-		f.puts(lines[i]);
+		if(f.puts(lines[i]) == Bufio->ERROR)
+			done(sys->sprint("write %s: %r", tf));
 	nline = 0;
+	if(f.flush() == Bufio->ERROR)
+		done(sys->sprint("write %s: %r", tf));
 	f.close();
 }
 
 mergeout(bio: ref Iobuf)
 {
-	n := 0;
-	for(i:=0; i < ntemp; i+= n){
-		n = ntemp - i;
-		if(n > Nmerge){
+	n: int;
+
+	# passes over the runs, in the order their lines were read, until
+	# one merge will do
+	for(i := 0; ntemp-i > Nmerge; ){
+		end := ntemp;
+		for(; i < end; i += n){
+			n = end - i;
+			if(n > Nmerge)
+				n = Nmerge;
 			tf := tempfile(ntemp);
 			ntemp++;
 			f := bufio->create(tf, Bufio->OWRITE, 8r666);
-			if(f == nil){
-				fprint(fildes(2), "sort:create %s: %r\n", tf);
-				exit;
-			}
-			n = Nmerge;
+			if(f == nil)
+				done(sys->sprint("create %s: %r", tf));
 			mergefiles(i, n, f);
+			if(f.flush() == Bufio->ERROR)
+				done(sys->sprint("write %s: %r", tf));
 			f.close();
-		}else
-			mergefiles(i, n, bio);
+		}
 	}
+	mergefiles(i, ntemp-i, bio);
 }
 
 Merge: adt {
 	line: string;
+	run: int;	# of equal lines, the earlier run's come first
 	fd: ref Iobuf;
 };
 
@@ -208,11 +229,10 @@ mergefiles(t, n: int, b: ref Iobuf)
 	for(i := 0; i < n; i++) {
 		tf := tempfile(t+i);
 		f := bufio->open(tf, Bufio->OREAD);
-		if(f == nil){
-			fprint(fildes(2), "sort:create %s: %r\n", tf);
-			exit;
-		}
+		if(f == nil)
+			done(sys->sprint("open %s: %r", tf));
 		m[0].fd = f;
+		m[0].run = i;
 		mmp[nn] = m[0];
 
 		l := m[0].fd.gets('\n');
@@ -231,7 +251,8 @@ mergefiles(t, n: int, b: ref Iobuf)
 			break;
 		for(;;){
 			l := m[0].line;
-			b.puts(l);
+			if(b.puts(l) == Bufio->ERROR)
+				done(sys->sprint("write: %r"));
 			l = m[0].fd.gets('\n');
 			if(l == nil){
 				nn--;
@@ -239,7 +260,7 @@ mergefiles(t, n: int, b: ref Iobuf)
 				break;
 			}
 			m[0].line = l;
-			if(nn > 1 && fcmp(mmp[0].line,mmp[1].line))
+			if(nn > 1 && after(mmp[0], mmp[1]))
 				break;
 		}
 		
@@ -250,6 +271,13 @@ mergefiles(t, n: int, b: ref Iobuf)
 		m[i].fd.close();
 }
 
+after(a, b: ref Merge): int
+{
+	if(fcmp(a.line, b.line))
+		return 1;
+	return !fcmp(b.line, a.line) && a.run > b.run;
+}
+
 sort(a, b: array of ref Merge, r: int)
 {
 	if (r > 1) {
@@ -258,7 +286,7 @@ sort(a, b: array of ref Merge, r: int)
 		sort(a[m:r], b[m:r], r-m);
 		b[0:] = a[0:r];
 		for ((i, j, k) := (0, m, 0); i < m && j < r; k++) {
-			if (fcmp(b[i].line, b[j].line))
+			if (after(b[i], b[j]))
 				a[k] = b[j++];
 			else
 				a[k] = b[i++];
@@ -274,7 +302,8 @@ done(xs: string)
 {
 	for(i := 0; i < ntemp; i++)
 		remove(tempfile(i));
-	if(xs != nil)
-		fprint(fildes(2), "%s\n", xs);
-	exit;
+	if(xs != nil){
+		fprint(fildes(2), "esort: %s\n", xs);
+		raise "fail:error";
+	}
 }

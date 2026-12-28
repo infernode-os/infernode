@@ -105,7 +105,10 @@ xshort(m: int, y: int)
 		bout.puts(lines[i]);
 		bout.putc('\n');
 	}
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "cal: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 #
@@ -136,7 +139,10 @@ xlong(y: int)
 			bout.putc('\n');
 		}
 	}
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "cal: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 badarg()

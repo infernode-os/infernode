@@ -82,7 +82,10 @@ init(nil: ref Draw->Context, args: list of string)
 					bout.putc('\n');
 			}
 		}
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "fmt: write error: %r\n");
+		raise "fail:write error";
+	}
 	if(err != nil)
 		raise "fail:"+err;
 }

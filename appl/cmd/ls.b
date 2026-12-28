@@ -142,7 +142,10 @@ init(nil: ref Context, argv: list of string)
 	for(; argv != nil; argv = tl argv)
 		ls(hd argv);
 	delayWrite();
-	out.flush();
+	if(out.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "ls: write error: %r\n");
+		raise "fail:write error";
+	}
 	if(failed)
 		raise "fail:errors";
 }

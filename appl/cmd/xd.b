@@ -246,7 +246,10 @@ dump(path : string, title : int)
 			break;
 		}
 	}
-	output.flush();
+	if(output.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "xd: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 hexchars : con "0123456789abcdef";

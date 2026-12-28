@@ -93,6 +93,7 @@ says so.
 | `yacc` | both, in C and in Limbo, against each other: `tools/yaccfuzz` |
 | `crypt` | `crypt_test`; files cut and changed at random |
 | `os` | `os_test` |
+| `esort` `mc` `dcr` `randpass` `fortune` `netstat` `countfs` `sh-arg` `ktrans` `scenefs` `dict/mkindex` | `output_full_test.sh`, every filter with nowhere to write; `esort` against Python's sort; `scenefs` 24,000 random operations through its mount; the others run, nothing more found but `dict/mkindex` succeeding with no dictionary |
 | `rcmd` | `rcmd_test.sh` |
 | `sendmail` | `sendmail_test.sh`, headers of every form, 300 random addresses among them |
 | `wav2iaf` `raw2iaf` `auplay` | `wav2iaf_test.sh`, against Python's reading |
@@ -175,8 +176,10 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `url` | `http:////evil/x`, which has no host, written as `http://evil/x`; the path `:javascript:x` written as `javascript:x`; `//h/x:` lost its colon |
 | `auth/createuser` `auth/convpasswd` `2fa` | one request `createuser` refused, a name such as `..`, ended it; `convpasswd` died on a bad hash, and an expiry that is no number made an account that never expires; `2fa` failed with success |
 | `xml` | an apostrophe in a comment took the rest of the file; 200000 `&` took over 45 seconds |
+| `sort` `uniq` `grep` `sed` `awk` `cut` `comm` `fmt` `ls` `wc` `xd` `strings` `freq` `seq` `mc` `m4` `dcr` `look` `tsort` `cal` `disdump` `man2txt` `tail` | output that could not be written was success: part of a file, or none of it, on a full disk. `bufio(2)`: a flush after a write that had failed said all was well, so `tr` and the others that look there could miss it |
 | `sexprs` | `parse` died on text beyond ASCII; quoted bytes changed when packed; lists nested without limit |
 | `dbm(2)`, `dbm/*` | a last line with no newline lost its last character; keys of one hash crashed `store` where the page promises an error; a value too large to replace another lost the old one; a damaged file crashed or looped |
+| `esort` | a full `/tmp` was success with nothing written; not stable past 10000 lines; `-r` did nothing; a last line with no newline was joined to the next |
 | proto files | names `mkproto` quoted were read with their quotes by `create`, `ckproto` and `fs`; a mode `d755` was ignored by `fs`; `mkproto`, `ckproto`, `proto2list` and `disk/ftl` failed with success, `ftl` for an image cut short too |
 | `parseman(2)`: `man`, `wm/man`, `man2txt` | `.RS 99999999999` was made, in blanks |
 | `man2html` | a last line with no newline, and text joined to its macro, were left out |

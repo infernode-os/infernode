@@ -47,7 +47,10 @@ init(nil: ref Draw->Context, nil: list of string)
 	bout = bufio->fopen(sys->fildes(1), Sys->OWRITE);
 	input();
 	output();
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "tsort: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 input()

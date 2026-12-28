@@ -56,7 +56,10 @@ init(nil: ref Draw->Context, argv: list of string)
 		for (i := 0; i < len mod.inst; i++)
 			out.puts(dis->inst2s(mod.inst[i])+"\n");
 	}
-	out.close();
+	if(out.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "dis: write error: %r\n");
+		raise "fail:write error";
+	}
 	if (errs)
 		raise "fail:errors";
 }

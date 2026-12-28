@@ -32,7 +32,7 @@ init(nil: ref Draw->Context, argl: list of string)
 	argl = tl argl;
 	for(i := 1; i < argc; i++){
 		if(argc > 2)
-			sys->print("%s:\n", hd argl);
+			out(sys->sprint("%s:\n", hd argl));
 		stringit(hd argl);
 		argl = tl argl;
 	}
@@ -65,22 +65,31 @@ stringit(str: string)
 				start = posn;
 			buf[cnt++] = c;
 			if(cnt == BUFSIZE){
-				sys->print("%8bd: %s ...\n", start, buf[0: cnt]);
+				out(sys->sprint("%8bd: %s ...\n", start, buf[0: cnt]));
 				start = big -1;
 				cnt = 0;
 			}
 		}
 		else{
 			if(cnt >= MINSPAN)
-				sys->print("%8bd: %s\n", start, buf[0: cnt]);
+				out(sys->sprint("%8bd: %s\n", start, buf[0: cnt]));
 			start = big -1;
 			cnt = 0;
 		}
 		posn = fin.offset();
 	}
 	if(cnt >= MINSPAN)
-		sys->print("%8bd: %s\n", start, buf[0: cnt]);
+		out(sys->sprint("%8bd: %s\n", start, buf[0: cnt]));
 	fin = nil;
+}
+
+# print, or end saying why it could not
+out(s: string)
+{
+	if(sys->print("%s", s) < 0){
+		sys->fprint(sys->fildes(2), "strings: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 isprint(r: int): int

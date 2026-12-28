@@ -95,6 +95,7 @@ says so.
 | `rcmd` | `rcmd_test.sh` |
 | `sendmail` | `sendmail_test.sh`, headers of every form, 300 random addresses among them |
 | `wav2iaf` `raw2iaf` `auplay` | `wav2iaf_test.sh`, against Python's reading |
+| `dict/mkindex` `scenereplay` | fuzzed: dictionaries of eight kinds, damaged; `dict_mkindex_test.sh` |
 | `limbo` | fuzzed with broken source, both compilers against each other: `tools/limbofuzz`; `limbo_refuse_test.sh` |
 | `mk` `yacc` `troff` | later: they read the user's own files |
 
@@ -186,6 +187,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `readgif` | an interlaced picture below the screen's top was an array bounds error; a transparent colour went on to the next picture; a bad file left a process |
 | `webgrab` | a form's password sent again to every picture in the answer; https fetched in clear; a line break in a picture's name a header; a page over 8K damaged; a long name an exception; the proxy never worked; success when cut short |
 | `calendar9p` `ics` | rules not supported (a second Monday) expanded on the wrong days, a monthly day before the event's start, `WKST` ignored; on the days the clocks change, today without its own all-day event, or with the night before's; an event of several days listed on its first alone |
+| `dict/mkindex` | a Wikipedia file cut off in a title was read past its end for ever, filling memory |
 | `readpng` | a stream cut into small IDATs died or waited for good; a transparent grey of two or four bits cleared another; small interlaced images lost their alpha |
 | `pngload` | a large image cut short waited for good |
 | `readpicfile` | a size past memory was never answered |

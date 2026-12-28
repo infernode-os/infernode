@@ -52,6 +52,10 @@ text esort F
 text uniq F
 text cut -f1 F
 text fmt F
+text stream F
+text raw2iaf F
+text sdr/rawiq -r 240000 < F
+iaf auplay F
 text tr a b < F
 text freq F
 text xd F
@@ -84,6 +88,9 @@ E2
 {
 	echo "load std; bind -b '#s' /chan"
 	echo "cd $T"
+	# for auplay, a sound and somewhere to play it
+	echo "raw2iaf -o iaf text; mkdir dev; echo > dev/audio; echo > dev/audioctl; bind -b dev /dev"
+	echo "/dis/tests/readfault.dis iaf 8192 bad.iaf"
 	echo "gzip < noise > noise.gz"
 	for f in text script prog gram page mkfile slash dirs cut noise.gz; do
 		echo "/dis/tests/readfault.dis $f 8192 bad.$f"

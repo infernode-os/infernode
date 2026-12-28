@@ -55,6 +55,9 @@ xd one
 strings one
 freq one
 seq 3
+stream one
+raw2iaf one
+sdr/rawiq -r 240000 < one
 mc one
 m4 one
 tcs one

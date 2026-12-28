@@ -117,8 +117,28 @@ init(nil: ref Draw->Context, argv: list of string)
 		+  bitsK + "\t" + bitsV + "\n"
 		+  encK + "\t" + encV;
 	sys->fprint(outf, "%s%s\n\n", s, pad[len s % 4]);
-	if (sys->stream(inf, outf, Sys->ATOMICIO) < 0) {
-		sys->fprint(stderr, "%s: data copy error: %r\n", progV);
+	if ((e := copy(inf, outf, Sys->ATOMICIO)) != nil) {
+		sys->fprint(stderr, "%s: %s\n", progV, e);
 		raise "fail:error";
+	}
+}
+
+# as sys->stream, which ends alike at the end of the file and at an error;
+# nil, or what went wrong
+copy(src, dst: ref Sys->FD, bsize: int): string
+{
+	buf := array[bsize] of byte;
+	for(;;){
+		n := 0;
+		r := 1;
+		while(n < len buf && (r = sys->read(src, buf[n:], len buf - n)) > 0)
+			n += r;
+		e := sys->sprint("read error: %r");
+		if(n > 0 && sys->write(dst, buf, n) != n)
+			return sys->sprint("write error: %r");
+		if(r < 0)
+			return e;
+		if(r == 0)
+			return nil;
 	}
 }

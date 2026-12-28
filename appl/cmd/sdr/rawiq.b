@@ -63,8 +63,28 @@ init(nil: ref Draw->Context, argv: list of string)
 	stdout := sys->fildes(1);
 	if(sys->write(stdout, h, len h) != len h)
 		fatal(sys->sprint("write: %r"));
-	if(sys->stream(sys->fildes(0), stdout, 64*1024) < 0)
-		fatal(sys->sprint("copy: %r"));
+	if((e := copy(sys->fildes(0), stdout, 64*1024)) != nil)
+		fatal(e);
+}
+
+# as sys->stream, which ends alike at the end of the file and at an error;
+# nil, or what went wrong
+copy(src, dst: ref Sys->FD, bsize: int): string
+{
+	buf := array[bsize] of byte;
+	for(;;){
+		n := 0;
+		r := 1;
+		while(n < len buf && (r = sys->read(src, buf[n:], len buf - n)) > 0)
+			n += r;
+		e := sys->sprint("read error: %r");
+		if(n > 0 && sys->write(dst, buf, n) != n)
+			return sys->sprint("write error: %r");
+		if(r < 0)
+			return e;
+		if(r == 0)
+			return nil;
+	}
 }
 
 # hertz, with k, M or G; 0 if not

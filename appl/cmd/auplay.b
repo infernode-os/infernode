@@ -86,8 +86,8 @@ process(f: string): int
 		sys->fprint(stderr, "%s: could not write %s: %r\n", prog, data);
 		return 0;
 	}
-	if (sys->stream(inf, df, Sys->ATOMICIO) < 0) {
-		sys->fprint(stderr, "%s: could not stream %s: %r\n", prog, data);
+	if ((e := copy(inf, df, Sys->ATOMICIO)) != nil) {
+		sys->fprint(stderr, "%s: could not stream %s to %s: %s\n", prog, f, data, e);
 		return 0;
 	}
 	return 1;
@@ -115,4 +115,24 @@ init(nil: ref Draw->Context, argv: list of string)
 	}
 	if (!ok)
 		raise "fail:error";
+}
+
+# as sys->stream, which ends alike at the end of the file and at an error;
+# nil, or what went wrong
+copy(src, dst: ref Sys->FD, bsize: int): string
+{
+	buf := array[bsize] of byte;
+	for(;;){
+		n := 0;
+		r := 1;
+		while(n < len buf && (r = sys->read(src, buf[n:], len buf - n)) > 0)
+			n += r;
+		e := sys->sprint("read error: %r");
+		if(n > 0 && sys->write(dst, buf, n) != n)
+			return sys->sprint("write error: %r");
+		if(r < 0)
+			return e;
+		if(r == 0)
+			return nil;
+	}
 }

@@ -102,6 +102,7 @@ slow or deep (`bigparse`).
 | `readjpg` `readwebp` | the same | fuzzed against Pillow's decoders |
 | `readavif` `readsvg` | the same | fuzzed for crashes (AVIF's pixels are not decoded) |
 | `brotli` | web | fuzzed against Python's |
+| `vacput` `vacget` | `venti_roundtrip_test.sh`: files of lengths round each place a pointer block fills |
 | `woff2` `outlinefont` (TrueType, CFF, Type 1) | web, `pdf` | fuzzed: a sound font's glyphs and widths by its own tables; fonts damaged inside their tables, glyph programs made at random, and fonts that ask for more than there is (`bigfont`) |
 | `pdf` | web, documents | fuzzed: a sound file's text must come back; files with every feature the reader has and numbers that are not what they should be |
 | `mdhtml` | the wiki, werc sites | fuzzed: what it makes of a stranger's Markdown (`htmlsafe`), read as a browser reads it, has no tag, attribute or address of the writer's |
@@ -209,6 +210,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `os` | the last of a command's standard error was lost, one run in seven; it never ended once no one read its output |
 | `trfs` `mntgen` | each `trfs` unmounted left a process and its export; a name looked for below one of `mntgen`'s directories left that listed for good |
 | `dbfs` `rawdbfs` | removing neighbouring records, or writing one of 10000 bytes, made a `rawdbfs` file unreadable; `dbfs` lost every record to a full disk, ended at an odd count of bytes with no newline, and left records out of its listing |
+| `vacput` `vacget` | one large file in 170 stored as its last block alone, success said and the archive not to be restored; `vacget -p` stopped at a directory not to be written in; `vacput -b` of a small number an array bounds error |
 | `install/*` | a package made and removed files wherever its names said (`../up`); updates left files behind or removed the wrong ones |
 | `install/applylog` `updatelog` `mergelog` | a server's log made, copied and removed files outside the tree; a removed file was never removed from clients; `mergelog` could not run |
 | `stat` `fstat` `dirread` | a directory's mode was equal to no int and not below zero, though it printed as one (`syscall_edge_test`) |

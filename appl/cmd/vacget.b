@@ -103,18 +103,23 @@ create(path: string, omode: int, de: ref Direntry): ref Sys->FD
 	fd := sys->create(path, omode, perm);
 	if(fd == nil)
 		return nil;
-	if(pflag) {
-		d := sys->nulldir;
-		d.uid = de.uid;
-		d.gid = de.gid;
-		d.mode = de.emode;
-		if(sys->fwstat(fd, d) != 0) {
-			warn(sprint("fwstat %s for uid/gid/mode: %r", path));
-			d.uid = d.gid = "";
-			sys->fwstat(fd, d);
-		}
-	}
+	# a directory's when it is full: it may be one not to be written in
+	if(pflag && (de.emode & Sys->DMDIR) == 0)
+		preserve(path, fd, de);
 	return fd;
+}
+
+preserve(path: string, fd: ref Sys->FD, de: ref Direntry)
+{
+	d := sys->nulldir;
+	d.uid = de.uid;
+	d.gid = de.gid;
+	d.mode = de.emode;
+	if(sys->fwstat(fd, d) != 0) {
+		warn(sprint("fwstat %s for uid/gid/mode: %r", path));
+		d.uid = d.gid = "";
+		sys->fwstat(fd, d);
+	}
 }
 
 walk(path: string, vd: ref Vacdir)
@@ -140,11 +145,14 @@ walk(path: string, vd: ref Vacdir)
 			sys->print("%s\n", newpath);
 
 		if(me != nil) {
+			dfd: ref Sys->FD;
 			if(!tflag)
-				create(newpath, Sys->OREAD, de);
+				dfd = create(newpath, Sys->OREAD, de);
 				# ignore error, possibly for already existing dir.  
 				# if creating really failed, writing files in the dir will fail later on.
 			walk(newpath, Vacdir.new(session, e, me));
+			if(pflag && dfd != nil)
+				preserve(newpath, dfd, de);
 		} else {
 			if(tflag)
 				continue;

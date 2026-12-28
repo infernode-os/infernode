@@ -116,7 +116,10 @@ init(nil: ref Draw->Context, argv: list of string)
 		+  chanK + "\t" + chanV + "\n"
 		+  bitsK + "\t" + bitsV + "\n"
 		+  encK + "\t" + encV;
-	sys->fprint(outf, "%s%s\n\n", s, pad[len s % 4]);
+	if (sys->fprint(outf, "%s%s\n\n", s, pad[len s % 4]) < 0) {
+		sys->fprint(stderr, "%s: write error: %r\n", progV);
+		raise "fail:error";
+	}
 	if ((e := copy(inf, outf, Sys->ATOMICIO)) != nil) {
 		sys->fprint(stderr, "%s: %s\n", progV, e);
 		raise "fail:error";

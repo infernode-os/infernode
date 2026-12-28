@@ -28,3 +28,11 @@ out	"\nnew\n"
 run	"install/create -o -p none P; echo $status; install/create; echo $status; install/create -o -p proto a/b; echo $status; install/wdiff none; echo $status; install/install -z; echo $status"
 file proto	"+\n"
 out	"error\nusage\nerror\nerror\nerror\n"
+# a file asked for that is not in the package was success
+run	"install/create -o -t 1000 -p proto -s v P > p1; mkdir r; install/inst -r r p1 /a /nosuch; echo $status; cat r/a; ls r/b"
+file proto	"+\n"
+file v/a	"a\n"
+file v/b	"b\n"
+out	"errors\na\n"
+status	fail
+err	"/nosuch: not in the archive"

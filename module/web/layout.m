@@ -333,6 +333,7 @@ Layout: module
 	pagenames:	fn(root: ref Box): array of string;
 	canvas:	fn(w, h: int): ref Draw->Image;	# a picture with nothing on it
 	setpins:	fn(l: list of (int, int));	# scrollers (scrollkey; 0 the viewport) last scrolled to show a node, or column -1-n: its marker is the current one
+	colfirst:	fn(root: ref Box, n, i: int): int;	# the first element that begins in column i of n's box, or after it
 	markeract:	fn(root: ref Box, c: ref Style->Computed, b: ref Box, vx, vy: int): (int, ref Box, int, int, int);	# what a click on b does, if it is a scroll marker or a scroll button (1): scrolls box (nil: the page) to x, y, for setpins' node (0: a button)
 	scrollto:	fn(b: ref Box, x, y: int): (int, int);
 	fsaspect:	fn(st: ref Style->St): real;	# font-size-adjust's number, of its font where it is from-font
@@ -351,9 +352,14 @@ Layout: module
 	# scroll targets, the ways a scroller with buttons can be scrolled
 	snapping:	fn(on: int);	# whether a layout leaves its scrollers at their snap positions: not one made while they are being scrolled
 	snapto:	fn(b: ref Box, x, y, dx, dy: int): (int, int);	# where a scroller scrolled to x, y comes to rest (Scroll Snap 1): scrolled there; dx, dy the way a person was scrolling it, 0 for none
-	snapview:	fn(root: ref Box, x, y, w, h, stay: int): (int, int);	# where the window, w by h, scrolled to x, y comes to rest; stay: it was there, and goes with what it was snapped to
+	settouched:	fn(l: list of int);	# the scrollers (their keys, 0 the page) a person or a script has scrolled: not taken to their scroll-initial-target
+	autoscrolls:	fn(): list of (int, int, int);	# where the last layout left those it scrolls itself, to snap or to a scroll-initial-target, by key; (0, x, y), first if any, the page's target
+	anchused:	fn(d: ref Dom->Doc): list of int;	# the elements layouts of it have placed others by
+	snappaging:	fn(on: int);	# scrolled by a page: to the last snap position no further than that, if there is one
+	snapdest:	fn(b, k: ref Box, x, y, dx, dy: int): (int, int);	# where snapfor would have it, left where it is
+	snapview:	fn(root: ref Box, x, y, dx, dy, w, h, stay: int): (int, int);	# where the window, w by h, scrolled to x, y comes to rest; stay: it was there, and goes with what it was snapped to
 	snaptargets:	fn(d: ref Dom->Doc): list of (int, int, int);	# what each scroller of d's is snapped to, across and down: scrollkeys, 0 the viewport or nothing
-	snapfor:	fn(b, k: ref Box, x, y: int): (int, int);	# the same, scrolled to show k, which it snaps to if k has a snap position
+	snapfor:	fn(b, k: ref Box, x, y, dx, dy: int): (int, int);	# the same, scrolled to show k, which it snaps to if k has a snap position
 	scrollmargins:	fn(b: ref Box): (int, int, int, int);	# scroll-margin: top, right, bottom, left
 	scrollpads:	fn(st: ref Style->St, w, h: int): (int, int, int, int);	# scroll-padding of a scrollport w by h, the same
 	# where the scroll-driven animations that asked are, the page

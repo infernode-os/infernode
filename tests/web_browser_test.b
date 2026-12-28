@@ -1231,6 +1231,42 @@ across(): int
 	return (hd sess.pg.scrolls).t1;
 }
 
+# what a page is told of the wheel, and may keep; the window at rest
+# where it snaps; a person's click on a link to a part of the page
+testWheelEvent(t: ref T)
+{
+	u := DIR + "wheelevent.html";
+	t.assertnil(wr("ctl", "scripts on"), "scripts on");
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	t.assertseq(titled("ready"), "ready", "its script run");
+	t.assertnil(wr("ctl", "wheel 100 50 0 60"), "over what takes it");
+	t.asserteq(sess.scroll, 0, "taken: nothing scrolls");
+	t.assertseq(titled("a60true w60true"), "a60true w60true", "told, the window's own passive");
+	sess.scrollto(0, 250);
+	for(i := 0; i < 60 && sess.scroll != 400; i++)
+		sys->sleep(50);
+	t.asserteq(sess.scroll, 400, "at rest at the nearer snap position");
+	sess.scrollto(0, 0);
+	sys->sleep(400);
+	sess.clickat(20, 220);
+	t.assertseq(titled("a60true w60true #t"), "a60true w60true #t", "hashchange told of the click");
+	nav(t, "scripts off");
+}
+
+titled(want: string): string
+{
+	s := "";
+	for(i := 0; i < 60; i++) {
+		s = rd("title");
+		if(len s > 0 && s[len s - 1] == '\n')
+			s = s[0:len s - 1];
+		if(s == want)
+			break;
+		sys->sleep(50);
+	}
+	return s;
+}
+
 testWheel(t: ref T)
 {
 	u := DIR + "wheel.html";
@@ -2012,6 +2048,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Target", testTarget);
 	run("Wheel", testWheel);
 	run("Markers", testMarkers);
+	run("WheelEvent", testWheelEvent);
 	run("Fullscreen", testFullscreen);
 	run("Standards", testStandards);
 	run("Captions", testCaptions);

@@ -750,7 +750,7 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:load";
 	}
 	testing->init();
-	env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+	env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil);
 	html->init();
 	css->init();
 	if((err := style->init()) != nil) {

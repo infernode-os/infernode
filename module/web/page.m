@@ -76,8 +76,11 @@ Page: module
 		smilnow:	real;	# the time last told by smiltick; 0 for none
 		dirs:	list of (int, int);	# which ways each scroller (a node; 0 the page) was last scrolled by an amount: sides, as Style->CSscrolled has them
 		boxasked:	int;	# its styles ask what state a scroller is in (@container scroll-state())
-		wheeling:	int;	# being scrolled by a person's wheel: what it is laid out again for meanwhile does not snap it
+		wheeling:	int;	# being scrolled by a person's wheel (1), or on its way to where a script has it go (2): what it is laid out again for meanwhile does not snap it
 		shiftx:	int;	# as shift, across
+		touched:	list of int;	# its scrollers a person or a script has scrolled (Layout->settouched)
+		autos:	list of (int, int, int);	# Layout->autoscrolls, or where scrolled since
+		automoved:	list of int;	# those a layout has scrolled, for its scripts to be told
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go

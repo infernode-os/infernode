@@ -59,7 +59,7 @@
 	T.action_sequence = (sources) => last = last.catch(() => {}).then(() => performed(sources));
 	const performed = async (sources) => {
 		const ticks = Math.max(0, ...sources.map((s) => s.actions.length));
-		let x = 0, y = 0, down = false;
+		let x = 0, y = 0, down = false, tapped = false;
 		const where = (a) => {	// from the viewport, the pointer or an element's middle
 			if (a.origin && a.origin.getBoundingClientRect) {
 				const r = a.origin.getBoundingClientRect();
@@ -69,18 +69,39 @@
 		};
 		for (let t = 0; t < ticks; t++)
 			for (const s of sources) {
-				const a = s.actions[t];
+				const a = s.actions[t], touch = s.type === 'pointer' && s.parameters && s.parameters.pointerType === 'touch';
 				switch (a && a.type) {
 				case 'pointerMove':
+					if (touch && down) {
+						// a finger that moves scrolls what is under it: here
+						// as two do, which a touch screen gives as the wheel
+						const [tx, ty] = where(a).map(Math.round), dx = x - tx, dy = y - ty;
+						if (dx || dy) {
+							await hand('wheel', x, y, dx, dy);
+							tapped = false;
+						}
+						[x, y] = [tx, ty];
+						break;
+					}
 					[x, y] = where(a).map(Math.round);
 					await hand('hover', x, y);
 					break;
 				case 'pointerDown':
 					down = true;
-					if (!a.button)
+					tapped = touch;
+					if (!a.button && !touch)
 						await hand('press', x, y);
 					break;
 				case 'pointerUp':
+					if (touch && down) {
+						if (tapped) {
+							await hand('press', x, y);
+							await hand('click', x, y);
+							await hand('release', 0, 0);
+						}
+						down = false;
+						break;
+					}
 					if (down && !a.button)
 						await hand('click', x, y);
 					await hand('release', 0, 0);

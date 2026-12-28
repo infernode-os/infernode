@@ -2118,7 +2118,7 @@ lenctx(st: ref St): ref Ctx
 {
 	env := lastenv;
 	if(env == nil)
-		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil);
 	k := dpr;
 	if(st.zoom != 1.0) {
 		env = ref *env;
@@ -7499,6 +7499,7 @@ pstate: array of int;	# by node, the last layout's
 pstateasked := 0;
 psdoc: ref Doc;
 pseidx: ref Index;	# and the rules those are of (its tree's)
+psst: ref Psest;	# what of them has the pointer and the focus
 psnode := 0;	# being computed: the element whose pseudo-elements these are
 
 setstate(a: array of int)
@@ -7577,24 +7578,61 @@ pestatesmatch(t, name, every: string): int
 	while(i < len t) {
 		for(j := i+1; j < len t && t[j] != '|'; j++)
 			;
-		case t[i+1:j] {
-		"target-current" =>
-			if(name == "column::scroll-marker") {
-				pstateasked |= 1;	# which column is current a layout knows (Layout->scrollstate)
-				if(!pecur)
-					return 0;
-			} else if(name != "scroll-marker" || !(st & Stcurrent))
-				return 0;
-		"enabled" =>
-			if(bit == 0 || !(st & bit))
-				return 0;
-		"disabled" =>
-			if(bit == 0 || st & bit)
-				return 0;
-		* =>
-			return 0;	# hovered, focused, ...: none is
-		}
+		if(!pestatein(t[i+1:j], name, st, bit))
+			return 0;
 		i = j;
+	}
+	return 1;
+}
+
+# one state, or is(), where() or not() of several
+pestatein(t, name: string, st, bit: int): int
+{
+	if(t != nil && t[len t - 1] == ')') {
+		for(k := 0; t[k] != '('; k++)
+			;
+		some := 0;
+		for((nil, l) := sys->tokenize(t[k+1:len t - 1], ","); l != nil; l = tl l)
+			some |= pestatein(hd l, name, st, bit);
+		if(t[0:k] == "not")
+			return !some;
+		return some;
+	}
+	case t {
+	"target-current" =>
+		if(name == "column::scroll-marker") {
+			pstateasked |= 1;	# which column is current a layout knows (Layout->scrollstate)
+			if(!pecur)
+				return 0;
+		} else if(name != "scroll-marker" || !(st & Stcurrent))
+			return 0;
+	"target-before" =>
+		if(name != "scroll-marker" || !(st & Stbefore))
+			return 0;
+	"target-after" =>
+		if(name != "scroll-marker" || !(st & Stafter))
+			return 0;
+	"hover" =>
+		ownstyle = 1;
+		if(psst == nil || (psst.hovern != psnode || psst.hover != name) && (name != "scroll-marker-group" || psst.group != psnode))
+			return 0;
+	"focus" or "focus-visible" or "focus-within" =>
+		ownstyle = 1;
+		if(psst == nil || t == "focus-visible" && !psst.ring)
+			return 0;
+		if(name == "scroll-marker-group") {
+			if(t != "focus-within" || psst.owner != psnode || psst.focus != "scroll-marker")
+				return 0;
+		} else if(psst.focusn != psnode || psst.focus != name)
+			return 0;
+	"enabled" =>
+		if(bit == 0 || !(st & bit))
+			return 0;
+	"disabled" =>
+		if(bit == 0 || st & bit)
+			return 0;
+	* =>
+		return 0;
 	}
 	return 1;
 }
@@ -7644,6 +7682,16 @@ cqprelude(v: array of ref Tok): (string, array of ref Tok)
 		}
 	}
 	return (nil, v);
+}
+
+# whether pseudo-element nm of n is inside n's box, so that n may be its
+# container: a scroller's markers and buttons are beside it, but the
+# page's are in the root (Overflow 5 §3)
+pseudoin(d: ref Doc, n: int, nm: string): int
+{
+	if((prefix(nm, "scroll-marker-group") || prefix(nm, "scroll-button")) && parentel(d, n) != 0)
+		return 2;	# (of its size: its style and how it is scrolled are asked all the same)
+	return 1;
 }
 
 # whether n's containers meet every condition the entry is under
@@ -7804,7 +7852,7 @@ cqone1(m: ref M, n: int, name: string, q: array of ref Tok): int
 	for(a := first; a != 0; a = cqparent(d, a)) {
 		if(cqcomp == nil || a >= len cqcomp.st || (st = cqcomp.st[a]) == nil)
 			continue;
-		if(!cqhas(st, needs) || name != nil && !strmember(name, st.cqnames))
+		if(!cqhas(st, needs) || name != nil && !strmember(name, st.cqnames) || a == n && cqself == 2 && needs & 15)
 			continue;
 		c = a;
 		break;
@@ -9461,7 +9509,7 @@ match(d: ref Doc, n: int, sel: ref Sel, env: ref Env, scope: int): int
 		init();
 	if(env == nil) {
 		if(defenv == nil)
-			defenv = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+			defenv = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil);
 		env = defenv;
 	}
 	m := lastm;
@@ -10077,6 +10125,8 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 				if(t == n)
 					return 1;
 		}
+		if(m.env.pse != nil && m.env.pse.focusn != 0 && composedcontains(d, n, m.env.pse.owner))
+			return 1;	# (a scroll marker or button of it, or of a scroller in it)
 		return composedcontains(d, n, m.env.focus);
 	"target" =>
 		return n == m.env.target;
@@ -10084,6 +10134,10 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 		return contains(d, n, m.env.target);
 	"target-current" =>
 		return stateof(n) & Stcurrent;
+	"target-before" =>
+		return stateof(n) & Stbefore;
+	"target-after" =>
+		return stateof(n) & Stafter;
 	"checked" =>
 		case nd.tag {
 		Dom->Tinput =>
@@ -11355,7 +11409,7 @@ dppxof(t: ref Tok): (int, real)
 			# of a length: em and rem are the initial 16px
 			e := lastenv;
 			if(e == nil)
-				e = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+				e = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil);
 			(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, t.kids)}, ref Ctx(16.0, 16.0, 19.2, e, 0, nil, 400, 0, 1.0, 0, nil));
 			if(!ok || l.kind != Lpx || l.pct != 0.0)
 				return (0, 0.0);	# (a percentage is of nothing here)
@@ -11503,7 +11557,7 @@ supportsdecl(v: array of ref Tok): int
 	if(idle(nm, val))
 		return 1;
 	s := St.new();
-	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0, nil);
+	ctx := ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil), 0, nil, 400, 0, 1.0, 0, nil);
 	lh := longhands(nm, val);
 	if(lh == nil)
 		return 0;
@@ -12053,7 +12107,7 @@ St.new(): ref St
 		0, nil, nil, nil, nil, 0, SBnone, 0.0, -1.0, Len(Lpx, 0.0, 50.0, nil), Len(Lpx, 0.0, 50.0, nil), nil, nil, nil, z, 0.0,
 		nil, nil, nil, 2, 2, kw(Lauto), 0, 0, 0, nil, 0, 0, 0.0, 0, 0, 0, nil, 0, 0, 0, nil, nil, nil, 0, 1.0, 1.0,
 		0, 0, 0, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, nil, 0, nil, nil, nil, nil, 0, 0, nil, nil, z,
-		0, nil, nil, nil, 0, nil, nil, 0, (-1.0, -1.0), nil, nil, 0.0, nil);
+		0, nil, nil, nil, 0, nil, nil, 0, (-1.0, -1.0), nil, nil, 0.0, nil, 0, 0, 0);
 	s.fontsize = 16.0 * dpr;
 	s.bt = s.br = s.bb = s.bl = s.outlinew = dpx(3);
 	return s;
@@ -12134,8 +12188,9 @@ keptby(l: list of (string, string)): list of (string, string)
 sawcisauto := 0;
 cisautos(): int
 {
-	return sawcisauto != 0;
+	return (sawcisauto != 0) | sawcvauto << 1;
 }
+sawcvauto := 0;	# content-visibility: auto
 
 keptof(st: ref St, pn: string): string
 {
@@ -12498,7 +12553,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 	if(sys == nil)
 		init();
 	if(env == nil)
-		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil);
 	askedof.t0 = nil;
 	s.dark = metadark = metascheme(d, env);
 	# the index reflects the media queries of one environment: this
@@ -12598,7 +12653,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 	if(sys == nil)
 		init();
 	if(env == nil)
-		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil);
 	askedof.t0 = nil;
 	metadark = metascheme(d, env);
 	root := d.root();
@@ -13188,11 +13243,11 @@ othernums(a, b: ref St): int
 		a.uamargin != b.uamargin || a.clamp != b.clamp || a.wbox != b.wbox || a.ellipsistext != b.ellipsistext || a.clipmargin != b.clipmargin ||
 		a.clipbox != b.clipbox || a.fskw != b.fskw || a.wstrim != b.wstrim || a.flexlines != b.flexlines || a.flexbalance != b.flexbalance ||
 		a.runin != b.runin || a.inlineli != b.inlineli || a.bellipsis != b.bellipsis || a.wrapavoid != b.wrapavoid || a.indenteach != b.indenteach ||
-		a.fsadjkind != b.fsadjkind || a.fsadj != b.fsadj || a.framesizing != b.framesizing || a.smgroup != b.smgroup || a.wmode != b.wmode ||
+		a.fsadjkind != b.fsadjkind || a.fsadj != b.fsadj || a.framesizing != b.framesizing || a.smgroup != b.smgroup || a.smtabs != b.smtabs || a.wmode != b.wmode ||
 		a.torient != b.torient || a.xposed != b.xposed || a.colfill != b.colfill || a.stgroup != b.stgroup || a.fitmode != b.fitmode ||
 		a.fitmethod != b.fitmethod || a.fitlimit != b.fitlimit || a.noopsz != b.noopsz || a.brkavoid != b.brkavoid || a.brkcol != b.brkcol ||
 		a.tgalign != b.tgalign || a.toplayer != b.toplayer || a.mathdepth != b.mathdepth || a.mathcompact != b.mathcompact || a.mathcramped != b.mathcramped || a.blend != b.blend ||
-		a.fontpalette != b.fontpalette || a.snaptype != b.snaptype || a.snapalign != b.snapalign || a.cvis != b.cvis || a.colsnap != b.colsnap ||
+		a.fontpalette != b.fontpalette || a.snaptype != b.snaptype || a.snapalign != b.snapalign || a.snapstop != b.snapstop || a.initarget != b.initarget || a.cvis != b.cvis || a.colsnap != b.colsnap ||
 		a.authored != b.authored || a.tform != b.tform || a.tbox != b.tbox || a.toz != b.toz || a.persp != b.persp ||
 		a.shapethresh != b.shapethresh || a.orphans != b.orphans || a.widows != b.widows || a.colwrap != b.colwrap || a.fixedin != b.fixedin ||
 		a.tcombine != b.tcombine || a.ruby != b.ruby || a.rubyp != b.rubyp || a.ilsize != b.ilsize || a.ilsink != b.ilsink ||
@@ -13450,7 +13505,7 @@ elementin(d: ref Doc, s: ref Styles, env: ref Env, n: int, any: int): ref St
 	if(sys == nil)
 		init();
 	if(env == nil)
-		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil);
 	if(n <= 0 || n >= d.n || d.nodes[n].kind != Dom->Element)
 		return nil;
 	if(!any && dom->flat(d) != nil) {
@@ -14115,7 +14170,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			c.st[n] = st;
 		for(; late != nil; late = tl late) {
 			e := hd late;
-			if(cqmatch(m, n, e.cq, 1))
+			if(cqmatch(m, n, e.cq, pseudoin(d, n, e.sel.pseudo)))
 				for(k := 0; k < len e.decls; k++)
 					pse = (e.sel.pseudo, ref Md(tierof(e.tier, e.decls[k].important, unlayered), e.sel.spec, e.order<<10 | (k & 1023), e.decls[k], proxof(e))) :: pse;
 		}
@@ -14179,7 +14234,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		for(vl := vm; vl != nil; vl = tl vl) {
 			e := hd vl;
 			nm := e.sel.pseudo;
-			if(nm != nil && e.cq != nil && !cqmatch(m, n, e.cq, 1))
+			if(nm != nil && e.cq != nil && !cqmatch(m, n, e.cq, pseudoin(d, n, nm)))
 				continue;
 			if(ishighlight(nm))
 				for(vk := 0; vk < len e.decls; vk++)
@@ -14232,7 +14287,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			st.toplayer = overlaytrans(smd, st, d, n, st.toplayer);
 	}
 	if(pse != nil) {
-		(psnode, pseidx, psdoc) = (n, idx, d);
+		(psnode, pseidx, psdoc, psst) = (n, idx, d, ctx.env.pse);
 		if(c != nil && n < len c.st)
 			c.st[n] = st;	# (their container may be the element)
 		st.selst = highlight(pse, "selection", st, st.selst, ctx);
@@ -14240,7 +14295,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	}
 	if(st.vis != nil) {
 		# and as a visited link's
-		(psnode, pseidx, psdoc) = (n, idx, d);
+		(psnode, pseidx, psdoc, psst) = (n, idx, d, ctx.env.pse);
 		v := st.vis;
 		if(vpse != nil) {
 			v.selst = highlight(vpse, "selection", v, v.selst, ctx);
@@ -14263,7 +14318,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	if(st.toplayer != 0 && st.display != Dnone) {
 		if(st.position != Pfixed)
 			st.position = Pabsolute;	# (Position 4 §3.1)
-		(psnode, pseidx, psdoc) = (n, idx, d);
+		(psnode, pseidx, psdoc, psst) = (n, idx, d, ctx.env.pse);
 		if((bd := pseudostyle(pse, "backdrop", st, ctx)) != nil) {
 			if(bd.position != Pfixed)
 				bd.position = Pabsolute;	# (backdrop-in-flow)
@@ -14275,7 +14330,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		}
 	}
 	if(pse != nil) {
-		(psnode, pseidx, psdoc) = (n, idx, d);
+		(psnode, pseidx, psdoc, psst) = (n, idx, d, ctx.env.pse);
 		if(st.base) {
 			st.pickicon = pseudostyle(pse, "picker-icon", st, ctx);
 			if((pk := pseudostyle(pse, "picker(select)", st, ctx)) != nil && pk.appearance == 4 && !listsel(d, n)) {
@@ -14859,7 +14914,7 @@ pseudostylein(pse: list of (string, ref Md), name: string, parent, bp: ref St, c
 			if((hd pse).t1.decl.name == "content")
 				content = 1;
 		}
-	if(n == 0 || !content && (name == "scroll-marker" || name == "column::scroll-marker" || every != nil))
+	if(n == 0 || !content && wantpse != name && (name == "scroll-marker" || name == "column::scroll-marker" || every != nil))
 		return nil;	# (the UA sheet's rule for every element generates nothing alone)
 	cqself = 1;
 	smd := sortmd(mds, n);
@@ -18547,7 +18602,7 @@ calctyped(t: ref Tok, ty: int, ctx: ref Ctx): (int, real)
 
 plainctx(): ref Ctx
 {
-	return ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0, nil);
+	return ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil), 0, nil, 400, 0, 1.0, 0, nil);
 }
 
 # random() (Values 5 §9): how far between its first and second, base, is
@@ -19875,7 +19930,7 @@ integer(v: array of ref Tok, ctx: ref Ctx): (int, int)
 
 wholenum(v: array of ref Tok): (int, int)
 {
-	return integer(v, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0, nil));
+	return integer(v, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil), 0, nil, 400, 0, 1.0, 0, nil));
 }
 
 blendmodes := array[] of {
@@ -20731,7 +20786,7 @@ channels(t: ref Tok): (int, array of (int, real), (int, real))
 		Kfunction =>
 			# (an angle in it as its degrees: a hue)
 			x = ref Tok(x.kind, x.s, x.n, x.flag, anglenums(x.kids));
-			e := calcexpr(x, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0, nil));
+			e := calcexpr(x, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil), 0, nil, 400, 0, 1.0, 0, nil));
 			if(e == nil)
 				return (0, nil, alpha);
 			(nil, p, pc) := fold(e);
@@ -21622,7 +21677,7 @@ mixpct(t: ref Tok): (int, real)
 	if(t.kind == Kpercent)
 		return (1, t.n);
 	if(t.kind == Kfunction && tokpct(t.kids)) {
-		e := calcexpr(t, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0), 0, nil, 400, 0, 1.0, 0, nil));
+		e := calcexpr(t, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil), 0, nil, 400, 0, 1.0, 0, nil));
 		if(e != nil) {
 			(nil, nil, pc) := fold(e);
 			return (1, fmin(100.0, fmax(0.0, pc)));
@@ -22610,7 +22665,7 @@ allprops := array[] of {
 	"row-rule-inset-junction-end", "rule-overlap", "image-orientation", "image-rendering", "cursor",
 	"pointer-events", "user-select", "appearance", "scroll-marker-group", "overflow-anchor", "scroll-target-group",
 	"anchor-name", "anchor-scope", "position-anchor", "position-area", "position-visibility", "position-try-order",
-	"position-try-fallbacks", "scroll-snap-type", "content-visibility", "scroll-snap-align", "scroll-margin-top",
+	"position-try-fallbacks", "scroll-snap-type", "content-visibility", "scroll-snap-align", "scroll-snap-stop", "scroll-initial-target", "scroll-margin-top",
 	"scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left", "scroll-padding-top", "scroll-padding-right",
 	"scroll-padding-bottom", "scroll-padding-left", "accent-color", "caret-color", "caret-shape", "scrollbar-color",
 	"scrollbar-width", "-webkit-text-fill-color", "fill", "stroke",
@@ -27109,16 +27164,28 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		else if(id == "base-select" || id == "base")
 			st.appearance = 4;	# (styleof makes it 0 and St.base)
 	"scroll-marker-group" =>
-		case id {
-		"none" => st.smgroup = 0;
-		"before" => st.smgroup = 1;
-		"after" => st.smgroup = 2;
-		* => return 0;
-		}
+		(sg, tabs) := (0, 0);
+		for(i := 0; i < len v; i++)
+			if(v[i].kind == Kident)
+				case lower(v[i].s) {
+				"before" => sg = 1;
+				"after" => sg = 2;
+				"tabs" => tabs = 1;
+				"links" => ;
+				"none" =>
+					if(len v > 1)
+						return 0;
+				* => return 0;
+				}
+			else if(v[i].kind != Kws)
+				return 0;
+		(st.smgroup, st.smtabs) = (sg, tabs);
 	"content-visibility" =>
 		case id {
 		"visible" => st.cvis = 0;
-		"auto" => st.cvis = 1;
+		"auto" =>
+			st.cvis = 1;
+			sawcvauto = 1;
 		"hidden" => st.cvis = 2;
 		* => return 0;
 		}
@@ -27135,7 +27202,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"y" => t = SNy;
 		"block" => t = SNblock;
 		"inline" => t = SNinline;
-		"both" or "pair" => t = SNboth;
+		"both" => t = SNboth;
+		"pair" => t = SNboth | SNpair;
 		* => return 0;
 		}
 		if(len x == 2)
@@ -27145,6 +27213,10 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			* => return 0;
 			}
 		st.snaptype = t;
+	"scroll-initial-target" =>
+		st.initarget = len (x := nows(v)) == 1 && x[0].kind == Kident && lower(x[0].s) == "nearest";
+	"scroll-snap-stop" =>
+		st.snapstop = len (x := nows(v)) == 1 && x[0].kind == Kident && lower(x[0].s) == "always";
 	"scroll-snap-align" =>
 		x := nows(v);
 		if(len x < 1 || len x > 2)
@@ -27515,7 +27587,7 @@ tracklen(t: ref Tok): (int, Len)
 		return (0, px(0.0));
 	env := lastenv;
 	if(env == nil)
-		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0);
+		env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil);
 	e := calcexpr(t, ref Ctx(16.0, 16.0, 19.2, env, 1, nil, 400, 0, 1.0, 0, nil));
 	if(e == nil)
 		return (0, px(0.0));
@@ -27601,7 +27673,8 @@ families(v: array of ref Tok): list of string
 				if(nm == "")
 					nm = "\u0001";	# the empty name, a name as any other (font-palette-empty-font-family); "" is nil
 				case lower(nm) {
-				"serif" or "sans-serif" or "monospace" or "cursive" or "fantasy" or "math" or "emoji" or "fangsong" =>
+				"serif" or "sans-serif" or "monospace" or "cursive" or "fantasy" or "math" or "emoji" or "fangsong" or
+				"system-ui" or "ui-serif" or "ui-sans-serif" or "ui-monospace" or "ui-rounded" =>
 					nm = "\"" + nm;	# quoted, a font's name and not the generic family (quoted-generic-ignored)
 				}
 			Kident =>
@@ -28801,7 +28874,7 @@ copyprop(d, s: ref St, nm: string)
 	"pointer-events" => d.pointer = s.pointer;
 	"user-select" => d.usersel = s.usersel;
 	"appearance" => d.appearance = s.appearance;
-	"scroll-marker-group" => d.smgroup = s.smgroup;
+	"scroll-marker-group" => (d.smgroup, d.smtabs) = (s.smgroup, s.smtabs);
 	"overflow-anchor" => d.noanchor = s.noanchor;
 	"scroll-target-group" => d.stgroup = s.stgroup;
 	"anchor-name" => d.ancname = s.ancname;
@@ -28814,6 +28887,8 @@ copyprop(d, s: ref St, nm: string)
 	"scroll-snap-type" => d.snaptype = s.snaptype;
 	"content-visibility" => d.cvis = s.cvis;
 	"scroll-snap-align" => d.snapalign = s.snapalign;
+	"scroll-snap-stop" => d.snapstop = s.snapstop;
+	"scroll-initial-target" => d.initarget = s.initarget;
 	"scroll-margin-top" or "scroll-margin-right" or "scroll-margin-bottom" or "scroll-margin-left" =>
 		a := array[4] of {* => 0};
 		if(d.smargin != nil)

@@ -37,6 +37,19 @@ Style: module
 		active:	int;		# element being clicked
 		target:	int;		# element named by the URL fragment
 		scripting:	int;	# its scripts run (the scripting media feature: enabled)
+		pse:	ref Psest;	# what the pointer and the focus are on, when it is a scroll marker or button
+	};
+	# (each its element and which pseudo-element of it: "scroll-marker",
+	# "scroll-button(inline-end)"; the focus's scroller, and whether it
+	# came by the keyboard)
+	Psest: adt {
+		hovern:	int;
+		hover:	string;
+		focusn:	int;
+		focus:	string;
+		owner:	int;
+		ring:	int;
+		group:	int;	# the scroller whose ::scroll-marker-group is hovered
 	};
 
 	# length kinds
@@ -245,7 +258,7 @@ Style: module
 	WMhtb, WMvrl, WMvlr, WMsrl, WMslr, WMslrin: con iota;	# (WMslrin: layout's own, sideways-lr inside another vertical mode)
 
 	# scroll-snap-type (Scroll Snap 1 §4.1)
-	SNx, SNy, SNblock, SNinline, SNmandatory: con 1 << iota;
+	SNx, SNy, SNblock, SNinline, SNmandatory, SNpair: con 1 << iota;
 	SNboth: con SNx|SNy;
 
 	# gap decorations (Gaps 1): the rules of one axis's gaps.  Each of
@@ -548,6 +561,9 @@ Style: module
 		tftoks:	array of ref Css->Tok;	# transform's functions as they were given, or mixed
 		wfrac:	real;	# font-weight: what of it weight has not (150.25)
 		trysig:	string;	# what tries was made of: position-try-order and -fallbacks, with the @position-try rules they name
+		smtabs:	int;	# scroll-marker-group: tabs
+		snapstop:	int;	# scroll-snap-stop: always
+		initarget:	int;	# scroll-initial-target: nearest
 	};
 
 	# Scroll-driven animations (Scroll-driven Animations 1): the
@@ -847,13 +863,13 @@ Style: module
 	# @container conditions are of these (the viewport's until known)
 	setcontainers:	fn(sizes: array of (int, int));
 	setcqasked:	fn();	# as if one was (the pass before did not answer it)
-	cisautos:	fn(): int;	# whether any style made has had contain-intrinsic-size: auto
+	cisautos:	fn(): int;	# whether any style made has had contain-intrinsic-size: auto (1) or content-visibility: auto (2)
 	transformtext:	fn(st: ref St): string;	# transform's functions, lengths in px, "" where they are mixed as a matrix
 	keptof:	fn(st: ref St, prop: string): string;	# one of St.kept, or its initial value
 	containersasked:	fn(): int;	# whether a condition was evaluated since the last call
 	# state only a layout knows, by node (Layout->scrollstate): a scroll
 	# target that is current, the ways a scroller can be scrolled
-	Stcurrent, Stbs, Stis, Stie, Stbe:	con 1 << iota;
+	Stcurrent, Stbs, Stis, Stie, Stbe, Stbefore, Stafter:	con 1 << iota;	# (below 1 << 8: a column's number is above them)
 	# a box's own, for scroll-state() and anchored(): sides (top 1, right 2,
 	# bottom 4, left 8) at each of these places, the axes it is snapped on
 	# (across 1, down 2), and its fallback in use, from 1

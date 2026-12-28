@@ -138,6 +138,7 @@ placeholder(b: ref B, n: int): int
 
 anchseen := 0;	# a box that is an anchor or is positioned by one has been made
 snaps := 0;	# a box with a scroll-snap-type has been made
+inits := 0;	# or one with a scroll-initial-target
 behinds := 0;	# a box with a backdrop-filter has been made
 mixes := 0;	# a box with a mix-blend-mode has been made: paint looks for them
 
@@ -149,6 +150,8 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 		behinds = 1;
 	if(st != nil && st.snaptype != 0)
 		snaps = 1;
+	if(st != nil && st.initarget)
+		inits = 1;
 	if(st != nil && (st.anch != 0 || st.ancname != nil))
 		anchseen = 1;
 	mb: ref Mbox;
@@ -6385,6 +6388,8 @@ lay(root: ref Box, width, height: int)
 	(layvw, layvh) = (width, height);
 	orthc = nil;
 	ancs = nil;
+	if(ancusedoc != curdoc)
+		(ancuses, ancusedoc) = (nil, curdoc);
 	ancdefs = nil;
 	ancfols = nil;
 	ancfixed = 0;
@@ -6475,6 +6480,9 @@ lay(root: ref Box, width, height: int)
 	stuckf = nil;
 	stucka = nil;
 	applyscrolls(root);
+	autosl = nil;
+	if(inits)
+		initall(root);
 	if(snaps)
 		snapall(root);
 	else if(snappeds != nil)
@@ -6552,7 +6560,7 @@ colcur(box: ref Box, mc: ref Mc, nc: int): int
 	a := array[nc] of ref Sttarget;
 	pos := array[nc] of int;
 	for(i := 0; i < nc; i++) {
-		a[i] = ref Sttarget(i, mcx(mc, i), 0, mc.w, ch, box);
+		a[i] = ref Sttarget(i, mcx(mc, i), 0, mc.w, ch, box, 0);
 		t := a[i];
 		p := sx;
 		if(t.x < sx || t.w > cw)
@@ -7623,6 +7631,8 @@ areaback(b: ref Box, pad: int): (int, int)
 				iy = ey;	# (and its rows, turned over: grid-overflow-001)
 			break;
 		}
+	if(rx && b.st.dirrtl && (mc := mcof(b)) != nil && mc.n > 1 && (e := b.bl + b.pl + mcx(mc, mc.want - mc.nc)) < ix)
+		ix = e;	# (as areasize)
 	(lx, ly) := (0, 0);
 	if(rx)
 		lx = min(mx - b.bl, ix - b.bl - pad * b.pl);
@@ -8071,6 +8081,7 @@ Snaparea: adt {
 	align:	int;
 	r:	Rect;	# with its scroll-margin, from the padding box's corner, as if not scrolled
 	b:	ref Box;
+	stop:	int;	# scroll-snap-stop: always
 };
 
 nosnap := 0;
@@ -8123,9 +8134,110 @@ snaptargets(d: ref Doc): list of (int, int, int)
 	return r;
 }
 
+paging := 0;
+notpast := 0;	# snapnear's
+
+snappaging(on: int)
+{
+	paging = on;
+}
+
 snapping(on: int)
 {
 	nosnap = !on;
+}
+
+touched: list of int;
+autosl: list of (int, int, int);
+
+settouched(l: list of int)
+{
+	touched = l;
+}
+
+autoscrolls(): list of (int, int, int)
+{
+	r: list of (int, int, int);
+	for(l := autosl; l != nil; l = tl l)
+		r = hd l :: r;
+	return r;
+}
+
+# scroller k left at x, y by the layout itself
+autoscrolled(k, x, y: int)
+{
+	r: list of (int, int, int);
+	for(l := autosl; l != nil; l = tl l)
+		if((hd l).t0 != k)
+			r = hd l :: r;
+	for(autosl = nil; r != nil; r = tl r)
+		autosl = hd r :: autosl;
+	autosl = (k, x, y) :: autosl;
+}
+
+# A scroller no one has scrolled is where the first element in it with a
+# scroll-initial-target is shown (Scroll Snap 2 3)
+initall(b: ref Box)
+{
+	if(b.st != nil && b.st.initarget && b.pse == 0 && b.kind != Ktext && b.node != 0)
+		initto(b);
+	for(i := 0; i < len b.kids; i++)
+		initall(b.kids[i]);
+	if(b.orth != nil)
+		initall(b.orth);
+}
+
+initto(k: ref Box)
+{
+	r := Rect((0, 0), (k.w, k.h));
+	p := k;
+	if(k.kind == Kinline) {
+		for(; p != nil && p.kind == Kinline; p = p.parent)
+			;
+		if(p == nil)
+			return;
+		got := 0;
+		for(i := 0; i < len p.lines; i++) {
+			fr := p.lines[i].frags;
+			for(j := 0; j < len fr; j++)
+				for(q := fr[j].box; q != nil && q != p; q = q.parent)
+					if(q == k) {
+						f := Rect((fr[j].x, fr[j].y), (fr[j].x + fr[j].w, fr[j].y + fr[j].h));
+						if(got++)
+							f = r.combine(f);
+						r = f;
+						break;
+					}
+		}
+		if(got == 0)
+			return;
+		if(isscroller(p))
+			r = r.addpt((p.x, p.y));	# (from its corner, as what is below has it)
+	}
+	for(q := p; q != nil && (q == k || !isscroller(q) || q.kind == Kinline); q = q.parent)
+		r = r.addpt((q.x, q.y));
+	key := 0;
+	if(q != nil) {
+		if(q == p && p != k)
+			r = r.subpt((p.x, p.y));
+		key = scrollkey(q);
+	}
+	for(l := autosl; l != nil; l = tl l)
+		if((hd l).t0 == key)
+			return;
+	for(t := touched; t != nil; t = tl t)
+		if(hd t == key)
+			return;
+	x, y: int;
+	if(q == nil) {
+		(mt, nil, nil, ml) := scrollmargins(k);
+		(x, y) = (r.min.x - ml, r.min.y - mt);
+	} else {
+		(sx, sy) := scrollxy(q);
+		(x, y) = showat(q, r.addpt((sx - q.bl, sy - q.bt)), k, k.st.snapalign);
+		(x, y) = scrollto(q, x, y);
+	}
+	autoscrolled(key, x, y);
 }
 
 snapall(b: ref Box)
@@ -8139,7 +8251,8 @@ snapall(b: ref Box)
 		if((areas := snapareas(b)) != nil) {
 			(x, y) = snappos(b, x, y, 0, 0, areas, snappedof(curdoc, scrollkey(b)));
 			nowsnapped(curdoc, scrollkey(b), snapgot[0], snapgot[1]);
-			scrollto(b, x, y);
+			(x, y) = scrollto(b, x, y);
+			autoscrolled(scrollkey(b), x, y);
 		} else
 			nowsnapped(curdoc, scrollkey(b), 0, 0);
 	} else if(snappeds != nil && b.node != 0 && isscroller(b) && !istag(b, Dom->Thtml))
@@ -8184,19 +8297,61 @@ scrollpads(st: ref St, w, h: int): (int, int, int, int)
 
 snapto(b: ref Box, x, y, dx, dy: int): (int, int)
 {
+	if(b != nil && (in := b.orth) != nil && isscroller(in)) {	# (as scrollto)
+		ax, ay: int;
+		if(clockwise(in)) {
+			(ax, ay) = snapto(in, y, -x, dy, -dx);
+			return (-ay, ax);
+		}
+		(ax, ay) = snapto(in, -y, x, -dy, dx);
+		return (ay, -ax);
+	}
+	(x0, y0) := (x - dx, y - dy);
 	(x, y) = scrollto(b, x, y);
 	if(b == nil || b.orth != nil || !isscroller(b) || b.st.snaptype == 0)
 		return (x, y);
+	if(dx != 0)
+		dx = x - x0;	# (as far as it goes)
+	if(dy != 0)
+		dy = y - y0;
 	return snapamong(b, x, y, dx, dy, snapareas(b));
 }
 
-snapfor(b, k: ref Box, x, y: int): (int, int)
+snapdest(b, k: ref Box, x, y, dx, dy: int): (int, int)
 {
+	if(b != nil && (in := b.orth) != nil && isscroller(in)) {
+		ax, ay: int;
+		if(clockwise(in)) {
+			(ax, ay) = snapdest(in, k, y, -x, dy, -dx);
+			return (-ay, ax);
+		}
+		(ax, ay) = snapdest(in, k, -y, x, -dy, dx);
+		return (ay, -ax);
+	}
+	(ox, oy) := scrollxy(b);
+	was := snappeds;
+	(x, y) = snapfor(b, k, x, y, dx, dy);
+	snappeds = was;
+	scrollto(b, ox, oy);
+	return (x, y);
+}
+
+snapfor(b, k: ref Box, x, y, dx, dy: int): (int, int)
+{
+	if(b != nil && (in := b.orth) != nil && isscroller(in)) {
+		ax, ay: int;
+		if(clockwise(in)) {
+			(ax, ay) = snapfor(in, k, y, -x, dy, -dx);
+			return (-ay, ax);
+		}
+		(ax, ay) = snapfor(in, k, -y, x, -dy, dx);
+		return (ay, -ax);
+	}
 	if(k == nil || b == nil || b.orth != nil || !isscroller(b) || b.st.snaptype == 0 || k.st == nil || k.st.snapalign == 0)
-		return snapto(b, x, y, 0, 0);
+		return snapto(b, x, y, dx, dy);
 	for(p := k.parent; p != nil && p != b; p = p.parent)
 		if(isscroller(p))
-			return snapto(b, x, y, 0, 0);	# (its place in p's)
+			return snapto(b, x, y, dx, dy);	# (its place in p's)
 	(x, y) = scrollto(b, x, y);
 	(x, y) = snapamong(b, x, y, 0, 0, snapareaof(b, k, 0));
 	return snapto(b, x, y, 0, 0);
@@ -8211,7 +8366,7 @@ snapamong(b: ref Box, x, y, dx, dy: int, areas: list of ref Snaparea): (int, int
 	return scrollto(b, x, y);
 }
 
-snapview(root: ref Box, x, y, w, h, stay: int): (int, int)
+snapview(root: ref Box, x, y, dx, dy, w, h, stay: int): (int, int)
 {
 	if(root == nil || root.st == nil)
 		return (x, y);
@@ -8221,7 +8376,7 @@ snapview(root: ref Box, x, y, w, h, stay: int): (int, int)
 	}
 	l: list of ref Snaparea;
 	for(il := inner(root); il != nil; il = tl il)
-		l = snapwalk(hd il, root, root.x, root.y, l);
+		l = snapwalk(hd il, root, root.x, root.y, nil, l);
 	if(l == nil) {
 		nowsnapped(curdoc, 0, 0, 0);
 		return (x, y);
@@ -8231,7 +8386,7 @@ snapview(root: ref Box, x, y, w, h, stay: int): (int, int)
 	was: ref Snapped;
 	if(stay)
 		was = snappedof(curdoc, 0);
-	(x, y) = snapwithin(l, ty, x, y, 0, 0, w, h, scrollpads(root.st, w, h), leftof(root), max(0, pw - w), 0, max(0, height(root) - h), root.st.dirrtl, 0, was);
+	(x, y) = snapwithin(l, ty, x, y, dx, dy, w, h, scrollpads(root.st, w, h), leftof(root), max(0, pw - w), 0, max(0, height(root) - h), root.st.dirrtl, 0, was);
 	nowsnapped(curdoc, 0, snapgot[0], snapgot[1]);
 	return (x, y);
 }
@@ -8270,7 +8425,7 @@ snappos(b: ref Box, x, y, dx, dy: int, areas: list of ref Snaparea, was: ref Sna
 	(sx, sy) := (ty & Style->SNx, ty & Style->SNy);
 	if(b.st.xposed && vert(b.st.wmode))
 		(sx, sy) = (sy, sx);
-	m := ty & Style->SNmandatory;
+	m := ty & (Style->SNmandatory | Style->SNpair);
 	if(sx)
 		m |= Style->SNx;
 	if(sy)
@@ -8287,18 +8442,31 @@ snapwithin(areas: list of ref Snaparea, ty, x, y, dx, dy, cw, ch: int, pads: (in
 	sx := ty & (Style->SNx | Style->SNinline);
 	sy := ty & (Style->SNy | Style->SNblock);
 	snapgot[0] = snapgot[1] = 0;
+	if(ty & Style->SNpair) {	# (only what is snapped to both ways)
+		both: list of ref Snaparea;
+		for(; areas != nil; areas = tl areas)
+			if((hd areas).align & 3 && (hd areas).align >> 2 & 3)
+				both = hd areas :: both;
+		for(; both != nil; both = tl both)
+			areas = hd both :: areas;
+	}
 	wx, wy: list of ref Snaparea;
 	if(was != nil) {
 		if(sx)
 			wx = areaof1(areas, was.x, 0);
 		if(sy)
 			wy = areaof1(areas, was.y, 1);
+		# (scrolled about in one larger than the snapport: chosen again)
+		if(wx != nil && (hd wx).r.dx() > cw - pl - pr)
+			wx = nil;
+		if(wy != nil && (hd wy).r.dy() > ch - pt - pb)
+			wy = nil;
 		if(wx != nil && wy != nil && (hd wx).b != (hd wy).b) {
 			# moved so that they are not in view together: one is
 			# kept (snap-to-different-targets)
 			(ar, br) := ((hd wx).r, (hd wy).r);
-			tx := snapaxis(wx, 0, x, 0, pl, cw - pl - pr, xlo, xhi, -16r3fffffff, 16r3fffffff, 1, rx);
-			ty1 := snapaxis(wy, 1, y, 0, pt, ch - pt - pb, ylo, yhi, -16r3fffffff, 16r3fffffff, 1, ry);
+			(nil, tx, nil) := snapaxis(wx, 0, x, 0, pl, cw - pl - pr, xlo, xhi, -16r3fffffff, 16r3fffffff, 1, rx);
+			(nil, ty1, nil) := snapaxis(wy, 1, y, 0, pt, ch - pt - pb, ylo, yhi, -16r3fffffff, 16r3fffffff, 1, ry);
 			if(ar.max.y <= ty1 + pt || ar.min.y >= ty1 + ch - pb || br.max.x <= tx + pl || br.min.x >= tx + cw - pr)
 				wx = nil;
 		}
@@ -8323,18 +8491,40 @@ snapwithin(areas: list of ref Snaparea, ty, x, y, dx, dy, cw, ch: int, pads: (in
 		if(near != nil && near.align & 3 && near.align >> 2 & 3) {
 			one := near :: nil;
 			snapgot[0] = snapgot[1] = scrollkey(near.b);
-			return (snapaxis(one, 0, x, 0, pl, cw - pl - pr, xlo, xhi, near.r.min.y, near.r.max.y, 1, rx),
-				snapaxis(one, 1, y, 0, pt, ch - pt - pb, ylo, yhi, near.r.min.x, near.r.max.x, 1, ry));
+			(nil, x, nil) = snapaxis(one, 0, x, 0, pl, cw - pl - pr, xlo, xhi, near.r.min.y, near.r.max.y, 1, rx);
+			(nil, y, nil) = snapaxis(one, 1, y, 0, pt, ch - pt - pb, ylo, yhi, near.r.min.x, near.r.max.x, 1, ry);
+			return (x, y);
 		}
 	}
+	must := ty & Style->SNmandatory;
+	xa, ya: ref Snaparea;
+	okx := 0;
+	oky := 0;
 	if(wy != nil)
-		y = snapaxis(wy, 1, y, 0, pt, ch - pt - pb, ylo, yhi, -16r3fffffff, 16r3fffffff, 1, ry);
-	else if(sy)
-		y = snapaxis(areas, 1, y, dy, pt, ch - pt - pb, ylo, yhi, x + pl, x + cw - pr, ty & Style->SNmandatory, ry);
+		(nil, y, ya) = snapaxis(wy, 1, y, 0, pt, ch - pt - pb, ylo, yhi, -16r3fffffff, 16r3fffffff, 1, ry);
 	if(wx != nil)
-		x = snapaxis(wx, 0, x, 0, pl, cw - pl - pr, xlo, xhi, -16r3fffffff, 16r3fffffff, 1, rx);
-	else if(sx)
-		x = snapaxis(areas, 0, x, dx, pl, cw - pl - pr, xlo, xhi, y + pt, y + ch - pb, ty & Style->SNmandatory, rx);
+		(nil, x, xa) = snapaxis(wx, 0, x, 0, pl, cw - pl - pr, xlo, xhi, -16r3fffffff, 16r3fffffff, 1, rx);
+	(x1, y1) := (x, y);
+	if(wy == nil && sy)
+		(oky, y1, ya) = snapaxis(areas, 1, y, dy, pt, ch - pt - pb, ylo, yhi, x + pl, x + cw - pr, must, ry);
+	if(wx == nil && sx)
+		(okx, x1, xa) = snapaxis(areas, 0, x, dx, pl, cw - pl - pr, xlo, xhi, y + pt, y + ch - pb, must, rx);
+	if(ty & Style->SNpair && (okx || oky) && xa != ya) {
+		# one of them, both ways: the nearest as the crow flies, or
+		# the one most the way it was scrolled
+		a := xa;
+		if(!okx || oky && nearerpair(ya, xa, x, y, dx, dy, pl, cw - pl - pr, xlo, xhi, rx, pt, ch - pt - pb, ylo, yhi, ry))
+			a = ya;
+		(nil, x1) = snapplace(a, 0, pl, cw - pl - pr, xlo, xhi, a.r.min.y, a.r.max.y, rx);
+		(nil, y1) = snapplace(a, 1, pt, ch - pt - pb, ylo, yhi, a.r.min.x, a.r.max.x, ry);
+	} else if(okx && oky && (xa.r.max.y <= y1 + pt || xa.r.min.y >= y1 + ch - pb || ya.r.max.x <= x1 + pl || ya.r.min.x >= x1 + cw - pr)) {
+		# not in view together: the nearer, and what is with it the other way
+		if(max(x1 - x, x - x1) <= max(y1 - y, y - y1))
+			(nil, y1, ya) = snapaxis(areas, 1, y, dy, pt, ch - pt - pb, ylo, yhi, x1 + pl, x1 + cw - pr, must, ry);
+		else
+			(nil, x1, xa) = snapaxis(areas, 0, x, dx, pl, cw - pl - pr, xlo, xhi, y1 + pt, y1 + ch - pb, must, rx);
+	}
+	(x, y) = (x1, y1);
 	ax, ay: list of ref Snaparea;
 	if(sy)
 		ay = snapsat(areas, 1, y, pt, ch - pt - pb, ylo, yhi, x + pl, x + cw - pr, ry);
@@ -8349,6 +8539,28 @@ snapwithin(areas: list of ref Snaparea, ty, x, y, dx, dy, cw, ch: int, pads: (in
 	else
 		snapgot[0] = snapchoice(ax, ay);
 	return (x, y);
+}
+
+# whether a scroller asked to go to x, y, by dx, dy if that was said,
+# goes to area a rather than b (scroll-snap-type: pair)
+nearerpair(a, b: ref Snaparea, x, y, dx, dy, pl, sw, xlo, xhi, rx, pt, sh, ylo, yhi, ry: int): int
+{
+	d := array[2] of real;
+	for(i := 0; i < 2; i++) {
+		if(i == 1)
+			a = b;
+		(nil, ax) := snapplace(a, 0, pl, sw, xlo, xhi, a.r.min.y, a.r.max.y, rx);
+		(nil, ay) := snapplace(a, 1, pt, sh, ylo, yhi, a.r.min.x, a.r.max.x, ry);
+		if(dx == 0 && dy == 0) {
+			d[i] = real (ax - x) * real (ax - x) + real (ay - y) * real (ay - y);
+			continue;
+		}
+		(vx, vy) := (real (ax - x + dx), real (ay - y + dy));
+		d[i] = 2.0;
+		if(vx != 0.0 || vy != 0.0)
+			d[i] = -(vx * real dx + vy * real dy) / math->sqrt(vx * vx + vy * vy);	# (less the cosine, by as much for each)
+	}
+	return d[0] < d[1];
 }
 
 areaof1(l: list of ref Snaparea, key, down: int): list of ref Snaparea
@@ -8373,13 +8585,27 @@ snapsat(l: list of ref Snaparea, down, at, pad, size, lo, hi, c0, c1, rtl: int):
 	for(; l != nil; l = tl l) {
 		if((hd l).b == nil)
 			continue;
-		(ok, p) := snapplace(hd l, down, at, pad, size, lo, hi, c0, c1, rtl);
-		if(ok && p == at)
+		(ok, p) := snapplace(hd l, down, pad, size, lo, hi, c0, c1, rtl);
+		(p0, p1, nil, nil, nil) := alongaxis(hd l, down);
+		if(ok && (p == at || p1 - p0 > size && p0 <= at + pad && p1 >= at + pad + size))
 			r = hd l :: r;
 	}
 	b: list of ref Snaparea;
-	for(; r != nil; r = tl r)
+	for(all := r; r != nil; r = tl r) {
+		# (scrolled about in two, one in the other: the inner)
+		(p0, p1, nil, nil, nil) := alongaxis(hd r, down);
+		(nil, p) := snapplace(hd r, down, pad, size, lo, hi, c0, c1, rtl);
+		if(p1 - p0 > size && p != at) {
+			for(o := all; o != nil; o = tl o) {
+				(o0, o1, nil, nil, nil) := alongaxis(hd o, down);
+				if(o1 - o0 > size && o1 - o0 < p1 - p0 && o0 >= p0 && o1 <= p1)
+					break;
+			}
+			if(o != nil)
+				continue;
+		}
 		b = hd r :: b;
+	}
 	return b;
 }
 
@@ -8409,10 +8635,28 @@ snapchoice(l, other: list of ref Snaparea): int
 		for(ol = other; ol != nil; ol = tl ol)
 			if((hd ol).b == a.b)
 				s |= 1;
-		if(s >= bs)
+		if(s > bs || s == bs && !treebefore(best.b.node, a.b.node))
 			(best, bs) = (a, s);
 	}
 	return scrollkey(best.b);
+}
+
+# whether a comes before b in the document
+treebefore(a, b: int): int
+{
+	if(curdoc == nil || a == b || nodein(a, b))
+		return 0;
+	if(nodein(b, a))
+		return 1;
+	for(; a > 0; a = curdoc.nodes[a].parent)
+		if((p := curdoc.nodes[a].parent) > 0 && nodein(b, p))
+			break;
+	if(a <= 0)
+		return 0;
+	for(n := curdoc.nodes[a].next; n != 0; n = curdoc.nodes[n].next)
+		if(nodein(b, n))
+			return 1;
+	return 0;
 }
 
 # whether n is a or in it
@@ -8426,50 +8670,137 @@ nodein(n, a: int): int
 	return 0;
 }
 
-# down: the axis; at, the offset asked for, in lo..hi; pad, the
-# snapport's start in the scrollport, and size, how long it is; c0, c1
-# what shows across it
-snapaxis(l: list of ref Snaparea, down, at, way, pad, size, lo, hi, c0, c1, must, rtl: int): int
+# down: the axis; at, the offset asked for, in lo..hi, which way it was
+# come by (0: only where to was said); pad, the snapport's start in the
+# scrollport, and size, how long it is; c0, c1 what shows across it.
+# Whether there is a snap position, it, and whose.
+#
+# Said how far, not where to, it goes on that way: to the nearest
+# position past where it began, and past no area of scroll-snap-stop:
+# always; the other way too if there is none (Scroll Snap 1 6.3)
+snapaxis(l: list of ref Snaparea, down, at, way, pad, size, lo, hi, c0, c1, must, rtl: int): (int, int, ref Snaparea)
 {
-	best := at;
-	bd := -1;
-	for(; l != nil; l = tl l) {
-		(ok, p) := snapplace(hd l, down, at, pad, size, lo, hi, c0, c1, rtl);
-		if(!ok)
-			continue;
-		if(way > 0 && p <= at - way || way < 0 && p >= at - way)
-			continue;	# (behind where a person's scroll began)
-		dist := p - at;
-		if(dist < 0)
-			dist = -dist;
-		if(!must && dist > size / 3)
-			continue;
-		if(bd < 0 || dist < bd)
-			(bd, best) = (dist, p);
+	ok := 0;
+	p: int;
+	a: ref Snaparea;
+	if(way != 0 && paging) {
+		notpast = 1;
+		(ok, p, a) = snapnear(l, down, at, way, 0, pad, size, lo, hi, c0, c1, 1, rtl);
+		notpast = 0;
 	}
-	return best;
+	if(!ok)
+		(ok, p, a) = snapnear(l, down, at, way, 0, pad, size, lo, hi, c0, c1, must, rtl);
+	if(way != 0) {
+		(ok1, p1, a1) := snapnear(l, down, at, way, 1, pad, size, lo, hi, c0, c1, must, rtl);
+		if(ok1 && (!ok || way > 0 && p1 < p || way < 0 && p1 > p))
+			(ok, p, a) = (ok1, p1, a1);
+		if(!ok && must)
+			(ok, p, a) = snapnear(l, down, at, 0, 0, pad, size, lo, hi, c0, c1, must, rtl);
+	}
+	if(!ok)
+		return (0, at, nil);
+	return (1, p, a);
 }
 
-# where a scroller at at is to be for area a to be at its snap position
-snapplace(a: ref Snaparea, down, at, pad, size, lo, hi, c0, c1, rtl: int): (int, int)
+# the snap position nearest at, or with stops, of the areas it does not
+# go past, nearest where it began
+snapnear(l: list of ref Snaparea, down, at, way, stops, pad, size, lo, hi, c0, c1, must, rtl: int): (int, int, ref Snaparea)
 {
-	(p0, p1, q0, q1) := (a.r.min.x, a.r.max.x, a.r.min.y, a.r.max.y);
-	al := a.align >> 2 & 3;
-	if(down) {
-		(p0, p1, q0, q1) = (q0, q1, p0, p1);
-		al = a.align & 3;
+	got: ref Snaparea;
+	best := at;
+	bd := -1;
+	from := at;
+	if(stops)
+		from = at - way;
+	for(il := l; il != nil; il = tl il) {
+		a := hd il;
+		if(stops && !a.stop)
+			continue;
+		(ok, p) := snapplace(a, down, pad, size, lo, hi, c0, c1, rtl);
+		if(!ok)
+			continue;
+		for(i := 0; i < 2; i++) {
+			if(i == 1) {
+				# larger than the snapport: anywhere in it (6.2.1)
+				if(stops)
+					break;
+				(ok, p) = snapcover(a, l, down, at, pad, size, lo, hi, c0, c1);
+				if(!ok)
+					break;
+			}
+			if(way > 0 && p <= at - way || way < 0 && p >= at - way)
+				continue;	# (behind where it began)
+			if(notpast && (way > 0 && p > at || way < 0 && p < at))
+				continue;
+			dist := p - from;
+			if(dist < 0)
+				dist = -dist;
+			if(!must && dist > size / 3)
+				continue;
+			if(bd < 0 || dist < bd)
+				(bd, best, got) = (dist, p, a);
+		}
 	}
+	return (bd >= 0, best, got);
+}
+
+alongaxis(a: ref Snaparea, down: int): (int, int, int, int, int)
+{
+	if(down)
+		return (a.r.min.y, a.r.max.y, a.r.min.x, a.r.max.x, a.align & 3);
+	return (a.r.min.x, a.r.max.x, a.r.min.y, a.r.max.y, a.align >> 2 & 3);
+}
+
+# where in area a, if it is larger than the snapport and so may be
+# scrolled about in, a scroller comes to rest nearest at: with no other
+# area showing in part, clear of those that would where it can be
+snapcover(a: ref Snaparea, l: list of ref Snaparea, down, at, pad, size, lo, hi, c0, c1: int): (int, int)
+{
+	(p0, p1, nil, nil, nil) := alongaxis(a, down);
+	if(p1 - p0 <= size)
+		return (0, 0);
+	(r0, r1) := (max(p0 - pad, lo), min(p1 - pad - size, hi));
+	if(r0 > r1)
+		return (0, 0);
+	if(at < r0)
+		return (1, r0);
+	if(at > r1)
+		return (1, r1);
+	(e0, e1) := (r0, r1);
+	s := at + pad;
+	for(; l != nil; l = tl l) {
+		if(hd l == a)
+			continue;
+		(b0, b1, q0, q1, al) := alongaxis(hd l, down);
+		if(al == 0 || q1 <= c0 || q0 >= c1 || b1 <= s || b0 >= s + size || b0 <= s && b1 >= s + size)
+			continue;
+		if(b0 <= s)
+			e0 = max(e0, b1 - pad);
+		else
+			e1 = min(e1, b0 - pad - size);
+	}
+	if(at < e0)
+		at = e0;
+	else if(at > e1)
+		at = e1;
+	if(at < r0 || at > r1)
+		return (0, 0);
+	return (1, at);
+}
+
+# where a scroller is to be for area a to be at its snap position
+snapplace(a: ref Snaparea, down, pad, size, lo, hi, c0, c1, rtl: int): (int, int)
+{
+	(p0, p1, q0, q1, al) := alongaxis(a, down);
 	if(rtl)	# (the axis runs the other way in this frame)
 		al = swapside(al);
-	if(al == 0 || q1 <= c0 || q0 >= c1)
+	if(al == 0 || q1 < c0 || q0 > c1)	# (what only touches its edge is in view, as Chromium has it)
 		return (0, 0);
 	p := p0 - pad;
 	case al {
 	2 =>	p = p1 - pad - size;
 	3 =>	p = (p0 + p1 - size) / 2 - pad;
 	}
-	if(p1 - p0 > size && p0 <= at + pad && p1 >= at + pad + size)
-		p = at;	# larger than the snapport, and filling it: anywhere in it (§6.2.1)
 	if(p < lo)
 		p = lo;
 	if(p > hi)
@@ -8482,19 +8813,30 @@ snapareas(b: ref Box): list of ref Snaparea
 	(sx, sy) := scrollxy(b);
 	l: list of ref Snaparea;
 	for(il := inner(b); il != nil; il = tl il)
-		l = snapwalk(hd il, b, sx - b.bl, sy - b.bt, l);
+		l = snapwalk(hd il, b, sx - b.bl, sy - b.bt, nil, l);
 	if(b.st.colsnap != 0 && (mc := mcof(b)) != nil)
 		for(i := 0; i < mc.n; i++)
-			l = ref Snaparea(b.st.colsnap, colrect(mc, i), nil) :: l;
+			l = ref Snaparea(b.st.colsnap, colrect(mc, i), nil, 0) :: l;
 	return l;
 }
 
-snapwalk(k, b: ref Box, x, y: int, l: list of ref Snaparea): list of ref Snaparea
+# (m: where the transforms of what k is in, up to b, put things)
+snapwalk(k, b: ref Box, x, y: int, m: array of real, l: list of ref Snaparea): list of ref Snaparea
 {
 	x += k.x;
 	y += k.y;
 	if(k.kind == Ktext || k.kind == Kinline)
 		return l;
+	above := m;
+	if(k.st != nil && k.st.translated) {
+		move := array[] of {1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -real x, -real y, 0.0, 1.0};
+		t := shape->mul(tfmatrix(k), move);
+		(move[12], move[13]) = (real x, real y);
+		t = shape->mul(move, t);
+		if(m != nil)
+			t = shape->mul(m, t);
+		m = t;
+	}
 	if(k.st != nil && k.st.snapalign != 0 && k.node != 0) {
 		r := Rect((x, y), (x + k.w, y + k.h));
 		if(mcs != nil) {
@@ -8503,26 +8845,73 @@ snapwalk(k, b: ref Box, x, y: int, l: list of ref Snaparea): list of ref Snapare
 				(ax, ay) = (ax + p.x, ay + p.y);
 			(sx, sy) := scrollxy(b);
 			o := Point(ax + b.bl - sx, ay + b.bt - sy);	# (from the page's corner, as incols has it)
-			r = (hd incols(k, r.addpt(o), b.parent)).subpt(o);
+			rl := incols(k, r.addpt(o), b.parent);	# (what is in several columns: all of it)
+			if(k.st.translated && tl rl != nil) {
+				# (each of them turned about its own middle: multicol-003)
+				m = above;
+				tr: list of Rect;
+				for(; rl != nil; rl = tl rl) {
+					f := hd rl;
+					tr = tfrect(tfmatrixof(k, f.dx(), f.dy()), Rect((0, 0), (f.dx(), f.dy()))).addpt(f.min) :: tr;
+				}
+				rl = tr;
+			}
+			for(r = hd rl; tl rl != nil; rl = tl rl)
+				r = r.combine(hd tl rl);
+			r = r.subpt(o);
 		}
+		if(m != nil)
+			r = tfrect(m, r);
 		(mt, mr, mb, ml) := scrollmargins(k);
 		r = Rect((r.min.x - ml, r.min.y - mt), (r.max.x + mr, r.max.y + mb));
-		l = ref Snaparea(k.st.snapalign, r, k) :: l;
+		l = ref Snaparea(k.st.snapalign, r, k, k.st.snapstop) :: l;
 	}
 	if(isscroller(k))
 		return l;
 	# (what is positioned is in the pos list of what it is placed in, so
 	# past a scroller between, which does not scroll it)
 	for(il := inner(k); il != nil; il = tl il)
-		l = snapwalk(hd il, b, x, y, l);
+		l = snapwalk(hd il, b, x, y, m, l);
 	return l;
 }
 
 # where a scroller must be scrolled to for an area at r (as Snaparea's)
 # to be at its start
+# the first element, in the order of the document, that begins in
+# column i of n's box or one after it; 0 for none
+colfirst(root: ref Box, n, i: int): int
+{
+	mc: ref Mc;
+	for(l := boxes(root, n); l != nil && mc == nil; l = tl l)
+		if((hd l).pse == 0)
+			mc = mcof(hd l);
+	if(mc == nil)
+		return 0;
+	return colfirst1(root, mc, n, i);
+}
+
+colfirst1(root: ref Box, mc: ref Mc, n, i: int): int
+{
+	for(k := curdoc.nodes[n].first; k != 0; k = curdoc.nodes[k].next) {
+		if(curdoc.nodes[k].kind != Dom->Element)
+			continue;
+		for(l := boxes(root, k); l != nil; l = tl l)
+			if((hd l).pse == 0) {
+				if(colhas(mc, hd l) >= i)
+					return k;
+				break;
+			}
+		if((r := colfirst1(root, mc, k, i)) != 0)
+			return r;
+	}
+	return 0;
+}
+
 # where column i is, from its scroller's padding box
 colrect(mc: ref Mc, i: int): Rect
 {
+	if(mc.box.st.dirrtl)
+		i = mc.want - 1 - i;	# (as mcoff)
 	x := mc.box.pl + mcx(mc, i);
 	return Rect((x, mc.box.pt), (x + mc.w, mc.box.pt + mc.colh));
 }
@@ -8587,14 +8976,29 @@ markeract(root: ref Box, c: ref Style->Computed, b: ref Box, vx, vy: int): (int,
 		if((hd l).pse == 0 && isscroller(hd l) && (hd l).kind != Kinline)
 			sc = hd l;
 	if(iscolmarker(c, b)) {
-		if(sc == nil || (mc := mcof(sc)) == nil)
+		mc: ref Mc;
+		for(l = boxes(root, n); l != nil; l = tl l)
+			if((hd l).pse == 0 && mc == nil)
+				mc = mcof(hd l);
+		if(mc == nil)
 			return none;
 		i := 0;
 		for(j := 0; j < len b.parent.kids && b.parent.kids[j] != b; j++)
 			if(iscolmarker(c, b.parent.kids[j]))
 				i++;
-		(x, nil) := showat(sc, colrect(mc, i), nil, sc.st.colsnap);
-		return (1, sc, x, 0, -1 - i);
+		if(sc != nil) {
+			(x, nil) := showat(sc, colrect(mc, i), nil, sc.st.colsnap);
+			return (1, sc, x, 0, -1 - i);
+		}
+		# in the scroller the multicol box is in (column-scroll-marker-010)
+		(x, y) := (mc.box.bl, mc.box.bt);
+		for(p := mc.box; p != nil && (p == mc.box || !isscroller(p) || p.kind == Kinline); p = p.parent)
+			(x, y) = (x + p.x, y + p.y);
+		if(p == nil)
+			return none;
+		(sx, sy) := scrollxy(p);
+		(x, y) = showat(p, colrect(mc, i).addpt((x - p.bl + sx, y - p.bt + sy)), nil, mc.box.st.colsnap);
+		return (1, p, x, y, 0);
 	}
 	if(c.sbutton != nil && (sb := c.sbutton[n]) != nil)
 		for(i := 0; i < len sb; i++)
@@ -8654,7 +9058,7 @@ snapwalk1(b, k: ref Box): list of ref Snaparea
 	y -= b.bt;
 	for(p := k.parent; p != nil && p != b; p = p.parent)
 		(x, y) = (x + p.x, y + p.y);
-	return snapwalk(k, b, x, y, nil);
+	return snapwalk(k, b, x, y, nil, nil);
 }
 
 laying := 0;	# in lay(): it sticks them once all are scrolled
@@ -22041,10 +22445,25 @@ anchorby(l: ref L, k, cb: ref Box, nm: string): ref Box
 	kscope := scoperof(ks, nm);
 	for(a = ancs; a != nil; a = tl a) {
 		b := (hd a).b;
-		if(b != k && b.st.ancname != nil && names(b.st.ancname, nm) && scoperof((hd a).scopes, nm) == kscope && anchorlaid(l, k, b, cb))
+		if(b != k && b.st.ancname != nil && names(b.st.ancname, nm) && scoperof((hd a).scopes, nm) == kscope && anchorlaid(l, k, b, cb)) {
+			for(u := ancuses; u != nil && hd u != b.node; u = tl u)
+				;
+			if(u == nil)
+				ancuses = b.node :: ancuses;
 			return b;
+		}
 	}
 	return nil;
+}
+
+ancuses: list of int;	# (of every layout of it: one tries again only what it last came to)
+ancusedoc: ref Doc;
+
+anchused(d: ref Doc): list of int
+{
+	if(d != ancusedoc)
+		return nil;
+	return ancuses;
 }
 
 # the default anchor of k, positioned by st
@@ -22543,12 +22962,18 @@ svgnum(n: int, a: string): real
 # b's transform, about its border box's corner
 tfmatrix(b: ref Box): array of real
 {
-	(tw, th) := (real b.w, real b.h);
+	return tfmatrixof(b, b.w, b.h);
+}
+
+# or as large as w by h, as one of its fragments is
+tfmatrixof(b: ref Box, w, h: int): array of real
+{
+	(tw, th) := (real w, real h);
 	tfs := b.st.tfs;
 	if(tfs == nil)
 		tfs = array[] of {ref Style->Tf(Style->TFtranslate, nil, b.st.tx, b.st.ty, nil, nil)};
 	(ox, oy) := (b.st.tox.resolve(tw), b.st.toy.resolve(th));
-	m := shape->transform(moved(b, tfs, Rect((0, 0), (b.w, b.h)), ox, oy), tw, th, ox, oy, b.st.toz);
+	m := shape->transform(moved(b, tfs, Rect((0, 0), (w, h)), ox, oy), tw, th, ox, oy, b.st.toz);
 	if((p := elparent(b)) != nil && p.st.persp >= 0.0) {
 		(px, py) := (0, 0);
 		for(q := b; q != nil && q != p; q = q.parent)
@@ -27064,6 +27489,7 @@ inlineintrinsic(b: ref Box): (int, int)
 	(cs, ce) := (0.0, 0.0);	# the start and end edges of the boxes open that clone them on each line: on every piece
 	afsp := 0;	# just past a breaking space: a box's closing edge here ends the line before
 	held := 0.0;	# the word before that space, with the closing edges after it
+	gluedw := 0;	# what word ends with may not be wrapped after
 	nsp := 0.0;	# collapsible unbreakable spaces at the word's end: counted once content follows
 	# text-indent: the first line starts past it, and its first word
 	# with it (a percentage is cyclic here: none; text-indent-intrinsic-*)
@@ -27203,15 +27629,23 @@ inlineintrinsic(b: ref Box): (int, int)
 			tabx0 = tabfrom(it.box, line + sp);
 			(kmn, kmx) := contribution(it.box);
 			tabx0 = otab;
-			if(real kmn + pre > mn)
-				mn = real kmn + pre;
+			glue := 0;	# (where lines may not wrap it is one with what is beside it)
+			if((ap := it.box.parent) != nil)
+				glue = ap.st.whitespace == Style->Wnowrap || ap.st.whitespace == Style->Wpre;
+			if(!glue || !gluedw)
+				word = 0.0;
+			word += real kmn + pre;
+			if(word > mn)
+				mn = word;
+			if(!glue)
+				word = 0.0;
+			gluedw = glue;
 			pre = 0.0;
 			# as it advances the line (boxfrac), its margins' fractions too
 			k := it.box;
 			line += sp + real kmx + kidfrac(k, kmx) + mfrac(k.st.ml, k.ml, 0) + mfrac(k.st.mr, k.mr, 0);
 			trail = 0.0;
 			sp = 0.0;
-			word = 0.0;
 			edge = cs;
 			content = 1;
 		Ibreak =>
@@ -27243,6 +27677,10 @@ inlineintrinsic(b: ref Box): (int, int)
 			}
 			line += real kmx;
 		}
+		if(it.kind == Iword || it.kind == Ispace)
+			gluedw = it.nowrap;
+		else if(it.kind == Ibreak)
+			gluedw = 0;
 		if(it.kind != Iword)
 			prevw = nil;
 		if(it.kind != Ispace && it.kind != Iclose)
@@ -53680,6 +54118,7 @@ Sttarget: adt {
 	node:	int;
 	x, y, w, h:	int;	# its border box in its scroller's, as if not scrolled
 	scroller:	ref Box;
+	align:	int;	# its scroll-snap-align
 };
 sttargets: list of ref Sttarget;
 stlinks: list of (int, int);	# a group's link and its scroll-target-group element
@@ -53714,7 +54153,7 @@ showmarker(g: ref Box, r: array of int)
 			y += ky;
 		else if(ky + k.h > ch)
 			y += min(ky, ky + k.h - ch);
-		snapfor(g, k, x, y);
+		snapfor(g, k, x, y, 0, 0);
 		return;
 	}
 }
@@ -54339,6 +54778,11 @@ scrollstate(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int
 			ml = t :: ml;
 	}
 	stcurrent(ml, r);
+	for(l = ml; l != nil; l = tl l)	# those before the current one, and after it
+		if(r[(hd l).node] & Style->Stcurrent)
+			for(l1 := ml; l1 != nil; l1 = tl l1)
+				if((hd l1).scroller == (hd l).scroller)
+					r[(hd l1).node] |= besides((hd l1).node, (hd l).node);
 	# a scroll-target-group's links: the elements they name, by group
 	groups: list of int;
 	for(ll := stlinks; ll != nil; ll = tl ll)
@@ -54373,8 +54817,12 @@ scrollstate(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int
 		cur := array[d.n] of {* => 0};
 		stcurrent(tl0, cur);
 		for(; gl != nil; gl = tl gl)
-			if(cur[(hd gl).t1])
+			if(cur[(hd gl).t1]) {
 				r[(hd gl).t0] |= Style->Stcurrent;
+				for(ll = stlinks; ll != nil; ll = tl ll)
+					if((hd ll).t1 == g)
+						r[(hd ll).t0] |= besides((hd ll).t0, (hd gl).t0);
+			}
 	}
 	# a multicol scroller's current column, above the bits: its
 	# ::column::scroll-marker's (column-scroll-marker-007)
@@ -54451,7 +54899,7 @@ scrollstate(root: ref Box, c: ref Style->Computed, vx, vy: int): array of int
 		if(root.st.snaptype != 0 && root.orth == nil) {
 			al: list of ref Snaparea;
 			for(il := inner(root); il != nil; il = tl il)
-				al = snapwalk(hd il, root, root.x, root.y, al);
+				al = snapwalk(hd il, root, root.x, root.y, nil, al);
 			ty := root.st.snaptype;
 			snapped(cr, al, ty & (Style->SNx|Style->SNinline), ty & (Style->SNy|Style->SNblock), vx, vy, vw, vh, scrollpads(root.st, vw, vh), l0, max(0, pw - vw), 0, max(0, ph - vh), root.st.dirrtl, 0);
 		}
@@ -54604,10 +55052,10 @@ stwalk(b, scroller: ref Box, ox, oy, group: int, c: ref Style->Computed, d: ref 
 			if((id := d.attr(n, "id")) != nil)
 				stids = (id, n) :: stids;
 		}
-		if(!(stseen[n] & 1) && b.kind != Kinline && scroller == nil) {
+		if(b.pse == 0 && !(stseen[n] & 1) && b.kind != Kinline && scroller == nil) {
 			stseen[n] |= 1;
-			sttargets = ref Sttarget(n, x, y, b.w, b.h, nil) :: sttargets;
-		} else if(!(stseen[n] & 1) && b.kind != Kinline) {
+			sttargets = ref Sttarget(n, x, y, b.w, b.h, nil, b.st.snapalign) :: sttargets;
+		} else if(b.pse == 0 && !(stseen[n] & 1) && b.kind != Kinline) {
 			stseen[n] |= 1;
 			(sx, sy) := scrollxy(scroller);
 			q := Rect((x, y), (x + b.w, y + b.h));
@@ -54618,7 +55066,7 @@ stwalk(b, scroller: ref Box, ox, oy, group: int, c: ref Style->Computed, d: ref 
 					(ax, ay) = (ax + p.x, ay + p.y);
 				q = (hd incols(b, q.addpt((ax, ay)), scroller.parent)).subpt((ax, ay));
 			}
-			sttargets = ref Sttarget(n, q.min.x - scroller.bl + sx, q.min.y - scroller.bt + sy, q.dx(), q.dy(), scroller) :: sttargets;
+			sttargets = ref Sttarget(n, q.min.x - scroller.bl + sx, q.min.y - scroller.bt + sy, q.dx(), q.dy(), scroller, b.st.snapalign) :: sttargets;
 		}	# (an inline box: where its first fragment is, below)
 	}
 	if(isscroller(b) && b.kind != Kinline) {
@@ -54643,10 +55091,10 @@ stwalk(b, scroller: ref Box, ox, oy, group: int, c: ref Style->Computed, d: ref 
 			fr := b.lines[i].frags;
 			for(j := 0; j < len fr; j++)
 				for(k := fr[j].box; k != nil && k != b; k = k.parent)
-					if(k.kind == Kinline && k.node > 0 && k.node < len stseen && !(stseen[k.node] & 1)) {
+					if(k.kind == Kinline && k.pse == 0 && k.node > 0 && k.node < len stseen && !(stseen[k.node] & 1)) {
 						stseen[k.node] |= 1;
 						f := fr[j];
-						sttargets = ref Sttarget(k.node, x - scroller.bl + sx + f.x, y - scroller.bt + sy + f.y, f.w, f.h, scroller) :: sttargets;
+						sttargets = ref Sttarget(k.node, x - scroller.bl + sx + f.x, y - scroller.bt + sy + f.y, f.w, f.h, scroller, k.st.snapalign) :: sttargets;
 					}
 		}
 	}
@@ -54720,10 +55168,13 @@ stcurrent(l: list of ref Sttarget, r: array of int)
 			# scrolled to show it: the marker of the nearest element
 			# around it that has one (Overflow 5 §3.3)
 			t := 0;
-			for(; t == 0 && pn > 0; pn = curdoc.nodes[pn].parent)
+			for(pa := pn; t == 0 && pa > 0; pa = curdoc.nodes[pa].parent)
 				for(i = 0; i < len a; i++)
-					if(a[i].node == pn)
-						t = pn;
+					if(a[i].node == pa)
+						t = pa;
+			for(i = 0; i < len a && t == 0 && a[0].node < pn && !hascolmarkers(sc); i++)	# or the last before it
+				if(i + 1 == len a || a[i+1].node > pn)
+					t = a[i].node;
 			if(t != 0) {
 				r[t] |= Style->Stcurrent | Stpinned;
 				continue;
@@ -54752,7 +55203,13 @@ stcurrent(l: list of ref Sttarget, r: array of int)
 		for(i = 0; i < len a; i++) {
 			t := a[i];
 			p := sx;	# nearest: where it is, if it is in view
-			if(t.x < sx || t.w > cw)
+			if(sh <= ch)	# (scrolled only across: where it is snapped to, or its start)
+				case t.align >> 2 & 3 {
+				2 =>	p = t.x + t.w - cw;
+				3 =>	p = t.x + (t.w - cw) / 2;
+				* =>	p = t.x;
+				}
+			else if(t.x < sx || t.w > cw)
 				p = t.x;
 			else if(t.x + t.w > sx + cw)
 				p = t.x + t.w - cw;
@@ -54762,6 +55219,25 @@ stcurrent(l: list of ref Sttarget, r: array of int)
 		if(len a > 0 && a[0].node < len r)
 			r[a[0].node] |= Style->Stcurrent;
 	}
+}
+
+# whether b's columns have markers (colcur chooses among those too)
+hascolmarkers(b: ref Box): int
+{
+	for(l := colgs; l != nil && b != nil; l = tl l)
+		if((hd l).box == b)
+			return 1;
+	return 0;
+}
+
+# a marker, beside the current one of its group: :target-before or -after
+besides(n, cur: int): int
+{
+	if(n < cur)
+		return Style->Stbefore;
+	if(n > cur)
+		return Style->Stafter;
+	return 0;
 }
 
 stpick(a: array of ref Sttarget, pos: array of int, at, size, range: int): array of ref Sttarget

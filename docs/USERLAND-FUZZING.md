@@ -58,7 +58,6 @@ says so.
 
 | Command | State |
 |---|---|
-| `webgrab` | `webgrab_test.sh`, a server that misleads it |
 | `gunzip` `gzip` | fuzzed both ways against zlib, damaged input too |
 | `gettar` `lstar` `puttar` `tarfs` | fuzzed against tarfile; damaged archives, names leading out |
 | `tcs` (every character set of convcs(2)) | fuzzed against Python's codecs |
@@ -100,6 +99,7 @@ slow or deep (`bigparse`).
 | `url` | web, git | fuzzed against urlsplit and urljoin |
 | `mailparse` `rfc822` | mail | fuzzed |
 | `readgif` `readpng` `pngload` `readxbitmap` `readpicfile` `imgload` (PPM) | web, mail, documents | fuzzed: files written from pixels in every form of the format must come back as them |
+| `webgrab` | `webgrab_test.sh`, a server that misleads it |
 | `readjpg` `readwebp` | the same | fuzzed against Pillow's decoders |
 | `readavif` `readsvg` | the same | fuzzed for crashes (AVIF's pixels are not decoded) |
 | `brotli` | web | fuzzed against Python's |
@@ -140,7 +140,6 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `tail` | bytes that are no UTF-8 written changed; `-c` past the file's start printed nothing; a newline at the start of a block read printed the whole file |
 | `tr` `cmp` `wc` `fmt` | `-c` past the map; `-s` that printed; four-byte characters; the indent left out of the length |
 | `gunzip` | the second member of a file left out, silently |
-| `webgrab` | a form's password sent again to every picture in the answer; https fetched in clear; a line break in a picture's name a header; a page over 8K damaged; a long name an exception; the proxy never worked; success when cut short |
 | `gzip` | nothing in gave a file no other program reads |
 | `gettar` `lstar` | "blocksize error" from a pipe; a damaged header ended the one, and the other did not stop; `-R` dropped the leading `/` |
 | `puttar` | the last block kept bytes of an earlier one |
@@ -158,6 +157,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `adict` | a match chosen by its number opened the one after; Next at the last entry left the window on nothing; on macOS it ran Acme's `Dict` for `dict` and found nothing |
 | `json` | `set` of a member there already removed it |
 | `readgif` | an interlaced picture below the screen's top was an array bounds error; a transparent colour went on to the next picture; a bad file left a process |
+| `webgrab` | a form's password sent again to every picture in the answer; https fetched in clear; a line break in a picture's name a header; a page over 8K damaged; a long name an exception; the proxy never worked; success when cut short |
 | `readpng` | a stream cut into small IDATs died or waited for good; a transparent grey of two or four bits cleared another; small interlaced images lost their alpha |
 | `pngload` | a large image cut short waited for good |
 | `readpicfile` | a size past memory was never answered |

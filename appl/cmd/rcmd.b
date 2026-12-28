@@ -3,6 +3,7 @@ implement Rcmd;
 include "sys.m";
 include "draw.m";
 include "arg.m";
+include "string.m";
 include "keyring.m";
 include "security.m";
 include "lenddev.m";
@@ -65,13 +66,18 @@ init(nil: ref Draw->Context, argv: list of string)
 	addr := hd argv;
 	argv = tl argv;
 
-	args := "";
-	while(argv != nil){
-		args += " " + hd argv;
-		argv = tl argv;
+	# rstyxd(8) takes the line apart as quoted words.  One argument is a
+	# whole command line, as it stands; several are the words, quoted:
+	# "rm 'my file'" removed my and file.
+	args := "sh";
+	if(len argv == 1)
+		args = hd argv;
+	else if(argv != nil){
+		str := load String String->PATH;
+		if(str == nil)
+			badmodule(String->PATH);
+		args = str->quoted(argv);
 	}
-	if(args == "")
-		args = "sh";
 
 	kr: Keyring;
 	au: Auth;
@@ -82,8 +88,13 @@ init(nil: ref Draw->Context, argv: list of string)
 		au = load Auth Auth->PATH;
 		if(au == nil)
 			badmodule(Auth->PATH);
-		if (keyfile == nil)
-			keyfile = "/usr/" + user() + "/keyring/default";
+		if (keyfile == nil) {
+			kd := "/usr/" + user() + "/keyring/";
+			keyfile = kd + netmkaddr(addr, "tcp", "");
+			(n, nil) := sys->stat(keyfile);
+			if(n < 0)
+				keyfile = kd + "default";
+		}
 	}
 
 	(ok, c) := sys->dial(netmkaddr(addr, "tcp", "rstyx"), nil);

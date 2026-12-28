@@ -41,7 +41,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		each = 1;
 		argv = tl argv;
 	}
-	if(argv == nil || (hd argv)[0] == '-'){
+	if(argv == nil || hd argv != nil && (hd argv)[0] == '-'){
 		sys->fprint(stderr, "usage: nn/loss [-e] net [file ...]\n");
 		raise "fail:usage";
 	}

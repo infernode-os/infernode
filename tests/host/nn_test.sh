@@ -92,6 +92,7 @@ nn/loss $E/n.nn $E/named > $E/nloss.out; echo LOSS-\$status
 nn/loss $E/a.nn $E/lin
 nn/loss -e $E/two.nn $E/lin2
 nn/loss $E/n.nn $E/ask >[2] /dev/null; echo LSHORT-\$status
+nn/loss '' $E/lin >[2] $E/noname; echo NONAME-\$status
 RUN
 printf 'nn 1\ninputs 1\ndense 1 linear\nw\n2\nb\n0\n' > "$W/a.nn"
 out=$(emu -c1 -r"$ROOT" sh $E/loss.sh)
@@ -103,6 +104,7 @@ check "a loss a line, small, named" "$(awk '$1 < 0.001 { n++ } END { print n }' 
 check "loss copies the names" "$(sed 's/^[^#]*//' "$W/nloss.out" | tr '\n' '|')" "# a|# b c||# d|"
 check "2x at 1 against 3: loss 1" "$(echo "$out" | grep -c '^1 # one$')" 1
 check "each output's error with -e" "$(echo "$out" | grep -c '^0 1 # p$')" 1
+check "a net with no name refused" "$(echo "$out" | grep -c '^NONAME-net')" 1
 check "a line with no outputs refused by loss" "$(echo "$out" | grep -c '^LSHORT-.')" 1
 
 # a held file: a third number a pass, the loss on it

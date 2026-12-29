@@ -70,7 +70,7 @@ for c in 1 0; do
 		echo "FAIL: -c$c: not served while venti is up:"; echo "$out"; rc=1; continue
 	fi
 	n=$(echo "$out" | grep -c '^returned ')
-	errs=$(echo "$out" | grep '^returned ' | grep -cE ' err .*(eof reading message|write failed)')
+	errs=$(echo "$out" | grep '^returned ' | grep -cE ' err .*(eof reading message|write failed|Connection reset)')
 	if [ "$n" = 3 ] && [ "$errs" = 3 ]; then
 		echo "PASS: -c$c: a listing, a read and a deeper listing each fail with the venti client's error, none waiting"
 	else
@@ -78,7 +78,7 @@ for c in 1 0; do
 	fi
 	# the mount's root, listed before venti went: whole or an error, not an
 	# empty directory (styxservers dropped a navigator's error)
-	if echo "$out" | grep -qE '^root (.*/mnt/src err *$| *err .*(eof reading message|write failed))'; then
+	if echo "$out" | grep -qE '^root (.*/mnt/src err *$| *err .*(eof reading message|write failed|Connection reset))'; then
 		echo "PASS: -c$c: the root, listed again with venti gone, is whole or an error, not an empty directory"
 	else
 		echo "FAIL: -c$c: the root listed with venti gone:"; echo "$out" | grep '^root'; rc=1

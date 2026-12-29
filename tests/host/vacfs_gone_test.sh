@@ -32,6 +32,7 @@
 [ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
 
 rc=0
+mkdir -p "$ROOT/tmp"
 mute() {	# mode, first of five ports
 	D=$ROOT/tmp/vacfsmute$1
 	rm -rf "$D"; mkdir -p "$D/src/d1/d2"

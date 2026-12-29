@@ -92,6 +92,9 @@ def kill(p):
 		os.killpg(p.pid, signal.SIGKILL)
 	except ProcessLookupError:
 		pass
+	except PermissionError:	# macOS: of one that has exited and is not yet waited for
+		if p.poll() is None:
+			raise
 	return p.communicate()[0].decode(errors="replace")
 
 def run(cmds):

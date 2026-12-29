@@ -227,7 +227,7 @@ for c in ${1:-1 0}; do
 		out=$(emu "$card $I/rel2 2")
 		out=$(emu "$card")
 		check "N: the next in the other copy" '^running b 2$'
-		python3 "$ROOT/tests/host/dist_cuts.py" "$EMU" "$ROOT" "$S" $c || rc=1
+		python3 "$ROOT/tests/host/dist_cuts.py" "$EMU" "$ROOT" "$S" $c || { echo "FAIL: -c$c: dist_cuts.py, by a FAIL above or its own end"; rc=1; }
 	else
 		echo "SKIP: -c$c: N, K: no python3"
 	fi

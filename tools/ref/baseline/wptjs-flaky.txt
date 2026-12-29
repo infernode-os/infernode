@@ -34,9 +34,22 @@ dom/nodes/moveBefore/continue-css-animation-left.html
 dom/nodes/moveBefore/continue-css-animation-transform.html
 html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.transfercontrol.to.offscreen.w.html
 scroll-animations/animation-trigger/animation-trigger-once-play-state.tentative.html
-scroll-animations/scroll-timelines/effect-updateTiming.html
 # 2026-12-26: failed under the full run's load, passed alone 3x on the gated build
 css/css-fonts/crash-large-grapheme-cluster.html
 css/css-transitions/properties-value-inherit-001.html
 # 2026-12-27: failed under the full run's load, passed alone 3x on the gated build
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-cloned.html
+# 2026-12-29: one long page of its time: its last subtests are out of time under load, and one of them alone in two runs of three
+scroll-animations/scroll-timelines/effect-updateTiming.html
+# 2026-12-29: failed under the full run's load, passed alone 3x on the gated build
+css/css-overflow/scroll-markers/column-scroll-marker-focus-001.html
+css/css-writing-modes/forms/text-input-vertical-overflow-no-scroll.html
+html/browsers/origin/cross-origin-objects/window-location-and-location-href-cross-realm-set.html
+html/canvas/element/manual/fill-and-stroke-styles/canvas_colorsandstyles_createlineargradient_001.htm
+html/canvas/offscreen/manual/filter/offscreencanvas.filter.w.html
+html/interaction/focus/focusgroup/tentative/reading-flow-navigation/partial-reordering.html
+html/semantics/forms/constraints/infinite_backtracking.tentative.html
+intersection-observer/v2/delay-test.html
+scroll-animations/view-timelines/view-timeline-range-large-subject.html
+scroll-animations/view-timelines/view-timeline-range.html
+web-animations/animation-model/keyframe-effects/effect-value-replaced-animations.html

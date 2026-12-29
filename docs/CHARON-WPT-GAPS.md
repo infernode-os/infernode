@@ -2,18 +2,18 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29373 of 30767. Of the 1394 it fails, 695 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 145 | 117 |
-| Not looked into yet (Chromium passes) | 162 | 162 |
+| Not looked into yet (Chromium passes) | 164 | 164 |
 | Features Charon lacks | 402 | 287 |
 | Needs the user's decision (data, fonts) | 17 | 17 |
 | Needs more of the test harness | 44 | 11 |
 | Sub-pixel placement (held) | 79 | 78 |
 | Cannot pass with the tests beside them | 25 | 23 |
-| Failing in Chromium too | 520 | 0 |
+| Failing in Chromium too | 525 | 0 |
 
 ## Bugs, known
 
@@ -226,7 +226,7 @@ Charon passes 29373 of 30767. Of the 1394 it fails, 695 pass in Chrome or Edge (
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (162)
+- Not looked into yet (164)
   - **C** `css/css-borders/border-shape/border-shape-outline-with-border-double-ellipse.html`
   - **C** `css/css-borders/border-shape/border-shape-stroke-from-border.html`
   - **C** `css/css-conditional/container-queries/custom-layout-container-001.https.html`
@@ -355,10 +355,12 @@ Charon passes 29373 of 30767. Of the 1394 it fails, 695 pass in Chrome or Edge (
   - **C** `html/semantics/menu/tentative/menu-elements-pseudo-ordering.html`
   - **C** `html/semantics/menu/tentative/menu-from-button-default-style.html`
   - **C** `html/semantics/menu/tentative/menuitem-anchor-positioning.html`
+  - **C** `intersection-observer/cross-origin-tall-iframe-rendering.sub.html`
   - **C** `mathml/presentation-markup/operators/mo-lspace-rspace-2.html`
   - **C** `mathml/relations/html5-tree/href-click-001.html`
   - **C** `mathml/relations/html5-tree/href-click-002.html`
   - **C** `mathml/relations/html5-tree/link-color-001.html`
+  - **C** `resize-observer/iframe-same-origin.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-img-element.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-last-wins.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-overflow-clamped-nonzero-origin.html`
@@ -1118,7 +1120,7 @@ Charon passes 29373 of 30767. Of the 1394 it fails, 695 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (520)
+- Fails in Chrome and Edge too; not looked into (525)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1475,6 +1477,10 @@ Charon passes 29373 of 30767. Of the 1394 it fails, 695 pass in Chrome or Edge (
   - `css/mediaqueries/at-custom-media-basic.html`
   - `css/mediaqueries/viewport-script-dynamic.html`
   - `css/selectors/user-invalid-form-submission-invalidation.html`
+  - `custom-elements/form-associated/ElementInternals-reportValidity-bubble.html`
+  - `custom-elements/many-slots-crash.html`
+  - `editing/edit-context/edit-context-canvas-caret.tentative.html`
+  - `editing/plaintext-only/backspace-end-of-plaintext-only-pre.html`
   - `html/canvas/element/filters/2d.filter.canvasFilterObject.dropShadow.tentative.html`
   - `html/canvas/element/filters/2d.filter.layers.dropShadow.tentative.html`
   - `html/canvas/element/manual/filters/svg-filter-lh-rlh.html`
@@ -1513,7 +1519,6 @@ Charon passes 29373 of 30767. Of the 1394 it fails, 695 pass in Chrome or Edge (
   - `html/semantics/forms/the-select-element/customizable-select/standalone-option-no-shadow-tree-after-select.html`
   - `html/semantics/forms/the-select-element/customizable-select/standalone-option-no-shadow-tree.html`
   - `html/semantics/grouping-content/the-li-element/grouping-li-reftest-007.html`
-  - `intersection-observer/cross-origin-tall-iframe-rendering.sub.html`
   - `mathml/presentation-markup/operators/mo-fallback-font.html`
   - `mathml/presentation-markup/operators/mo-lspace-rspace.html`
   - `mathml/presentation-markup/scripts/stretchy-mover-2a.html`
@@ -1523,8 +1528,10 @@ Charon passes 29373 of 30767. Of the 1394 it fails, 695 pass in Chrome or Edge (
   - `mathml/relations/css-styling/first-line-first-letter-pseudo-elements-002.html`
   - `mathml/relations/css-styling/first-line-first-letter-pseudo-elements-003.html`
   - `mathml/relations/css-styling/table-width-3.html`
-  - `resize-observer/iframe-same-origin.html`
   - `selection/visible-selection-form-controls.html`
+  - `shadow-dom/imperative-slot-layout-invalidation-001.html`
+  - `shadow-dom/shadow-style-invalidation-vw-units.html`
+  - `shadow-dom/slot-fallback-content-006.html`
   - `svg/animations/media-fragment-override-animation.html`
   - `svg/coordinate-systems/viewBox-synthesized-in-img-001.tentative.html`
   - `svg/embedded/image-preserveaspectratio-ignores-svg-root-viewbox.html`

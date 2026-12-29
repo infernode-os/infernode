@@ -142,7 +142,7 @@ testCookieJar(t: ref T)
 	j.set("http://www.example.org/", "sec=5; Secure");
 	j.set("https://www.example.org/", "sec=6; Secure; HttpOnly");
 
-	t.assertseq(j.header("http://www.example.org/a/c"), "sid=1; here=2; wide=3", "path, domain");
+	t.assertseq(j.header("http://www.example.org/a/c"), "here=2; sid=1; wide=3", "path, domain, the longest path first");
 	t.assertseq(j.header("http://www.example.org/x"), "sid=1; wide=3", "default path");
 	t.assertseq(j.header("http://img.example.org/"), "wide=3", "domain cookie on a sibling");
 	t.assertseq(j.header("https://www.example.org/"), "sid=1; wide=3; sec=6", "secure");

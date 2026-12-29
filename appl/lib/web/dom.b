@@ -588,6 +588,8 @@ assigned(d: ref Doc, f: ref Flat, s: int): list of int
 			host = (hd l).t0;
 	if(host == 0)
 		return nil;
+	if(d.hasattr(root, "\u0000manual"))	# (what slot.assign() gave it: lib/js/dom.js)
+		return given(d, host, s);
 	name := d.attr(s, "name");
 	# s takes a name only if it is the first slot with it
 	for(c := d.nodes[root].first; c != 0; c = within(d, c, root))
@@ -605,6 +607,18 @@ assigned(d: ref Doc, f: ref Flat, s: int): list of int
 		else if(k != Text)
 			continue;
 		if(want == name)
+			r = c :: r;
+	}
+	return rev(r);
+}
+
+given(d: ref Doc, host, s: int): list of int
+{
+	r: list of int;
+	(nil, l) := sys->tokenize(d.attr(s, "\u0000assigned"), " ");
+	for(; l != nil; l = tl l) {
+		c := int hd l;
+		if(c > 1 && c < d.n && d.nodes[c].parent == host)
 			r = c :: r;
 	}
 	return rev(r);

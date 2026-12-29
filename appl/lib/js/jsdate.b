@@ -304,7 +304,7 @@ datector(nil: V, a, n: int, nt: V, f: int): V
 		return strv(datestring(now(), 0));
 	tv: real;
 	if(n == 0)
-		tv = now();
+		tv = flr(now());
 	else if(n == 1) {
 		v := vs[a];
 		if(v.t == Tobj && okind[v.x] == Kdate)

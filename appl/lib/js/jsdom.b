@@ -59,7 +59,7 @@ Fetched: adt {
 
 Prelude: con "/lib/js/dom.js";
 # parts of it, each put where it has a line that is "// " and its name
-Preludeparts := array[] of {"cssrules.js", "canvas.js", "svg.js", "smil.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "observers.js", "typedom.js", "animate.js", "worker.js", "keys.js", "drag.js", "internals.js", "partial.js", "modules.js"};
+Preludeparts := array[] of {"custom.js", "url.js", "streams.js", "fetch.js", "xpath.js", "cssrules.js", "canvas.js", "svg.js", "smil.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "observers.js", "typedom.js", "animate.js", "worker.js", "keys.js", "edit.js", "drag.js", "internals.js", "partial.js", "sanitizer.js", "csp.js", "trusted.js", "perf.js", "clone.js", "idb.js", "subtle.js", "xml.js", "modules.js"};
 
 Intlsrc: con "/lib/js/intl.js";
 
@@ -98,6 +98,14 @@ page1(h: ref Js->Host): string
 		keyring = load Keyring Keyring->PATH;
 	if(originfs == nil)
 		originfs = load Originfs Originfs->PATH;
+	if(inflate == nil && (fl := load Filter Filter->INFLATEPATH) != nil) {
+		fl->init();
+		inflate = fl;
+	}
+	if(deflate == nil && (fl = load Filter Filter->DEFLATEPATH) != nil) {
+		fl->init();
+		deflate = fl;
+	}
 	jitnever();	# a page's scripts are interpreted: no Dis code is made from them (jstier.b)
 	(jt, nil) := sys->stat("/env/jstime");
 	jstime = jt >= 0;
@@ -132,21 +140,16 @@ page1(h: ref Js->Host): string
 	if(originfs == nil)
 		return sys->sprint("cannot load %s: %r", Originfs->PATH);
 	jsparse->parse("/(?:)/u; class C { #x; m() { return this.#x; } }", 0, 0);	# its checker and the regular expressions
-	(src, rerr) := readsrc(Prelude);
-	if(rerr != nil)
-		return rerr;
-	for(pi := 0; pi < len Preludeparts; pi++) {
-		(psrc, perr) := readsrc("/lib/js/" + Preludeparts[pi]);
-		if(perr != nil)
-			return perr;
-		mark := "\n// " + Preludeparts[pi] + "\n";
-		for(ci := len src - len mark; ci > 0 && (src[ci+4] != mark[4] || src[ci:ci+len mark] != mark); ci--)
-			;
-		src = src[0:ci+1] + psrc + src[ci+1:];
+	# (the session's first realm reads them: the image it makes has
+	# them whole.  Read and put together by each, they were half of
+	# what a worker took to start)
+	isrc, src: string;
+	if(h.shared == nil || h.shared.code == nil) {
+		serr: string;
+		(isrc, src, serr) = readprelude();
+		if(serr != nil)
+			return serr;
 	}
-	(isrc, ierr) := readsrc(Intlsrc);
-	if(ierr != nil)
-		return ierr;
 	pgh = h;
 	pgshared = h.shared;
 	pgfatal = nil;
@@ -191,19 +194,20 @@ page1(h: ref Js->Host): string
 		# from the host's image of them, made here if this is its first realm
 		sh := h.shared;
 		if(sh != nil) {
-			srcs := array[] of {isrc, src};
 			preludefrom = 1;
-			if(sh.code == nil) {
+			if(src != nil && sh.code == nil) {
 				preludefrom = 2;
-				(nimg, berr) := buildimage(srcs);
+				(nimg, berr) := buildimage(array[] of {isrc, src});
 				if(nimg == nil)
 					sys->fprint(sys->fildes(2), "js: no image of the prelude: %s\n", berr);
 				else
 					sh.code = nimg;	# (whole: another realm sees all of it or none)
 			}
-			if(!useimage(sh.code) || !imgof(srcs)) {
+			if(!useimage(sh.code)) {
 				img = nil;
 				preludefrom = 0;
+				if(src == nil)
+					(isrc, src) = (imgsource(sh.code, 0), imgsource(sh.code, 1));
 			}
 			# the pages' own scripts' code is kept there too, for
 			# realms that start with these atoms
@@ -408,21 +412,29 @@ strnil(s: string): V
 }
 
 # The promises a task left rejected with nothing to tell of it: the
-# page's window is told (unhandledrejection), and the console unless a
-# listener there says not to, as an uncaught exception is.
+# page's scripts look at them again in a task of their own, and what is
+# still so then is told to its window (unhandledrejection), and the
+# console unless a listener there says not to, as an uncaught exception
+# is.  One told of that something is told of after all: rejectionhandled.
 rejections()
 {
-	for(n := 0; n < 4 && unhandled != nil; n++) {	# (telling of one may reject another)
-		for(l := takeunhandled(); l != nil; l = tl l) {
-			(p, why) := hd l;
-			f := getv(objv(pghooks), intern("rejected"));
-			if(f.t == Tobj)
-				call2(f, objv(pghooks), objv(p), why);
-			else
-				pageconsole("Uncaught (in promise) " + showexc(why));
-		}
-		runjobs();
+	if(unhandled == nil && latehandled == nil)
+		return;
+	f := getv(objv(pghooks), intern("rejected"));
+	for(l := takeunhandled(); l != nil; l = tl l) {
+		(p, why) := hd l;
+		if(f.t == Tobj)
+			call3(f, objv(pghooks), objv(p), why, bool(1));
+		else
+			pageconsole("Uncaught (in promise) " + showexc(why));
 	}
+	lh: list of int;
+	for(m := latehandled; m != nil; m = tl m)
+		lh = hd m :: lh;
+	latehandled = nil;
+	for(; lh != nil; lh = tl lh)
+		if(f.t == Tobj)
+			call3(f, objv(pghooks), objv(hd lh), promisedata(hd lh).result, bool(0));
 }
 
 # One task: the hook called with the host's lock held, then its
@@ -618,6 +630,25 @@ mkdirs(path: string): int
 	return 0;
 }
 
+# the start-up scripts: Intl's, and dom.js with its parts each in place
+readprelude(): (string, string, string)
+{
+	(src, err) := readsrc(Prelude);
+	if(err != nil)
+		return (nil, nil, err);
+	for(i := 0; i < len Preludeparts; i++) {
+		(psrc, perr) := readsrc("/lib/js/" + Preludeparts[i]);
+		if(perr != nil)
+			return (nil, nil, perr);
+		mark := "\n// " + Preludeparts[i] + "\n";
+		for(c := len src - len mark; c > 0 && (src[c+4] != mark[4] || src[c:c+len mark] != mark); c--)
+			;
+		src = src[0:c+1] + psrc + src[c+1:];
+	}
+	(isrc, ierr) := readsrc(Intlsrc);
+	return (isrc, src, ierr);
+}
+
 readsrc(path: string): (string, string)
 {
 	fd := sys->open(path, Sys->OREAD);
@@ -782,6 +813,7 @@ domnatives(): int
 	method(o, "ns", 1, dn_ns);
 	method(o, "parent", 1, dn_parent);
 	method(o, "first", 1, dn_first);
+	method(o, "shown", 2, dn_shown);
 	method(o, "last", 1, dn_last);
 	method(o, "next", 1, dn_next);
 	method(o, "prev", 1, dn_prev);
@@ -820,6 +852,7 @@ domnatives(): int
 	method(o, "timer", 2, dn_timer);
 	method(o, "fetch", 6, dn_fetch);
 	method(o, "fetchsync", 1, dn_fetchsync);
+	method(o, "fetchwait", 5, dn_fetchwait);
 	method(o, "navigate", 2, dn_navigate);
 	method(o, "scroll", 2, dn_scroll);
 	method(o, "history", 4, dn_history);
@@ -833,12 +866,18 @@ domnatives(): int
 	method(o, "modmeta", 2, dn_modmeta);
 	method(o, "digest", 2, dn_digest);
 	method(o, "bytes", 2, dn_bytes);
+	method(o, "htmldda", 1, dn_htmldda);
+	method(o, "handled", 2, dn_handled);
 	method(o, "random", 1, dn_random);
 	method(o, "gen", 0, dn_gen);
 	method(o, "storeload", 1, dn_storeload);
 	method(o, "jaradd", 1, dn_jaradd);
 	method(o, "cookies", 4, dn_cookies);
+	method(o, "crypt", 8, dn_crypt);
+	method(o, "flate", 3, dn_flate);
+	method(o, "evalhook", 1, dn_evalhook);
 	method(o, "pct", 2, dn_pct);
+	method(o, "idna", 1, dn_idna);
 	method(o, "hasjar", 0, dn_hasjar);
 	method(o, "storesave", 2, dn_storesave);
 	method(o, "drain", 0, dn_drain);
@@ -902,6 +941,27 @@ dn_ns(nil: V, a, n: int, nil: V, nil: int): V
 dn_parent(nil: V, a, n: int, nil: V, nil: int): V
 {
 	return inum(pgd.nodes[nodearg(a, n, 0)].parent);
+}
+
+# an interface's own attributes and operations made enumerable (Web IDL
+# 3.7): of a prototype, or with a second argument true of a constructor.
+# Every interface has it done as the realm starts, thousands of names
+dn_shown(nil: V, a, n: int, nil: V, nil: int): V
+{
+	o := arg(a, n, 0);
+	if(o.t != Tobj || okind[o.x] == Kproxy)
+		return undef;
+	ctor := truthy(arg(a, n, 1));
+	sh := ownshape(o.x);
+	for(i := 0; i < sh.n; i++) {
+		if((sh.attrs[i] & (Aenum|Aconf)) != Aconf || int atomsym[sh.keys[i]])
+			continue;
+		s := atomstr[sh.keys[i]];
+		if(s == "constructor" || s != nil && s[0] == '_' || ctor && (s == "prototype" || s == "name" || s == "length"))
+			continue;
+		sh.attrs[i] |= Aenum;
+	}
+	return undef;
 }
 
 dn_first(nil: V, a, n: int, nil: V, nil: int): V
@@ -1308,6 +1368,18 @@ dn_parsedoc(nil: V, a, n: int, nil: V, nil: int): V
 	return objv(arrayof(array[] of {inum(copynode(src, 1)), bool(src.quirks == 1)}));
 }
 
+# whether HTML has an entity of the name s
+entityis(s: string): int
+{
+	src := pgh.parse(pgh.id, "&" + s + ";", 1);
+	if(src == nil)
+		return 0;
+	for(x := 1; x < len src.nodes; x++)
+		if(src.nodes[x] != nil && src.nodes[x].kind == Dom->Text)
+			return src.nodes[x].text != "&" + s + ";";
+	return 0;
+}
+
 copynode(src: ref Dom->Doc, x: int): int
 {
 	s := src.nodes[x];
@@ -1430,6 +1502,8 @@ markup(x: int, parts: list of string): list of string
 	case nd.kind {
 	Dom->Element =>
 		s := "<" + nd.name;
+		if(pgd.hasattr(x, "\u0000is") && !pgd.hasattr(x, "is"))	# (what it was made with, dom.js's keptis)
+			s += " is=\"" + escapehtml(pgd.attr(x, "\u0000is"), 1) + "\"";
 		for(l := attrsof(nd); l != nil; l = tl l)
 			s += " " + qualname(nd, (hd l).t0) + "=\"" + escapehtml((hd l).t1, 1) + "\"";
 		parts = s + ">" :: parts;
@@ -1883,6 +1957,25 @@ dn_loaded(nil: V, nil, nil: int, nil: V, nil: int): V
 # characters of set, and everything past ASCII as its UTF-8.  Most
 # strings need nothing and come back as they are; the prelude built
 # every one a character at a time, at each URL a script resolved.
+# a host's name as the DNS has it (idna(2)), null if none has it
+dn_idna(nil: V, a, n: int, nil: V, nil: int): V
+{
+	s := tostring(arg(a, n, 0));
+	h := "";
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c >= 16rD800 && c <= 16rDBFF && i+1 < len s && s[i+1] >= 16rDC00 && s[i+1] <= 16rDFFF)
+			c = 16r10000 + ((c - 16rD800) << 10) + (s[++i] - 16rDC00);
+		h[len h] = c;
+	}
+	r: string;
+	if(pgh != nil && pgh.idna != nil)
+		r = pgh.idna(h);
+	if(r == nil)
+		return null;
+	return strv(r);
+}
+
 dn_pct(nil: V, a, n: int, nil: V, nil: int): V
 {
 	v := arg(a, n, 0);
@@ -2386,6 +2479,35 @@ u8array(b: array of byte): V
 #	bin	a string's, one a character	str	and back
 #	btoa	a string's in base64, undefined if it has a character past 255
 #	atob	and back, of what has been found to be base64
+# the object given made as document.all is: undefined to typeof, false
+# where a truth value is wanted (ECMA-262 B.3.6)
+dn_htmldda(nil: V, a, n: int, nil: V, nil: int): V
+{
+	v := arg(a, n, 0);
+	if(v.t == Tobj)
+		oflags[v.x] |= Ohtmldda;
+	return v;
+}
+
+# the function asked before code is made from strings (jsbuiltin.b)
+dn_evalhook(nil: V, a, n: int, nil: V, nil: int): V
+{
+	evalhook = arg(a, n, 0);
+	if(evalhook.t == Tobj)
+		keep(evalhook.x);
+	return undef;
+}
+
+# whether anything is told of a promise; with a second argument, its
+# scripts are being told that nothing is
+dn_handled(nil: V, a, n: int, nil: V, nil: int): V
+{
+	v := arg(a, n, 0);
+	if(v.t != Tobj)
+		return bool(1);
+	return bool(promisehandled(v.x, truthy(arg(a, n, 1))));
+}
+
 dn_bytes(nil: V, a, n: int, nil: V, nil: int): V
 {
 	case jsarg(a, n, 0) {
@@ -2397,6 +2519,8 @@ dn_bytes(nil: V, a, n: int, nil: V, nil: int): V
 		return strv(tojs(utf8text(bytesarg(arg(a, n, 1)))));
 	"str" =>
 		return strv(latin1(bytesarg(arg(a, n, 1))));
+	"entity" =>	# whether HTML has one of the name
+		return bool(pgh.parse != nil && entityis(tostring(arg(a, n, 1))));
 	"btoa" =>
 		s := tostring(arg(a, n, 1));
 		for(i := 0; i < len s; i++)
@@ -2514,10 +2638,10 @@ dn_random(nil: V, a, n: int, nil: V, nil: int): V
 		throwerr(RangeError, "too many random bytes");
 	b := array[k] of byte;
 	if(k > 0) {
-		r := IPint.random(8*k, 8*k).iptobytes();
-		for(i := 0; i < k; i++)
-			if(i < len r)
-				b[i] = r[i];
+		# a number of so many bits has its top one set: that byte is
+		# not one of them (one byte in each answer was 128 or more)
+		r := IPint.random(8*k+8, 8*k+8).iptobebytes();
+		b[0:] = r[len r - k:];
 	}
 	v := array[k] of V;
 	for(i := 0; i < k; i++)
@@ -2605,6 +2729,29 @@ reads(method: string): int
 		m[len m] = c;
 	}
 	return m == "" || m == "GET" || m == "HEAD";
+}
+
+# fetchwait(method, url, header lines, body or null, whether that is bytes):
+# what fetch gives, [status, its text, url, header, body, error or
+# undefined, its bytes if they are not UTF-8], waited for: a synchronous XMLHttpRequest
+dn_fetchwait(nil: V, a, n: int, nil: V, nil: int): V
+{
+	jarflush();
+	c := chan[1] of ref Fetched;
+	body: array of byte;
+	if(arg(a, n, 3).t == Tstr) {
+		if(truthy(arg(a, n, 4)))
+			body = strbytes(jsarg(a, n, 3));
+		else
+			body = utf8bytes(jsarg(a, n, 3));
+	}
+	fetcher(c, 0, jsarg(a, n, 0), jsarg(a, n, 1), jsarg(a, n, 2), body);
+	f := <-c;
+	raw := undef;
+	t := jslex->utf16(f.body);
+	if(!sameb(utf8bytes(t), f.body))
+		raw = strv(bytestr(f.body));
+	return objv(arrayof(array[] of {inum(f.status), strv(f.statustext), strv(tojs(f.url)), strv(f.header), strv(t), strnil(f.err), raw}));
 }
 
 # fetchsync(url): [status, content type, body, url] or [0, error]
@@ -2773,6 +2920,7 @@ webfsget(f: ref Fetched, method, hdr: string, body: array of byte)
 	(nil, hl) := sys->tokenize(hdr, "\n");
 	for(; hl != nil; hl = tl hl)
 		if(hd hl == "cookies off" || len hd hl > 5 && (hd hl)[0:5] == "mode " ||
+		   len hd hl > 9 && (hd hl)[0:9] == "redirect " ||
 		   len hd hl > 12 && (hd hl)[0:12] == "credentials ") {
 			if(sys->fprint(ctl, "%s", hd hl) < 0) {
 				f.err = sys->sprint("webfs: %s: %r", hd hl);

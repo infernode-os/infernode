@@ -62,7 +62,7 @@ bind -a '#I' /net
 ndb/cs
 webfs
 echo R_BIG
-/dis/tests/js/jspage.dis -k -w 1500 $u/big
+/dis/tests/js/jspage.dis -k -w 5000 $u/big
 echo R_SMALL
 /dis/tests/js/jspage.dis -k -w 1500 $u/small
 SH

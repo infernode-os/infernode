@@ -360,7 +360,27 @@ begin0(from, url, method, reqctype: string, body: array of byte, width, height: 
 	p := document1(data, ctype, final, width, height, hdrfield(header, "content-language"), want);
 	if(p == nil)
 		return (nil, "superseded");
+	if((csp := hdrfields(header, "content-security-policy")) != nil)
+		p.doc.setattr(1, "\u0000csp", csp);	# (lib/js/csp.js)
+	if((csp = hdrfields(header, "content-security-policy-report-only")) != nil)
+		p.doc.setattr(1, "\u0000cspro", csp);
 	return (p, nil);
+}
+
+# each of the values of a header there may be several of, as one
+hdrfields(header, name: string): string
+{
+	r := "";
+	(nil, lines) := sys->tokenize(header, "\r\n");
+	for(; lines != nil; lines = tl lines) {
+		l := hd lines;
+		if(prefix(lower(l), name + ":")) {
+			if(r != nil)
+				r += ", ";
+			r += squash(l[len name + 1:]);
+		}
+	}
+	return r;
 }
 
 # a header's value, or nil
@@ -3064,18 +3084,30 @@ declarative(d: ref Dom->Doc)
 		t := hd tpls;
 		mode := lower(d.attr(t, "shadowrootmode"));
 		host := d.nodes[t].parent;
-		if(mode != "open" && mode != "closed" || host == 0 || d.nodes[host].kind != Dom->Element || hosts(d, host))
+		if(mode != "open" && mode != "closed" || host == 0 || d.nodes[host].kind != Dom->Element || hosts(d, host) || !mayhost(d.nodes[host]))
+			continue;
+		for(e := d.nodes[t].prev; e != 0; e = d.nodes[e].prev)	# (the first of a host's is its)
+			if(d.nodes[e].kind == Dom->Element && d.nodes[e].tag == Dom->Ttemplate && d.nodes[e].ns == Dom->HTML && ((m := lower(d.attr(e, "shadowrootmode"))) == "open" || m == "closed"))
+				break;
+		if(e != 0)
 			continue;
 		root := d.create(Dom->Document, "#document-fragment", Dom->HTML);
 		if(d.hasattr(t, "shadowrootdelegatesfocus"))
 			mode += " focus";
+		if(d.hasattr(t, "shadowrootcustomelementregistry"))
+			mode += " noreg";
 		if(d.hasattr(t, "shadowrootclonable"))
 			mode += " clone";
 		if(d.hasattr(t, "shadowrootserializable"))
 			mode += " serial";
 		if(lower(d.attr(t, "shadowrootslotassignment")) == "manual")
+{
 			mode += " manual";
+			d.setattr(root, "\u0000manual", "");
+		}
 		d.setattr(root, "mode", mode);
+		if(d.hasattr(t, "shadowrootreferencetarget"))
+			d.setattr(root, "\u0000reftarget", d.attr(t, "shadowrootreferencetarget"));
 		while((c := d.nodes[t].first) != 0) {
 			d.remove(c);
 			d.append(root, c);
@@ -3083,6 +3115,22 @@ declarative(d: ref Dom->Doc)
 		d.remove(t);
 		d.attachshadow(host, root);
 	}
+}
+
+# what may have a shadow tree (DOM 4.9, attachShadow)
+mayhost(n: ref Dom->Node): int
+{
+	if(n.ns != Dom->HTML)
+		return 0;
+	case n.name {
+	"article" or "aside" or "blockquote" or "body" or "div" or "footer" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or
+	"header" or "main" or "nav" or "p" or "section" or "span" =>
+		return 1;
+	}
+	for(i := 0; i < len n.name; i++)
+		if(n.name[i] == '-')
+			return 1;
+	return 0;
 }
 
 hosts(d: ref Dom->Doc, n: int): int

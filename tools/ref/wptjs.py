@@ -14,8 +14,10 @@ testdriver.js as wptrun.py's do.
 
 Run: every .html, .xhtml and .svg file that loads testharness.js, each
 of its variants, and the page wptserve makes of each .any.js and
-.window.js.  Not run, and counted: tests that need https (nothing here
-speaks TLS), a worker's own page (.worker.js), and a person (-manual).
+.window.js.  A test named .https. is run over http: this machine's own
+addresses are a secure context, as they are in every browser.  Not run,
+and counted: tests of a service worker, a worker's own page (.worker.js),
+and a person (-manual).
 
 Results: outdir/results.txt, a line for each test,
 
@@ -94,12 +96,32 @@ class Handler(wptrun.Quiet):
     def do_POST(self):
         if self.path != '/_harness/result':
             return super().do_POST()
-        r = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode('utf-8', 'surrogatepass'))
-        RESULTS.setdefault(urllib.parse.unquote(r['test']), r)
+        keep(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode('utf-8', 'surrogatepass'))
         self.reply(b'ok\n', 'text/plain')
 
 
 wptrun.Quiet = Handler	# (wptrun.serve makes its servers of it)
+
+
+def keep(text):
+    r = json.loads(text)
+    RESULTS.setdefault(urllib.parse.unquote(r['test']), r)
+
+
+def said(text):
+    """the results in a batch's log, of pages that may post nowhere"""
+    parts = None
+    for l in text.splitlines():
+        if l == 'WPTRESULT':
+            parts = []
+        elif parts is not None and l.startswith('WPTPART '):
+            parts.append(l[8:])
+        elif parts is not None and l == 'WPTEND':
+            try:
+                keep(''.join(parts))
+            except ValueError:
+                pass
+            parts = None
 
 
 def findtests(root, paths, left):
@@ -131,8 +153,8 @@ def findtests(root, paths, left):
                     continue
                 long = any((wptrun.attr(wptrun.NAMERE, t) or '').lower() == 'timeout' for t in wptrun.METARE.findall(src))
                 vs = wptrun.variants(f)
-            if '.https.' in rel or '.serviceworker.' in rel:
-                left['https'] += 1
+            if '.serviceworker.' in rel:
+                left['a service worker'] += 1
                 continue
             if '-manual' in rel:
                 left['a person'] += 1
@@ -170,6 +192,7 @@ def runbatch(jobs, port, out, shard):
                 p.wait()
                 break
             time.sleep(0.1)
+        said(open(log, encoding='utf-8', errors='replace').read())
         n = len(got)
         for l in got:
             if l.startswith('fail '):

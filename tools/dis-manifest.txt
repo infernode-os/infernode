@@ -501,6 +501,7 @@ dis/lib/html.dis
 dis/lib/icc.dis
 dis/lib/icon.dis
 dis/lib/ics.dis
+dis/lib/idna.dis
 dis/lib/ida/ida.dis
 dis/lib/ida/idatab.dis
 dis/lib/imageremap.dis
@@ -621,6 +622,7 @@ dis/lib/translate.dis
 dis/lib/twofa.dis
 dis/lib/twofaslot.dis
 dis/lib/ubfa.dis
+dis/lib/unorm.dis
 dis/lib/url.dis
 dis/lib/vac.dis
 dis/lib/venti.dis
@@ -1035,6 +1037,7 @@ dis/tests/ics_test.dis
 dis/tests/idle_kill_test.dis
 dis/tests/idle_killed_test.dis
 dis/tests/idlepoll.dis
+dis/tests/idna_test.dis
 dis/tests/imagpool_compact_test.dis
 dis/tests/imap_hostile_test.dis
 dis/tests/imap_test.dis

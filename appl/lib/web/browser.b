@@ -47,6 +47,8 @@ include "keyring.m";
 include "security.m";
 	random: Random;
 include "factotum.m";
+
+include "idna.m";
 	Event: import js;
 
 # how a navigation changes history
@@ -88,6 +90,8 @@ init(d: ref Draw->Display): string
 	if(locktick == nil) {
 		locktick = chan of int;
 		spawn lockticker();
+		idnac = chan of Idna;
+		spawn idnaready();
 	}
 	if(jsshared == nil) {
 		jsshared = ref Js->Shared(nil, nil, 0, big 0);
@@ -4805,6 +4809,16 @@ flatparent(d: ref Doc, n: int): int
 	else if(k != Dom->Text)
 		return p;
 	j := 0;	# (bounded: a tree a script is changing)
+	if(d.hasattr(root, "\u0000manual")) {	# (slot.assign()'s)
+		for(e := d.nodes[root].first; e > 0 && e < d.n && j++ < d.n; e = dom->within(d, e, root))
+			if(d.nodes[e].kind == Dom->Element && d.nodes[e].name == "slot") {
+				(nil, gl) := sys->tokenize(d.attr(e, "\u0000assigned"), " ");
+				for(; gl != nil; gl = tl gl)
+					if(int hd gl == n)
+						return e;
+			}
+		return p;
+	}
 	for(c := d.nodes[root].first; c > 0 && c < d.n && j++ < d.n; c = dom->within(d, c, root))
 		if(d.nodes[c].kind == Dom->Element && d.nodes[c].name == "slot" && d.attr(c, "name") == want)
 			return c;
@@ -5646,8 +5660,11 @@ watchdog(r: ref Realm)
 			dropealm(r);
 			return;
 		}
-		if(r.locked && sys->millisec() - r.since > Maxtask) {
-			toconsole(r.pg, sys->sprint("a script ran for %d seconds and was stopped", Maxtask / 1000));
+		most := Maxtask;
+		if(maxtask > 0)
+			most = maxtask;
+		if(r.locked && sys->millisec() - r.since > most) {
+			toconsole(r.pg, sys->sprint("a script ran for %d seconds and was stopped", most / 1000));
 			endrealm(r.s);
 			return;
 		}
@@ -5794,7 +5811,7 @@ runjs(r: ref Realm): string
 	h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url), realmtree(r.pid),
 		hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
 		hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, hbbox, hcanvas,
-		hworker, r.parent != nil, jsshared, hmaysend, hhistory);
+		hworker, r.parent != nil, jsshared, hmaysend, hhistory, hidna);
 	return pjs->page(h);
 }
 
@@ -5963,7 +5980,7 @@ grants(url: string): list of (string, string, int)
 	# to read: the scripts' own library, and what a layout reads, which
 	# a script asking for a width has made in its name space (a face
 	# that cannot be read there is stood in for from then on)
-	for(l := "/lib/js" :: "/fonts" :: "/lib/web" :: nil; l != nil; l = tl l) {
+	for(l := "/lib/js" :: "/fonts" :: "/lib/web" :: "/lib/bidi" :: nil; l != nil; l = tl l) {
 		(ok, nil) = sys->stat(hd l);
 		if(ok >= 0)
 			g = (hd l, hd l, 0) :: g;
@@ -8058,6 +8075,20 @@ hcomputed(id, n: int, prop: string): string
 	asis := prefix(prop, "\u0000asis ");	# as computed, whatever a layout makes of it (typedom.js)
 	if(asis)
 		prop = prop[len "\u0000asis ":];
+	if(asis && prop == "animation-duration") {	# (otherwise() says 0s for auto)
+		styled(r);
+		(nm, t) := r.pg.declared(n, "", prop :: decl->shorthands(prop), 0);
+		v := "auto";
+		if(nm != nil && (nm = decl->name(nm)) != nil) {
+			v = "";
+			(ok, nil, l) := decl->declare(nm, t);
+			for(; ok && l != nil; l = tl l)
+				if((hd l).t0 == prop)
+					v = (hd l).t1;
+		}
+		if(v == "auto")
+			return v;
+	}
 	if(prop == "\u0000transform") {	# its functions (typedom.js)
 		styled(r);
 		return r.pg.transformof(n);
@@ -9526,6 +9557,28 @@ hnavigate(id: int, url: string, replace: int, method, ctype: string, body: array
 	r := realmbyid(id);
 	if(r != nil)
 		request(r, ref Req.Navigate(url, replace, method, ctype, body));
+}
+
+# A host's name in a script's URL, as the DNS has it.  The tables are
+# read as the browser starts (idnaready), not in a realm: its name space
+# has not the modules that read them.
+idnac: chan of Idna;
+
+idnaready()
+{
+	m := load Idna Idna->PATH;
+	if(m != nil && (m->init() != nil || (m->toascii("\u00e9")).t0 == nil))
+		m = nil;
+	for(;;)
+		idnac <-= m;
+}
+
+hidna(host: string): string
+{
+	m := <-idnac;
+	if(m == nil)
+		return nil;
+	return (m->toascii(host)).t0;
 }
 
 # A script's request that is not a GET or HEAD (fetch, XMLHttpRequest,

@@ -76,6 +76,7 @@ SYSMODULES=\
 	icc.m\
 	animimage.m\
 	svgfilter.m\
+	idna.m\
 
 DISBIN=$ROOT/dis/lib/web
 

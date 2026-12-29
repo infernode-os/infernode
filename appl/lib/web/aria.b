@@ -50,7 +50,7 @@ lower(s: string): string
 
 squash(s: string): string
 {
-	(nil, l) := sys->tokenize(s, " \t\r\n\f\u00a0");
+	(nil, l) := sys->tokenize(s, " \t\r\n\f");	# (a no-break space is one of the name's)
 	r := "";
 	for(; l != nil; l = tl l) {
 		if(r != "")
@@ -419,6 +419,25 @@ byid(d: ref Doc, id: string, like: int): int
 	return 0;
 }
 
+# the element that naming n names: its shadow root may say one in it
+# (the WICG's reference target)
+target(d: ref Doc, n: int): int
+{
+	for(k := 0; n != 0 && k < 100; k++) {
+		root := 0;
+		for(l := d.shadows; l != nil; l = tl l)
+			if((hd l).t0 == n)
+				root = (hd l).t1;
+		if(root == 0 || !d.hasattr(root, "\u0000reftarget"))
+			break;
+		id := d.attr(root, "\u0000reftarget");
+		if(id == "")
+			return 0;
+		n = byid(d, id, root);
+	}
+	return n;
+}
+
 labelable(d: ref Doc, n: int): int
 {
 	nd := d.nodes[n];
@@ -449,9 +468,11 @@ alternative(nm: ref Naming, n, inside, refd, depth: int): string
 		for((nil, il) := sys->tokenize(ids, " \t\r\n\f"); il != nil; il = tl il) {
 			t := 0;
 			if(!els)
-				t = byid(d, hd il, n);
+				t = target(d, byid(d, hd il, n));
 			else if((t = int hd il) <= 0 || t >= d.n || top(d, t) != top(d, n))
 				t = 0;
+			else
+				t = target(d, t);
 			if(t != 0) {
 				was := nm.seen;
 				if(t == n)
@@ -543,11 +564,16 @@ native(nm: ref Naming, n, depth: int): string
 	if(labelable(d, n)) {
 		r := "";
 		id := d.attr(n, "id");
+		refs := 0;	# some host is named for what is in it
+		for(sl := d.shadows; sl != nil && !refs; sl = tl sl)
+			refs = d.hasattr((hd sl).t1, "\u0000reftarget");
 		for(l := 1; l < d.n; l++) {
 			if(!ishtml(d, l, "label"))
 				continue;
 			f := d.attr(l, "for");
 			mine := f != "" && f == id && byid(d, id, l) == n;
+			if(refs && f != "")
+				mine = target(d, byid(d, f, l)) == n;
 			if(!d.hasattr(l, "for"))
 				mine = firstcontrol(d, l) == n;
 			if(mine)
@@ -629,7 +655,7 @@ piece(nm: ref Naming, c, refd, depth: int): string
 		return d.nodes[c].text;
 	Dom->Element =>
 		# (what a hidden element that is referred to holds is said, but not what is hidden in one that shows)
-		how := refd && ((st := styled(nm.cs, d.nodes[c].parent)) == nil || st.display == Style->Dnone);
+		how := refd && ((st := styled(nm.cs, d.nodes[c].parent)) == nil || st.display == Style->Dnone || st.visibility != Style->Vvisible);
 		if(ishtml(d, c, "br"))
 			return " ";
 		t := alternative(nm, c, 1, how, depth + 1);
@@ -650,7 +676,15 @@ slotted(nm: ref Naming, n, depth: int): string
 	r := "";
 	any := 0;
 	want := d.attr(n, "name");
-	for(l := d.shadows; l != nil; l = tl l)
+	if(d.hasattr(root, "\u0000manual")) {	# (slot.assign()'s)
+		(nil, gl) := sys->tokenize(d.attr(n, "\u0000assigned"), " ");
+		for(; gl != nil; gl = tl gl)
+			if((g := int hd gl) > 0 && g < d.n) {
+				any = 1;
+				r += piece(nm, g, 0, depth);
+			}
+	}
+	for(l := d.shadows; l != nil && !any; l = tl l)
 		if((hd l).t1 == root)
 			for(c := d.nodes[(hd l).t0].first; c != 0; c = d.nodes[c].next)
 				if(d.nodes[c].kind == Dom->Element && d.attr(c, "slot") == want || d.nodes[c].kind == Dom->Text && want == "") {

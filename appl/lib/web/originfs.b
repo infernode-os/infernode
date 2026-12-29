@@ -37,7 +37,8 @@ implement Originfs;
 # with a request when its credentials say so.
 #
 # Not done: SameSite (webfs's jar does not keep it), partitioned jars,
-# Content-Security-Policy.  A redirect is judged by where it ends.
+# Content-Security-Policy.  Each place a request is redirected to is
+# judged as the first was (Fetch 4.4).
 #
 
 include "sys.m";
@@ -65,6 +66,7 @@ Req: adt {
 	headers:	list of string;	# "Name: value", most recent first
 	mode:	string;
 	creds:	string;
+	redirect:	string;	# "follow", "error" or "manual"
 	post:	array of byte;
 	started:	int;
 	done:	int;
@@ -314,7 +316,7 @@ newreq(tree: ref Tree): ref Req
 		tree.create(big (q | Kdir), dir(Knames[k], perm, q | k));
 	}
 	nreq = n;
-	r := ref Req(n, nil, "GET", nil, "cors", "same-origin", nil, 0, 0, 0, nil, nil, nil, nil, nil, nil);
+	r := ref Req(n, nil, "GET", nil, "cors", "same-origin", "follow", nil, 0, 0, 0, nil, nil, nil, nil, nil, nil);
 	reqs[n] = r;
 	return r;
 }
@@ -357,7 +359,7 @@ answer(srv: ref Styxserver, r: ref Req, m: ref Tmsg.Read)
 
 ctltext(r: ref Req): string
 {
-	s := "url " + r.url + "\nmethod " + r.method + "\nmode " + r.mode + "\ncredentials " + r.creds + "\n";
+	s := "url " + r.url + "\nmethod " + r.method + "\nmode " + r.mode + "\ncredentials " + r.creds + "\nredirect " + r.redirect + "\n";
 	for(l := rev(r.headers); l != nil; l = tl l)
 		s += "header " + hd l + "\n";
 	return s;
@@ -378,12 +380,13 @@ ctl(r: ref Req, s: string): string
 				return "originfs: not an http or https URL";
 			}
 		"method" =>
-			m := upper(arg);
-			case m {
-			"GET" or "HEAD" or "POST" or "PUT" or "DELETE" or "PATCH" or "OPTIONS" =>
+			case m := upper(arg) {
+			"GET" or "HEAD" or "POST" or "PUT" or "DELETE" or "OPTIONS" =>
 				r.method = m;
-			* =>
+			"CONNECT" or "TRACE" or "TRACK" =>
 				return "originfs: method not allowed";
+			* =>
+				r.method = arg;	# (webfs says if it is none)
 			}
 		"header" =>
 			(name, nil) := splitheader(arg);
@@ -397,6 +400,13 @@ ctl(r: ref Req, s: string): string
 				r.mode = arg;
 			* =>
 				return "originfs: bad mode";
+			}
+		"redirect" =>
+			case arg {
+			"follow" or "error" or "manual" =>
+				r.redirect = arg;
+			* =>
+				return "originfs: bad redirect";
 			}
 		"credentials" =>
 			case arg {
@@ -467,53 +477,99 @@ perform1(r: ref Req)
 		fail(r, "no url");
 		return;
 	}
-	same := origin(r.url) == pageorigin;
-	if(!same && r.mode == "same-origin") {
-		fail(r, "cross-origin request in same-origin mode");
-		return;
-	}
-	creds := r.creds == "include";
-	cookies := creds || r.creds == "same-origin" && same;
+	url := r.url;
+	method := r.method;
+	post := r.post;
 	headers := rev(r.headers);
-	cors := !same && r.mode == "cors";
-	simple := r.method == "GET" || r.method == "HEAD" || r.method == "POST";
-	if(!same && r.mode == "no-cors" && !simple) {
-		fail(r, "no-cors needs a simple method");
-		return;
-	}
-	if(cors) {
-		extra: list of string;
-		for(l := headers; l != nil; l = tl l) {
-			(n, v) := splitheader(hd l);
-			n = lower(n);
-			if(!safeheader(n, v))
-				extra = n :: extra;
+	creds := r.creds == "include";
+	crossed := 0;	# another origin has been asked: what comes back is as from one
+	org := pageorigin;	# whose request it is; "null" once sent on by another
+	resp: ref Resp;
+	for(hop := 0;; hop++) {
+		same := origin(url) == pageorigin && !crossed;
+		if(!same && r.mode == "same-origin") {
+			fail(r, "cross-origin request in same-origin mode");
+			return;
 		}
-		if(!simple || extra != nil) {
-			pre := "Origin: " + pageorigin :: "Access-Control-Request-Method: " + r.method :: nil;
-			if(extra != nil)
-				pre = "Access-Control-Request-Headers: " + join(sort(extra), ",") :: pre;
-			p := fetch(r.url, "OPTIONS", pre, 0, nil);
-			if(!preflightok(p, r.method, extra, creds)) {
-				fail(r, "blocked by CORS: the preflight to " + r.url + " did not allow it");
-				return;
+		cookies := creds || r.creds == "same-origin" && same;
+		cors := !same && r.mode == "cors";
+		if(!same)
+			crossed = 1;
+		simple := method == "GET" || method == "HEAD" || method == "POST";
+		if(!same && r.mode == "no-cors" && !simple) {
+			fail(r, "no-cors needs a simple method");
+			return;
+		}
+		if(cors) {
+			extra: list of string;
+			for(l := headers; l != nil; l = tl l) {
+				(n, v) := splitheader(hd l);
+				n = lower(n);
+				if(!safeheader(n, v))
+					extra = n :: extra;
+			}
+			if(!simple || extra != nil) {
+				pre := "Accept: */*" :: "Origin: " + org :: "Access-Control-Request-Method: " + method :: nil;
+				if(extra != nil)
+					pre = "Access-Control-Request-Headers: " + join(sort(extra), ",") :: pre;
+				p := fetch(url, "OPTIONS", pre, 0, nil);
+				if(!preflightok(p, method, extra, creds, org)) {
+					fail(r, "blocked by CORS: the preflight to " + url + " did not allow it");
+					return;
+				}
 			}
 		}
-	}
-	if(cors || !(r.method == "GET" || r.method == "HEAD"))
-		headers = "Origin: " + pageorigin :: headers;
-	resp := fetch(r.url, r.method, headers, cookies, r.post);
-	if(prefix(resp.status, "error:")) {
-		r.status = resp.status;
-		return;
-	}
-	if(resp.url == nil)
-		resp.url = r.url;
-	if(origin(resp.url) != pageorigin) {
-		case r.mode {
-		"same-origin" =>
-			fail(r, "redirected to another origin in same-origin mode");
+		hl := headers;
+		if(cors || !(method == "GET" || method == "HEAD"))
+			hl = "Origin: " + org :: hl;
+		resp = fetch(url, method, hl, cookies, post);
+		if(prefix(resp.status, "error:")) {
+			r.status = resp.status;
 			return;
+		}
+		resp.url = url;
+		if(cors && !corsok(resp.header, creds, org)) {
+			# an error page seldom carries the CORS headers: say
+			# which it was, or a refusal reads as a policy
+			why := "";
+			if((c := statuscode(resp.status)) < 200 || c >= 300)
+				why = sys->sprint(" (it answered %d)", c);
+			fail(r, "blocked by CORS: " + url + " does not allow " + org + why);
+			return;
+		}
+		c := statuscode(resp.status);
+		next := headerval(resp.header, "location");
+		if(!(c == 301 || c == 302 || c == 303 || c == 307 || c == 308))
+			break;
+		case r.redirect {
+		"error" =>
+			fail(r, "redirected, which was refused");
+			return;
+		"manual" =>
+			fail(r, "opaqueredirect");
+			return;
+		}
+		if(next == "")
+			break;
+		s := lower(scheme(next));
+		if(s != "http" && s != "https" || hop >= Maxhops || cors && userinfo(next)) {
+			fail(r, "redirected to " + next);
+			return;
+		}
+		if(origin(next) != origin(url)) {
+			if(crossed)
+				org = "null";
+			headers = without(headers, "authorization" :: nil);
+		}
+		if(c == 303 && method != "GET" && method != "HEAD" || (c == 301 || c == 302) && method == "POST") {
+			method = "GET";
+			post = nil;
+			headers = without(headers, "content-encoding" :: "content-language" :: "content-location" :: "content-type" :: "content-length" :: nil);
+		}
+		url = next;
+	}
+	if(crossed)
+		case r.mode {
 		"no-cors" =>
 			if(orbblocks(resp.ctype, resp.body)) {
 				fail(r, "blocked: " + resp.url + " is another origin's " + essence(resp.ctype));
@@ -523,24 +579,41 @@ perform1(r: ref Req)
 			resp.header = "Content-Type: " + resp.ctype + "\n";
 			if(nosniff == "nosniff")
 				resp.header += "X-Content-Type-Options: nosniff\n";
-		* =>
-			if(!corsok(resp.header, creds)) {
-				# an error page seldom carries the CORS headers: say
-				# which it was, or a refusal reads as a policy
-				why := "";
-				if((c := statuscode(resp.status)) < 200 || c >= 300)
-					why = sys->sprint(" (it answered %d)", c);
-				fail(r, "blocked by CORS: " + resp.url + " does not allow " + pageorigin + why);
-				return;
-			}
-			resp.header = exposed(resp.header);
+		"cors" =>
+			resp.header = exposed(resp.header, creds);
 		}
-	}
 	r.status = resp.status;
 	r.rurl = resp.url;
 	r.ctype = resp.ctype;
 	r.header = resp.header;
 	r.body = resp.body;
+}
+
+Maxhops: con 20;	# Fetch 4.4: redirects followed
+
+# whether a URL has a user or password in it
+userinfo(u: string): int
+{
+	for(i := len scheme(u) + 3; i < len u; i++)
+		case u[i] {
+		'/' or '?' or '#' =>
+			return 0;
+		'@' =>
+			return 1;
+		}
+	return 0;
+}
+
+# the headers but for those of names
+without(l, names: list of string): list of string
+{
+	r: list of string;
+	for(; l != nil; l = tl l) {
+		(n, nil) := splitheader(hd l);
+		if(!member(lower(n), names))
+			r = hd l :: r;
+	}
+	return rev(r);
 }
 
 fail(r: ref Req, why: string)
@@ -575,6 +648,10 @@ fetch(url, method: string, headers: list of string, cookies: int, post: array of
 	}
 	if(method != "GET" && sys->fprint(ctl, "method %s", method) < 0) {
 		resp.status = sys->sprint("error: webfs: method %s: %r", method);
+		return resp;
+	}
+	if(sys->fprint(ctl, "redirects off") < 0) {
+		resp.status = sys->sprint("error: webfs: redirects off: %r");
 		return resp;
 	}
 	if(!cookies && sys->fprint(ctl, "cookies off") < 0) {
@@ -615,8 +692,10 @@ statuscode(s: string): int
 
 safeheader(n, v: string): int
 {
+	if(len v > 128)
+		return 0;
 	case n {
-	"accept" or "accept-language" or "content-language" =>
+	"accept" or "accept-language" or "content-language" or "range" =>
 		return 1;
 	"content-type" =>
 		case essence(v) {
@@ -627,23 +706,23 @@ safeheader(n, v: string): int
 	return 0;
 }
 
-corsok(header: string, creds: int): int
+corsok(header: string, creds: int, org: string): int
 {
 	acao := headerval(header, "access-control-allow-origin");
 	if(acao == "*")
 		return !creds;
-	if(acao != pageorigin)
+	if(acao != org)
 		return 0;
 	return !creds || headerval(header, "access-control-allow-credentials") == "true";
 }
 
-preflightok(p: ref Resp, method: string, extra: list of string, creds: int): int
+preflightok(p: ref Resp, method: string, extra: list of string, creds: int, org: string): int
 {
 	c := statuscode(p.status);
-	if(prefix(p.status, "error:") || c < 200 || c >= 300 || !corsok(p.header, creds))
+	if(prefix(p.status, "error:") || c < 200 || c >= 300 || !corsok(p.header, creds, org))
 		return 0;
 	if(method != "GET" && method != "HEAD" && method != "POST") {
-		ms := commalist(upper(headerval(p.header, "access-control-allow-methods")));
+		ms := commalist(headerval(p.header, "access-control-allow-methods"));
 		if(!member(method, ms) && !(member("*", ms) && !creds))
 			return 0;
 	}
@@ -658,7 +737,7 @@ preflightok(p: ref Resp, method: string, extra: list of string, creds: int): int
 
 # the response headers a cross-origin script may read: the safelisted and
 # those Access-Control-Expose-Headers names
-exposed(header: string): string
+exposed(header: string, creds: int): string
 {
 	ex := commalist(lower(headerval(header, "access-control-expose-headers")));
 	s := "";
@@ -671,7 +750,7 @@ exposed(header: string): string
 		"expires" or "last-modified" or "pragma" =>
 			s += hd lines + "\n";
 		* =>
-			if(member(n, ex) || member("*", ex) && n != "set-cookie" && n != "set-cookie2")
+			if(member(n, ex) || member("*", ex) && !creds && n != "set-cookie" && n != "set-cookie2")
 				s += hd lines + "\n";
 		}
 	}
@@ -876,13 +955,17 @@ essence(ctype: string): string
 
 headerval(header, name: string): string
 {
+	r := "";
 	(nil, lines) := sys->tokenize(header, "\n");
 	for(; lines != nil; lines = tl lines) {
 		(n, v) := splitheader(hd lines);
-		if(lower(n) == name)
-			return v;
+		if(lower(n) == name) {	# (two of a name are one, their values listed)
+			if(r != "")
+				r += ", ";
+			r += v;
+		}
 	}
-	return "";
+	return r;
 }
 
 splitheader(s: string): (string, string)

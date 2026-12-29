@@ -300,6 +300,7 @@ harnessed(disp: ref Display, url: string, w, h, ms: int): string
 		if((err := browser->init(disp)) != nil)
 			return err;
 	}
+	browser->maxtask = 85000;	# (some pages are thousands of tests in one task)
 	s := Session.new(w, h);
 	e := "no result";
 	{
@@ -319,6 +320,7 @@ harnessed(disp: ref Display, url: string, w, h, ms: int): string
 			for(l := p.console; l != nil; l = tl l)
 				if(hd l == "WPTDONE") {
 					e = nil;
+					said(tl l);
 					break Wait;
 				}
 			handled = hand(s, url, handled);
@@ -330,6 +332,22 @@ harnessed(disp: ref Display, url: string, w, h, ms: int): string
 	s.close();
 	page->set("scripts off");
 	return e;
+}
+
+# results the page could post nowhere, which it said on its console:
+# printed, for wptjs.py to read (l: newest first)
+said(l: list of string)
+{
+	if(l == nil || hd l != "WPTEND")
+		return;
+	r: list of string;
+	for(; l != nil; l = tl l) {
+		r = hd l :: r;
+		if(hd l == "WPTRESULT")
+			break;
+	}
+	for(; r != nil; r = tl r)
+		sys->print("%s\n", hd r);
 }
 
 # what the page's console has asked for since n were done ("TESTDRIVER

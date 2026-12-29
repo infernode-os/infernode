@@ -177,6 +177,10 @@ Js: module
 		# page again); "manual" and "auto": whether the view stays where
 		# it is as entries of the document are gone between
 		history:	ref fn(id: int, op, url, state: string, n: int): (int, int, string);
+		# a host's name as the DNS has it (idna(2)), nil if none has it:
+		# the host's, whose tables are read once and not by each realm,
+		# which cannot load what reads them
+		idna:	ref fn(host: string): string;
 	};
 
 	Shared: adt {
@@ -243,6 +247,7 @@ Js: module
 		ints:	array of int;
 		strs:	array of string;
 		reals:	array of real;
+		hash:	array of int;	# of its atoms, the first of strs
 	};
 
 	Event: adt {

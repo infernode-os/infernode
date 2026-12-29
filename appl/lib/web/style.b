@@ -10117,6 +10117,10 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"active" =>
 		return d.hasattr(n, "\u0000active") || composedcontains(d, n, m.env.active);	# (the mark: lib/js/keys.js)
 	"focus" =>
+		if(n != m.env.focus && d.shadows != nil && m.env.focus != 0)	# (a host's is what has it in its shadow tree)
+			for(l := d.shadows; l != nil; l = tl l)
+				if((hd l).t0 == n)
+					return composedcontains(d, (hd l).t1, m.env.focus);
 		return n == m.env.focus;
 	"focus-visible" =>
 		return n == m.env.focus && !d.hasattr(n, "\u0000noring");	# (dom.js's mark: the pointer focused it)
@@ -10150,9 +10154,9 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 		}
 		return 0;
 	"disabled" =>
-		return formcontrol(nd) && (d.hasattr(n, "disabled") || groupdisabled(d, n));
+		return (formcontrol(nd) || iscontrol(d, n)) && (d.hasattr(n, "disabled") || groupdisabled(d, n));
 	"enabled" =>
-		return formcontrol(nd) && !d.hasattr(n, "disabled") && !groupdisabled(d, n);
+		return (formcontrol(nd) || iscontrol(d, n)) && !d.hasattr(n, "disabled") && !groupdisabled(d, n);
 	"required" =>
 		return canrequire(d, n) && d.hasattr(n, "required");
 	"optional" =>
@@ -10240,10 +10244,17 @@ customname(s: string): int
 {
 	if(s == nil || s[0] < 'a' || s[0] > 'z')
 		return 0;
+	dash := 0;
 	for(i := 1; i < len s; i++)
-		if(s[i] == '-')
-			return 1;
-	return 0;
+		case s[i] {
+		'-' =>	dash = 1;
+		'A' to 'Z' =>	return 0;
+		}
+	case s {
+	"annotation-xml" or "color-profile" or "font-face" or "font-face-src" or "font-face-uri" or "font-face-format" or "font-face-name" or "missing-glyph" =>
+		return 0;
+	}
+	return dash;
 }
 
 # whether option n is in an optgroup that is disabled
@@ -10259,7 +10270,10 @@ optgroupoff(d: ref Doc, n: int): int
 
 groupdisabled(d: ref Doc, n: int): int
 {
-	case d.nodes[n].tag {
+	tag := d.nodes[n].tag;
+	if(iscontrol(d, n))
+		tag = Dom->Tinput;
+	case tag {
 	Dom->Tinput or Dom->Tbutton or Dom->Tselect or Dom->Ttextarea or Dom->Tfieldset =>
 		# in a fieldset that is, and not in its first legend (HTML 4.10.19.5)
 		c := n;
@@ -10745,6 +10759,12 @@ islink(nd: ref Node): int
 		if((hd l).t0 == "href" || svg && (hd l).t0 == "xlink:href")
 			return 1;
 	return 0;
+}
+
+# a page's own element that is a form's (formAssociated)
+iscontrol(d: ref Doc, n: int): int
+{
+	return d.attr(n, "\u0000defined") == "face";
 }
 
 formcontrol(nd: ref Node): int
@@ -15272,7 +15292,8 @@ declared(d: ref Doc, s: ref Styles, env: ref Env, n: int, pse: string, names: li
 	{	# (what moves is put on the document, or begun, by what counts in gen or changed)
 		(od, og, oc, on, op, os, oe, ost, h) := askedof;
 		if(h != nil && od == d && og == d.gen && oc == d.nchanged && on == n && op == pse && os == s && oe == env && ost == pstate) {
-			for(l := "all" :: names; l != nil; l = tl l)
+			# (nor what all sets: a keyword, for one none names the same nothing)
+			for(l := names; l != nil; l = tl l)
 				if(hasname(h[strhash(hd l, len h)], hd l) || isdrawn(hd l))	# (an SVG's attributes are read for what is asked: svghint)
 					break;
 			if(l == nil) {

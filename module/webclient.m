@@ -121,6 +121,11 @@ Webclient: module {
 	# every body is read.
 	requesttypes:	fn(method, url: string, hdrs: list of Header,
 			   body: array of byte, jar: ref Jar, types: list of string): (ref Response, string);
+	# requesttypes, following no redirect: one is the response, its
+	# Location made whole (against the URL asked), for a caller that
+	# judges each place it is sent to.
+	requestonce:	fn(method, url: string, hdrs: list of Header,
+			   body: array of byte, jar: ref Jar, types: list of string): (ref Response, string);
 	get:		fn(url: string): (ref Response, string);
 	post:		fn(url, contenttype: string,
 			   body: array of byte): (ref Response, string);

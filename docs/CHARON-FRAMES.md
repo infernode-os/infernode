@@ -1,6 +1,7 @@
 # Frames in Charon: a proposal
 
-**Status: a proposal for review. Nothing here is built.** It changes
+**Status: approved on 29 December 2026, stages 1 and 2 first and stage 3
+behind a setting that is off. Not built yet.** It changes
 what a page's scripts can reach, which is a security boundary, so the
 design comes before the code. The engine's own security design is
 [JS-ENGINE.md](JS-ENGINE.md) §6; Charon's process is confined as

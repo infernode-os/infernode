@@ -112,6 +112,7 @@ ConnState: adt {
 	nocookies:   int;               # "cookies off": the jar is neither sent nor filled
 	types:       list of string;    # "types ...": the bodies wanted (webclient->requesttypes)
 	used:        int;               # when it was made or last let go of (sys->millisec)
+	once:	int;	# "redirects off": a redirect is the response
 };
 
 # Connections nobody has open are kept, so that a client may write ctl
@@ -278,7 +279,7 @@ newconn(): ref ConnState
 		nextid++;
 	}
 	id := nextid++;
-	c := ref ConnState(id, "", "GET", nil, nil, nil, "", 0, "", 0, 0, nil, 0, 0, nil, sys->millisec());
+	c := ref ConnState(id, "", "GET", nil, nil, nil, "", 0, "", 0, 0, nil, 0, 0, nil, sys->millisec(), 0);
 
 	# The pool is never changed where it stands: the navigator, a
 	# process of its own, walks it while this one adds and removes,
@@ -389,16 +390,19 @@ needfetch(c: ref ConnState, m: ref Tmsg): int
 	if(c.nocookies)
 		j = nil;
 	inflight++;
-	spawn fetcher(c, c.gen, c.method, c.url, hdrs, c.postdata, j, c.types);
+	spawn fetcher(c, c.gen, c.method, c.url, hdrs, c.postdata, j, c.types, c.once);
 	return 1;
 }
 
-fetcher(c: ref ConnState, gen: int, method, url: string, hdrs: list of Header, body: array of byte, j: ref Jar, types: list of string)
+fetcher(c: ref ConnState, gen: int, method, url: string, hdrs: list of Header, body: array of byte, j: ref Jar, types: list of string, once: int)
 {
 	resp: ref Response;
 	err: string;
 	{
-		(resp, err) = webclient->requesttypes(method, url, hdrs, body, j, types);
+		if(once)
+			(resp, err) = webclient->requestonce(method, url, hdrs, body, j, types);
+		else
+			(resp, err) = webclient->requesttypes(method, url, hdrs, body, j, types);
 	} exception e {
 	"*" =>
 		resp = nil;
@@ -810,6 +814,23 @@ closed(f: ref Fid)
 }
 
 # Process connection ctl commands
+# RFC 9110's token
+token(s: string): int
+{
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')
+			continue;
+		case c {
+		'!' or '#' or '$' or '%' or '&' or '\'' or '*' or '+' or '-' or '.' or '^' or '_' or '`' or '|' or '~' =>
+			;
+		* =>
+			return 0;
+		}
+	}
+	return len s > 0;
+}
+
 connctl(c: ref ConnState, data: string): string
 {
 	if(hasprefix(data, "url ")) {
@@ -823,12 +844,16 @@ connctl(c: ref ConnState, data: string): string
 		return nil;
 	}
 	if(hasprefix(data, "method ")) {
-		m := toupper(data[len "method ":]);
-		case m {
-		"GET" or "POST" or "PUT" or "DELETE" or "HEAD" or "PATCH" or "OPTIONS" =>
-			c.method = m;
-		* =>
+		m := data[len "method ":];
+		case um := toupper(m) {
+		"GET" or "POST" or "PUT" or "DELETE" or "HEAD" or "OPTIONS" =>
+			c.method = um;	# (these in any case, any other as it is: RFC 9110 9.1)
+		"CONNECT" or "TRACE" or "TRACK" =>
 			return "invalid method: " + m;
+		* =>
+			if(!token(m))
+				return "invalid method: " + m;
+			c.method = m;
 		}
 		c.fetched = 0;
 		c.gen++;
@@ -837,6 +862,13 @@ connctl(c: ref ConnState, data: string): string
 	}
 	if(data == "cookies off" || data == "cookies on") {
 		c.nocookies = data == "cookies off";
+		c.fetched = 0;
+		c.gen++;
+		vers++;
+		return nil;
+	}
+	if(data == "redirects off" || data == "redirects on") {
+		c.once = data == "redirects off";
 		c.fetched = 0;
 		c.gen++;
 		vers++;
@@ -852,11 +884,14 @@ connctl(c: ref ConnState, data: string): string
 	if(hasprefix(data, "header ")) {
 		hdr := data[len "header ":];
 		# Find ": " separator
-		for(i := 0; i < len hdr - 1; i++) {
-			if(hdr[i] == ':' && hdr[i+1] == ' ') {
+		for(i := 0; i < len hdr; i++) {
+			if(hdr[i] == ':' && (i+1 == len hdr || hdr[i+1] == ' ')) {	# (a value may be empty)
 				if(len c.headers >= MAXHDRS)
 					return "too many headers";
-				c.headers = Header(hdr[0:i], hdr[i+2:]) :: c.headers;
+				v := "";
+				if(i+2 < len hdr)
+					v = hdr[i+2:];
+				c.headers = Header(hdr[0:i], v) :: c.headers;
 				c.fetched = 0;
 				c.gen++;
 				vers++;

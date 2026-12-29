@@ -80,6 +80,8 @@ markroots()
 		markjob(hd l);
 	for(ul := unhandled; ul != nil; ul = tl ul)
 		marko(hd ul);
+	for(ul = latehandled; ul != nil; ul = tl ul)
+		marko(hd ul);
 	markv(thrown);
 	markv(genretval);
 	markv(missfn);
@@ -789,16 +791,32 @@ rejectpromise(p: int, v: V)
 # said nothing at all, and the page stayed as the server sent it.
 unhandled: list of int;
 
+# those of which a host has told its scripts (toldof: handled is
+# Ptold), and which something has been told of since
+latehandled: list of int;
+Ptold: con 2;
+
+# whether anything is told of p; told: the host has said to its scripts
+# that nothing is
+promisehandled(p, told: int): int
+{
+	d := promisedata(p);
+	if(d == nil)
+		return 1;
+	h := d.handled == 1;
+	if(told && !h)
+		d.handled = Ptold;
+	return h;
+}
+
 # those still unhandled, oldest first, each with its reason
 takeunhandled(): list of (int, V)
 {
 	r: list of (int, V);
 	for(l := unhandled; l != nil; l = tl l) {
 		d := promisedata(hd l);
-		if(d != nil && d.state == Prejected && !d.handled) {
-			d.handled = 1;	# told of once
+		if(d != nil && d.state == Prejected && !d.handled)
 			r = (hd l, d.result) :: r;
-		}
 	}
 	unhandled = nil;
 	return r;
@@ -834,6 +852,8 @@ performthencap(p: int, onf, onr: V, derived: int, res, rej: V)
 	Prejected =>
 		enqueue(ref Job.React(r, 0, d.result));
 	}
+	if(d.handled == Ptold)
+		latehandled = p :: latehandled;
 	d.handled = 1;
 }
 
@@ -1385,6 +1405,8 @@ excluded(arr, k: int): int
 directeval(a, n: int, flags: int): V
 {
 	x := arg(a, n, 0);
+	if(evalhook.t != Tundef && (x.t == Tstr || x.t == Tobj) && (hv := hookasked(0, x, undef)).t == Tstr)
+		x = hv;
 	if(x.t != Tstr)
 		return x;
 	strictcaller := flags & 1;
@@ -1440,6 +1462,8 @@ directeval(a, n: int, flags: int): V
 # indirect eval: global code
 indirecteval(x: V): V
 {
+	if(evalhook.t != Tundef && (x.t == Tstr || x.t == Tobj) && (hv := hookasked(0, x, undef)).t == Tstr)
+		x = hv;
 	if(x.t != Tstr)
 		return x;
 	src := str(x.x);

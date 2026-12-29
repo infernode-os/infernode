@@ -225,12 +225,26 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 	sp := 0;
 	i := 0;
 	n := len s;
+	n0 := n;
+	nents := 0;
+	ents: list of (string, string);	# the document's own
 	while(i < n) {
 		if(s[i] != '<') {
 			j := i;
 			while(j < n && s[j] != '<')
 				j++;
-			xmltext(d, stack[sp], xmlunescape(s[i:j]));
+			seg := s[i:j];
+			if(ents != nil) {	# (what an entity stands for is read in its place, markup and all)
+				(a, b, v) := xmlentin(seg, ents);
+				if(a >= 0 && nents++ < 10000 && n + len v < 4*n0 + 1024*1024) {
+					xmltext(d, stack[sp], xmlunescape(seg[0:a]));
+					s = v + s[i+b:];
+					i = 0;
+					n = len s;
+					continue;
+				}
+			}
+			xmltext(d, stack[sp], xmlunescape(seg));
 			i = j;
 			continue;
 		}
@@ -242,7 +256,11 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 			i = e + 3;
 		} else if(hasat(s, i, "<![CDATA[")) {
 			e := find(s, i + 9, "]]>");
-			xmltext(d, stack[sp], s[i+9:e]);
+			if(stack[sp] != 1) {
+				c := d.create(Dom->Text, "#cdata-section", Dom->HTML);
+				d.settext(c, s[i+9:e]);
+				d.append(stack[sp], c);
+			}
 			i = e + 3;
 		} else if(hasat(s, i, "<!")) {	# DOCTYPE, with any internal subset
 			depth := 0;
@@ -255,8 +273,10 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 				else if(s[i] == '>' && depth <= 0)
 					break;
 			}
-			if(sp == 0 && hasat(s, st, "DOCTYPE"))
+			if(sp == 0 && hasat(s, st, "DOCTYPE")) {
 				xmldoctype(d, s[st+7:i]);
+				ents = xmlents(s[st+7:i]);
+			}
 			i++;
 		} else if(hasat(s, i, "<?")) {
 			e := find(s, i + 2, "?>");
@@ -319,7 +339,7 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 						e := j + 1;
 						while(e < n && s[e] != q)
 							e++;
-						av = xmlunescape(s[j+1:e]);
+						av = xmlunescape(xmlexpand(s[j+1:e], ents));
 						j = e + 1;
 					}
 				}
@@ -355,6 +375,8 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 				(an, av) := hd r;
 				d.setattr(el, an, av);
 			}
+			if(prefix != nil && ns >= 0 && ns < 16)
+				d.setattr(el, "\u0000prefix", prefix);	# (for scripts: dom.js's PREFIXES)
 			d.append(stack[sp], el);
 			if(!empty) {
 				if(sp + 1 >= len stack) {
@@ -433,13 +455,95 @@ xmltext(d: ref Doc, parent: int, t: string)
 	if(t == "" || parent == 1)
 		return;	# outside the root element there is no text, only white space
 	last := d.nodes[parent].last;
-	if(last != 0 && d.nodes[last].kind == Dom->Text) {
+	if(last != 0 && d.nodes[last].kind == Dom->Text && d.nodes[last].name == nil) {
 		d.settext(last, d.nodes[last].text + t);
 		return;
 	}
 	c := d.create(Dom->Text, nil, Dom->HTML);
 	d.settext(c, t);
 	d.append(parent, c);
+}
+
+# The general entities an internal subset declares, the first of a name:
+# each with what it stands for, its character references read.
+xmlents(s: string): list of (string, string)
+{
+	l: list of (string, string);
+	for(i := find(s, 0, "<!ENTITY"); i < len s; i = find(s, i, "<!ENTITY")) {
+		for(i += 8; i < len s && xmlspace(s[i]); i++)
+			;
+		j := i;
+		while(j < len s && !xmlspace(s[j]) && s[j] != '>')
+			j++;
+		name := s[i:j];
+		while(j < len s && xmlspace(s[j]))
+			j++;
+		i = j;
+		if(j >= len s || s[j] != '"' && s[j] != '\'' || name == "%")
+			continue;
+		(v, k, nil) := quoted(s, j);
+		i = k;
+		(old, nil) := assoc(l, name);
+		if(!old)
+			l = (name, xmlcharrefs(v)) :: l;
+	}
+	return l;
+}
+
+assoc(l: list of (string, string), k: string): (int, string)
+{
+	for(; l != nil; l = tl l)
+		if((hd l).t0 == k)
+			return (1, (hd l).t1);
+	return (0, nil);
+}
+
+# the character references of s alone read
+xmlcharrefs(s: string): string
+{
+	r := "";
+	for(;;) {
+		i := find(s, 0, "&#");
+		if(i >= len s)
+			return r + s;
+		j := find(s, i, ";");
+		if(j >= len s)
+			return r + s;
+		r += s[0:i] + xmlunescape(s[i:j+1]);
+		s = s[j+1:];
+	}
+}
+
+# the first reference in s to one of ents: where it begins and ends, and
+# what it stands for; -1 with none
+xmlentin(s: string, ents: list of (string, string)): (int, int, string)
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '&') {
+			j := i + 1;
+			while(j < len s && s[j] != ';' && s[j] != '&' && j - i < 256)
+				j++;
+			if(j < len s && s[j] == ';') {
+				(ok, v) := assoc(ents, s[i+1:j]);
+				if(ok)
+					return (i, j+1, v);
+			}
+		}
+	return (-1, 0, nil);
+}
+
+# s with its references to ents read, and those in what they stand for
+xmlexpand(s: string, ents: list of (string, string)): string
+{
+	if(ents == nil)
+		return s;
+	for(k := 0; k < 1000 && len s < 1024*1024; k++) {
+		(a, b, v) := xmlentin(s, ents);
+		if(a < 0)
+			break;
+		s = s[0:a] + v + s[b:];
+	}
+	return s;
 }
 
 xmlunescape(s: string): string

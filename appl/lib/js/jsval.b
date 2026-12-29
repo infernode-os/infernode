@@ -274,6 +274,35 @@ intern(s: string): int
 	return a;
 }
 
+# strings that are not atoms yet made so, in order, their hashes known
+internall(l: array of string, h: array of int)
+{
+	nb := len atomhash;
+	while(natom + len h > 2 * nb)
+		nb *= 2;
+	if(nb != len atomhash) {
+		nh := array[nb] of list of int;
+		for(i := 0; i < natom; i++)
+			if(atomsym[i] == byte 0) {
+				k := strhash(atomstr[i]) % nb;
+				nh[k] = i :: nh[k];
+			}
+		atomhash = nh;
+	}
+	for(j := 0; j < len h; j++) {
+		s := l[j];
+		a := newatom(s, 0);
+		satom[atomsh[a]] = a;
+		if(len s > 0 && s[0] >= '0' && s[0] <= '9') {
+			(isidx, ix) := canonidx(s);
+			if(isidx)
+				atomidx[a] = ix;
+		}
+		b := h[j] % nb;
+		atomhash[b] = a :: atomhash[b];
+	}
+}
+
 newsymbol(desc: string, hasdesc: int): int
 {
 	a := newatom(desc, 1);

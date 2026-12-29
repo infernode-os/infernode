@@ -50,6 +50,11 @@ requesttypes(m, u: string, h: list of Header, b: array of byte, nil: ref Jar, ni
 	return request(m, u, h, b);
 }
 
+requestonce(m, u: string, h: list of Header, b: array of byte, nil: ref Jar, nil: list of string): (ref Response, string)
+{
+	return request(m, u, h, b);
+}
+
 get(u: string): (ref Response, string)
 {
 	return request("GET", u, nil, nil);

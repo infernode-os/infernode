@@ -25,6 +25,7 @@ Browser: module
 	PATH:	con "/dis/lib/web/browser.dis";
 
 	init:	fn(d: ref Draw->Display): string;
+	maxtask:	int;	# how long a task of a page's scripts may run, in ms (0: half a minute)
 	pagemod:	fn(): Page;	# the Page its sessions' pages are of, for Print
 	# what this process spawns from here on is refused memory past seven
 	# eighths of a pool (prog(3))

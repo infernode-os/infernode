@@ -145,6 +145,10 @@ loop: for (;;) {
 			tk->pointer(top, *p);
 		c := <-top.ctxt.ctl or
 		c = <-top.wreq =>
+			if (c == "exit") {	# the panel deleted, not the program
+				s.epath = nil;
+				break loop;
+			}
 			tkclient->wmctl(top, c);
 		c := <-colch =>
 			double := c[0] == 'd';

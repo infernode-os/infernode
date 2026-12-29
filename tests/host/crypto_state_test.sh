@@ -422,6 +422,29 @@ PY
 	fi
 fi
 
+# A login says so when /dis/lib/crypt holds a piece the core does not
+# name, as a tree written over an older one does (every program would
+# speak it with nothing said).  The legacy groups are bound after the
+# core's before the login shell starts, so nothing of the tree changes.
+if [ -x "$EMU" ]; then
+	lo=$(mktemp)
+	for c in clean stale; do
+		pre=''
+		[ $c = stale ] && pre='bind -a /dis/legacy/crypt/group /dis/lib/crypt/group; '
+		env HOME="$(mktemp -d)" "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "${pre}sh -l -c 'echo LOGIN-DONE'" </dev/null >"$lo.$c" 2>&1 &
+		ep=$!
+		for i in $(seq 1 90); do grep -q '^LOGIN-DONE' "$lo.$c" 2>/dev/null && break; sleep 1; done
+		kill $ep 2>/dev/null; wait $ep 2>/dev/null
+	done
+	if ! grep -q '^LOGIN-DONE' "$lo.clean" || ! grep -q '^LOGIN-DONE' "$lo.stale"; then
+		fail "the login shells did not come up: $(tail -3 "$lo.clean" "$lo.stale" | tr '\n' ' ')"
+	else
+		if grep -q 'pieces that are not the core' "$lo.clean"; then fail "a login in the core says it holds other pieces: $(grep 'not the core' "$lo.clean")"; else pass "a login in the core says nothing of its pieces"; fi
+		if grep 'pieces that are not the core' "$lo.stale" | grep -q 'group/x25519'; then pass "a login with other pieces in /dis/lib/crypt names them"; else fail "a login with the legacy groups in /dis/lib/crypt/group says nothing"; fi
+	fi
+	rm -f "$lo" "$lo.clean" "$lo.stale"
+fi
+
 echo "----"
 if [ "$fails" -eq 0 ]; then echo "crypto state: ALL PASS"; exit 0; fi
 echo "crypto state: $fails FAILED"; exit 1

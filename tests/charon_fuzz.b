@@ -46,6 +46,7 @@ include "web/style.m";
 include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
+include "animimage.m";
 include "web/page.m";
 	page: Page;
 	Pg: import page;
@@ -820,7 +821,7 @@ other(s: ref Session, r, w, h, n: int, left: chan of int)
 		14 =>	s.find("e");
 			s.pinned();
 		15 =>	s.set(nd, "x");
-			s.viewing(k % ph);
+			s.viewing(0, k % ph);
 		}
 		sys->sleep(k / 11 % 20);
 	}
@@ -835,8 +836,8 @@ act(s: ref Session, img: ref Image, nil: string, w, h: int)
 	case rand(16) {
 	0 =>
 		y := rand(ph);
-		s.scrollto(y);
-		s.viewing(y);
+		s.scrollto(0, y);
+		s.viewing(0, y);
 		s.paint(img, Point(0, y));
 	1 =>
 		nw := 100 + rand(1800);

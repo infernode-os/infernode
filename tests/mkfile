@@ -56,6 +56,7 @@ TARG=\
 	awk_test.dis\
 	asyncio_test.dis\
 	speechfake.dis\
+	serialfar.dis\
 	mickeytap.dis\
 	webrefuse.dis\
 	audiodev_test.dis\
@@ -98,16 +99,21 @@ TARG=\
 	dialspeech_test.dis\
 	spoken_test.dis\
 	edit_test.dis\
+	editor_fuzz.dis\
+	ftree_fuzz.dis\
 	editor_test.dis\
 	example_test.dis\
 	kbdecode_test.dis\
 	osk_accuracy.dis\
 	hcistress.dis\
 	ninep_bench.dis\
+	persist_ops.dis\
+	readfault.dis\
 	crossbench.dis\
 	ninep_msize_test.dis\
 	export_hostile_test.dis\
 	export_limits.dis\
+	stopwrite.dis\
 	logon_unlock.dis\
 	mnt_smallmsize_test.dis\
 	ninep_statlen_test.dis\
@@ -159,9 +165,12 @@ TARG=\
 	devip_conv_test.dis\
 	devsrv_devprog_edge_test.dis\
 	dial_edge_test.dis\
+	dirnames_test.dis\
 	union_lock_test.dis\
 	nsunion_race_test.dis\
 	icon_test.dis\
+	animimage_test.dis\
+	icc_test.dis\
 	touchgest_test.dis\
 	docengine_test.dis\
 	dossrv_test.dis\
@@ -175,6 +184,7 @@ TARG=\
 	alt_nilchan_test.dis\
 	lock_stress_test.dis\
 	pgrp_race_test.dis\
+	sysret_race_test.dis\
 	prog_owner_test.dis\
 	prog_user_test.dis\
 	user_race_test.dis\
@@ -183,6 +193,10 @@ TARG=\
 	spawn_budget_test.dis\
 	spawnfake.dis\
 	foundtool.dis\
+	dialog_strip.dis\
+	matrix_bad.dis\
+	matrix_badsvc.dis\
+	matrix_badtk.dis\
 	plan_test.dis\
 	rfc3339_test.dis\
 	spawn_exec_test.dis\
@@ -229,6 +243,7 @@ TARG=\
 	export_readonly_test.dis\
 	file2chan_gaveup_test.dis\
 	dial_kernel_test.dis\
+	dis_hostile_test.dis\
 	udp_empty_test.dis\
 	attrdb_test.dis\
 	dial_lib_test.dis\
@@ -241,6 +256,7 @@ TARG=\
 	imap_hostile_test.dis\
 	smtp_refuse_test.dis\
 	mailconn_test.dis\
+	wikidiskerror.dis\
 	wikifs_test.dis\
 	toolcall.dis\
 	nsprobe.dis\
@@ -313,6 +329,7 @@ TARG=\
 	imgpool_compact.dis\
 	xenith_hostile.dis\
 	wmapp_fuzz.dis\
+	wmshell_fuzz.dis\
 	webfs_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\
@@ -412,6 +429,7 @@ TARG=\
 	cowrevert.dis\
 	web_html_test.dis\
 	web_css_test.dis\
+	web_declared_test.dis\
 	web_style_test.dis\
 	web_page_test.dis\
 	web_hostile_test.dis\
@@ -420,6 +438,7 @@ TARG=\
 	web_fonts_test.dis\
 	web_wordbreak_test.dis\
 	web_hyphen_test.dis\
+	web_mathml_test.dis\
 	bidi_test.dis\
 	brotli_test.dis\
 	readwebp_test.dis\
@@ -553,6 +572,7 @@ TARG=\
 	docprobe.dis\
 	imgprobe.dis\
 	parseprobe.dis\
+	samprobe.dis\
 	tlsclient.dis\
 	fakebio.dis\
 	tlsverify.dis\
@@ -616,6 +636,7 @@ SYSMODULES=\
 	web/fonts.m\
 	web/layout.m\
 	web/page.m\
+	web/print.m\
 	web/browser.m\
 	web/charonfs.m\
 	web/wordbreak.m\
@@ -760,12 +781,18 @@ SYSMODULES=\
 	ics.m\
 	mickey.m\
 	legacy.m\
+	icc.m\
+	web/mathml.m\
+	animimage.m\
 	csv.m\
 	rfc822.m\
 	man.m\
 	vac.m\
 	dbm.m\
 	wmsrv.m\
+	web/declared.m\
+	dialog.m\
+	tkclient.m\
 
 DISBIN=$ROOT/dis/tests
 

@@ -1,8 +1,10 @@
-load std
+load std expr
 
 root=$1
+port=$2
+run /tests/inferno/storefactotum.rc
 mkdir -p /mnt/factotum $root
-auth/factotum -f $root/factotum.keys -p testpass
+storefactotum $root/store $port
 sleep 1
 brick key -d $root/k
 brick key -d $root/other

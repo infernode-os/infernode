@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<title>pointer</title>
+<style>body{margin:0} div{height:40px} #sc{overflow:auto;height:50px;width:100px} #sc p{height:300px;margin:0}</style>
+<div id=a>one <b id=ab>bold</b></div><div id=b>two</div><div id=sc><p>x</p></div><pre id=log></pre>
+<script>
+const say = (s) => { log.textContent += s + ' '; };
+for (const e of [a, b, ab])
+	for (const n of ['mouseenter', 'mouseleave', 'mouseover', 'mouseout', 'pointerenter'])
+		e.addEventListener(n, (v) => { if (v.target === e) say(e.id + ':' + n + (v.relatedTarget ? '<' + v.relatedTarget.id : '')); });
+b.addEventListener('mousemove', (v) => say('at' + v.clientX + ',' + v.pageY));
+sc.addEventListener('scroll', () => say('scrolled' + sc.scrollTop));
+</script>

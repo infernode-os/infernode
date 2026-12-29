@@ -168,9 +168,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		"stack" =>
 			spawn stack(ctxt);
 		"sign" =>
-			dialog->prompt(ctxt, t.image, "error -fg red", "Signed Modules",
-				"not implemented",
-				0, "Continue"::nil);
+			dialog->notice(ctxt, t, "error -fg red", "Signed Modules", "not implemented");
 		}
 	}
 }
@@ -200,14 +198,13 @@ stack(ctxt: ref Draw->Context)
 	c := <-s.ctxt.ptr =>
 		tk->pointer(s, *c);
 	c := <-s.ctxt.ctl or
-	c = <-s.wreq =>
-		tkclient->wmctl(s, c);
-	wmctl := <-sbut =>
-		if(wmctl == "exit") {
+	c = <-s.wreq or
+	c = <-sbut =>
+		if(c == "exit") {
 			ss = int tk->cmd(s, ".s get");
 			return;
 		}
-		tkclient->wmctl(s, wmctl);
+		tkclient->wmctl(s, c);
 	}	
 }
 
@@ -218,35 +215,27 @@ openfile(ctxt: ref Draw->Context)
 		"* (All files)"
 	};
 
-	for(;;) {
-		disfile = selectfile->filename(ctxt, t.image, "Dis file", pattern, nil);
-		if(disfile == "")
-			break;
-
-		s: string;
-		(m, s) = dis->loadobj(disfile);
-		if(s == nil) {
-			ss = m.ssize;
-			rt = m.rt;
-			tk->cmd(t, ".m.l configure -text {"+m.name+"}");
-			das(TK);
-			return;
-		}
-
-		r := dialog->prompt(ctxt, t.image, "error -fg red", "Open Dis File",
-				s,
-				0, "Retry" :: "Abort" :: nil);
-		if(r == 1)
-			return;
+	# the module there stays until another is read
+	f := selectfile->filename(ctxt, t.image, "Dis file", pattern, nil);
+	if(f == "")
+		return;
+	(nm, s) := dis->loadobj(f);
+	if(s != nil) {
+		dialog->notice(ctxt, t, "error -fg red", "Open Dis File", s);
+		return;
 	}
+	m = nm;
+	disfile = f;
+	ss = m.ssize;
+	rt = m.rt;
+	tk->cmd(t, ".m.l configure -text "+tk->quote(m.name));
+	das(TK);
 }
 
 writedis()
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Write .dis",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Write .dis", "no module loaded");
 		return;
 	}
 	if(rt < 0)
@@ -255,15 +244,22 @@ writedis()
 		ss = m.ssize;
 	if(rt == m.rt && ss == m.ssize)
 		return;
-	while((fd := sys->open(disfile, Sys->OREAD)) == nil){
-		if(dialog->prompt(gctxt, t.image, "error -fg red", "Open Dis File", "open failed: "+sprint("%r"),
-		     0, "Retry" :: "Abort" :: nil))
-			return;
+	fd := sys->open(disfile, Sys->ORDWR);
+	if(fd == nil){
+		ioerror("Rewriting "+disfile, "open failed: "+sprint("%r"));
+		return;
 	}
-	if(len discona(rt) == len discona(m.rt) && len discona(ss) == len discona(m.ssize)){
-		sys->seek(fd, big 4, Sys->SEEKSTART);	# skip magic
-		discon(fd, rt);
-		discon(fd, ss);
+	# (a signed module has its signature before them)
+	if(m.sign == nil &&
+	   len discona(rt) == len discona(m.rt) && len discona(ss) == len discona(m.ssize)){
+		# skip magic
+		hdr := array[2*4] of byte;
+		n := putoperand(hdr, rt);
+		n += putoperand(hdr[n:], ss);
+		if(sys->pwrite(fd, hdr, n, big 4) != n){
+			ioerror("Rewriting "+disfile, "write error: "+sprint("%r"));
+			return;
+		}
 		m.rt = rt;
 		m.ssize = ss;
 		return;
@@ -308,15 +304,17 @@ writedis()
 		ioerror("Rewriting "+disfile, sys->sprint("can't create %s: %r",disfile));
 		return;
 	}
-	if(sys->write(fd, outbuf, o) != o)
+	if(sys->write(fd, outbuf, o) != o){
 		ioerror("Rewriting "+disfile, "write error: "+sprint("%r"));
+		return;
+	}
 	m.rt = rt;
 	m.ssize = ss;
 }
 
 ioerror(title: string, err: string)
 {
-	dialog->prompt(gctxt, t.image, "error -fg red", title, err, 0, "Dismiss" :: nil);
+	dialog->notice(gctxt, t, "error -fg red", title, err);
 }
 
 putoperand(out: array of byte, v: int): int
@@ -334,12 +332,6 @@ discona(val: int): array of byte
 		return array[] of { byte((val>>8) & ~16rC0 | 16r80), byte val };
 	else
 		return array[] of { byte(val>>24 | 16rC0), byte(val>>16), byte(val>>8), byte val };
-}
-
-discon(fd: ref Sys->FD, val: int)
-{
-	a := discona(val);
-	sys->write(fd, a, len a);
 }
 
 operand(disobj: array of byte, o: int): (int, int)
@@ -383,36 +375,25 @@ fasm: ref Iobuf;
 writeasm()
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Write .s",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Write .s", "no module loaded");
 		return;
 	}
 
 	bufio = load Bufio Bufio->PATH;
 	if(bufio == nil) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Write .s",
-				"Bufio load failed: "+sprint("%r"),
-				0, "Exit"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Write .s", "Bufio load failed: "+sprint("%r"));
 		return;
 	}
 
-	for(;;) {
-		asmfile: string;
-		if(len disfile > 4 && disfile[len disfile-4:] == ".dis")
-			asmfile = disfile[0:len disfile-3] + "s";
-		else
-			asmfile = disfile + ".s";
-		fasm = bufio->create(asmfile, Sys->OWRITE|Sys->OTRUNC, 8r666);
-		if(fasm != nil)
-			break;
-		r := dialog->prompt(gctxt, t.image, "error -fg red", "Create .s file",
-			"open failed: "+sprint("%r"),
-			0, "Retry" :: "Abort" :: nil);
-		if(r == 0)
-			continue;
-		else
-			return;
+	asmfile: string;
+	if(len disfile > 4 && disfile[len disfile-4:] == ".dis")
+		asmfile = disfile[0:len disfile-3] + "s";
+	else
+		asmfile = disfile + ".s";
+	fasm = bufio->create(asmfile, Sys->OWRITE|Sys->OTRUNC, 8r666);
+	if(fasm == nil) {
+		ioerror("Creating "+asmfile, "open failed: "+sprint("%r"));
+		return;
 	}
 	das(!TK);
 	fasm.puts("\tentry\t" + string m.entry + "," + string m.entryt + "\n");
@@ -428,9 +409,7 @@ writeasm()
 link(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Link Descriptors",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Link Descriptors", "no module loaded");
 		return;
 	}
 
@@ -453,9 +432,7 @@ link(flag: int)
 imports(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Import Descriptors",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Import Descriptors", "no module loaded");
 		return;
 	}
 
@@ -481,9 +458,7 @@ imports(flag: int)
 handlers(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Exception Handlers",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Exception Handlers", "no module loaded");
 		return;
 	}
 
@@ -525,9 +500,7 @@ handlers(flag: int)
 desc(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Type Descriptors",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Type Descriptors", "no module loaded");
 		return;
 	}
 
@@ -552,9 +525,7 @@ desc(flag: int)
 hdr()
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Header",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Header", "no module loaded");
 		return;
 	}
 
@@ -601,9 +572,7 @@ rtflag(flag: int): string
 das(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Assembly",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Assembly", "no module loaded");
 		return;
 	}
 
@@ -633,12 +602,12 @@ das(flag: int)
 dat(flag: int)
 {
 	if(m == nil || m.magic == 0) {
-		dialog->prompt(gctxt, t.image, "error -fg red", "Module Data",
-				"no module loaded",
-				0, "Continue"::nil);
+		dialog->notice(gctxt, t, "error -fg red", "Module Data", "no module loaded");
 		return;
 	}
-	s := sprint("	var @mp, %d\n", m.types[0].size);
+	s := "";
+	if(len m.types > 0)
+		s = sprint("	var @mp, %d\n", m.types[0].size);
 	if(flag == TK) {
 		tk->cmd(t, ".b.t delete 1.0 end");
 		tk->cmd(t, ".b.t insert end '"+s);

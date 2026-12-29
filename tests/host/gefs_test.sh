@@ -58,6 +58,7 @@ cmp $n/big $n/d/s1/big && echo SNAP^KEEPS^BIG
 echo delsnap s1 > $n/a/ctl
 echo DELSNAP \$status
 ftest -e $n/d/s1 || echo SNAP^GONE
+dd -if $n/a/status -bs 1024 -iseek 2097157 -count 1 | wc -c | sed 's/^ */FARSTATUS /'
 echo check > $n/a/ctl
 echo CHECK2 \$status
 echo halt > $n/a/ctl
@@ -91,6 +92,7 @@ check 'INMAIN after' 'main has the new'
 check 'SNAPKEEPSBIG' 'the snapshot keeps a file removed after it'
 check 'DELSNAP ' 'delsnap'
 check 'SNAPGONE' 'the snapshot is gone'
+check 'FARSTATUS 0' 'adm/status read past 2 GB, its end (the server died)'
 check 'CHECK2 ' 'check while serving'
 check 'CHECK3 ' 'check after delsnap'
 n_ok=$(printf '%s\n' "$out" | grep -cx 'ok')

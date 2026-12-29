@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html><head><title>loading</title>
+<style>
+body { margin: 0 }
+svg { display: block }
+text { font: 20px "Go Mono", monospace }
+</style></head><body>
+<!-- what a page's scripts see of SVG: SMIL's timing and values (smil.js,
+     smil.b), geometry, text positions, hit tests; js_dom_test.sh -->
+<svg id="s" width="400" height="200">
+<rect id="r" x="10" y="10" width="20" height="20"><animate id="a" attributeName="x" from="10" to="110" begin="0s" dur="4s" fill="freeze"/></rect>
+<rect id="b" x="0" y="60" width="20" height="20"><animate id="c" attributeName="width" values="20;40;80" keyTimes="0;.5;1" begin="a.end+1s" dur="2s"/></rect>
+<rect id="bad" x="5" y="60" width="20" height="20"><animate attributeName="width" from="ERROR" to="90" begin="0s" dur="4s"/></rect>
+<path id="p" d="m 10 100 h 30 v 30"><animate id="pa" attributeName="d" to="M 10 100 H 60 V 160" begin="0s" dur="4s"/></path>
+<g transform="translate(100 100)"><rect id="g" width="50" height="20" transform="scale(2)"/></g>
+<line id="dash" x1="200" y1="100" x2="300" y2="100" stroke="black" stroke-width="10" stroke-dasharray="20 10"/>
+<polyline id="mitre" points="320,100 360,100 360,140" fill="none" stroke="black" stroke-width="20"/>
+<text id="t" x="10 40" y="180">abcd</text>
+<image id="im" width="60" height="60" href="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'>&lt;/svg>" style="width: auto"/>
+</svg>
+<script>
+const $ = (id) => document.getElementById(id), results = [];
+let fails = 0;
+function check(what, got, want) {
+	const ok = JSON.stringify(got) === JSON.stringify(want);
+	results.push(ok);
+	if (!ok) {
+		fails++;
+		console.log('FAIL ' + what + ': ' + JSON.stringify(got) + ', not ' + JSON.stringify(want));
+	}
+}
+const near = (what, got, want) => check(what, Math.abs(got - want) < 0.01 ? want : got, want);
+const told = [], s = $('s');
+for (const id of ['a', 'c'])
+	for (const t of ['beginEvent', 'endEvent'])
+		$(id).addEventListener(t, () => told.push(id + ' ' + t));
+window.onload = () => {
+	s.pauseAnimations();
+	check('paused', s.animationsPaused(), true);
+	s.setCurrentTime(1);
+	near('its clock', s.getCurrentTime(), 1);
+	near('a quarter on', $('r').x.animVal.value, 35);
+	near('its own value', $('r').x.baseVal.value, 10);
+	near('one with a value that is none', $('bad').width.animVal.value, 20);
+	check('a path part way', getComputedStyle($('p')).d.startsWith('path("M 10 100'), true);
+	s.setCurrentTime(4.5);
+	near('kept at its end', $('r').x.animVal.value, 110);
+	near('what waits for it', $('b').width.animVal.value, 20);
+	near('when it will begin', $('c').getStartTime(), 5);
+	s.setCurrentTime(6);
+	near('at its middle key', $('b').width.animVal.value, 40);
+	s.setCurrentTime(8);
+	near('and gone', $('b').width.animVal.value, 20);
+	check('a path from the origin', getComputedStyle($('p')).d, 'path("M 10 100 H 40 V 130")');
+	const g = $('g').getBoundingClientRect(), m = $('g').getScreenCTM();
+	check('where it is drawn', [g.x, g.y, g.width, g.height], [100, 100, 100, 40]);
+	check('its matrix', [m.a, m.d, m.e, m.f], [2, 2, 100, 100]);
+	const on = (e, x, y) => $(e).isPointInStroke({x, y});
+	check('dashes', [on('dash', 210, 100), on('dash', 225, 100), on('dash', 235, 100), on('dash', 210, 106)], [true, false, true, false]);
+	check('a corner', [on('mitre', 369, 91), on('mitre', 319, 100)], [true, false]);
+	const t = $('t');
+	check('characters', [t.getNumberOfChars(), t.getStartPositionOfChar(0).x, t.getStartPositionOfChar(1).x, t.getStartPositionOfChar(1).y], [4, 10, 40, 180]);
+	near('and after them', t.getStartPositionOfChar(3).x, 40 + 2 * t.getExtentOfChar(1).width);
+	const i = $('im').getBBox();
+	check('an image as wide as its picture asks', [i.width, i.height], [120, 60]);
+	const M = new DOMMatrix('translate(10px, 20px) rotate(90deg)');
+	check('a transform read', [Math.round(M.a), Math.round(M.b), M.e, M.f, M.is2D], [0, 1, 10, 20, true]);
+	let e = '';
+	try { new DOMMatrix('rotate(45)'); } catch (x) { e = x.name; }
+	check('and one that is none', e, 'SyntaxError');
+	setTimeout(() => {
+		check('told of', told.filter((x) => x === 'a beginEvent').length, 1);
+		document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+		console.log(document.title);
+	}, 300);
+};
+</script></body></html>

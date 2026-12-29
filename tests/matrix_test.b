@@ -17,6 +17,7 @@ include "sys.m";
 
 include "draw.m";
 	draw: Draw;
+	Display, Font: import draw;
 
 include "tk.m";
 
@@ -1252,6 +1253,81 @@ testControlFSCtlVerbs(t: ref T)
 
 # Unload returns to the picker composition (#454), or to nothing
 # (status idle) where there is no picker file.
+# A request made while others wait to load is the one that is loaded, and
+# one that cannot be is refused (the later of several was dropped, and
+# every writer told its composition was taken).
+testControlFSRefuse(t: ref T)
+{
+	for(i := 0; i < 6; i++)
+		t.assert(writestr("/mnt/matrix/composition", sys->sprint("# n%d\nlayout hsplit 1 1\n", i)) > 0, "written");
+	last := "";
+	for(waited := 0; waited < 5000; waited += 100) {
+		last = readfile("/mnt/matrix/composition");
+		if(hasprefix(last, "# n5"))
+			break;
+		sys->sleep(100);
+	}
+	t.assert(hasprefix(last, "# n5"), "the last of six written at once is loaded");
+	t.assert(writestr("/mnt/matrix/composition", "layout sideways 1 1\n") < 0, "one that does not parse is refused");
+	t.assert(hasprefix(sys->sprint("%r"), "layout:"), sys->sprint("with the reason (%r)"));
+	sys->sleep(300);
+	t.assert(hasprefix(readfile("/mnt/matrix/composition"), "# n5"), "and what was loaded stays");
+}
+
+# A rule on a file without an end (it was read until the heap was full,
+# and the watcher died) does not stop the others.
+testControlFSWatchEndless(t: ref T)
+{
+	f := "/tmp/matrix-watched";
+	createstr(f, "a");
+	t.assert(writestr("/mnt/matrix/composition",
+		"# endless\nlayout hsplit 1 1\nwatch /dev/notquiterandom\n\tx -> notify no\nwatch " + f +
+		"\n\tb -> notify seen-b\n") > 0, "written");
+	sys->sleep(6000);
+	createstr(f, "b");
+	seen := 0;
+	for(waited := 0; waited < 10000 && !seen; waited += 250) {
+		seen = contains(readfile("/mnt/matrix/notifications"), "seen-b");
+		sys->sleep(250);
+	}
+	t.assert(seen, "a rule beside one on an endless file fires");
+	sys->remove(f);
+}
+
+# A gauge's file caught half written: a last line with no newline (each
+# ended with an array bounds error, and Matrix with it).
+testHalfWritten(t: ref T)
+{
+	draw = load Draw Draw->PATH;
+	d := Display.allocate(nil);
+	if(d == nil)
+		t.skip("no display");
+	f := Font.open(d, "*default*");
+	m := "/tmp/matrix-half";
+	for(l := "" :: "/cpu" :: "/net" :: "/proc" :: nil; l != nil; l = tl l)
+		sys->create(m + hd l, Sys->OREAD, Sys->DMDIR | 8r755);
+	createstr(m + "/cpu/history", "1 10\n2 20");
+	createstr(m + "/net/history", "1 10 1 1\n2 20 1 1");
+	createstr(m + "/proc/list", "1 1 inferno 0:00.0 alt 5K Sh\n2 1 inferno 0:00.0 alt 5K Ps");
+	for(l = "cpu-gauge" :: "net-gauge" :: "proc-list" :: nil; l != nil; l = tl l) {
+		g := load MatrixDisplay "/dis/matrix/" + hd l + ".dis";
+		if(g == nil) {
+			t.error(sys->sprint("%s: %r", hd l));
+			continue;
+		}
+		{
+			e := g->init(d, f, m);
+			g->update();
+			t.assertnil(e, hd l + " reads a last line with no newline");
+		} exception x {
+		"*" =>
+			t.error(hd l + ": " + x);
+		}
+	}
+	for(l = "/cpu/history" :: "/net/history" :: "/proc/list" :: "/cpu" :: "/net" :: "/proc" :: "" :: nil; l != nil; l = tl l)
+		sys->remove(m + hd l);
+}
+
 testControlFSUnload(t: ref T)
 {
 	picker := readfile("/lib/matrix/compositions/picker");
@@ -1342,6 +1418,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("TkDisplayTypecheck", testTkDisplayTypecheck);
 	run("Transplant", testTransplant);
 	run("Isolation", testIsolation);
+	run("HalfWritten", testHalfWritten);
 
 	run("ControlFSStart", testControlFSStart);
 	if(matrixpid > 0) {
@@ -1357,6 +1434,8 @@ init(nil: ref Draw->Context, args: list of string)
 		run("ControlFSAlertE2E", testControlFSAlertE2E);
 		run("ControlFSWatch", testControlFSWatch);
 		run("ControlFSCtlVerbs", testControlFSCtlVerbs);
+		run("ControlFSRefuse", testControlFSRefuse);
+		run("ControlFSWatchEndless", testControlFSWatchEndless);
 		run("ControlFSUnload", testControlFSUnload);
 	}
 	stopmatrix();

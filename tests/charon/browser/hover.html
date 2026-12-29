@@ -1,0 +1,6 @@
+<!DOCTYPE html>
+<title>hover</title>
+<style>body{margin:0} ul{margin:0;padding:0;list-style:none} li{height:40px;width:200px}
+li ul{display:none} li:hover > ul{display:block} li:hover + li{color:rgb(1,2,3)}
+p:is(:hover, .on){background:lime} #far{position:absolute;left:400px;top:0;width:100px;height:100px}</style>
+<ul><li id=a>first<ul><li>submenu</ul><li id=b>second</ul><div id=far>plain</div>

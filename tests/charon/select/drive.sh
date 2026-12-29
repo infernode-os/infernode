@@ -12,7 +12,9 @@
 # written to $1/drag.img.  Then Tab from the page goes to the field, and
 # + five times zooms to 200% ($1/zoom.img) and 0 back ($1/unzoom.img),
 # and the pointer goes over a link and off it; a drag held below the
-# view scrolls to the end; History in the menu goes back two pages.
+# view scrolls to the end; History in the menu goes back two pages; the
+# pointer over a menu shows its list, the wheel scrolls the box under
+# it, and Right goes across a page wider than the window.
 #
 load std
 E=$1
@@ -122,5 +124,32 @@ ptr 760 464 2; sleep 1
 ptr 760 464 0
 sleep 3
 echo R history `{cat /tmp/charonsel/url}
+
+# the pointer over a menu whose list :hover shows, then off it
+echo open file:///tests/charon/browser/hover.html > /tmp/charonsel/ctl
+sleep 2
+ptr 40 40 0; sleep 2
+echo R menu `{grep submenu /tmp/charonsel/text | wc -l}
+ptr 500 600 0; sleep 2
+echo R menuoff `{grep submenu /tmp/charonsel/text | wc -l}
+
+# the wheel (buttons 4 and 5) over a box that scrolls scrolls it, by
+# two lines a notch, and the page once it is at its end
+echo open file:///tests/charon/browser/wheel.html > /tmp/charonsel/ctl
+sleep 2
+scap $E/wheel0.img
+ptr 60 80 16; ptr 60 80 0
+sleep 1
+scap $E/wheel1.img
+
+# a page wider than the window: Right scrolls it across
+echo open file:///tests/charon/browser/wide.html > /tmp/charonsel/ctl
+sleep 2
+ptr 500 400 1; ptr 500 400 0
+sleep 1
+scap $E/wide0.img
+code e015; code e015
+sleep 1
+scap $E/wide1.img
 echo R done
 echo halt > '#c/sysctl'

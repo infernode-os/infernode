@@ -1413,11 +1413,15 @@ readfile(f: string): string
 		return nil;
 	s := "";
 	buf := array[1024] of byte;
+	cut := 0;	# bytes of a character that a read's end cut
 	for(;;){
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[cut:], len buf - cut);
 		if(n <= 0)
 			break;
-		s += string buf[0:n];
+		whole := sys->utfbytes(buf, cut + n);
+		s += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
 	}
 	return s;
 }

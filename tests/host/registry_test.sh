@@ -32,6 +32,7 @@ P="$ROOT/.registry_test"
 trap 'rm -f "$P".sh "$P".out "$P".log; rm -rf "$ROOT/tmp/regh"' EXIT
 PORT=$(freeport 2)
 
+E=$(i=0; while [ $i -lt 151 ]; do printf é; i=$((i+1)); done)
 cat > "$P.sh" <<ISH
 load std expr
 run /tests/inferno/serveon.rc
@@ -72,6 +73,11 @@ announce \${expr \$port 1 +} exportsrv
 mount -c -k /tmp/regh/keys/bob tcp!127.0.0.1!\$port /tmp/regh/x
 sh -c 'echo -n ''addr 6.6.6.6'' > ''/tmp/regh/x/tcp!mounter!1''' >[2] /dev/null
 echo R exported \`{cat /tmp/regh/m/index >[2=1]} >> \$out
+# regquery's answer longer than one read, of characters of two bytes
+mount -A -c {ndb/registry} /mnt/registry
+for i in \`{seq 1 60} {echo s\$i where '$E' persist 1 > /mnt/registry/new}
+ndb/regquery persist 1 > /tmp/regh/long
+echo R long \`{grep '$E' /tmp/regh/long | wc -l} >> \$out
 echo R done >> \$out
 echo halt > /dev/sysctl
 ISH
@@ -105,6 +111,7 @@ want bobremove 'tcp!alice!1 addr 10.0.0.1 persist 1' "nor remove it"
 want alicewrite 'tcp!alice!1 addr 10.0.0.2 persist 1' "its owner changes it"
 want aliceremove 'tcp!bob!1 persist 1' "its owner removes it, and cannot remove the second caller's"
 want exported 'tcp!mounter!1 addr 6.6.6.6 persist 1' "through an export of a mount every caller is the mounter (as registry(4) says)"
+want long 60 "regquery gives every service as it is, a character across two reads too"
 
 if [ $failed = 0 ]; then echo "registry_test: ALL PASS"; exit 0; fi
 exit 1

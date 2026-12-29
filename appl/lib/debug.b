@@ -228,8 +228,8 @@ execer(ack: chan of int, dir: string, c: Command, ctxt: ref Draw->Context, args:
 Prog.stack(p: self ref Prog): (array of ref Exp, string)
 {
 	buf := array[8192] of byte;
-	sys->seek(p.stk, big 0, 0);
-	n := sys->read(p.stk, buf, len buf);
+	# not seek and read: a stepping thread and a window's read it at once
+	n := sys->pread(p.stk, buf, len buf, big 0);
 	if(n < 0)
 		return (nil, sprint("can't read stack file: %r"));
 

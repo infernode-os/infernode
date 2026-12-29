@@ -32,6 +32,14 @@ A successful
 .B dirread
 returns a tuple giving the number of entries read and the resulting array.
 A return of (0,nil) indicates the end of the directory.
+An entry whose name can be no file's (empty,
+.BR . ,
+.B ..
+or with a
+.B /
+in it) is left out,
+so the name of the directory, a slash and an entry's name
+is always the name of something in that directory, whoever serves it.
 Directory entries are variable length in general;
 the file offset is advanced by the number of bytes actually read.
 .PP

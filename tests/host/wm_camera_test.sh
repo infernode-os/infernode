@@ -79,4 +79,27 @@ if grep -q "^R exited *$" "$LOG"; then
 else
 	echo "FAIL: exit -- $(grep '^R exited' "$LOG" | head -1)"; failed=1
 fi
+# a feed of an odd size (another machine's; camsrv makes none): said in the
+# window, which stays (it ended with an array bounds error)
+mkdir -p "$ROOT/$T/odd/0/layer"
+echo "53 35 i420 10" >"$ROOT/$T/odd/0/fmt"
+echo "frames=1 first=0" >"$ROOT/$T/odd/0/status"
+: >"$ROOT/$T/odd/0/ctl"
+head -c 6000 /dev/zero >"$ROOT/$T/odd/0/frame"
+cat >"$ROOT/$T/odd.sh" <<EOF
+load std
+mkdir -p /mnt/video
+bind /$T/odd /mnt/video
+wm/camera &
+sleep 4
+echo R odd \`{cat /chan/wmwindows}
+echo halt > '#c/sysctl'
+EOF
+SDL_VIDEODRIVER=dummy with_timeout 30 "$EMU" -c1 -g600x400 -r"$ROOT" \
+	/dis/sh.dis -c "wm/wm sh /$T/odd.sh" </dev/null >"$LOG" 2>&1 || true
+if grep -q "a feed of 53 by 35" "$LOG" && grep -q "^R odd 0" "$LOG" && ! grep -q Broken "$LOG"; then
+	echo "PASS: a feed of an odd size is refused, saying so"
+else
+	echo "FAIL: a feed of an odd size -- $(grep 'Broken\|^R odd' "$LOG" | head -1)"; failed=1
+fi
 exit $failed

@@ -1,0 +1,18 @@
+<!doctype html>
+<title>bars</title>
+<style>
+html, body { margin: 0; background: white }
+.s { position: absolute; top: 0; width: 100px; height: 100px; overflow: scroll }
+.s div { position: relative; width: 200px; height: 200px; background: white }
+#a { left: 0; scrollbar-color: #ff0000 #0000ff }
+#b { left: 150px }
+#c { left: 300px; scrollbar-color: #ff0000 #0000ff; scrollbar-width: none }
+svg { position: absolute; left: 0; top: 150px }
+</style>
+<div id=a class=s><div></div></div>
+<div id=b class=s><div></div></div>
+<div id=c class=s><div></div></div>
+<svg width=100 height=100><rect width=100 height=100 fill="#ff0000"/><rect width=100 height=100 fill="#00ff00" style="mix-blend-mode: lighten"/></svg>
+<script>
+setTimeout(function() { document.getElementById("b").style.scrollbarColor = "#00ff00 #0000ff"; document.title = "bars set"; }, 50);
+</script>

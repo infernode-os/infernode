@@ -21,10 +21,12 @@ Freq: module
 	init: fn(nil: ref Draw->Context, args: list of string);
 };
 
-count := array[1<<16] of big;
+count: array of big;	# a byte, or a rune, each
 flag := 0;
 
 Fdec, Fhex, Foct, Fchar, Frune: con 1<<iota;
+
+failed: int;
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -55,25 +57,35 @@ init(nil: ref Draw->Context, args: list of string)
 	bout := bufio->fopen(sys->fildes(1), Sys->OWRITE);
 	if((flag&(Fdec|Fhex|Foct|Fchar)) == 0)
 		flag |= Fdec|Fhex|Foct|Fchar;
+	failed = 0;
 	if(args == nil){
 		freq(sys->fildes(0), "-", bout);
+		if(failed)
+			raise "fail:errors";
 		exit;
 	}
 	for(; args != nil; args = tl args){
 		f := sys->open(hd args, Sys->OREAD);
 		if(f == nil){
 			sys->fprint(sys->fildes(2), "cannot open %s\n", hd args);
+			failed = 1;
 			continue;
 		}
 		freq(f, hd args, bout);
 		f = nil;
 	}
+	if(failed)
+		raise "fail:errors";
 }
 
 freq(f: ref Sys->FD, s: string, bout: ref Iobuf)
 {
 	c: int;
 
+	n := 256;
+	if(flag&Frune)
+		n = 16r110000;
+	count = array[n] of {* => big 0};	# each file's own
 	bin := bufio->fopen(f, Sys->OREAD);
 	if(flag&Frune)
 		for(;;){
@@ -89,9 +101,11 @@ freq(f: ref Sys->FD, s: string, bout: ref Iobuf)
 				break;
 			count[c]++;
 		}
-	if(c != Bufio->EOF)
+	if(c != Bufio->EOF){
 		sys->fprint(sys->fildes(2), "freq: read error on %s: %r\n", s);
-	for(i := 0; i < (len count)/4; i++){
+		failed = 1;
+	}
+	for(i := 0; i < len count; i++){
 		if(count[i] == big 0)
 			continue;
 		if(flag&Fdec)
@@ -107,6 +121,9 @@ freq(f: ref Sys->FD, s: string, bout: ref Iobuf)
 				bout.puts(sys->sprint("%c ", i));
 		bout.puts(sys->sprint("%8bd\n", count[i]));
 	}
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "freq: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 

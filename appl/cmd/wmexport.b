@@ -45,7 +45,6 @@ pidregister: chan of (int, int);
 flush: chan of (int, int, chan of int);
 
 makeconn: chan of chan of (ref Conn, string);
-delconn: chan of ref Conn;
 reqpool: list of chan of (ref Tmsg, ref Conn, ref Fid);
 reqidle: int;
 reqdone: chan of chan of (ref Tmsg, ref Conn, ref Fid);
@@ -68,6 +67,7 @@ Conn: adt {
 	iname:	string;				# name of image
 	n:		int;
 	nreads:	int;
+	nopen:	int;				# fids open on its wmctl; it goes with the last
 };
 
 # initial connection provides base-name (fid?) for images.
@@ -113,7 +113,6 @@ serve(tchan: chan of ref Tmsg, navops: chan of ref Navop)
 {
 	pidregister = chan of (int, int);
 	makeconn = chan of chan of (ref Conn, string);
-	delconn = chan of ref Conn;
 	flush = chan of (int, int, chan of int);
 	reqdone = chan of chan of (ref Tmsg, ref Conn, ref Fid);
 	spawn flushproc(flush);
@@ -133,8 +132,11 @@ Serve:
 				srv.reply(ref Rmsg.Error(m.tag, err));
 			else if(fid.qtype & Sys->QTDIR)
 				srv.default(m);
-			else
+			else{
+				if((int fid.path & Mask) == Qwmctl && (c := findconn(int fid.path)) != nil)
+					c.nopen++;
 				request(ctxt, m, fid);
+			}
 		Read =>
 			(fid, err) := srv.canread(m);
 			if(err != nil)
@@ -154,7 +156,11 @@ Serve:
 			flush <-= (m.tag, m.oldtag, done);
 			<-done;
 		Clunk =>
-			request(ctxt, m, srv.clunk(m));
+			# a fid only walked to (a stat of the file) has no part in it
+			fid := srv.clunk(m);
+			if(fid != nil && fid.isopen && (int fid.path & Mask) == Qwmctl &&
+			   (c := findconn(int fid.path)) != nil && --c.nopen == 0)
+				dropconn(c);
 		* =>
 			srv.default(gm);
 		}
@@ -165,18 +171,10 @@ Serve:
 		if(wm == nil)				# XXX this can't happen - give wmlib->connect an error return
 			rc <-= (nil, "cannot connect");
 		else{
-			c := ref Conn(wm, nil, qidseq++, 0);
+			c := ref Conn(wm, nil, qidseq++, 0, 1);
 			conns[nconns++] = c;
 			rc <-= (c, nil);
 		}
-	c := <-delconn =>
-		for(i := 0; i < nconns; i++)
-			if(conns[i] == c)
-				break;
-		nconns--;
-		if(i < nconns)
-			conns[i] = conns[nconns];
-		conns[nconns] = nil;
 	reqpool = <-reqdone :: reqpool =>
 		if(reqidle++ > Maxreqidle){
 			hd reqpool <-= (nil, nil, nil);
@@ -203,16 +201,28 @@ sys->print("wmexport: no image names: %r\n");
 raise "panic";
 }
 
+findconn(path: int): ref Conn
+{
+	for(i := 0; i < nconns; i++)
+		if(conns[i].n == path >> Shift)
+			return conns[i];
+	return nil;
+}
+
+dropconn(c: ref Conn)
+{
+	for(i := 0; i < nconns; i++)
+		if(conns[i] == c)
+			break;
+	nconns--;
+	if(i < nconns)
+		conns[i] = conns[nconns];
+	conns[nconns] = nil;
+}
+
 request(nil: ref Draw->Context, m: ref Styx->Tmsg, fid: ref Fid)
 {
-	n := int fid.path >> Shift;
-	conn: ref Conn;
-	for(i := 0; i < nconns; i++){
-		if(conns[i].n == n){
-			conn = conns[i];
-			break;
-		}
-	}
+	conn := findconn(int fid.path);
 	c: chan of (ref Tmsg, ref Conn, ref Fid);
 	if(reqpool == nil){
 		c = chan of (ref Tmsg, ref Conn, ref Fid);
@@ -235,8 +245,10 @@ requestproc(req: chan of (ref Tmsg, ref Conn, ref Fid))
 		path := int fid.path;
 		pick m := gm {
 		Read =>
-			if(c == nil)
+			if(c == nil){
 				srv.replydirect(ref Rmsg.Error(m.tag, "connection is dead"));
+				break;
+			}
 			case path & Mask {
 			Qwmctl =>
 				# first read gets number of connection.
@@ -262,8 +274,10 @@ requestproc(req: chan of (ref Tmsg, ref Conn, ref Fid))
 				srv.replydirect(ref Rmsg.Error(m.tag, "what was i thinking1?"));
 			}
 		Write =>
-			if(c == nil)
+			if(c == nil){
 				srv.replydirect(ref Rmsg.Error(m.tag, "connection is dead"));
+				break;
+			}
 			case path & Mask {
 			Qwmctl =>
 				if(sys->write(c.wm.connfd, m.data, len m.data) == -1){
@@ -281,8 +295,10 @@ requestproc(req: chan of (ref Tmsg, ref Conn, ref Fid))
 				srv.replydirect(ref Rmsg.Error(m.tag, "what was i thinking2?"));
 			}
 		Open =>
-			if(c == nil && path != Qclone)
+			if(c == nil && path != Qclone){
 				srv.replydirect(ref Rmsg.Error(m.tag, "connection is dead"));
+				break;
+			}
 			err: string;
 			q := qid(path);
 			case path & Mask {
@@ -310,12 +326,6 @@ requestproc(req: chan of (ref Tmsg, ref Conn, ref Fid))
 			else{
 				srv.replydirect(ref Rmsg.Open(m.tag, q, 0));
 				fid.open(m.mode, q);
-			}
-		Clunk =>
-			case path & Mask {
-			Qwmctl =>
-				if(c != nil)
-					delconn <-= c;
 			}
 		* =>
 			srv.replydirect(ref Rmsg.Error(gm.tag, "oh dear"));	

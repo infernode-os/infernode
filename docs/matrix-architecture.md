@@ -619,6 +619,10 @@ in-module state), removed entries are shut down, added ones are
 loaded, and the layout is recomputed. Veltro's workflow: read the
 current composition, modify it, write it back.
 
+A composition that does not parse is refused: the write fails with the
+reason and what is loaded stays. Of several written while one is being
+loaded, the last is the one loaded next.
+
 
 ## GUI Control Surface
 

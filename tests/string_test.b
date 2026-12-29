@@ -346,6 +346,29 @@ testQuotedSpecialChars(t: ref T)
 	t.assertseq(hd result, "hello world", "round trip with spaces");
 }
 
+# The characters after 9 are no digits, though a base past ten has more.
+testTointDigits(t: ref T)
+{
+	for(c := '9' + 1; c < 'A'; c++){
+		tail := sys->sprint("%c2", c);
+		(v, rem) := str->toint("1"+tail, 16);
+		t.asserteq(v, 1, "toint 16 up to "+tail);
+		t.assertseq(rem, tail, "toint 16 remainder");
+		(b, brem) := str->tobig("z"+tail, 36);
+		t.assert(b == big 35 && brem == tail, "tobig 36 up to "+tail);
+	}
+}
+
+# An exponent is in decimal, a power of the base.
+testTorealExponent(t: ref T)
+{
+	(v, rem) := str->toreal("1.0e10 x", 2);
+	t.assert(v == 1024.0, sys->sprint("2r1.0e10 is 1024, got %g", v));
+	t.assertseq(rem, " x", "toreal remainder");
+	(v, nil) = str->toreal("8r4.0e-12", 0);
+	t.assert(v == 4.0/68719476736.0, sys->sprint("8r4.0e-12, got %g", v));
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -386,6 +409,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Tolower", testTolower);
 	run("Toupper", testToupper);
 	run("Toint", testToint);
+	run("TointDigits", testTointDigits);
+	run("TorealExponent", testTorealExponent);
 	run("Append", testAppend);
 	run("QuotedUnquoted", testQuotedUnquoted);
 	run("QuotedSpecialChars", testQuotedSpecialChars);

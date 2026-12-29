@@ -166,6 +166,8 @@ Examples.read(files: list of string, nin, nout: int): (ref Examples, string)
 			names = name :: names;
 			nex++;
 		}
+		if(f.flush() == Bufio->ERROR)
+			return (nil, sys->sprint("%s: read error: %r", hd files));
 		f.close();
 	}
 	if(nex == 0)
@@ -879,6 +881,8 @@ Net.read(file: string): (ref Net, string)
 		n = nil;
 		e = x[4:];
 	}
+	if(f.flush() == Bufio->ERROR)
+		return (nil, sys->sprint("%s: read error: %r", file));
 	f.close();
 	if(e != nil)
 		return (nil, file + ": " + e);

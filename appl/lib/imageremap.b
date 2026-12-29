@@ -609,9 +609,9 @@ remap(i: ref RImagefile->Rawimage, d: ref Display, errdiff: int): (ref Image, st
 				# Porter-Duff SoverD: dst = R*A/255 + (1-A/255)*dst
 				a := int apic[j];
 				buf[k*4+0] = byte a;
-				buf[k*4+1] = byte (int bpic[j] * a / 255);
-				buf[k*4+2] = byte (int gpic[j] * a / 255);
-				buf[k*4+3] = byte (int rpic[j] * a / 255);
+				buf[k*4+1] = byte ((int bpic[j] * a + 127) / 255);
+				buf[k*4+2] = byte ((int gpic[j] * a + 127) / 255);
+				buf[k*4+3] = byte ((int rpic[j] * a + 127) / 255);
 			}
 			writestrip(im, y, n/dx, buf[0:n*4]);
 		}

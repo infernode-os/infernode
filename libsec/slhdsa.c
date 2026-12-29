@@ -221,7 +221,7 @@ sign_core(uchar *sig, const uchar *pre, int prelen,
 	const uchar *opt_rand;
 	uchar digest[MAX_MD_LEN];
 	int digestlen;
-	int fors_siglen, siglen;
+	int fors_siglen, siglen, ok;
 	u64int idx_tree;
 	u32int idx_leaf;
 	uchar fors_pk[32];
@@ -284,8 +284,9 @@ sign_core(uchar *sig, const uchar *pre, int prelen,
 	 * above) has had one-time keys sign values that are not the
 	 * tree's.  A few thousand hashes after three million.
 	 */
-	if(slhdsa_ht_verify(sig, n, fors_pk, pkseed, n, pkroot,
-		idx_tree, idx_leaf, hprime, d) != 1)
+	ok = slhdsa_ht_verify(sig, n, fors_pk, pkseed, n, pkroot,
+		idx_tree, idx_leaf, hprime, d);
+	if(ok != 1)	/* public: whether the signature, which is all it is made of, verifies */
 		goto fail;
 
 	secureZero(fors_pk, sizeof(fors_pk));

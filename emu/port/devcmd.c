@@ -454,6 +454,7 @@ static long
 cmdwrite(Chan *ch, void *a, long n, vlong offset)
 {
 	int i, r;
+	long nw;
 	Conv *c;
 	Cmdbuf *cb;
 	Cmdtab *ct;
@@ -535,9 +536,17 @@ cmdwrite(Chan *ch, void *a, long n, vlong offset)
 		}
 		qunlock(&c->l);
 		osenter();
+		/* all of it: a signal part way ends a write short (ipif6-posix.c:/^sendall) */
+		nw = 0;
 		do {
-			r = write(c->fd[0], a, n);
-		} while(r < 0 && errno == EINTR && !up->swipend);
+			r = write(c->fd[0], (char*)a+nw, n-nw);
+			if(r > 0)
+				nw += r;
+		} while(nw < n && !up->swipend && (r > 0 || (r < 0 && errno == EINTR)));
+		if(nw > 0){
+			osleavekeep();
+			return nw;
+		}
 		osleave();
 		if(r == 0)
 			error(Ehungup);

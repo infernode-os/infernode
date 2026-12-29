@@ -1,0 +1,135 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>page</title>
+<!-- What a page is told and does as one: its history, its modules and
+     the integrity of its scripts, clicks where things are drawn, whose
+     controls a form's are.  Checked from inside, as web.html is. -->
+<style>
+	body { margin: 0; }
+	#spin { position: absolute; left: 100px; top: 100px; width: 100px; height: 20px; transform: rotate(90deg); }
+	#round { position: absolute; left: 300px; top: 100px; width: 100px; height: 100px; border-radius: 50px; }
+	#off { position: absolute; left: 420px; top: 100px; width: 50px; height: 50px; }
+	#moved { transform: translateX(10px); }
+	#vert { position: absolute; left: 0; top: 300px; width: 100px; height: 100px; writing-mode: vertical-lr; }
+	#vert div { position: absolute; writing-mode: horizontal-tb; left: 5px; margin: 0 10px 0 20px; }
+	#vert span { display: inline-block; width: 60px; height: 5px; }
+	#snap { position: absolute; left: 0; top: 420px; width: 100px; height: 100px; overflow: hidden; scroll-snap-type: both mandatory; }
+	#snap div { position: absolute; width: 20px; height: 20px; }
+	#under { position: absolute; left: 500px; top: 100px; width: 40px; height: 40px; }
+	#over { position: absolute; inset: 0; }
+	form, table { position: relative; top: 600px; }
+</style>
+<script>
+var ran = [], said = [];
+function told() { said.push('body'); }
+</script>
+</head><body onload="told()">
+<div id=spin></div><div id=round></div>
+<div id=moved><p id=para>a paragraph</p></div>
+<div id=under><div id=over inert></div></div>
+<div id=vert><div id=item><span></span></div></div>
+<div id=snap><div style="width:400px;height:400px"></div><div id=sx style="left:40px;top:80px;scroll-snap-align:none start"></div><div id=sy style="left:80px;top:40px;scroll-snap-align:start none"></div><div style="left:60px;top:240px;scroll-snap-align:none start"></div><div style="left:240px;top:60px;scroll-snap-align:start none"></div></div>
+<table><form id=tf><tr><td><input name=intable value=1></td></tr></form></table>
+<form id=f><textarea id=ta>as it came</textarea></form>
+<div id=un style="all: unset"></div>
+<script id=wrong integrity="sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" src="data:text/javascript,ran.push('wrong')" onerror="ran.push('refused')"></script>
+<script integrity="sha256-Kmlr5O8RItSlZY1z9q7jLl7vhWmSh68bg+KjeD1sGAk=" src="data:text/javascript,ran.push('right')"></script>
+<script type=module>
+	ran.push('first');
+	await new Promise((ok) => setTimeout(ok, 20));
+	ran.push('waited');
+</script>
+<script type=module>
+	const m = await import('data:text/javascript,export default 7');
+	ran.push('second ' + m.default);
+</script>
+<script>
+const results = [];
+let fails = 0;
+const $ = (id) => document.getElementById(id);
+function check(what, got, want) {
+	got = JSON.stringify(got), want = JSON.stringify(want);
+	const ok = got === want;
+	results.push(ok);
+	if (!ok)
+		(fails++, console.log('FAIL ' + what + ': ' + got + ', not ' + want));
+}
+function test(what, f) {
+	try {
+		f();
+	} catch (e) {
+		fails++;
+		results.push(false);
+		console.log('FAIL ' + what + ': ' + e);
+	}
+}
+const at = (x, y) => (document.elementFromPoint(x, y) || {}).id;
+test('hit', () => {
+	check('a turned box where it is drawn', [at(150, 70), at(110, 110)], ['spin', '']);
+	check('a round one inside its corners', [at(350, 150), at(302, 102)], ['round', '']);
+	check('not what is inert', at(520, 120), 'under');
+	check('whose offsets are', $('para').offsetParent && $('para').offsetParent.id, 'moved');
+	check('margins once, across a vertical box', $('item').offsetWidth, 60);
+});
+test('forms', () => {
+	check('one a table is in the way of', [$('tf').elements.length, new FormData($('tf')).get('intable'), $('tf').intable.value], [1, '1', '1']);
+	$('ta').value = 'changed';
+	$('f').reset();
+	check('a textarea as it came', $('ta').value, 'as it came');
+	const i = document.createElement('input');
+	i.name = 'later';
+	$('f').append(i);
+	check('a control by its name', $('f').later === i, true);
+});
+test('values', () => {
+	check('all: unset', [getComputedStyle($('un')).display, getComputedStyle($('un')).cursor], ['inline', 'auto']);
+	const s = $('un').style;
+	s.backgroundImage = 'image-set(light-dark(url("data:,a"), url("data:,b")) 1x)';
+	check('light-dark() in image-set()', getComputedStyle($('un')).backgroundImage, 'image-set(url("data:,a") 1dppx)');
+	s.scale = 'progress(abs(5%), hypot(3%, 4%), 10%)';
+	check('progress() of percentages', s.scale !== '', true);
+	const m = document.createElement('video');
+	m.setAttribute('muted', '');
+	const was = m.muted;
+	m.removeAttribute('muted');
+	check('muted by its attribute', [was, m.muted, m.networkState], [true, false, 0]);
+});
+test('snapping', () => {
+	const s = $('snap');
+	check('to one across and one down', [s.scrollLeft, s.scrollTop], [40, 40]);
+	$('sx').style.left = $('sy').style.top = '200px';
+	const p = s.scrollLeft + ' ' + s.scrollTop;
+	check('to one of two no longer in view together', p === '200 60' || p === '60 200', true);
+});
+test('a proxy with private fields', () => {
+	class Base { constructor(o) { return o; } }
+	class Mark extends Base { #m = 3; static of(o) { return o.#m; } static has(o) { return #m in o; } }
+	const p = new Proxy({}, {});
+	new Mark(p);
+	check('has them', [Mark.of(p), Mark.has(p), Mark.has({})], [3, true, false]);
+});
+const pops = [], hashes = [];
+addEventListener('popstate', (e) => pops.push(e.state));
+addEventListener('hashchange', () => hashes.push(location.hash));
+const long = history.length;
+setTimeout(() => test('history', () => {
+	history.replaceState({n: 0}, '');
+	history.pushState({n: 1}, '', '#one');
+	history.pushState({n: 2}, '', '#two');
+	check('its entries', [history.length - long, history.state, location.hash], [2, {n: 2}, '#two']);
+	history.back();
+	setTimeout(() => {
+		check('back', [pops, history.state, location.hash], [[{n: 1}], {n: 1}, '#one']);
+		pops.length = 0;
+		hashes.length = 0;
+		for (let k = 0; k < 40; k++)
+			location.hash = 'h' + k;
+		setTimeout(() => {
+			check('forty addresses in one task', [location.hash, hashes.length], ['#h39', 40]);
+			check('told of the load once', said, ['body']);
+			check('scripts as they are to run', ran, ['refused', 'right', 'first', 'second 7', 'waited']);
+			document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+			console.log(document.title);
+		}, 600);
+	}, 400);
+}), 300);
+</script></body></html>

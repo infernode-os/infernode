@@ -119,7 +119,8 @@ init(nil: ref Draw->Context, args: list of string)
 		pushfile("standard input", bufio->fopen(sys->fildes(0), Sys->OREAD));
 		scan();
 	}
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR)
+		error(sys->sprint("write error: %r"));
 }
 
 argdefine(s: string, asis: int)
@@ -380,6 +381,8 @@ getc(): int
 				ios.line++;
 			return c;
 		}
+		if(c == Bufio->ERROR)
+			error(sys->sprint("read error: %r"));
 	}
 	return -1;
 }

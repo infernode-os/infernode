@@ -462,7 +462,7 @@ testAddWhileCleared(t: ref T)
 	{
 		while(sys->millisec() - t0 < 2000) {
 			d := ref Fonts->Desc(400, 400, 100.0, 100.0, 0, 0.0, 0.0, nil, ("liga", 0) :: nil, nil);
-			if((e := fonts->addfacedesc("ahem", d, nil, data)) != nil)
+			if((e := fonts->addfacedesc("ahem", d, nil, data, nil)) != nil)
 				err = e;
 			n++;
 		}

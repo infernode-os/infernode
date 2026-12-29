@@ -1,0 +1,46 @@
+<!DOCTYPE html><title>loading</title>
+<style>body { margin: 0 } ::cue { color: rgb(1, 2, 3) }</style>
+<video id=v src=red.webm width=320 height=240></video>
+<video id=none src=red.mp4></video>
+<script>
+const out = [], say = (n, v) => out.push(n + '=' + v), v = document.getElementById('v');
+const on = (e, t) => new Promise((yes) => t.addEventListener(e, yes, {once: true}));
+const told = [];
+for (const e of ['loadedmetadata', 'play', 'playing', 'seeking', 'seeked', 'pause'])
+	v.addEventListener(e, () => told.push(e));
+(async () => {
+	const ready = v.readyState >= 4 ? 0 : on('canplaythrough', v);
+	const t = document.createElement('track'), done = on('load', t);
+	t.src = URL.createObjectURL(new Blob(['WEBVTT\n\nNOTE x\n\nSTYLE\n::cue { color: red }\n\nREGION\nid:r width:40%\n\none\n00:00.000 --> 00:09.000 line:2,end position:10%,line-left size:50% align:start\na <b.c>b</b> &amp; <v Ann>c</v>\n\n' +
+		'00:20.000 --> 00:21.000 region:r vertical:rl line:150% size:101%\nd\n\n0:0 --> 1\nbad\n']));
+	v.append(t);
+	t.track.mode = 'showing';
+	await ready;
+	await done;
+	say('video', [v.videoWidth, v.videoHeight, v.duration > .5 && v.duration < 5, v.paused, v.canPlayType('video/webm')]);
+	const [a, b] = t.track.cues;
+	say('cues', [t.track.cues.length, a.id, a.startTime, a.endTime, a.line, a.lineAlign, a.position, a.positionAlign, a.size, a.align, a.snapToLines]);
+	say('second', [b.region && b.region.width, b.vertical, b.line, b.size]);
+	const d = document.createElement('div');
+	d.append(a.getCueAsHTML());
+	say('html', d.innerHTML);
+	say('active', t.track.activeCues.length + ',' + v.shadowRoot + ',' + v.children.length);
+	const r = v.getBoundingClientRect();
+	say('size', [r.width, r.height]);
+	await v.play();
+	await new Promise((y) => setTimeout(y, 60));
+	const was = v.currentTime;
+	v.currentTime = .3;
+	await on('seeked', v);
+	say('moves', [was > 0, v.currentTime >= .3]);
+	v.pause();
+	await on('pause', v);
+	say('told', told.join());
+	const c = new VTTCue(0, 9, 'x'), entered = on('enter', c);
+	v.addTextTrack('captions').addCue(c);
+	await entered;
+	say('tracks', [v.textTracks.length, v.textTracks[1].mode, v.textTracks[1].cues.length]);
+	say('refused', await document.getElementById('none').play().catch((x) => x.name));
+	document.title = out.join(';') + '; done';
+})().catch((x) => { document.title = out.join(';') + '; ' + x + ' done'; });
+</script>

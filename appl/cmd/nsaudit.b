@@ -272,6 +272,8 @@ readLines(path: string): list of string
 			continue;
 		out = s :: out;
 	}
+	if(b.flush() == Bufio->ERROR)
+		fatal(sys->sprint("error reading %s: %r", path));
 	# Reverse to preserve file order.
 	r: list of string;
 	for(; out != nil; out = tl out)
@@ -285,6 +287,8 @@ readScalar(path: string): string
 	if(b == nil)
 		return "";
 	line := b.gets('\n');
+	if(b.flush() == Bufio->ERROR)
+		fatal(sys->sprint("error reading %s: %r", path));
 	return trim(line);
 }
 

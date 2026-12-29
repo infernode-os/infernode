@@ -154,12 +154,17 @@ unpack(data: array of byte): array of byte
 	flavor := r.u32();
 	if(flavor == 16r74746366)	# 'ttcf'
 		raise "woff2: font collections are not supported";
-	r.u32();	# length
+	length := r.u32();
 	ntab := r.u16();
 	r.u16();	# reserved
 	r.u32();	# totalSfntSize
 	clen := r.u32();
-	r.p = 48;
+	r.p = 28;
+	metaoff := r.u32();
+	metalen := r.u32();
+	r.u32();	# metaOrigLength
+	privoff := r.u32();
+	privlen := r.u32();
 	tabs := array[ntab] of ref Tab;
 	# The tables' lengths are the font's own word, each up to 2^31,
 	# and their sum was given to Brotli as the size to decode to,
@@ -180,8 +185,12 @@ unpack(data: array of byte): array of byte
 		t := ref Tab(tag, v, olen, olen, total, nil);
 		# glyf and loca are transformed unless version 3; others only if not 0
 		transformed := v != 0;
-		if(tag == "glyf" || tag == "loca")
+		if(tag == "glyf" || tag == "loca") {
 			transformed = v != 3;
+			if(v == 1 || v == 2)
+				raise Bad;	# no such transformation
+		} else if(v > 1 || v == 1 && tag != "hmtx")
+			raise Bad;
 		if(transformed)
 			t.tlen = r.base128();
 		else
@@ -191,12 +200,30 @@ unpack(data: array of byte): array of byte
 				t.xform = 0;
 		if(tag == "hmtx" && transformed)
 			t.xform = 1;
+		if(tag == "loca" && transformed && t.tlen != 0)
+			raise Bad;	# (it is all in glyf's)
 		if(t.tlen < 0 || t.tlen > MAXFONT - total)
 			raise Big;
 		total += t.tlen;
 		tabs[i] = t;
 	}
-	(raw, err) := brotli->decompressmax(r.take(clen), total);
+	stream := r.take(clen);
+	# after the tables the metadata and private data, each if there, each
+	# at the next multiple of four, and nothing else (section 3)
+	at := (r.p + 3) & ~3;
+	if(metaoff != 0) {
+		if(metaoff != at || metalen < 0 || metalen > len data - metaoff)
+			raise Bad;
+		at = (metaoff + metalen + 3) & ~3;
+	}
+	if(privoff != 0) {
+		if(privoff != at || privlen < 0 || privlen > len data - privoff)
+			raise Bad;
+		at = (privoff + privlen + 3) & ~3;
+	}
+	if(at != ((length + 3) & ~3))
+		raise Bad;
+	(raw, err) := brotli->decompressmax(stream, total);
 	if(err == Brotli->Ebig)
 		raise Big;
 	if(err != nil)
@@ -209,10 +236,14 @@ unpack(data: array of byte): array of byte
 	glyf := find(tabs, "glyf");
 	loca := find(tabs, "loca");
 	xmins: array of int;
+	if(glyf != nil && loca != nil && glyf.xform != loca.xform)
+		raise Bad;	# both or neither (5.3)
 	if(glyf != nil && glyf.xform == 0) {
 		if(loca == nil)
 			raise Bad;
 		(gd, ld, xm) := rebuildglyf(glyf.data);
+		if(len ld != loca.olen)
+			raise Bad;
 		glyf.data = gd;
 		loca.data = ld;
 		xmins = xm;

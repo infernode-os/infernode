@@ -1,1 +1,5 @@
-# No fault found yet: here so that CI runs the kind (cmdfuzz -G).
+# escapes printed as they were written: \^ and \0, and any in a heading,
+# .L or .LR ("man tr" gave the escape character as \e)
+run	"man2txt f.1 | grep -v '^$'"
+file f.1	".TH X 1\n.SH NAME\nx \\- y\n.SS The \\fLmk\\fP\n.PP\n.I a\\^\nb\\0c\n.L \\e\n.LR \"p \\fIq\\fP\" ;\n"
+out	"X(1)                                                                        X(1)\nNAME\n   x - y\n   The mk\n   a b c ``\\'' `p q';\n                                 Inferno Manual\n"

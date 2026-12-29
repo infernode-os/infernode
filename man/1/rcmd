@@ -33,6 +33,16 @@ If no
 is given,
 .IR sh (1)
 is assumed.
+A
+.I cmd
+with no
+.I arg
+is taken apart at its blanks, as a command line;
+with any, each
+.I arg
+reaches
+.I cmd
+as it was given, blanks and all.
 The
 .I host
 must have enabled the
@@ -69,8 +79,9 @@ to be used following authentication for digesting or encryption.
 See 
 .IR ssl (3)
 for the supported algorithms.
-The default is AES-256-CBC with SHA-256, providing confidentiality and
-integrity after authentication.  The
+The default is
+.BR aes_256_gcm ,
+which encrypts and authenticates what follows.  The
 .B -A
 option disables authentication and record protection explicitly.
 .PP

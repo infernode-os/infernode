@@ -289,6 +289,7 @@ Enotg: con "wstat -- not in group";
 Enotl: con "wstat -- attempt to change length";
 Enotm: con "wstat -- unknown type/mode";
 Enotu: con "wstat -- not owner";
+Eio: con "i/o error on the disk";
 Eoffset: con "read/write -- offset negative";
 Eopen: con "read/write -- on non open fid";
 Ephase: con "phase error -- cannot happen";
@@ -373,6 +374,7 @@ mainlock: ref Lock;
 pids: list of int;
 
 noqid: Qid;
+ioerr := 0;	# getblk or getblk1 gave nil for a block it could not read, not for one that is not there
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -381,7 +383,7 @@ init(nil: ref Draw->Context, args: list of string)
 	daytime = load Daytime Daytime->PATH;
 
 	styx->init();
-
+	sys->pctl(Sys->FORKFD, nil);	# so that hangup closes no one else's
 
 	arg := load Arg Arg->PATH;
 	if(arg == nil)
@@ -462,12 +464,13 @@ init(nil: ref Draw->Context, args: list of string)
 		d.print();
 	d.put();
 
-	sys->pctl(Sys->FORKFD|Sys->NEWPGRP, nil);
+	sys->pctl(Sys->NEWPGRP, nil);
 
 	sys->pctl(Sys->NEWFD, wrenfd.fd :: 0 :: 1 :: 2 :: nil);
 	wrenfd = sys->fildes(wrenfd.fd);
 	thedevice.fd = wrenfd;
 
+	pids = sys->pctl(0, nil) :: nil;	# this one waits for those it starts
 	c := chan of int;
 
 	if(Buffering){
@@ -487,17 +490,26 @@ init(nil: ref Draw->Context, args: list of string)
 error(s: string)
 {
 	sys->fprint(sys->fildes(2), "kfs: %s\n", s);
-	for(; pids != nil; pids = tl pids)
-		kill(hd pids);
+	hangup();
 	raise "fail:error";
 }
 
 panic(s: string)
 {
 	sys->fprint(sys->fildes(2), "kfs: panic: %s\n", s);
+	hangup();
+	raise "fail:panic";	# "panic" left the process Broken, with the mount
+}
+
+# End the other processes and hang up on the mount.  The connection and
+# its files refer to each other, so it is not closed when the last process
+# goes, only when next collected, and what uses the file system would wait
+# until then.
+hangup()
+{
 	for(; pids != nil; pids = tl pids)
 		kill(hd pids);
-	raise "panic";
+	sys->dup(2, 0);
 }
 
 #
@@ -549,6 +561,8 @@ shutdown()
 
 kill(pid: int)
 {
+	if(pid == sys->pctl(0, nil))
+		return;	# what called has more to do
 	fd := sys->open("#p/"+string pid+"/ctl", Sys->OWRITE);
 	if(fd != nil)
 		sys->fprint(fd, "kill");
@@ -700,6 +714,10 @@ consinit(c: chan of int)
 					wc <-= (0, "illegal check flag: "+hd tl fld);
 					break;
 				}
+				if(readonly && f & (Ctag|Cfree|Cream|Cbad|Ctouch)){
+					wc <-= (0, Eronly);
+					break;
+				}
 			}
 			consoleout = chan of string;
 			spawn checkproc(checkend, f);
@@ -770,6 +788,7 @@ checkproc(c: chan of int, flags: int)
 #
 kfs(rfd: ref Sys->FD)
 {
+	pids = sys->pctl(0, nil) :: pids;	# a panic elsewhere ends this too
 	cp := Chan.new(rfd);
 	while((t := Tmsg.read(rfd, cp.msize)) != nil){
 		if(debug)
@@ -1085,6 +1104,8 @@ walkname(file: ref File, wname: string): (string, Qid)
 					return (e, noqid);
 			}
 			p1 := d.getblk1(addr, 0);
+			if(p1 == nil && ioerr)
+				return (Eio, noqid);
 			if(p1 == nil || p1.checktag(Tdir, int d.qid.path)){
 				if(p1 != nil)
 					p1.put();
@@ -1330,6 +1351,8 @@ rcreate(cp: ref Chan, f: ref Tmsg.Create): ref Rmsg
 	slot1 := 0;
 	for(addr := 0; ; addr++){
 		if((p1 := d.getblk(addr, 0)) == nil){
+			if(ioerr)
+				return ferr(f, Eio, file, p);
 			if(addr1 != 0)
 				break;
 			p1 = d.getblk(addr, Tdir);
@@ -1488,6 +1511,8 @@ Dread:
 				return ferr(f, e, file, nil);
 		}
 		p1 = d.getblk1(addr, 0);
+		if(p1 == nil && ioerr)
+			return ferr(f, Eio, file, nil);
 		if(p1 == nil)
 			break;
 		if(p1.checktag(Tdir, QPNONE))
@@ -1559,10 +1584,11 @@ rread(cp: ref Chan, f: ref Tmsg.Read): ref Rmsg
 	if(d.mode & DDIR)
 		return dirread(cp, f, file, d);
 
-	if(offset+big count > d.size)
-		count = int (d.size - offset);
-	if(count < 0)
+	# compared first: far past the end the difference does not fit an int
+	if(offset >= d.size)
 		count = 0;
+	else if(big count > d.size - offset)
+		count = int (d.size - offset);
 	data := array[count] of byte;
 	nread := 0;
 	while(count > 0){
@@ -1588,7 +1614,9 @@ rread(cp: ref Chan, f: ref Tmsg.Read): ref Rmsg
 			}
 			data[nread:] = p1.iobuf[o:o+n];
 			p1.put();
-		}else
+		}else if(ioerr)
+			return ferr(f, Eio, file, nil);
+		else
 			data[nread:] = emptyblock[0:n];
 		count -= n;
 		nread += n;
@@ -1632,7 +1660,7 @@ rwrite(cp: ref Chan, f: ref Tmsg.Write): ref Rmsg
 	end := offset + big count;
 	if(end > d.size){
 		if(end > MAXFILESIZE)
-			return ferr(f, Etoobig, file, nil);
+			return ferr(f, Etoobig, file, d.iob);
 		d.size = end;
 		d.change(Usize);
 	}
@@ -1716,6 +1744,10 @@ doremove(f: ref File, iscon: int): string
 			return Eempty;
 		}
 		p1.put();
+	}
+	if(d.mode & DDIR && ioerr){
+		d.put();
+		return Eio;
 	}
 
 	#
@@ -1941,8 +1973,11 @@ rwstat(cp: ref Chan, f: ref Tmsg.Wstat): ref Rmsg
 
 
 		for(addr := 0; ; addr++){
-			if((p := d1.getblk(addr, 0)) == nil)
+			if((p := d1.getblk(addr, 0)) == nil){
+				if(ioerr)
+					return ferr(f, Eio, file, p1);
 				break;
+			}
 			if(p.checktag(Tdir, int d1.qid.path)){
 				p.put();
 				continue;
@@ -2015,6 +2050,8 @@ rwstat(cp: ref Chan, f: ref Tmsg.Wstat): ref Rmsg
 superok(set: int): int
 {
 	sb := Superb.get(thedevice, Bread|Bmod|Bimm);
+	if(sb == nil)
+		panic("superok: super block");
 	ok := sb.fsok;
 	sb.fsok = set;
 	if(debug)
@@ -2332,6 +2369,7 @@ Dentry.release(d: self ref Dentry)
 
 Dentry.getblk(d: self ref Dentry, a: int, tag: int): ref Iobuf
 {
+	ioerr = 0;
 	addr := d.rel2abs(a, tag, 0);
 	if(addr == 0)
 		return nil;
@@ -2344,6 +2382,7 @@ Dentry.getblk(d: self ref Dentry, a: int, tag: int): ref Iobuf
 #
 Dentry.getblk1(d: self ref Dentry, a: int, tag: int): ref Iobuf
 {
+	ioerr = 0;
 	addr := d.rel2abs(a, tag, 1);
 	if(addr == 0)
 		return nil;
@@ -2445,6 +2484,11 @@ balloc(dev: ref Device, tag: int, qpath: int): int
 	if(n < 0 || n >= FEPERBUF)
 		panic("balloc: bad freelist");
 	a := get4(sb.fbuf, 4+n*4);
+	if(a != 0 && (a <= ROOTADDR || a >= sb.fsize)){
+		eprint(sys->sprint("bad block address in free list: %d", a));
+		sb.put();
+		return 0;
+	}
 	if(n == 0){
 		if(a == 0){
 			sb.tfree = 0;
@@ -2467,6 +2511,10 @@ balloc(dev: ref Device, tag: int, qpath: int): int
 		sb.touched();
 	}
 	bp := Iobuf.get(dev, a, Bmod);
+	if(bp == nil){
+		sb.put();
+		return 0;
+	}
 	bp.iobuf[0:] = emptyblock;
 	bp.settag(tag, qpath);
 	if(tag == Tind1 || tag == Tind2 || tag == Tdir)
@@ -2493,11 +2541,13 @@ bfree(dev: ref Device, addr: int, d: int)
 	}
 
 	# stop outstanding i/o
+	ioerr = 0;
 	p := Iobuf.get(dev, addr, Bprobe);
 	if(p != nil){
 		p.flags &= ~(Bmod|Bimm);
 		p.put();
-	}
+	}else if(ioerr)
+		return;	# what names it is what it is part of, and still there
 
 	s := Superb.get(dev, Bread|Bmod);
 	if(s == nil)
@@ -2508,7 +2558,7 @@ bfree(dev: ref Device, addr: int, d: int)
 
 addfree(dev: ref Device, addr: int, sb: ref Superb)
 {
-	if(addr >= sb.fsize){
+	if(addr <= ROOTADDR || addr >= sb.fsize){
 		sys->print("addfree: bad addr %ud\n", addr);
 		return;
 	}
@@ -2656,8 +2706,18 @@ Hiob.newbuf(hb: self ref Hiob): ref Iobuf
 	return p;
 }
 
+#
+# nil if the block cannot be had: addresses come from the disk, and a
+# damaged one can be negative, or that of a block already held.  All is
+# done under mainlock, so to wait for that one would be to wait for ourselves.
+#
 Iobuf.get(dev: ref Device, addr: int, flags: int): ref Iobuf
 {
+	if(addr < 0){
+		eprint(sys->sprint("bad block address %d", addr));
+		ioerr = 1;
+		return nil;
+	}
 	hb := hiob[addr%len hiob];
 	p: ref Iobuf;
 Search:
@@ -2679,7 +2739,11 @@ Search:
 					hb.link = p;
 				}
 				hb.lk.unlock();
-				p.lock();
+				if(!p.canlock()){
+					eprint(sys->sprint("block %d is part of itself", addr));
+					ioerr = 1;
+					return nil;
+				}
 				if(p.addr != addr || p.dev != dev){
 					# lost race
 					p.unlock();
@@ -2726,6 +2790,7 @@ Search:
 	if(flags & Bread){
 		if(wrenread(dev.fd, addr, p.iobuf)){
 			eprint(sys->sprint("error reading block %ud: %r", addr));
+			ioerr = 1;
 			p.flags = 0;
 			p.dev = devnone;
 			p.addr = -1;
@@ -3598,7 +3663,6 @@ Check.fsck(c: self ref Check, d: ref Dentry): int
 	ns := len c.name;
 	i = styx->utflen(d.name);
 	if(i >= NAMELEN){
-		d.name[NAMELEN-1] = 0;	# TO DO: not quite right
 		cprint(sys->sprint("%q.name (%q) not terminated", c.name, d.name));
 		return 0;
 	}

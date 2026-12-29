@@ -225,7 +225,7 @@ testXML(t: ref T)
 	d := html->parsexml(array of byte src, nil, nil);
 	got := d.dump();
 	t.log(got);
-	want := "| <html>\n" +
+	want := "| <!DOCTYPE html>\n| <html>\n" +
 		"|   xmlns=\"http://www.w3.org/1999/xhtml\"\n" +
 		"|   xmlns:s=\"http://www.w3.org/2000/svg\"\n" +
 		"|   <head>\n" +
@@ -247,6 +247,21 @@ testXML(t: ref T)
 	for(n := 1; n < d.n; n++)
 		if(d.nodes[n].name == "p" && d.nodes[d.nodes[n].parent].name == "foo")
 			t.asserteq(d.nodes[n].tag, Dom->Tnone, "a p in another namespace is not an HTML p");
+}
+
+# an element of a document with no xmlns is in no namespace, not XHTML's
+testNoNamespace(t: ref T)
+{
+	d := html->parsexml(array of byte "<root><p>x</p><p xmlns=\"http://www.w3.org/1999/xhtml\">y</p></root>", nil, nil);
+	k := 0;
+	for(n := 1; n < d.n; n++)
+		if(d.nodes[n].kind == Dom->Element && d.nodes[n].name == "p")
+			if(k++ == 0) {
+				t.asserteq(d.nodes[n].tag, Dom->Tnone, "a p in no namespace");
+				t.asserteq(d.nodes[n].ns, -1, "its namespace");
+			} else
+				t.asserteq(d.nodes[n].tag, Dom->Tp, "an XHTML p");
+	t.asserteq(k, 2, "both there");
 }
 
 testTags(t: ref T)
@@ -308,6 +323,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Charset", testCharset);
 	run("Mutation", testMutation);
 	run("XML", testXML);
+	run("NoNamespace", testNoNamespace);
 	run("Noscript", testNoscript);
 
 	if(testing->summary(passed, failed, skipped) > 0)

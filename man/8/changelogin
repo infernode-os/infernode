@@ -101,7 +101,13 @@ mounted at
 .IR keydir ,
 .B /mnt/keys
 by default.
-It copies passwords and expiry times.
+It copies expiry times and the passwords' SHA-1 hashes,
+which
+.IR login (6)
+no longer takes:
+set each user's password with
+.I changelogin
+afterwards.
 The `free form' administrative data is discarded.
 If
 .I keydir

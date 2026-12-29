@@ -519,7 +519,10 @@ perform1(r: ref Req)
 				fail(r, "blocked: " + resp.url + " is another origin's " + essence(resp.ctype));
 				return;
 			}
+			nosniff := lower(headerval(resp.header, "x-content-type-options"));
 			resp.header = "Content-Type: " + resp.ctype + "\n";
+			if(nosniff == "nosniff")
+				resp.header += "X-Content-Type-Options: nosniff\n";
 		* =>
 			if(!corsok(resp.header, creds)) {
 				# an error page seldom carries the CORS headers: say

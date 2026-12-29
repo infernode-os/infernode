@@ -415,11 +415,17 @@ fload(f: ref File)
 {
 	if(!f.unread)
 		return;
-	f.unread = 0;
 	warn(menuline(f) + "\n");
-	if(f.name == "")
+	if(f.name == ""){
+		f.unread = 0;
 		return;
+	}
+	# one read in part stays unread: taken as it was, w then wrote
+	# that part over the file
 	(text, ok) := loadfile(f.name);
+	if(ok < 0)
+		error(sys->sprint("can't read \"%s\": %r", f.name));
+	f.unread = 0;
 	if(!ok)
 		error(sys->sprint("can't open \"%s\": %r", f.name));
 	f.text = text;
@@ -476,6 +482,8 @@ openframe(tag: int)
 	} exception e {
 	"sam:*" =>
 		warn("?" + e[len "sam:":] + "\n");
+	"out of memory*" =>
+		warn("?out of memory\n");
 	}
 	f.rasp = 1;
 	grow(tag, 0, len f.text);
@@ -803,7 +811,8 @@ snarfget(): string
 	fd := sys->open("/chan/snarf", Sys->OREAD);
 	if(fd == nil)
 		return snarfbuf;
-	s := string readall(fd);
+	(b, nil) := readall(fd);
+	s := string b;
 	if(s == "")
 		return snarfbuf;	# e.g. a host clipboard that isn't there
 	return s;
@@ -829,16 +838,24 @@ applybatch(f: ref File, edits: array of ref Edit, tell: int): array of ref Edit
 	n := len edits;
 	inv := array[n] of ref Edit;
 	delta := 0;
+	# the new text is made once, not once an edit: a substitution all
+	# through a large file took minutes
+	text := "";
+	p := 0;
 	for(k := 0; k < n; k++){
 		e := edits[k];
 		ns := e.p0 + delta;
 		inv[k] = ref Edit(ns, ns + len e.s, f.text[e.p0:e.p1]);
 		delta += len e.s - (e.p1 - e.p0);
+		text += f.text[p:e.p0];
+		text += e.s;
+		p = e.p1;
 	}
+	text += f.text[p:];
+	f.text = text;
 	grew := 0;
 	for(k = n-1; k >= 0; k--){
 		e := edits[k];
-		f.text = f.text[0:e.p0] + e.s + f.text[e.p1:];
 		if(tell && f.rasp){
 			if(e.p1 > e.p0)
 				hcut(f.tag, e.p0, e.p1 - e.p0);
@@ -960,6 +977,8 @@ execute(cmd: ref Cmd)
 	failed := 0;
 	{
 		cmdexec(curfile, cmd);
+		for(l = files; l != nil; l = tl l)
+			commit(hd l);
 	} exception e {
 	"sam:*" =>
 		for(l = files; l != nil; l = tl l)
@@ -968,9 +987,13 @@ execute(cmd: ref Cmd)
 			warn("?" + e[len "sam:":] + "\n");
 			failed = 1;
 		}
+	"out of memory*" =>
+		# refused: it ended the engine, and what was not saved with it
+		for(l = files; l != nil; l = tl l)
+			resetlog(hd l);
+		warn("?out of memory\n");
+		failed = 1;
 	}
-	for(l = files; l != nil; l = tl l)
-		commit(hd l);
 	if(patset){
 		sendsetpat();
 		patset = 0;
@@ -1100,6 +1123,8 @@ okdelim(c: int)
 		error("bad delimiter");
 }
 
+Maxint: con 16r7FFFFFFF;
+
 getnum(signok: int): int
 {
 	n := 0;
@@ -1112,7 +1137,11 @@ getnum(signok: int): int
 	if(c < '0' || c > '9')
 		return sign;
 	while((c = nextc()) >= '0' && c <= '9'){
-		n = n*10 + c - '0';
+		# too large for any text, not wrapped round to a small number
+		if(n > (Maxint - 9)/10)
+			n = Maxint;
+		else
+			n = n*10 + c - '0';
 		getch();
 	}
 	return sign*n;
@@ -2005,8 +2034,8 @@ ecmd(f: ref File, arg: string)
 		error("changes to " + filename(f));
 	}
 	(text, ok) := loadfile(name);
-	if(!ok)
-		error(sys->sprint("can't open %s: %r", name));
+	if(ok <= 0)
+		error(sys->sprint("can't read %s: %r", name));
 	if(name != f.name){
 		f.name = name;
 		movname(f);
@@ -2026,8 +2055,8 @@ rcmd(f: ref File, arg: string, q0, q1: int)
 	if(name == "")
 		error("no file name");
 	(text, ok) := loadfile(name);
-	if(!ok)
-		error(sys->sprint("can't open %s: %r", name));
+	if(ok <= 0)
+		error(sys->sprint("can't read %s: %r", name));
 	logedit(f, q0, q1, text);
 }
 
@@ -2176,8 +2205,8 @@ runsh(sh: Sh, cmd, input: string, hasinput: int): (string, string)
 	errc := chan of string;
 	spawn readproc(perr[0], errc);
 	perr[0] = nil;
-	out := string readall(pout[0]);
-	return (out, <-errc);
+	(out, nil) := readall(pout[0]);
+	return (string out, <-errc);
 }
 
 shproc(sh: Sh, cmd: string, fin, fout, ferr: ref FD, sync: chan of int)
@@ -2201,7 +2230,8 @@ writeall(fd: ref FD, b: array of byte)
 
 readproc(fd: ref FD, c: chan of string)
 {
-	c <-= string readall(fd);
+	(b, nil) := readall(fd);
+	c <-= string b;
 }
 
 # ---- command-window output ----
@@ -2320,28 +2350,35 @@ findfile(tag: int): ref File
 	return nil;
 }
 
+# the text of a file and 1; 0, it cannot be opened; -1, it cannot be read
+# to its end
 loadfile(name: string): (string, int)
 {
 	fd := sys->open(name, Sys->OREAD);
 	if(fd == nil)
 		return ("", 0);
-	return (string readall(fd), 1);
+	(b, ok) := readall(fd);
+	if(!ok)
+		return ("", -1);
+	return (string b, 1);
 }
 
-readall(fd: ref FD): array of byte
+readall(fd: ref FD): (array of byte, int)
 {
-	data := array[0] of byte;
+	# twice as large each time: grown by each read, it left the heap
+	# full of holes too small for the next, and a file of 6MB ended sam
 	buf := array[8192] of byte;
-	for(;;){
-		n := sys->read(fd, buf, len buf);
-		if(n <= 0)
-			break;
-		nd := array[len data + n] of byte;
-		nd[0:] = data;
-		nd[len data:] = buf[0:n];
-		data = nd;
+	n := 0;
+	r: int;
+	while((r = sys->read(fd, buf[n:], len buf - n)) > 0){
+		n += r;
+		if(n == len buf){
+			nb := array[2*n] of byte;
+			nb[0:] = buf;
+			buf = nb;
+		}
 	}
-	return data;
+	return (buf[0:n], r == 0);
 }
 
 trim(s: string): string
@@ -2360,7 +2397,8 @@ user(): string
 	fd := sys->open("/dev/user", Sys->OREAD);
 	if(fd == nil)
 		return "inferno";
-	return string readall(fd);
+	(b, nil) := readall(fd);
+	return string b;
 }
 
 # ---- wire I/O ----

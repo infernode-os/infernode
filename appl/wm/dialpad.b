@@ -346,8 +346,12 @@ events(f: string, c: chan of string)
 		return;
 	buf := array[512] of byte;
 	part := "";
-	while((n := sys->read(fd, buf, len buf)) > 0){
-		part += string buf[0:n];
+	cut := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[cut:], len buf - cut)) > 0){
+		whole := sys->utfbytes(buf, cut + n);
+		part += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
 		for(;;){
 			i := 0;
 			while(i < len part && part[i] != '\n')
@@ -543,8 +547,13 @@ hear(n: int)
 	sys->seek(fd, big 0, Sys->SEEKSTART);
 	words := "";
 	buf := array[1024] of byte;
-	while((r := sys->read(fd, buf, len buf)) > 0)
-		words += string buf[0:r];
+	cut := 0;	# bytes of a character that a read's end cut
+	while((r := sys->read(fd, buf[cut:], len buf - cut)) > 0){
+		whole := sys->utfbytes(buf, cut + r);
+		words += string buf[0:whole];
+		buf[0:] = buf[whole:cut + r];
+		cut += r - whole;
+	}
 	if(r < 0){
 		hearc <-= (n, nil, sys->sprint("hear: %r"));
 		return;
@@ -629,8 +638,13 @@ readall(f: string): string
 		return nil;
 	s := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		s += string buf[0:n];
+	cut := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[cut:], len buf - cut)) > 0){
+		whole := sys->utfbytes(buf, cut + n);
+		s += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
+	}
 	return s;
 }
 

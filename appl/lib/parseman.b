@@ -262,7 +262,7 @@ parsemacro[T](state: ref ParseState[T], t: string)
 			state.curattr |= ATTR_SMALL;
 			if (params != nil) {
 				for (; params != nil; params = tl params)
-					state.addstring(hd params);
+					state.addstring(plain(state, hd params));
 				state.curattr &= ~ATTR_SMALL;
 			}
 		"L" =>
@@ -270,7 +270,7 @@ parsemacro[T](state: ref ParseState[T], t: string)
 			if (params != nil) {
 				str := "`";
 				for (pl := params; pl != nil;) {
-					str += hd pl;
+					str += plain(state, hd pl);
 					if ((pl = tl pl) != nil)
 						str += " ";
 					else
@@ -282,26 +282,26 @@ parsemacro[T](state: ref ParseState[T], t: string)
 			}
 		"LR" =>
 			if (params != nil) {
-				l := Text(FONT_LITERAL, state.curattr, hd params, 0, nil);
+				l := Text(FONT_LITERAL, state.curattr, plain(state, hd params), 0, nil);
 				t: list of Text;
 				params = tl params;
 				if (params == nil)
 					t = l :: nil;
 				else {
-					r := Text(FONT_ROMAN, state.curattr, hd params, 0, nil);
+					r := Text(FONT_ROMAN, state.curattr, plain(state, hd params), 0, nil);
 					t = l :: r :: nil;
 				}
 				state.addtext(t);
 			}
 		"RL" =>
 			if (params != nil) {
-				r := Text(FONT_ROMAN, state.curattr, hd params, 0, nil);
+				r := Text(FONT_ROMAN, state.curattr, plain(state, hd params), 0, nil);
 				t: list of Text;
 				params = tl params;
 				if (params == nil)
 					t = r :: nil;
 				else {
-					l := Text(FONT_LITERAL, state.curattr, hd params, 0, nil);
+					l := Text(FONT_LITERAL, state.curattr, plain(state, hd params), 0, nil);
 					t = r :: l :: nil;
 				}
 				state.addtext(t);
@@ -374,7 +374,7 @@ parsemacro[T](state: ref ParseState[T], t: string)
 			state.verbatim = 0;
 
 			for (pl := params; pl != nil; pl = tl pl)
-				state.addstring(hd pl);
+				state.addstring(plain(state, hd pl));
 
 			state.heading = 0;
 			state.brk();
@@ -389,7 +389,7 @@ parsemacro[T](state: ref ParseState[T], t: string)
 			state.heading = 2;
 
 			for (pl := params; pl != nil; pl = tl pl)
-				state.addstring(hd pl);
+				state.addstring(plain(state, hd pl));
 
 			state.heading = 0;
 			state.brk();
@@ -465,11 +465,11 @@ parsetext[T](state: ref ParseState[T], t: string): list of Text
 			case t[i] {
 			'-' or '.' or '\\' =>
 				ch = t[i];
-			' '  =>
+			' ' or '0'  =>
 				ch = ' ';
 			'e' =>
 				ch = '\\';
-			'|' or '&' =>
+			'|' or '&' or '^' =>
 				continue;
 			'(' =>
 				if (width > 3)
@@ -769,6 +769,21 @@ clip(r, max: real): real
 	if (r < -max)
 		return -max;
 	return r;
+}
+
+# a string with its escapes taken, in one font: what .L and its kin set
+plain[T](state: ref ParseState[T], s: string): string
+	for{
+	T =>
+		textwidth: fn(t: self T, text: Text): int;
+	}
+{
+	font := state.curfont;
+	t := "";
+	for (l := parsetext(state, s); l != nil; l = tl l)
+		t += (hd l).text;
+	state.curfont = font;
+	return t;
 }
 
 altattr[T](state: ref ParseState[T], f1, f2: int, strs: list of string)

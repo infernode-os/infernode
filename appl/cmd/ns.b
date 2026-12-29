@@ -63,7 +63,10 @@ init(nil: ref Draw->Context, args: list of string)
 		cmd := hd lstr;
 		lstr = tl lstr;
 		if(cmd == "cd" && lstr != nil){
-			sys->print("%s %s\n", cmd, quoted(hd lstr));
+			if(sys->print("%s %s\n", cmd, quoted(hd lstr)) < 0){
+				sys->fprint(sys->fildes(2), "ns: write error: %r\n");
+				raise "fail:write error";
+			}
 			continue;
 		}
 
@@ -92,7 +95,10 @@ init(nil: ref Draw->Context, args: list of string)
 			src = netaddr(src);	# optionally rewrite network files to network address
 
 		# quote arguments if "#" found
-		sys->print("%s %s%s %s\n", cmd, sflag, quoted(src), quoted(dest));
+		if(sys->print("%s %s%s %s\n", cmd, sflag, quoted(src), quoted(dest)) < 0){
+			sys->fprint(sys->fildes(2), "ns: write error: %r\n");
+			raise "fail:write error";
+		}
 	} 
 	if(l < 0)
 		sys->fprint(sys->fildes(2), "ns: error reading %s: %r\n", nsname);

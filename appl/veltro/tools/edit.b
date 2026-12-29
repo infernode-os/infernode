@@ -209,8 +209,14 @@ exec(args: string): string
 
 	data := array of byte newtext;
 	n := sys->write(fd, data, len data);
-	if(n != len data)
+	if(n != len data) {
+		# no room for it: there is for what was there
+		why := sys->sprint("%r");
+		fd = sys->create(path, Sys->OWRITE, 8r644);
+		if(fd != nil && sys->write(fd, content, len content) == len content)
+			return sys->sprint("error: cannot write %s (%s): not edited, it is as it was", path, why);
 		return sys->sprint("error: the write to %s failed part way (%d of %d bytes): the file now holds only part of the edited text; write it again", path, n, len data);
+	}
 
 	r := sys->sprint("replaced %d occurrence(s) in %s", replaced, path);
 	if(loose)

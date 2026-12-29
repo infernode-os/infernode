@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<title>Scroll markers</title>
+<style>
+body { margin: 0; }
+#c { width: 200px; height: 100px; overflow: scroll; scrollbar-width: none; display: flex; scroll-marker-group: before;
+	scroll-snap-type: x mandatory; }
+#c::scroll-marker-group { height: 20px; display: flex; }
+#c > div { flex: none; width: 200px; scroll-snap-align: start; }
+#c > div::scroll-marker { content: ""; width: 20px; height: 20px; background: red; }
+#c > div::scroll-marker:target-current { background: green; }
+</style>
+<div id=c><div>one</div><div>two</div><div>three</div></div>

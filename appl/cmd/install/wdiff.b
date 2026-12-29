@@ -52,6 +52,8 @@ removed(w : ref Wrap->Wrapped, i : int, name : string) : int
 		while(b != nil && (s := b.gets('\n')) != nil)
 			if(s == name+"\n" || s == name)
 				return 1;
+		if(b != nil && b.flush() == Bufio->ERROR)
+			fatal(sys->sprint("error reading %s/remove: %r", w.u[i].dir));
 	}
 	return 0;
 }

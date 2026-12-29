@@ -123,11 +123,15 @@ exec(args: string): string
 			PHONE_CONTACTS);
 	body := "";
 	chunk := array[4096] of byte;
+	cut := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, chunk, len chunk);
+		n := sys->read(fd, chunk[cut:], len chunk - cut);
 		if(n <= 0)
 			break;
-		body += string chunk[:n];
+		whole := sys->utfbytes(chunk, cut + n);
+		body += string chunk[0:whole];
+		chunk[0:] = chunk[whole:cut + n];
+		cut += n - whole;
 	}
 	return filter(body, args);
 }

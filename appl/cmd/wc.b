@@ -26,6 +26,7 @@ nword, tnword, pword: int;
 nchar, tnchar, pchar: int;
 nbadr, tnbadr, pbadr: int;
 nbyte, tnbyte, pbyte: int;
+failed: int;
 
 init(nil: ref Draw->Context, argv: list of string)
 {
@@ -52,15 +53,17 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(pline+pword+pchar+pbadr+pbyte == 0)
 		pline = pword = pchar = 1;
 	argc := len argv;
+	failed = 0;
 	if(argc == 0)
 		count(sys->fildes(0), "");
 	else{
 		for(; argv != nil; argv = tl argv){
 			name := hd argv;
 			f := sys->open(name, sys->OREAD);
-			if(f == nil)
+			if(f == nil){
 				sys->fprint(stderr, "wc: can't open %s: %r\n", name);
-			else{
+				failed = 1;
+			}else{
 				count(f, name);
 				tnline += nline;
 				tnword += nword;
@@ -73,6 +76,8 @@ init(nil: ref Draw->Context, argv: list of string)
 		if(argc > 1)
 			report(tnline, tnword, tnchar, tnbadr, tnbyte, "total");
 	}
+	if(failed)
+		raise "fail:errors";
 	exit;
 }
 report(nline, nword, nchar, nbadr, nbyte: int, fname: string)
@@ -90,7 +95,10 @@ report(nline, nword, nchar, nbadr, nbyte: int, fname: string)
 		line += sys->sprint(" %7d", nbyte);
 	if(fname != nil)
 		line += sys->sprint(" %s", fname);
-	sys->print("%s\n", line[1:]);
+	if(sys->print("%s\n", line[1:]) < 0){
+		sys->fprint(sys->fildes(2), "wc: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 #
 # How it works.  Start in statesp.  Each time we read a character,
@@ -339,7 +347,9 @@ count(f: ref Sys->FD, name: string)
 	}
 	if(state!=statesp && state!=statewd)
 		nbadr++;
-	if(n < 0)
+	if(n < 0){
 		sys->fprint(stderr, "wc: error reading %s: %r\n", name);
+		failed = 1;
+	}
 	report(nline, nword, nchar, nbadr, nbyte, name);
 }

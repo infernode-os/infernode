@@ -149,10 +149,9 @@ init(ctxt: ref Draw->Context, nil: list of string)
 				refresh(t);
 				break;
 			}
-			dialog->prompt(ctxt, t.image, "error -fg red", "Kill",
+			dialog->notice(ctxt, t, "error -fg red", "Kill",
 					"Error "+what+"\n"+
-					 "System: "+sys->sprint("%r"),
-					0, "OK" :: nil);
+					 "System: "+sys->sprint("%r"));
 		"r" =>
 			refresh(t);
 		"f" =>

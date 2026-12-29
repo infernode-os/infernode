@@ -386,7 +386,7 @@ evalmodule(src, url: string): (string, string)
 	sp0 := sp;
 	nf := nframe;
 	{
-		runmodule(src, url);
+		runmodule(src, url, 0);
 		runjobs();
 		sp = sp0;
 		return ("undefined", nil);
@@ -626,6 +626,11 @@ shutdown()
 	# a cycle only the collector frees
 	loader = nil;
 	prefetcher = nil;
+	importhost = nil;
+	fixedprotos = nil;
+	metahost = nil;
+	nasync = 0;
+	evstack = nil;
 	longtask = nil;
 	hostfns = nil;
 	jsjit = nil;

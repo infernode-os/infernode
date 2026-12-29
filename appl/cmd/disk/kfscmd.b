@@ -41,6 +41,8 @@ init(nil: ref Draw->Context, args: list of string)
 			buf := array[1024] of byte;
 			while((n := sys->read(ctl, buf, len buf)) > 0)
 				sys->write(sys->fildes(1), buf, n);
+			if(n < 0)
+				err(sys->sprint("%q: %r", hd args));
 		}else
 			err(sys->sprint("%q: %r", hd args));
 	}

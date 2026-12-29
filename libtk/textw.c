@@ -2131,11 +2131,11 @@ tktget(TkText *tkt, TkTindex *ix1, TkTindex *ix2, int sgml, char **val)
 			}
 			if(bychar) {
 				if (ix1->item->kind == TkTrune)
-					n = fmtprint(&fmt, "%.*s", m, s);
+					n = fmtprint(&fmt, "%.*s", tktutfpos(s, m), s);
 				else {
 					n = 0;
 					for(i = 0; i < m && n >= 0; i++) {
-						if(s[i] == '<')
+						if(sgml && s[i] == '<')
 							n = fmtprint(&fmt, "&lt;");
 						else
 							n = fmtprint(&fmt, "%c", s[i]);

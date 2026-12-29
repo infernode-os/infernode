@@ -639,7 +639,7 @@ fsread(Chan *c, void *va, long n, vlong offset)
 static long
 fswrite(Chan *c, void *va, long n, vlong offset)
 {
-	long r;
+	long r, nw;
 
 	if(!FS(c)->issocket){
 		r = pwrite(FS(c)->fd, va, n, offset);
@@ -648,14 +648,16 @@ fswrite(Chan *c, void *va, long n, vlong offset)
 		if(errno != ESPIPE && errno != EPIPE)
 			oserror();
 	}
-	r = write(FS(c)->fd, va, n);
-	if(r < 0){
-		if(errno == EINTR)
-			r = write(FS(c)->fd, va, n);
-		if(r < 0)
-			oserror();
-	}
-	return r;
+	/* a pipe: all of it, though a signal end a write short (ipif6-posix.c:/^sendall) */
+	nw = 0;
+	do{
+		r = write(FS(c)->fd, (char*)va+nw, n-nw);
+		if(r > 0)
+			nw += r;
+	}while(nw < n && (r > 0 || (r < 0 && errno == EINTR)));
+	if(nw == 0 && r < 0)
+		oserror();
+	return nw;
 }
 
 static void
@@ -709,6 +711,29 @@ fsremove(Chan *c)
 		oserror();
 	poperror();
 	fsfree(c);
+}
+
+/*
+ * What was written to fd is on the medium when this returns.  On macOS
+ * and iOS fsync leaves it in the drive's own cache, which the drive may
+ * write in any order; F_FULLFSYNC empties that too.  A file system that
+ * has no F_FULLFSYNC (a network's) has fsync.
+ */
+#ifdef __APPLE__
+#ifndef F_FULLFSYNC
+#define F_FULLFSYNC	51	/* sys/fcntl.h hides it under _POSIX_C_SOURCE */
+#endif
+#endif
+static int
+fssync(int fd)
+{
+#ifdef F_FULLFSYNC
+	if(fcntl(fd, F_FULLFSYNC) >= 0)
+		return 0;
+	if(errno == EIO)
+		return -1;
+#endif
+	return fsync(fd);
 }
 
 static int
@@ -889,7 +914,7 @@ fswstat(Chan *c, uchar *buf, int nb)
 	poperror();
 	free(d);
 	cnameclose(nm);
-	if(tsync && FS(c)->fd >= 0 && fsync(FS(c)->fd) < 0)
+	if(tsync && FS(c)->fd >= 0 && fssync(FS(c)->fd) < 0)
 		oserror();
 	return nb;
 }

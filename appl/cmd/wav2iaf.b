@@ -24,19 +24,19 @@ Wav2Iaf: module
 ioerror()
 {
 	sys->fprint(stderr, "%s: read error: %r\n", prog);
-	exit;
+	raise "fail:error";
 }
 
 shortfile(diag: string)
 {
 	sys->fprint(stderr, "%s: short read: %s\n", prog, diag);
-	exit;
+	raise "fail:error";
 }
 
 error(s: string)
 {
 	sys->fprint(stderr, "%s: bad wave file: %s\n", prog, s);
-	exit;
+	raise "fail:error";
 }
 
 get(c: int, s: string)
@@ -59,7 +59,7 @@ need(s: string)
 	get(4, s);
 	if (string buff4 != s) {
 		sys->fprint(stderr, "%s: not a wave file\n", prog);
-		exit;
+		raise "fail:error";
 	}
 }
 
@@ -75,24 +75,31 @@ getw(s: string) : int
 	return int buff4[0] + (int buff4[1] << 8);
 }
 
-skip(n: int)
+# a chunk's length: 32 bits, unsigned
+getlen(): big
 {
-	while (n > 0) {
-		inf.getc();
-		n--;
-	}
+	return big getl("length") & 16rFFFFFFFF;
 }
 
-bufcp(s, d: ref Iobuf, n: int)
+# past a chunk n bytes long, and the byte that evens it
+skip(n: big)
 {
-	while (n > 0) {
+	for (n += n & big 1; n > big 0; n--)
+		if (inf.getb() < 0)
+			shortfile("expected a chunk's data");
+}
+
+bufcp(s, d: ref Iobuf, n: big)
+{
+	while (n > big 0) {
 		b := s.getb();
 		if (b < 0) {
+			d.flush();	# what there was
 			if (b == Bufio->EOF)
 				sys->fprint(stderr, "%s: short input file\n", prog);
 			else
 				sys->fprint(stderr, "%s: read error: %r\n", prog);
-			exit;
+			raise "fail:error";
 		}
 		d.putb(byte b);
 		n--;
@@ -101,7 +108,7 @@ bufcp(s, d: ref Iobuf, n: int)
 
 init(nil: ref Draw->Context, argv: list of string)
 {
-	l: int;
+	l: big;
 	a: string;
 
 	sys = load Sys Sys->PATH;
@@ -115,18 +122,18 @@ init(nil: ref Draw->Context, argv: list of string)
 		inf = bufio->fopen(sys->fildes(0), Bufio->OREAD);
 		if (inf == nil) {
 			sys->fprint(stderr, "%s: could not fopen stdin: %r\n", prog);
-			exit;
+			raise "fail:error";
 		}
 	}
 	else if (tl argv != nil) {
 		sys->fprint(stderr, "usage: %s [infile]\n", prog);
-		exit;
+		raise "fail:error";
 	}
 	else {
 		inf = bufio->open(hd argv, Sys->OREAD);
 		if (inf == nil) {
 			sys->fprint(stderr, "%s: could not open %s: %r\n", prog, hd argv);
-			exit;
+			raise "fail:error";
 		}
 	}
 	buff4 = array[4] of byte;
@@ -135,7 +142,7 @@ init(nil: ref Draw->Context, argv: list of string)
 	need("WAVE");
 	for (;;) {
 		a = gets(4, "tag");
-		l = getl("length");
+		l = getlen();
 		if (a == "fmt ")
 			break;
 		skip(l);
@@ -147,17 +154,19 @@ init(nil: ref Draw->Context, argv: list of string)
 	getl("AvgBytesPerSec");
 	getw("BlockAlign");
 	bits := getw("bits");
-	l -= 16;
+	if (l < big 16)
+		error("short fmt chunk");
+	l -= big 16;
 	do {
 		skip(l);
 		a = gets(4, "tag");
-		l = getl("length");
+		l = getlen();
 	}
 	while (a != "data");
 	outf := bufio->fopen(sys->fildes(1), Sys->OWRITE);
 	if (outf == nil) {
 		sys->fprint(stderr, "%s: could not fopen stdout: %r\n", prog);
-		exit;
+		raise "fail:error";
 	}
 	s := "rate\t" + string rate + "\n"
 		+  "chans\t" + string chans + "\n"
@@ -167,5 +176,8 @@ init(nil: ref Draw->Context, argv: list of string)
 	outf.puts(pad[len s % 4]);
 	outf.puts("\n\n");
 	bufcp(inf, outf, l);
-	outf.flush();
+	if (outf.flush() < 0) {
+		sys->fprint(stderr, "%s: write error: %r\n", prog);
+		raise "fail:error";
+	}
 }

@@ -5,6 +5,8 @@ implement T262;
 #
 #	t262 [-v] [-r] [-I] [-t ms] [-g n] [-L n] [-f failures] dir...
 #
+# @file for a dir is a file of them, one a line.
+#
 # Each test's front matter says what is expected: negative phase parse
 # (an early error) means the source must be refused; anything else must
 # parse.  With -r the tests are run, each in a realm of its own, with
@@ -121,7 +123,12 @@ init(nil: ref Draw->Context, args: list of string)
 			failfd = sys->create(hd args, Sys->OWRITE, 8r644);
 		}
 	for(; args != nil; args = tl args)
-		walk(hd args, hd args);
+		if((hd args)[0] == '@') {	# a file of them, one a line (too many for a command line)
+			for(l := lines(readfile((hd args)[1:])); l != nil; l = tl l)
+				if(hd l != nil)
+					walk(hd l, hd l);
+		} else
+			walk(hd args, hd args);
 	for(l := revstats(stats); l != nil; l = tl l) {
 		s := hd l;
 		sys->print("%-60s %5d %5d  %5.1f%%\n", s.name, s.pass, s.fail, 100.0 * real s.pass / real (s.pass + s.fail));

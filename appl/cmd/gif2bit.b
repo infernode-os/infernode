@@ -68,38 +68,58 @@ init(ctx: ref Draw->Context, argv: list of string)
 	}
 
 	# process all the files 
+	bad := 0;
 	while (argv != nil) {
 	
 		# get the filenames		
 		gif_name := hd argv;
 		argv = tl argv;
-		(base_name, nil) := str->splitstrl(gif_name, ".gif");
-		bit_name := base_name + ".bit";
+		bit_name := rename(str, gif_name, ".gif", ".bit");
 
 		i := bufio->open(gif_name, Bufio->OREAD);
 		if (i == nil) {
-			sys->print("%s: unable to open <%s>\n", mod_name, gif_name);
+			sys->fprint(sys->fildes(2), "%s: unable to open <%s>\n", mod_name, gif_name);
+			bad = 1;
 			continue;
 		}
 		(raw_img, errstr) := imgfile->read(i);
-		if (errstr != nil) {
-			sys->print("%s: %s\n", mod_name, errstr);
+		# a picture may come with a complaint about it (imagefile(2))
+		if (errstr != nil)
+			sys->fprint(sys->fildes(2), "%s: %s: %s\n", mod_name, gif_name, errstr);
+		if (raw_img == nil) {
+			bad = 1;
 			continue;
 		}
 		i.close();
 
 		(img, errstr1) := remap->remap(raw_img, display, 0);
 		if (errstr1 != nil) {
-			sys->print("%s: %s\n", mod_name, errstr1);
+			sys->fprint(sys->fildes(2), "%s: %s\n", mod_name, errstr1);
+			bad = 1;
 			continue;
 		}
 	
 		ofd := sys->create(bit_name, Sys->OWRITE, 8r644);
 		if (ofd == nil) {
-			sys->print("%s: unable to create <%s>\n", mod_name, bit_name);
+			sys->fprint(sys->fildes(2), "%s: unable to create <%s>\n", mod_name, bit_name);
+			bad = 1;
 			continue;
 		}
-		display.writeimage(ofd, img);
+		if (display.writeimage(ofd, img) < 0) {
+			sys->fprint(sys->fildes(2), "%s: %s: %r\n", mod_name, bit_name);
+			bad = 1;
+		}
 		ofd = nil;	
 	}
+	if (bad)
+		raise "fail:error";
+}
+
+# name with its extension, from the first ext in the file's own name
+# (not in a directory's), changed to new
+rename(str: String, name, ext, new: string): string
+{
+	(dir, file) := str->splitr(name, "/");
+	(base, nil) := str->splitstrl(file, ext);
+	return dir + base + new;
 }

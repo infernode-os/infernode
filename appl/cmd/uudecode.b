@@ -17,7 +17,7 @@ Uudecode : module
 fatal(s : string)
 {
 	sys->fprint(sys->fildes(2), "%s\n", s);
-	exit;
+	raise "fail:errors";
 }
 
 init(nil : ref Draw->Context, argv : list of string)

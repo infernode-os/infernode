@@ -249,11 +249,11 @@ warn(s: string)
 error(s: string)
 {
 	sys->fprint(stderr, "%s: %s\n", protof, s);
-	exit;;
+	raise "fail:error";
 }
 
 fatal(s: string)
 {
 	sys->fprint(stderr, "fatal: %s\n", s);
-	exit;
+	raise "fail:error";
 }

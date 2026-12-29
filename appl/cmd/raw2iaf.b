@@ -32,7 +32,7 @@ Raw2Iaf: module
 usage()
 {
 	sys->fprint(stderr, "usage: %s -8124 -ms -bw -aup -o out in\n", progV);
-	exit;
+	raise "fail:usage";
 }
 
 options(s: string)
@@ -100,7 +100,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		inf = sys->open(inV, Sys->OREAD);
 		if (inf == nil) {
 			sys->fprint(stderr, "%s: could not open %s: %r\n", progV, inV);
-			exit;
+			raise "fail:error";
 		}
 	}
 	if (outV == nil || outV == "-")
@@ -109,14 +109,39 @@ init(nil: ref Draw->Context, argv: list of string)
 		outf = sys->create(outV, Sys->OWRITE, 8r666);
 		if (outf == nil) {
 			sys->fprint(stderr, "%s: could not create %s: %r\n", progV, outV);
-			exit;
+			raise "fail:error";
 		}
 	}
 	s := rateK + "\t" + rateV + "\n"
 		+  chanK + "\t" + chanV + "\n"
 		+  bitsK + "\t" + bitsV + "\n"
 		+  encK + "\t" + encV;
-	sys->fprint(outf, "%s%s\n\n", s, pad[len s % 4]);
-	if (sys->stream(inf, outf, Sys->ATOMICIO) < 0)
-		sys->fprint(stderr, "%s: data copy error: %r\n", progV);
+	if (sys->fprint(outf, "%s%s\n\n", s, pad[len s % 4]) < 0) {
+		sys->fprint(stderr, "%s: write error: %r\n", progV);
+		raise "fail:error";
+	}
+	if ((e := copy(inf, outf, Sys->ATOMICIO)) != nil) {
+		sys->fprint(stderr, "%s: %s\n", progV, e);
+		raise "fail:error";
+	}
+}
+
+# as sys->stream, which ends alike at the end of the file and at an error;
+# nil, or what went wrong
+copy(src, dst: ref Sys->FD, bsize: int): string
+{
+	buf := array[bsize] of byte;
+	for(;;){
+		n := 0;
+		r := 1;
+		while(n < len buf && (r = sys->read(src, buf[n:], len buf - n)) > 0)
+			n += r;
+		e := sys->sprint("read error: %r");
+		if(n > 0 && sys->write(dst, buf, n) != n)
+			return sys->sprint("write error: %r");
+		if(r < 0)
+			return e;
+		if(r == 0)
+			return nil;
+	}
 }

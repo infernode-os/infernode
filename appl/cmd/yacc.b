@@ -335,13 +335,13 @@ init(nil: ref Draw->Context, argv: list of string)
 	others();
 
 	if(fdefine != nil)
-		fdefine.close();
+		shut(fdefine);
 	if(fdebug != nil)
-		fdebug.close();
+		shut(fdebug);
 	if(ftable != nil)
-		ftable.close();
+		shut(ftable);
 	if(foutput != nil)
-		foutput.close();
+		shut(foutput);
 }
 
 setup(argv: list of string)
@@ -669,7 +669,7 @@ setup(argv: list of string)
 		ftable.puts("\t\"");
 		ftable.puts(infile);
 		ftable.puts("\"\n");
-		while((c=finput.getc()) != Bufio->EOF)
+		while((c=ngetc()) != Bufio->EOF)
 			ftable.putc(c);
 	}
 	finput.close();
@@ -787,11 +787,11 @@ gettok(): int
 	for(;;){
 		lineno += peekline;
 		peekline = 0;
-		c = finput.getc();
+		c = ngetc();
 		while(c == ' ' || c == '\n' || c == '\t' || c == '\v' || c == '\r') {
 			if(c == '\n')
 				lineno++;
-			c = finput.getc();
+			c = ngetc();
 		}
 
 		# skip comment
@@ -810,7 +810,7 @@ gettok(): int
 	'<' =>
 		# get, and look up, a type name (union member name)
 		i = 0;
-		while((c=finput.getc()) != '>' && c != Bufio->EOF && c != '\n')
+		while((c=ngetc()) != '>' && c != Bufio->EOF && c != '\n')
 			tokname[i++] = c;
 		if(c != '>')
 			error("unterminated < ... > clause");
@@ -830,19 +830,19 @@ gettok(): int
 		tokname[0] = ' ';
 		i = 1;
 		for(;;) {
-			c = finput.getc();
+			c = ngetc();
 			if(c == '\n' || c == Bufio->EOF)
 				error("illegal or missing ' or \"" );
 			if(c == '\\') {
 				tokname[i++] = '\\';
-				c = finput.getc();
+				c = ngetc();
 			} else if(c == match)
 				return IDENTIFIER;
 			tokname[i++] = c;
 		}
 
 	'%' =>
-		case c = finput.getc(){
+		case c = ngetc(){
 		'%' =>	return MARK;
 		'=' =>	return PREC;
 		'{' =>	return LCURLY;
@@ -857,7 +857,7 @@ gettok(): int
 
 	'0' to '9' =>
 		numbval = c - '0';
-		while(isdigit(c = finput.getc()))
+		while(isdigit(c = ngetc()))
 			numbval = numbval*10 + c-'0';
 		finput.ungetc();
 		return NUMBER;
@@ -870,14 +870,14 @@ gettok(): int
 	}
 
 	# look ahead to distinguish IDENTIFIER from IDENTCOLON
-	c = finput.getc();
+	c = ngetc();
 	while(c == ' ' || c == '\t'|| c == '\n' || c == '\v' || c == '\r' || c == '#') {
 		if(c == '\n')
 			peekline++;
 		# look for comments
 		if(c == '#')
 			peekline += skipcom();
-		c = finput.getc();
+		c = ngetc();
 	}
 	if(c == ':')
 		return IDENTCOLON;
@@ -890,7 +890,7 @@ getword(c: int)
 	i := 0;
 	while(isword(c) || isdigit(c) || c == '_' || c=='.' || c=='$') {
 		tokname[i++] = c;
-		c = finput.getc();
+		c = ngetc();
 	}
 	finput.ungetc();
 }
@@ -945,7 +945,7 @@ cpymodule()
 
 	level := 0;
 	for(;;) {
-		if((c:=finput.getc()) == Bufio->EOF)
+		if((c:=ngetc()) == Bufio->EOF)
 			error("EOF encountered while processing %%module");
 		case c {
 		'\n' =>
@@ -972,22 +972,22 @@ cpymodule()
 #
 cpycode()
 {
-	c := finput.getc();
+	c := ngetc();
 	if(c == '\n') {
-		c = finput.getc();
+		c = ngetc();
 		lineno++;
 	}
 	addcode(CodeData, "\n#line\t" + string lineno + "\t\"" + infile + "\"\n");
 	while(c != Bufio->EOF) {
 		if(c == '%') {
-			if((c=finput.getc()) == '}')
+			if((c=ngetc()) == '}')
 				return;
 			addcodec(CodeData, '%');
 		}
 		addcodec(CodeData, c);
 		if(c == '\n')
 			lineno++;
-		c = finput.getc();
+		c = ngetc();
 	}
 	error("eof before %%}");
 }
@@ -1081,11 +1081,11 @@ dumpmod()
 #
 skipcom(): int
 {
-	c := finput.getc();
+	c := ngetc();
 	while(c != Bufio->EOF) {
 		if(c == '\n')
 			return 1;
-		c = finput.getc();
+		c = ngetc();
 	}
 	error("EOF inside comment");
 	return 0;
@@ -1105,7 +1105,7 @@ cpyact(curprod: array of int, max: int)
 	brac := 0;
 
 loop:	for(;;){
-		c := finput.getc();
+		c := ngetc();
 	swt:	case c {
 		';' =>
 			if(brac == 0) {
@@ -1119,7 +1119,7 @@ loop:	for(;;){
 		'$' =>
 			s := 1;
 			tok := -1;
-			c = finput.getc();
+			c = ngetc();
 	
 			# type description
 			if(c == '<') {
@@ -1127,7 +1127,7 @@ loop:	for(;;){
 				if(gettok() != TYPENAME)
 					error("bad syntax on $<ident> clause");
 				tok = numbval;
-				c = finput.getc();
+				c = ngetc();
 			}
 			if(c == '$') {
 				addcode(CodeAct, "yyval");
@@ -1142,13 +1142,13 @@ loop:	for(;;){
 			}
 			if(c == '-') {
 				s = -s;
-				c = finput.getc();
+				c = ngetc();
 			}
 			j := 0;
 			if(isdigit(c)) {
 				while(isdigit(c)) {
 					j = j*10 + c-'0';
-					c = finput.getc();
+					c = ngetc();
 				}
 				finput.ungetc();
 				j = j*s;
@@ -1161,7 +1161,7 @@ loop:	for(;;){
 					error("$ must be followed by an identifier");
 				tokn := chfind(2, tokname);
 				fnd := -1;
-				if((c = finput.getc()) != '@')
+				if((c = ngetc()) != '@')
 					finput.ungetc();
 				else if(gettok() != NUMBER)
 					error("@ must be followed by number");
@@ -1206,14 +1206,14 @@ loop:	for(;;){
 		'#' =>
 			# a comment
 			addcodec(CodeAct, c);
-			c = finput.getc();
+			c = ngetc();
 			while(c != Bufio->EOF) {
 				if(c == '\n') {
 					lineno++;
 					break swt;
 				}
 				addcodec(CodeAct, c);
-				c = finput.getc();
+				c = ngetc();
 			}
 			error("EOF inside comment");
 
@@ -1221,10 +1221,10 @@ loop:	for(;;){
 			# character string or constant
 			match := c;
 			addcodec(CodeAct, c);
-			while(c = finput.getc()) {
+			while(c = ngetc()) {
 				if(c == '\\') {
 					addcodec(CodeAct, c);
-					c = finput.getc();
+					c = ngetc();
 					if(c == '\n')
 						lineno++;
 				} else if(c == match)
@@ -1294,6 +1294,14 @@ symnam(i: int): string
 #
 # write out error comment
 #
+ngetc(): int
+{
+	c := finput.getc();
+	if(c == Bufio->ERROR)
+		error(sprint("read error: %r"));
+	return c;
+}
+
 error(s: string)
 {
 	nerrors++;
@@ -2583,21 +2591,31 @@ others()
 	ftable.puts(sprint("%4d\n};\n", 0));
 
 	# copy parser text
-	while((c=finput.getc()) != Bufio->EOF) {
+	while((c=ngetc()) != Bufio->EOF) {
 		if(c == '$') {
-			if((c = finput.getc()) != 'A')
+			if((c = ngetc()) != 'A')
 				ftable.putc('$');
 			else { # copy actions
 				if(codehead == nil)
 					ftable.puts("* => ;");
 				else
 					dumpcode(-1);
-				c = finput.getc();
+				c = ngetc();
 			}
 		}
 		ftable.putc(c);
 	}
-	ftable.close();
+	shut(ftable);
+}
+
+# close an output file, all of it written
+shut(b: ref Iobuf)
+{
+	if(b.fd == nil)
+		return;		# it has been
+	if(b.flush() == Bufio->ERROR)
+		error(sprint("can't write output file: %r"));
+	b.close();
 }
 
 arout(s: string, v: array of int, n: int)
@@ -2639,7 +2657,7 @@ summary()
 		print("\n");
 	}
 	if(fdefine != nil)
-		fdefine.close();
+		shut(fdefine);
 }
 
 #

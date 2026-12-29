@@ -134,6 +134,10 @@ fix bad tags.
 write all of the blocks that are touched.
 .RE
 .PD
+.IP
+Options that change the file system
+.RB ( cdftw )
+are refused if it is read only.
 .SH SOURCE
 .B /appl/cmd/disk/kfscmd.b
 .SH "SEE ALSO"

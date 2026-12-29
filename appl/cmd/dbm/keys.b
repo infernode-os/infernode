@@ -43,5 +43,8 @@ keysdb(args: list of string)
 		raise "fail:open";
 	}
 	for(key := db.firstkey(); key != nil; key = db.nextkey(key))
-		sys->print("%s\n", string key);
+		if(sys->print("%s\n", string key) < 0){
+			sys->fprint(sys->fildes(2), "dbm/keys: write error: %r\n");
+			raise "fail:write error";
+		}
 }

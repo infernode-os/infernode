@@ -45,6 +45,7 @@ stderr: ref Sys->FD;
 uid, gid : string;
 desc : string;
 pass : int;
+warned: int;
 update : int;
 md5s : ref Keyring->DigestState;
 w : ref Wrap->Wrapped;
@@ -171,6 +172,8 @@ init(nil: ref Draw->Context, args: list of string)
 		arch->putend(bout);
 	if(bout.flush() == Bufio->ERROR)
 		fatal(sys->sprint("error writing archive: %r"));
+	if(warned)
+		exits("errors");
 	exits(nil);
 }
 
@@ -235,6 +238,7 @@ fatal(s: string)
  
 warn(s: string)
 {
+	warned = 1;
 	fprint(stderr, "%s: %s\n", protof, s);
 }
 	

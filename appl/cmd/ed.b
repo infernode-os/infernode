@@ -143,8 +143,12 @@ caseread()
 {
 	lastc = '\n';	# the whole of the command has been read
 	io := sys->open(file, Sys->OREAD);
-	if(io == nil)
+	if(io == nil){
+		(ok, nil) := sys->stat(file);
+		if(ok >= 0 && file == savedfile)
+			savedfile = nil;	# it is there, and w is not to empty it
 		error(file);
+	}
 	iobuf := bufio->fopen(io, Sys->OREAD);
 	setwide();
 	squeeze(0);
@@ -715,7 +719,7 @@ getfile(b: ref Iobuf): (list of ref Line, int)
 		l = ref Line(s, 0) :: l;
 		n++;
 	}
-	if(b.getc() == Bufio->ERROR)
+	if(b.flush() == Bufio->ERROR)
 		return (nil, -1);
 	return (l, n);
 }

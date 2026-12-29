@@ -181,8 +181,8 @@ rebuild()
 	tkc(sys->sprint("frame %s.list", prefix_g));
 	for(i := 0; i < len names; i++) {
 		tkc(sys->sprint(
-			"button %s.list.b%d -text {%s} -anchor w -command {send %s %d}",
-			prefix_g, i, names[i], chname, i));
+			"button %s.list.b%d -text %s -anchor w -command {send %s %d}",
+			prefix_g, i, tk->quote(names[i]), chname, i));
 		tkc(sys->sprint(
 			"bind %s.list.b%d <Button-3> {send act menu %%X %%Y}",
 			prefix_g, i));

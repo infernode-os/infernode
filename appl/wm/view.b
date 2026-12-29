@@ -37,10 +37,12 @@ x := 25;
 y := 25;
 plumbed := 0;
 background: ref Image;
-menu: ref Menu;
 ul: Point;  # upper left corner of image on screen
 
+# the menu; Next and Prev, the pictures of a file of several, are not in
+# one picture's
 Restore, Zin, Fit, Rot, Upside, Next, Prev, Exit: con iota;
+items := array[] of {"orig size", "zoom in", "fit window", "rotate 90", "upside down", "next", "prev", "exit"};
 
 View: module
 {
@@ -70,8 +72,6 @@ realinit(ctxt: ref Draw->Context, argv: list of string)
 	menuhit = load Menuhit Menuhit->PATH;
 	math = load Math Math->PATH;
 
-	menu = ref Menu(array[] of {"orig size", "zoom in", "fit window", "rotate 90", "upside down", "next", "prev", "exit"}, nil, 0);
-	
 	wmclient->init();
 
 	stderr = sys->fildes(2);
@@ -197,17 +197,6 @@ readimages(file: string, errdiff: int) : (array of ref Image, array of ref Image
 	return (ims, masks, nil);
 }
 
-DT: con 250;
-
-timer(dt: int, ticks, pidc: chan of int)
-{
-	pidc <-= sys->pctl(0, nil);
-	for(;;){
-		sys->sleep(dt);
-		ticks <-= 1;
-	}
-}
-
 view(ctxt: ref Context, ims, masks: array of ref Image, file: string)
 {
 	dxy, oxy, xy0: Point;
@@ -215,21 +204,18 @@ view(ctxt: ref Context, ims, masks: array of ref Image, file: string)
 	w := wmclient->window(ctxt, "view", Wmclient->Appl);	# Plain?
 
 	menuhit->init(w);
-	image := display.newimage(ims[0].r, ims[0].chans, 0, Draw->White);
-	if (image == nil) {
-		sys->fprint(stderr, "view: can't create image: %r\n");
+	image := original(ims[0], masks[0]);
+	if (image == nil)
 		return;
-	}
-	image.draw(image.r, ims[0], masks[0], ims[0].r.min);
 
-	pid := -1;
-	ticks := chan of int;
-	if(len ims > 1){
-		pidc := chan of int;
-		spawn timer(DT, ticks, pidc);
-		pid = <-pidc;
-	}
 	imno := 0;
+	menu := ref Menu(items, nil, 0);
+	if(len ims == 1){
+		a := array[len items - 2] of string;
+		a[0:] = items[0:Next];
+		a[Next:] = items[Exit:];
+		menu.item = a;
+	}
 	w.reshape(image.r);
 	w.startinput("kbd"::"ptr"::nil);
 	w.onscreen(nil);
@@ -255,31 +241,45 @@ view(ctxt: ref Context, ims, masks: array of ref Image, file: string)
 			if (p.buttons & (2|4)){
 				mc := ref Mousectl(w.ctxt.ptr, p.buttons, p.xy, p.msec);
 				n := menuhit->menuhit(p.buttons, mc, menu, nil);
+				if(len ims == 1 && n == Next)
+					n = Exit;
 				case n {
 				Exit =>
 					leave();
 				Rot =>
-					image = rot90(image);
+					if((tmp := rot90(image)) != nil)
+						image = tmp;
+					redraw(image, w.image);
+				Upside =>
+					if((tmp := upsidedown(image)) != nil)
+						image = tmp;
+					redraw(image, w.image);
+				Next or Prev =>
+					d := 1;
+					if(n == Prev)
+						d = len ims - 1;
+					d = (imno + d) % len ims;
+					if((tmp := original(ims[d], masks[d])) != nil){
+						image = tmp;
+						imno = d;
+					}
 					redraw(image, w.image);
 				Fit =>
 					delta := real(w.image.r.dx())/real(image.r.dx());
 					if(real(image.r.dy())*delta > real w.image.r.dy())
 						delta = real(w.image.r.dy())/real(image.r.dy());
-					r  := Rect((0,0), (int(real(image.r.dx())*delta), int(real(image.r.dy())*delta)));
-					tmp := display.newimage(r, image.chans, 0, Draw->Black);
-					resample(image, tmp);
-					image = tmp;
+					if((tmp := scaled(image, delta)) != nil)
+						image = tmp;
 					ul = w.image.r.min;
 					redraw(image, w.image);
 				Zin =>
-					tmp := display.newimage(Rect((0,0), (int(real(image.r.dx())*1.2), int(real(image.r.dy())*1.2))), image.chans, 0, Draw->Black);
-					resample(image, tmp);
-					image = tmp;
+					if((tmp := scaled(image, 1.2)) != nil)
+						image = tmp;
 #					ul = w.image.r.min;
 					redraw(image, w.image);
 				Restore =>
-					image = display.newimage(ims[0].r, ims[0].chans, 0, Draw->White);
-					image.draw(image.r, ims[0], masks[0], ims[0].r.min);
+					if((tmp := original(ims[imno], masks[imno])) != nil)
+						image = tmp;
 #					ul = w.image.r.min;
 					redraw(image, w.image);
 				}
@@ -306,15 +306,41 @@ view(ctxt: ref Context, ims, masks: array of ref Image, file: string)
 	# kbd input above but never read it.  Discard.
 	<-w.ctxt.kbd =>
 		;
-	<-ticks =>
-		;
-#		if(masks[imno] != nil)
-#			w.image.draw(image.r, image, nil, image.r.min);
-#		++imno;
-#		if(imno >= len ims)
-#			imno = 0;
-#		w.image.draw(ims[imno].r,ims[imno], masks[imno], ims[imno].r.min);
 	}
+}
+
+# The images below are nil, saying why, when there is no memory for them:
+# what is shown stays (a photograph zoomed a few times ended view, its
+# window left dead on the screen).
+newimage(r: Rect, chans: Draw->Chans, colour: int): ref Image
+{
+	im := display.newimage(r, chans, 0, colour);
+	if(im == nil)
+		sys->fprint(stderr, "view: can't create an image of %d by %d: %r\n", r.dx(), r.dy());
+	return im;
+}
+
+# A copy of the image as it was read, to be scaled and turned.  resample
+# works on whole bytes, each a sample: one of fewer bits a pixel came out
+# black, and one of colour map indices with other colours at its edges.
+original(im, mask: ref Image): ref Image
+{
+	chans := im.chans;
+	if(chans.depth() < 8 || chans.depth() == 16 || chans.eq(Draw->CMAP8))
+		chans = Draw->RGB24;
+	c := newimage(im.r, chans, Draw->White);
+	if(c != nil)
+		c.draw(c.r, im, mask, im.r.min);
+	return c;
+}
+
+scaled(im: ref Image, by: real): ref Image
+{
+	size := Point(max(1, int (real im.r.dx()*by)), max(1, int (real im.r.dy()*by)));
+	tmp := newimage(Rect((0,0), size), im.chans, Draw->Black);
+	if(tmp == nil)
+		return nil;
+	return resample(im, tmp);
 }
 
 # Tell the plumber the view port is gone before the group goes: it
@@ -559,12 +585,31 @@ rot90(im: ref Image): ref Image
 	
 	dx = im.r.dx();
 	dy = im.r.dy();
-	tmp = display.newimage(Rect((0,0), (dy, dx)), im.chans, 0, Draw->Cyan);
+	tmp = newimage(Rect((0,0), (dy, dx)), im.chans, Draw->Cyan);
+	if(tmp == nil)
+		return nil;
 	for(j := 0; j < dx; j++) {
 		for(i := 0; i < dy; i++){
 			tmp.drawop(Rect((i,j), (i+1, j+1)), im, nil, Point(j, dy-(i+1)), Draw->S);
 		}
 	}
+	return tmp;
+}
+
+# turned half way round
+upsidedown(im: ref Image): ref Image
+{
+	dx := im.r.dx();
+	dy := im.r.dy();
+	# the rows in the other order, then the columns
+	rows := newimage(Rect((0,0), (dx, dy)), im.chans, Draw->Black);
+	tmp := newimage(Rect((0,0), (dx, dy)), im.chans, Draw->Black);
+	if(rows == nil || tmp == nil)
+		return nil;
+	for(y := 0; y < dy; y++)
+		rows.drawop(Rect((0,y), (dx,y+1)), im, nil, im.r.min.add((0,dy-1-y)), Draw->S);
+	for(x := 0; x < dx; x++)
+		tmp.drawop(Rect((x,0), (x+1,dy)), rows, nil, (dx-1-x,0), Draw->S);
 	return tmp;
 }
 
@@ -599,123 +644,125 @@ kaiser(x, τ, α: real): real
 	return i0(α*sqrt(real 1-(x*x/(τ*τ))))/i0(α);
 }
 
-resamplex(in: array of byte, off, d, inx: int, out: array of byte, outx: int)
+# Which of n samples go into each of outn, and how much of each: the
+# weights of one filter's worth, in 1024ths.  Worked out once for an axis;
+# worked out anew for every sample, a photograph of six megapixels took
+# half a minute.  One made larger takes two or three samples to a pixel,
+# since several of the filter's points fall in each.
+Tap: adt
 {
-	x, i, k: int;
-	X, xx, v, rat : real;
-	
-	rat = real inx / real outx;
-	for(x = 0; x < outx; x++){
-		if(inx == outx){
-			out[off+x*d] = in[off+x*d];
-			continue;
-		}
-		v = 0.0;
-		X = real x*rat;
-		for(k=-K2; k<=K2; k++){
-			xx = X + rat*real k/10.;
-			i = int xx;
-			if(i < 0)
-				i = 0;
-			if(i >= inx)
-				i = inx - 1;
-			v += real in[off+i*d] * K[K2+k];
-		}
-		out[off+x*d] = byte v;
-	}
-}
+	i:	array of int;	# first sample
+	w:	array of array of int;
+};
 
-resampley(in: array of array of byte, off, iny: int, out: array of array of byte, outy: int)
+taps(n, outn: int): ref Tap
 {
-	y, i, k: int;
-	Y, yy, v, rat: real;
-	
-	rat = real iny / real outy;
-	for(y = 0; y < outy; y++){
-		if(iny == outy){
-			out[y][off] = in[y][off];
-			continue;
-		}
-		v = 0.0;
-		Y = real y*rat;
-		for(k=-K2; k<=K2; k++){
-			yy = Y + rat*real k/10.;
-			i = int yy;
+	t := ref Tap(array[outn] of int, array[outn] of array of int);
+	rat := real n / real outn;
+	for(x := 0; x < outn; x++){
+		at := array[NK] of int;
+		for(k := -K2; k <= K2; k++){
+			i := int (real x*rat + rat*real k/10.);
 			if(i < 0)
 				i = 0;
-			if(i >= iny)
-				i = iny-1;
-			v += real in[i][off] * K[K2+k];
+			if(i >= n)
+				i = n - 1;
+			at[K2+k] = i;
 		}
-		out[y][off] = byte v;
+		lo := at[0];
+		hi := at[NK-1];
+		v := array[hi-lo+1] of { * => 0. };
+		for(k = 0; k < NK; k++)
+			v[at[k]-lo] += K[k];
+		w := array[len v] of int;
+		left := 1024;
+		most := 0;
+		for(k = 0; k < len v; k++){
+			w[k] = int (v[k]*1024.);
+			left -= w[k];
+			if(w[k] > w[most])
+				most = k;
+		}
+		w[most] += left;		# they add up to 1024: a flat colour stays as it is
+		t.i[x] = lo;
+		t.w[x] = w;
 	}
+	return t;
 }
 
 resample(from, tgt: ref Image): ref Image
 {
-	i, j, bpl, nchan: int;
-	oscan, nscan: array of array of byte;
-	tmp:= array[20] of byte;
-	xsize, ysize: int;
-	v: real;
-	t1, t2: ref Image;
-	tchan: big;
-	
-	for(i=-K2;i<=K2;i++){
-		K[K2+i]=kaiser(real i/10., real K2/10., 4.);
-	}
-	
-	# normalize
-	v = 0.0;
-	for(i=0; i<NK; i++)
+	for(i := -K2; i <= K2; i++)
+		K[K2+i] = kaiser(real i/10., real K2/10., 4.);
+	v := 0.0;
+	for(i = 0; i < NK; i++)
 		v += K[i];
-	for(i=0; i<NK; i++)
+	for(i = 0; i < NK; i++)
 		K[i] /= v;
-	
-	xsize = tgt.r.dx();
-	ysize = tgt.r.dy();
-	oscan = array[from.r.dy()] of array of byte;
-	nscan = array[max(ysize, from.r.dy())] of array of byte;
-	
-	# unload original image into scan lines
-	bpl = draw->bytesperline(from.r, from.chans.depth());
-	for(i = 0; i < from.r.dy(); i++){
-		oscan[i] = array[bpl] of byte;
-		j = from.readpixels(Rect((from.r.min.x, from.r.min.y+i), (from.r.max.x, from.r.min.y+i+1)), oscan[i]);
-		if(j != bpl)
-			sys->fprint(stderr, "readpixels");
-	}
-	
-	# allocate scan lines for destination. 
-	bpl = draw->bytesperline(Rect((0,0), (xsize, from.r.dy())), from.chans.depth());
-	for(i=0; i<max(ysize, from.r.dy()); i++){
-		nscan[i] = array[bpl] of byte;
-	}
-	 
-	# resample in X
-	nchan = from.chans.depth()/8;
-	for(i=0; i<from.r.dy(); i++){
-		for(j=0; j<nchan; j++){
-			if(j==0 && from.chans.eq(Draw->XRGB32))
+
+	xsize := tgt.r.dx();
+	ysize := tgt.r.dy();
+	dx := from.r.dx();
+	dy := from.r.dy();
+	nchan := from.chans.depth()/8;
+	tx := taps(dx, xsize);
+	ty := taps(dy, ysize);
+
+	# each row of the original, resampled in x when first wanted and let
+	# go after the last that wants it
+	rows := array[dy] of array of byte;
+	bpl := draw->bytesperline(from.r, from.chans.depth());
+	in := array[bpl] of byte;
+	n := xsize*nchan;
+	sum := array[n] of int;
+	out := array[draw->bytesperline(tgt.r, tgt.chans.depth())] of { * => byte 0 };
+	gone := 0;
+	for(y := 0; y < ysize; y++){
+		w := ty.w[y];
+		lo := ty.i[y];
+		for(; gone < lo; gone++)
+			rows[gone] = nil;
+		for(i = 0; i < n; i++)
+			sum[i] = 512;
+		for(k := 0; k < len w; k++){
+			if(w[k] == 0)
 				continue;
-			resamplex(oscan[i], j, nchan, from.r.dx(), nscan[i], xsize);
+			if((row := rows[lo+k]) == nil){
+				fy := from.r.min.y+lo+k;
+				if(from.readpixels(Rect((from.r.min.x, fy), (from.r.max.x, fy+1)), in) != bpl)
+					sys->fprint(stderr, "view: readpixels: %r\n");
+				row = resamplex(in, nchan, tx);
+				rows[lo+k] = row;
+			}
+			wk := w[k];
+			for(i = 0; i < n; i++)
+				sum[i] += wk*int row[i];
 		}
-		oscan[i] = nscan[i];
-		nscan[i] = array[bpl] of byte;
-	}
-	
-	# resample in Y
-	for(i = 0; i<xsize; i++)
-		for(j=0; j<nchan; j++)
-			resampley(oscan, nchan*i+j, from.r.dy(), nscan, ysize);
-			
-	
-	#pack data into destination
-	bpl = draw->bytesperline(tgt.r, tgt.chans.depth());
-	for(i=0; i<ysize; i++){
-		j = tgt.writepixels(Rect((0,i), (xsize, i+1)), nscan[i]);
+		for(i = 0; i < n; i++)
+			out[i] = byte (sum[i]>>10);
+		tgt.writepixels(Rect((0,y), (xsize, y+1)), out);
 	}
 	return tgt;
+}
+
+resamplex(in: array of byte, d: int, t: ref Tap): array of byte
+{
+	out := array[len t.i*d] of byte;
+	o := 0;
+	for(x := 0; x < len t.i; x++){
+		w := t.w[x];
+		p := t.i[x]*d;
+		for(c := 0; c < d; c++){
+			v := 512;
+			q := p+c;
+			for(k := 0; k < len w; k++){
+				v += w[k]*int in[q];
+				q += d;
+			}
+			out[o++] = byte (v>>10);
+		}
+	}
+	return out;
 }
 
 max(a, b: int): int

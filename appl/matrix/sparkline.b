@@ -48,6 +48,7 @@ title: string;
 bgcolor, textcol, dimcol, acccol: ref Image;
 
 PAD: con 8;
+Maxtext: con 8*1024*1024;
 
 init(display: ref Display, font: ref Font, mount: string): string
 {
@@ -92,12 +93,13 @@ reload(): int
 	fd := sys->open(mountpath, Sys->OREAD);
 	if(fd == nil)
 		return 0;
+	# the whole file: its newest samples are at its end.  One that has
+	# no end, a device's say, is read so far and no further.
+	s := "";
 	buf := array[16384] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0)
-		return 0;
-	s := string buf[0:n];
-	if(s == lastraw)
+	while(len s < Maxtext && (n := sys->read(fd, buf, len buf)) > 0)
+		s += string buf[0:n];
+	if(s == "" || s == lastraw)
 		return 0;
 	lastraw = s;
 	(nil, lines) := sys->tokenize(s, "\n");

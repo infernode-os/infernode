@@ -265,7 +265,8 @@ parselist()
 		rows = array[0] of Row;
 		return;
 	}
-	tmp := array[nl] of Row;
+	# one more: the last line may have no newline (caught half written)
+	tmp := array[nl+1] of Row;
 	k := 0;
 	start := 0;
 	for(i = 0; i <= len c; i++) {

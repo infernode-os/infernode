@@ -51,13 +51,12 @@ names=$(printf '%s\n' "$pages" | awk -F'\t' '{
 }' | sort -u)
 
 # Programs in appl/cmd that are not pieces to compose with and have no
-# page on purpose: benchmarks and tests of the VM and kernel, probes left
-# from a debugging session, and programs their own sources call
-# unfinished. A new command is not added here to quiet the check: it is
-# given a page.
-notpieces=' copybench drawbench jitbench jitbench2 jitbug jitbug2 jitcrash
- jitshift jittest limbtest mermaid_test procstorm tlsperf vmstress
- gateprobe test9p mkroot bytes calendar9p llmctl9p '
+# page on purpose: benchmarks and tests of the VM and kernel, and
+# programs their own sources call unfinished. A new command is not added
+# here to quiet the check: it is given a page.
+notpieces=' copybench drawbench jitbench jitbench2 jittest limbtest
+ mermaid_test procstorm tlsperf vmstress test9p mkroot bytes calendar9p
+ llmctl9p '
 
 for f in appl/cmd/*.b; do
 	b=${f##*/}; b=${b%.b}

@@ -553,7 +553,7 @@ execl(sh: string, name: string, a1: string, a2: string, a3: string, a4: string)
 	c := load Command sh;
 	if(c == nil){
 		sys->fprint(sys->fildes(2), "x %s: %r\n", sh);
-		return;
+		raise "fail:execl";	# or the recipe has succeeded
 	}
 	argl: list of string;
 	if(a4 != nil)
@@ -1928,6 +1928,10 @@ parse(f: array of byte, fd: ref Sys->FD, varoverride: int)
 			sys->fprint(sys->fildes(2), "expected one of :<=\n");
 			Exit();
 		}
+	}
+	if(in.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "mk: error reading %s: %r\n", libc0->ab2s(infile));
+		Exit();
 	}
 	fd = nil;
 	freebuf(buf);

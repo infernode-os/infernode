@@ -20,9 +20,14 @@ A post's text decides what comes back over the socket:
   "!flood N"         N messages, each in a conversation of its own
                      (F00001 ...)
   "!long N"          a message of N two-byte letters and " END"
+  "!raw TEXT"        a message TEXT with Slack's own < and > in it
+  "!slowhist"        the next history is answered after three seconds
+  "slow ..."         the message itself, the post answered after three
   anything else      the message itself
 
-An app token xapp-plain is answered with a ws:// address for Socket
+An app token xapp-mute has a first socket that says hello and then
+nothing, and reads nothing, as one whose network has gone; the next one
+is as xapp-test's.  An app token xapp-plain is answered with a ws:// address for Socket
 Mode, a plain listener that logs "plain socket" for a connection.
 
 --log has a line a request (never a token): the method and what it was
@@ -30,7 +35,7 @@ given; "ack ID" for each acknowledgement, "socket open" for each socket.
 Prints the port.
 """
 
-import argparse, base64, hashlib, http.server, json, socket, ssl, struct, threading, time
+import argparse, base64, hashlib, html, http.server, json, socket, ssl, struct, threading, time
 from urllib.parse import parse_qs
 
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -38,6 +43,7 @@ A = None
 LOCK = threading.Lock()
 SOCKS = []
 ENV = [0]
+SLOW = {}
 TS = [1700000000]
 
 USERS = [{"id": "U1", "name": "alice"}, {"id": "U2", "name": "bob"}]
@@ -137,6 +143,11 @@ class H(http.server.BaseHTTPRequestHandler):
             log("apps.connections.open plain")
             self.answer({"ok": True, "url": "ws://127.0.0.1:%d/link" % A.plainport})
             return
+        if method == "apps.connections.open" and tok == "Bearer xapp-mute":
+            log("apps.connections.open mute")
+            self.answer({"ok": True, "url": "wss://127.0.0.1:%d/%s" % (A.port, "link" if SLOW.get("muted") else "mute")})
+            SLOW["muted"] = True
+            return
         if tok != want:
             log("%s invalid_auth" % method)
             self.answer({"ok": False, "error": "invalid_auth"})
@@ -153,11 +164,17 @@ class H(http.server.BaseHTTPRequestHandler):
             self.answer({"ok": True, "channels": CONVS, "response_metadata": {"next_cursor": ""}})
         elif method == "conversations.history":
             log("conversations.history %s" % f.get("channel"))
+            if SLOW.pop("hist", None):
+                time.sleep(3)
             self.answer({"ok": True, "messages": HISTORY.get(f.get("channel"), [])})
         elif method == "chat.postMessage":
             ch, text = f.get("channel"), f.get("text", "")
             log("post %s %s" % (ch, text.replace("\n", "\\n")))
-            if text == "!disconnect":
+            if text == "!slowhist":
+                SLOW["hist"] = True
+            elif text.startswith("!raw "):
+                event(ch, "U2", html.unescape(text[5:]))
+            elif text == "!disconnect":
                 push({"type": "disconnect", "reason": "refresh_requested"})
             elif text.startswith("!chan "):
                 w = text.split(" ", 2)
@@ -171,6 +188,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 event(ch, "U2", text[len("!from bob "):])
             else:
                 event(ch, "U1", text)
+            if text.startswith("slow "):
+                time.sleep(3)
             self.answer({"ok": True, "channel": ch, "ts": "%d.000100" % TS[0]})
         elif method == "apps.connections.open":
             log("apps.connections.open")
@@ -179,7 +198,7 @@ class H(http.server.BaseHTTPRequestHandler):
             self.answer({"ok": False, "error": "unknown_method"})
 
     def do_GET(self):
-        if self.path != "/link" or self.headers.get("Upgrade", "").lower() != "websocket":
+        if self.path not in ("/link", "/mute") or self.headers.get("Upgrade", "").lower() != "websocket":
             self.send_response(404)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -191,6 +210,8 @@ class H(http.server.BaseHTTPRequestHandler):
         s = self.connection
         log("socket open")
         s.sendall(frame(1, json.dumps({"type": "hello", "num_connections": 1}).encode()))
+        if self.path == "/mute":
+            time.sleep(600)
         with LOCK:
             SOCKS.append(s)
         try:

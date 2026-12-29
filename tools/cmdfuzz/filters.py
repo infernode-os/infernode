@@ -300,9 +300,11 @@ def cmp(r):
 	if r.random() < .3:
 		b = b[:r.randint(0, len(b))]
 	fl = r.choice(["", "", "-l", "-s", "-L"])
+	at = [r.randint(0, 20) for _ in range(r.choice([0, 0, 1, 2]))]
+	ats = " ".join(r.choice(["%d", "0x%x", "0%o"]) % x for x in at)
 
 	def model(f):
-		a, b = f["f1"], f["f2"]
+		a, b = f["f1"][(at + [0, 0])[0]:], f["f2"][(at + [0, 0])[1]:]
 		o = []
 		for i in range(min(len(a), len(b))):
 			if a[i] != b[i]:
@@ -315,13 +317,13 @@ def cmp(r):
 		if len(a) != len(b) and fl != "-s":
 			o.append("EOF on %s after %d bytes" % (("f2", len(b)) if len(a) > len(b) else ("f1", len(a))))
 		return out(o), a == b
-	return Case("cmp %s f1 f2" % fl, {"f1": a, "f2": b}, remake=model)
+	return Case("cmp %s f1 f2 %s" % (fl, ats), {"f1": a, "f2": b}, remake=model)
 
 
 @kind
 def names(r):
 	def path():
-		return r.choice(["", "/", "//", "#", "#c", "./"]) + "/".join(r.choice(["a", "b", "..", ".", "", "é", "x.b"]) for _ in range(r.randint(1, 6)))
+		return r.choice(["", "/", "//", "#", "#c", "./"]) + "/".join(r.choice(["a", "b", "..", ".", "", "é", "x.b", "#c"]) for _ in range(r.randint(1, 6)))
 	p = path()
 	k = r.randrange(3)
 	if k == 0:
@@ -339,6 +341,8 @@ def names(r):
 						continue
 				o.append(e)
 			w = ("/" if root else "") + "/".join(o) or "."
+			if w[0] == "#":
+				w = "./" + w	# a file's name is not made a device's
 		else:
 			w = None
 		return Case("cleanname -- " + q(p), want=None if w is None else out([w]), ok=True)
@@ -503,8 +507,6 @@ def seq(r):
 	a, i, z = r.randint(0, 30), r.choice([1, 1, 2, 5, -1, -3]), r.randint(0, 30)
 	w = r.random() < .3
 	l = list(range(a, z + (1 if i > 0 else -1), i))
-	if (z - a) % i:
-		return None		# the page: the last can pass
 	if w:
 		m = max(len(str(x)) for x in l) if l else 0
 		ls = ["%0*d" % (m, x) for x in l]
@@ -514,6 +516,63 @@ def seq(r):
 
 
 DDSIZES = [1, 2, 3, 7, 10, 64, 100, 512, 1000]
+
+
+XDWIDTH = dict(zip([a + b for a in "1248" for b in "odx"], [3, 3, 2, 6, 5, 4, 11, 10, 8, 22, 20, 16]))
+
+
+def xdump(b, fmts, base, swab, repeats):
+	"""xd(1): fmts are (width, style); a column begins where the widest format has it"""
+	pos = [0] * 16
+	for w, st in fmts:
+		at = 0
+		for i in range(0, 16, w):
+			if pos[i] < at:
+				d = at - pos[i]
+				pos[i:] = [x + d for x in pos[i:]]
+			at = pos[i] + (2 if st == "c" else XDWIDTH[str(w) + st]) + 1
+	o, off, prev, star = "", 0, None, False
+	while True:
+		n = len(b[off:off + 16])
+		l = b[off:off + 16] + bytes(16 - n)
+		if swab:
+			l = b"".join(l[i:i + 4][::-1] for i in range(0, 16, 4))
+		if n == 16 and repeats:
+			if l == prev:
+				o += "" if star else "*\n"
+				star = True
+				off += 16
+				continue
+			prev, star = l, False
+		for k, (w, st) in enumerate(fmts):
+			t = ""
+			for i in range(0, n, w):
+				t = t.ljust(pos[i]) if i else t
+				if st == "c":
+					t += {9: "\\t", 13: "\\r", 10: "\\n", 8: "\\b"}.get(l[i]) or ("%c" if 32 <= l[i] < 127 else "%.2x") % l[i]
+				else:
+					t += format(int.from_bytes(l[i:i + w], "big"), st).rjust(XDWIDTH[str(w) + st], "0")
+			o += format(off, base).rjust(7, " " if k else "0") + " " + t + "\n"
+		off += n
+		if n < 16:
+			return (o + format(off, base).rjust(7, "0") + "\n").encode()
+
+
+@kind
+def xd(r):
+	b = r.choice([r.randbytes(r.randint(0, 70)), r.randbytes(16) * r.randint(1, 4) + r.randbytes(9), b"\xff\x80\0a\n" * r.randint(1, 9)])
+	fmts, o = [], []
+	for _ in range(r.randint(0, 3)):
+		if r.random() < .2:
+			fmts.append((1, "c"))
+			o.append("-c")
+		else:
+			w, st = r.randint(0, 3), r.choice("odx")
+			fmts.append((1 << w, st))
+			o.append("-" + r.choice(["1b", "2w", "4l", "8v"][w]) + st)
+	base, swab, rep = r.choice("xxod"), r.random() < .2, r.random() < .3
+	o += ["-a" + base] * (base != "x") + ["-s"] * swab + ["-r"] * rep + ["-u"] * (r.random() < .1)
+	return Case("xd %s f" % " ".join(o), {"f": b}, want=xdump(b, fmts or [(4, "x")], base, swab, rep), ok=True)
 
 
 @kind
@@ -582,14 +641,27 @@ def dd(r):
 
 @kind
 def look(r):
-	ls = sorted(set(word(r, 4, 0, 0) for _ in range(r.randint(1, 40))))
-	k = r.choice(ls)[:r.randint(1, 3)] if r.random() < .7 else word(r, 2, 0, 0)
-	xf = r.random() < .3
+	o, t = r.choice(["", "x", "d", "f", "df", "xf", "xd"]), r.choice([None, None, "", ":"])
+
+	def key(l):
+		l = l.split("\t" if t is None else t)[0] if t != "" else l
+		if "d" in o:
+			l = "".join(c for c in l if c.isalnum() or c in " \t")
+		return l.lower() if "f" in o else l
+	ls = sorted(set("".join(r.choice("abAB1.:\t") for _ in range(r.randint(1, 5))) for _ in range(r.randint(1, 40))), key=lambda l: (key(l), l))
+	k = r.choice(ls)[:r.randint(1, 3)]
+	end = r.choice(ls)[:r.randint(1, 3)] if "x" not in o and r.random() < .3 else None
+	if t != "":
+		k = k.split(t or "\t")[0]
+	if not key(k):
+		return None
 
 	def model(f):
-		o = [l for l in splitlines(f["f"]) if (l == k if xf else l.startswith(k))]
-		return out(o), bool(o)
-	return Case("look %s%s f" % ("-x " if xf else "", k), {"f": out(ls)}, remake=model)
+		want = [l for l in splitlines(f["f"]) if (key(k) <= key(l) <= key(end) if end else key(l) == key(k) if "x" in o else key(l).startswith(key(k)))]
+		return out(want), None if end else bool(want)
+	fl = ["-" + o] * (o != "") + ["-r '%s'" % end] * (end is not None) + ["-t '%s'" % t] * (t is not None)
+	r.shuffle(fl)
+	return Case("look %s '%s' f" % (" ".join(fl), k), {"f": out(ls)}, remake=model)
 
 
 @kind

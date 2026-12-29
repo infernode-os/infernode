@@ -151,9 +151,7 @@ poll()
 	if(last_poll_ms != 0 && last_total_ticks != big 0) {
 		dt_ms = now - last_poll_ms;
 		dt_ticks := total_ticks - last_total_ticks;
-		# Inferno tick is roughly 1ms; for portability, normalise:
-		# 1 tick per ms means pct = dt_ticks * 100 / dt_ms.  If
-		# dt_ticks > dt_ms, clamp to 100.
+		# milliseconds of cpu over milliseconds of clock
 		if(dt_ms > 0) {
 			p := int (dt_ticks * big 100 / big dt_ms);
 			if(p < 0) p = 0;
@@ -337,18 +335,16 @@ scanprog(): (string, big, int, int, list of (string, big))
 				snapshot += "\n";
 			# status: "%8d %8d %10s %s %10s %5dK %s"
 			# fields: pid grpid user time state size_k module
-			# "time" is "ticks" — parse the leading integer.
+			# time is minutes:seconds.tenths (prog(3))
 			(ntoks, toks) := sys->tokenize(status, " \t\n");
 			if(ntoks >= 7) {
 				toks = tl toks; toks = tl toks; toks = tl toks;
-				ticks := big hd toks;
+				ticks := cputime(hd toks);
 				total_ticks += ticks;
 				perproc = (pid, ticks) :: perproc;
 				toks = tl toks;
 				state := hd toks;
-				if(state != "Sleep" && state != "Wait" &&
-				   state != "Exit" && state != "exiting" &&
-				   state != "exiting]" && state != "broken")
+				if(state == "ready")
 					busy++;
 			}
 			count++;
@@ -356,6 +352,15 @@ scanprog(): (string, big, int, int, list of (string, big))
 	}
 	fd = nil;
 	return (snapshot, total_ticks, busy, count, perproc);
+}
+
+# m:ss.t in milliseconds
+cputime(s: string): big
+{
+	(n, f) := sys->tokenize(s, ":.");
+	if(n != 3)
+		return big 0;
+	return (big hd f * big 60 + big hd tl f) * big 1000 + big hd tl tl f * big 100;
 }
 
 # ─── History writers ───────────────────────────────────────

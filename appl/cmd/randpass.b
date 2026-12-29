@@ -29,7 +29,10 @@ init(nil: ref Draw->Context, args: list of string)
 			raise "fail:usage";
 		}
 	}
-	sys->print("%s\n", IPint.random(pwlen*8).iptob64()[0: pwlen]);
+	if(sys->print("%s\n", IPint.random(pwlen*8).iptob64()[0: pwlen]) < 0){
+		sys->fprint(sys->fildes(2), "randpass: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 isnumeric(s: string): int

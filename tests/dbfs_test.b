@@ -393,6 +393,27 @@ testJoined(t: ref T)
 	}
 }
 
+# a record that cannot be read, its file cut short, was read as empty
+testUnread(t: ref T)
+{
+	f := base + "/cut";
+	serve(t, "rawdbfs", f, nil);
+	(empty, nil) := add(nil);
+	(nil, e) := add(bytes(9000));
+	t.assertnil(e, "a record");
+	(n, e1) := add(bytes(9000));
+	t.assertnil(e1, "and another");
+	d := sys->nulldir;
+	d.length = big 9100;
+	t.asserteq(sys->wstat(f, d), 0, "the file is cut");
+	(nil, e) = readfile(mnt + "/" + n);
+	t.assert(e != nil, "a record that is gone is an error");
+	if(empty != nil){
+		(nil, e) = readfile(mnt + "/" + empty);
+		t.assertnil(e, "an empty one is not");
+	}
+}
+
 testFull(t: ref T)
 {
 	small := base + "/small";
@@ -501,6 +522,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Refused", testRefused);
 	run("Listed", testListed);
 	run("Joined", testJoined);
+	run("Unread", testUnread);
 	run("Full", testFull);
 
 	for(l := "dbfs" :: "rawdbfs" :: "text" :: "raw" :: "many.dbfs" :: "many.rawdbfs" :: "joined" :: "small" :: "mnt" :: nil; l != nil; l = tl l){

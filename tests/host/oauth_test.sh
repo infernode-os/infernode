@@ -284,14 +284,16 @@ echo '<<< end >>>'
 echo halt > /dev/sysctl
 " </dev/null >"$T" 2>&1
 
-# A factotum with a key file, against the server's hostile endpoints;
-# then another factotum reading the file.
+# A factotum with a secstore, against the server's hostile endpoints;
+# then another factotum reading what was saved.
 with_timeout 120 "$EMU" -r"$ROOT" /dis/sh.dis -c "path=(/dis /dis/cmd .)
 bind '#U*'$D/certs /lib/certs
 mount -ac {mntgen} /n
 mount -ac {mntgen} /mnt
 bind -c '#U*'$D /n/t
-auth/factotum -f /n/t/keys.enc -p testpassword123
+load std expr
+run /tests/inferno/storefactotum.rc
+storefactotum /n/t/store $(freeport)
 
 echo '<<< 20 inject >>>'
 echo 'key proto=oauth service=inj dom=inj.example user=u client_id=test-client tokenurl=$AS/evil/nl/token !refresh_token=rt-x' > /mnt/factotum/ctl
@@ -322,7 +324,9 @@ with_timeout 60 "$EMU" -r"$ROOT" /dis/sh.dis -c "path=(/dis /dis/cmd .)
 mount -ac {mntgen} /n
 mount -ac {mntgen} /mnt
 bind -c '#U*'$D /n/t
-auth/factotum -f /n/t/keys.enc -p testpassword123
+load std expr
+run /tests/inferno/storefactotum.rc
+storefactotum /n/t/store $(freeport)
 echo '<<< 24 reread >>>'
 cat /mnt/factotum/ctl
 echo '<<< end >>>'
@@ -428,7 +432,7 @@ absent 21 "no token from there" "at-from-the-thief"
 absent 22 "tokenurl: localhost.evil.example, 127.0.0.1.evil.example and user@ refused" "dom=u[123].example"
 [[ "$(slice 22 | grep -c 'dom=u[456].example')" = 3 ]] && pass "22 tokenurl: the loopback by its host, and https, taken" || fail "22 tokenurl: $(slice 22)"
 expect 23 "the keys saved" "^status: \.$"
-expect 24 "another factotum reads the key file" "dom=inj.example"
+expect 24 "another factotum reads them back" "dom=inj.example"
 absent 24 "and it holds no key of the server's making" "injected\|mallory\|proto=pass"
 [[ "$(slice 24 | grep -c 'proto=')" = "$(slice 22 | grep -c 'proto=')" ]] && pass "24 as many keys read as were saved" || fail "24 keys: $(slice 24) / saved: $(slice 22)"
 

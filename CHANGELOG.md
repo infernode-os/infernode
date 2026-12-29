@@ -6,6 +6,21 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
+- **A file opened into a variable another process reads could be freed
+  twice.** `g = sys->open(...)` gives the builtin the variable itself as
+  the place for its result. `open`, `create` and `fildes` destroyed the
+  old value before taking it out of the variable, `pipe` did the same to
+  the caller's array, and `dial`, `announce` and `listen` to the
+  Connection's two files. Dropping the last reference to a file closes
+  it with the VM let go, so another process of the program that copied
+  the variable just then held a reference to a cell freed a moment
+  later: a `ref Sys->FD` that named whatever was allocated there next,
+  and a second free when the copy was dropped (`panic: alloc:D2B`). Any
+  program could do it to its own emulator, a confined one too. The old
+  value is now taken out first, as the Draw builtins do, in the hosted
+  and the native kernel (the native one by reading: not run);
+  `Loader->newmod` does the same for the module it replaces.
+  `tests/sysret_race_test.b`.
 - **A `cpu` session lends the node few of the viewer's devices.** `cpu`
   and `rcmd` exported all of `/dev` by default: a node could copy the
   viewer's screen, read keys typed to other programs, read the snarf
@@ -315,6 +330,16 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **gefs on a file of the host's survives the host's power being cut.**
+  Its commits depend on the disk being flushed between their steps, and
+  only a disk under `#S` was: on a host's file every flush did nothing,
+  so a power cut or a host's crash could leave its blocks written in any
+  order. (The emulator being killed did no harm.) It now has the host
+  sync the file, and goes read only if that fails. A wstat that changes
+  nothing, which is how a program asks for a sync, empties the drive's own
+  cache on macOS and iOS (`F_FULLFSYNC`) and flushes the file on Windows,
+  where it did nothing; neither of those has been run.
+  `tests/host/gefs_hostsync_test.sh`.
 - **Typing at a board's serial console while it prints does not stop
   it.** A character typed is echoed on the screen from an interrupt, and
   it waited there up to half a second for the print it had interrupted to

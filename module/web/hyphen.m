@@ -10,7 +10,7 @@ Hyphen: module
 	PATH:	con "/dis/lib/web/hyphen.dis";
 	DIR:	con "/lib/web/hyphen/";
 
-	# whether there are patterns for lang (a language tag: en, en-GB...)
+	# whether there are patterns for lang (a language tag: en, en-GB, de, de-AT...)
 	known:	fn(lang: string): int;
 
 	# s with a soft hyphen (U+00AD) wherever one of its words may be

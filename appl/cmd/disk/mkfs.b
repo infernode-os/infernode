@@ -121,6 +121,8 @@ init(nil: ref Draw->Context, args: list of string)
 		'z' =>
 			(buflen, nil) = str->toint(arg->earg(), 10);
 			buflen -= 8;	# qid.path and tag at end of each kfs block
+			if(buflen <= 0)
+				arg->usage();
 		'U' => 
 			usrid = arg->earg();
 		'G' =>
@@ -176,6 +178,8 @@ init(nil: ref Draw->Context, args: list of string)
 		if(bout.flush() == Bufio->ERROR)
 			error(sys->sprint("write error: %r"));
 	}
+	if(bad)
+		quit("errors");
 }
 
 quit(why: string)
@@ -216,6 +220,7 @@ mktree(me: ref File, rec: int, filesonly: int)
 	fd := sys->open(oldfile, Sys->OREAD);
 	if(fd == nil){
 		warn(sys->sprint("can't open %q: %r", oldfile));
+		bad = 1;
 		return;
 	}
 
@@ -271,6 +276,7 @@ mkfile(f: ref File): int
 	(i, dir) := sys->stat(oldfile);
 	if(i < 0){
 		warn(sys->sprint("can't stat file %q: %r", oldfile));
+		bad = 1;
 		skipdir();
 		return 0;
 	}
@@ -353,10 +359,12 @@ copy(d: ref Dir)
 {
 	t: ref Sys->FD;
 	n: int;
+	cptmp: string;
 
 	f := sys->open(oldfile, Sys->OREAD);
 	if(f == nil){
 		warn(sys->sprint("can't open %q: %r", oldfile));
+		bad = 1;
 		return;
 	}
 	t = nil;
@@ -366,10 +374,11 @@ copy(d: ref Dir)
 		(dname, fname) := str->splitr(newfile, "/");
 		if(fname == nil)
 			error(sys->sprint("internal temporary file error (%s)", dname));
-		cptmp := dname+"__mkfstmp";
+		cptmp = dname+"__mkfstmp";
 		t = sys->create(cptmp, Sys->OWRITE, 8r666);
 		if(t == nil){
 			warn(sys->sprint("can't create %q: %r", newfile));
+			bad = 1;
 			return;
 		}
 	}
@@ -378,6 +387,13 @@ copy(d: ref Dir)
 		n = sys->read(f, buf, buflen);
 		if(n < 0){
 			warn(sys->sprint("can't read %q: %r", oldfile));
+			bad = 1;
+			if(t != nil){
+				# part of it is not to take the place of what is there
+				t = nil;
+				sys->remove(cptmp);
+				return;
+			}
 			break;
 		}
 		if(n == 0)
@@ -565,7 +581,7 @@ getpath(p: string): string
 
 getname(p: string): (string, string)
 {
-	for(i := 0; i < len p && (p[0] == ' ' || p[0] == '\t'); i++)
+	for(i := 0; i < len p && (p[i] == ' ' || p[i] == '\t'); i++)
 		;
 	s := "";
 	quoted := 0;
@@ -624,11 +640,11 @@ getmode(p: string): (int, string)
 		m |= Sys->DMDIR;
 		s = s[1:];
 	}
-	if(s[0] == 'a'){
+	if(s != nil && s[0] == 'a'){
 		m |= Sys->DMAPPEND;
 		s = s[1:];
 	}
-	if(s[0] == 'l'){
+	if(s != nil && s[0] == 'l'){
 		m |= Sys->DMEXCL;
 		s = s[1:];
 	}
@@ -709,6 +725,8 @@ kfscmd(cmd: string)
 		}
 	}
 }
+
+bad := 0;	# something was not copied
 
 error(s: string)
 {

@@ -245,9 +245,7 @@ testReleaseBarrier(t: ref T)
 	authfactotum := load AuthFactotum "/dis/auth/factotum.dis";
 	if(authfactotum == nil)
 		t.fatal(sys->sprint("load factotum: %r"));
-	authfactotum->init(nil,
-		"auth/factotum" :: "-f" :: base + "/factotum.keys" ::
-		"-p" :: "testpass" :: nil);
+	authfactotum->init(nil, "auth/factotum" :: nil);
 	if(!waitfile("/mnt/factotum/ctl", 2000))
 		t.fatal("factotum ctl did not appear");
 	keyline := "key proto=pass service=brick role=client slot=" +

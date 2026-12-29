@@ -3,3 +3,8 @@ run	"mkdir o; puttar f | {read 700; cat} | {cd o; gettar}; cmp ../f f"
 file f	"0123456789abcdef"
 out	""
 status	ok
+# a file asked for that is not there, and one that could not be made, were success
+run	"mkdir o; puttar f g > t; cd o; gettar g nosuch < ../t; echo $status; cat g; rm g; mkdir f; gettar < ../t; echo $status; cat g"
+file f	"f\n"
+file g	"g\n"
+out	"errors\ng\nerrors\ng\n"

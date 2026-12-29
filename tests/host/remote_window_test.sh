@@ -17,7 +17,10 @@
 #   1. wm/sh through 3b: a window in the exported window manager
 #      (wmx/1), the shell drawn in it, by pixel
 #   2. wm/clock the same way: a window too
-#   3. a command that opens no window: cpu returns, after the grace
+#   3. the windows' files looked at (ls -l wmx/*/*): they are still
+#      served.  wmexport took the end of any fid on a window's wmctl, a
+#      stat's too, for the program's own, and dropped the window
+#   4. a command that opens no window: cpu returns, after the grace
 #      wmimport gives a first window
 #
 set -e
@@ -60,6 +63,9 @@ scap $E/sh.img
 cpu -e $E/cx \$addr wmimport -w /n/client/wmx wm/clock > $E/clock.out >[2=1] &
 sleep 6
 echo CLOCKWINS \`{ls $E/cx/wmx}
+ls -l $E/cx/wmx/*/* > /dev/null
+sleep 1
+echo LISTEDWINS \`{ls $E/cx/wmx}
 t0=\`{cat /dev/time}
 cpu -e $E/cx \$addr wmimport -w /n/client/wmx echo nowindow > $E/none.out >[2=1]
 t1=\`{cat /dev/time}
@@ -109,6 +115,12 @@ clockwins=$(sed -n 's/^CLOCKWINS //p' "$W/log")
 case " $clockwins " in
 *"/wmx/2 "*) pass "a remote wm/clock, whose init does not return, has one too ($clockwins)" ;;
 *) bad "a remote wm/clock has no window: '$clockwins'" ;;
+esac
+
+listed=$(sed -n 's/^LISTEDWINS //p' "$W/log")
+case " $listed " in
+*"/wmx/1 "*) pass "a remote window whose files are listed is still served" ;;
+*) bad "a remote window went when its files were listed: '$listed'" ;;
 esac
 
 none=$(sed -n 's/^NONE //p' "$W/log")

@@ -17,6 +17,7 @@
 
 pgh: ref Js->Host;
 pgd: ref Dom->Doc;
+stillat := -1.0;	# dn_still's
 pghooks := -1;		# the prelude's hooks object
 pgfatal: string;	# why the realm must end (out of memory); the loop returns it
 Nomem: con "out of memory";	# as the Dis VM raises it: "out of memory: heap"
@@ -39,8 +40,9 @@ Pending: adt {
 		method:	string;
 		ctype:	string;
 		body:	array of byte;
-	Scroll =>
-		x, y:	int;
+	History =>
+		op, at, state:	string;
+		n:	int;
 	}
 };
 
@@ -56,6 +58,8 @@ Fetched: adt {
 };
 
 Prelude: con "/lib/js/dom.js";
+# parts of it, each put where it has a line that is "// " and its name
+Preludeparts := array[] of {"cssrules.js", "canvas.js", "svg.js", "smil.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "typedom.js", "animate.js", "worker.js", "keys.js", "drag.js", "internals.js", "partial.js", "modules.js"};
 
 Intlsrc: con "/lib/js/intl.js";
 
@@ -100,6 +104,12 @@ page1(h: ref Js->Host): string
 	# its value, if a number, is how many ms of the page's time pass
 	# between reports (2000); 0 is a report after every task
 	jsevery = 2000;
+	stillat = -1.0;
+	if((afd := sys->open("/env/animtime", Sys->OREAD)) != nil) {
+		ab := array[32] of byte;
+		if((an := sys->read(afd, ab, len ab)) > 0)
+			stillat = real string ab[0:an] * 1000.0;
+	}
 	if(jstime && (jfd := sys->open("/env/jstime", Sys->OREAD)) != nil) {
 		jb := array[16] of byte;
 		jn := sys->read(jfd, jb, len jb);
@@ -125,12 +135,22 @@ page1(h: ref Js->Host): string
 	(src, rerr) := readsrc(Prelude);
 	if(rerr != nil)
 		return rerr;
+	for(pi := 0; pi < len Preludeparts; pi++) {
+		(psrc, perr) := readsrc("/lib/js/" + Preludeparts[pi]);
+		if(perr != nil)
+			return perr;
+		mark := "\n// " + Preludeparts[pi] + "\n";
+		for(ci := len src - len mark; ci > 0 && (src[ci+4] != mark[4] || src[ci:ci+len mark] != mark); ci--)
+			;
+		src = src[0:ci+1] + psrc + src[ci+1:];
+	}
 	(isrc, ierr) := readsrc(Intlsrc);
 	if(ierr != nil)
 		return ierr;
 	pgh = h;
 	pgshared = h.shared;
 	pgfatal = nil;
+	pgclosed = 0;
 	lowgc = -1;
 	pgd = h.doc;
 	pgt0 = sys->millisec();
@@ -148,13 +168,9 @@ page1(h: ref Js->Host): string
 	wakes = array[Nbucket] of int;
 	nfetching = 0;
 	fetchq = fetchqt = nil;
-	nmodfetching = 0;
-	modq = nil;
 	fetchc = chan of ref Fetched;
-	setloader(pageloader);
-	prefetcher = pagemodprefetch;
-	modfetches = nil;
-	modlk = chan[1] of int;
+	importhost = pageimport;
+	metahost = pagemeta;
 	setoutput(pageconsole);
 	if((err = confine(h.grants, h.tree, originfs->origin(h.url))) != nil)
 		return err;
@@ -166,6 +182,11 @@ page1(h: ref Js->Host): string
 	}
 	h.lock(h.id);
 	tp0 := sys->millisec();
+	# half of what the start-up scripts make is let go again: collected
+	# before the tables grow past what is left, a realm (a page's, and
+	# each of its workers') takes a third less
+	(objlim, strlim) := (gcobjlimit, gcstrlimit);
+	gcobjlimit = 28000;
 	{
 		# from the host's image of them, made here if this is its first realm
 		sh := h.shared;
@@ -212,6 +233,9 @@ page1(h: ref Js->Host): string
 		h.unlock(h.id);
 		return "the DOM prelude: " + showexc(thrown);
 	}
+	(gcobjlimit, gcstrlimit) = (objlim, strlim);
+	if(h.inworker)
+		collect();	# (a page may have dozens, each of which would keep what starting left)
 	tprelude = sys->millisec() - tp0;
 	h.unlock(h.id);
 	hook("start", nil);
@@ -220,6 +244,8 @@ page1(h: ref Js->Host): string
 	for(;;) {
 	if(pgfatal != nil)
 		return pgfatal;
+	if(pgclosed)
+		return nil;
 	armtimers();
 	alt {
 	e := <-h.events =>
@@ -231,17 +257,27 @@ page1(h: ref Js->Host): string
 			}
 			return nil;
 		Click =>
-			ev.reply <-= hook("event", array[] of {strv("click"), num(real ev.node), num(real ev.x), num(real ev.y), undef});
+			ev.reply <-= hook("event", array[] of {strv("click"), num(real ev.node), num(real ev.x), num(real ev.y), num(real ev.only)});
+		Press =>
+			ev.reply <-= hook("event", array[] of {strv("press"), num(real ev.node), num(real ev.x), num(real ev.y), undef});
+		Wheel =>
+			ev.reply <-= hook("event", array[] of {strv("wheel"), num(real ev.node), num(real ev.x), num(real ev.y), strv(string ev.dx + " " + string ev.dy)});
 		Input =>
 			ev.reply <-= hook("event", array[] of {strv("input"), num(real ev.node), undef, undef, undef});
 		Submit =>
 			ev.reply <-= hook("event", array[] of {strv("submit"), num(real ev.form), num(real ev.submitter), undef, undef});
 		Key =>
-			ev.reply <-= hook("event", array[] of {strv("key"), num(real ev.node), undef, undef, num(real ev.key)});
+			ev.reply <-= hook("event", array[] of {strv("key"), num(real ev.node), num(real ev.how), undef, num(real ev.key)});
+		Move =>
+			hook("event", array[] of {strv("move"), num(real ev.node), num(real ev.x), num(real ev.y), undef});
 		Resize =>
 			hook("event", array[] of {strv("resize"), undef, undef, undef, undef});
 		Scroll =>
-			hook("event", array[] of {strv("scroll"), undef, undef, undef, undef});
+			hook("event", array[] of {strv("scroll"), num(real ev.node), undef, undef, undef});
+		History =>
+			hook("traversed", array[] of {strv(ev.url), strv(ev.state), num(real ev.pos), num(real ev.length), num(real ev.seq)});
+		Message =>
+			hook("message", array[] of {num(real ev.from), strv(ev.data)});
 		}
 	b := <-tickc =>
 		busy[b] = 0;
@@ -410,6 +446,11 @@ hook(name: string, args: array of V): int
 			r = truthy(call(f, objv(pghooks), args));
 		runjobs();
 		rejections();
+		if(pgd.gen != gen) {
+			f = getv(objv(pghooks), intern("changed"));
+			if(f.t == Tobj)
+				call(f, objv(pghooks), nil);
+		}
 	} exception e {
 	"js:throw" =>
 		sp = sp0;
@@ -454,8 +495,8 @@ hook(name: string, args: array of V): int
 		pick p := hd l {
 		Navigate =>
 			h.navigate(h.id, p.url, p.replace, p.method, p.ctype, p.body);
-		Scroll =>
-			h.scroll(h.id, p.x, p.y);
+		History =>
+			h.history(h.id, p.op, p.at, p.state, p.n);
 		}
 	pgpending = nil;
 	if(pgd.gen != gen)
@@ -607,18 +648,50 @@ readfd(fd: ref Sys->FD): array of byte
 
 # ---- strings ----
 #
-# Dis strings hold 16-bit characters, so the engine's UTF-16 strings
-# and the document's are the same thing: a character past the BMP is a
-# surrogate pair in both.  Only bytes for the network need converting.
+# The engine's strings are UTF-16, a character past U+FFFF two of theirs;
+# the document's hold each character whole.  (They were passed as they
+# were: an emoji the page's markup had was one long to its scripts, and
+# equal to none of theirs.)  A half alone stays as it is.
 
 tojs(s: string): string
 {
-	return s;
+	n := len s;
+	for(i := 0; i < n; i++)
+		if(s[i] > 16rFFFF)
+			break;
+	if(i == n)
+		return s;
+	r := s[0:i];
+	for(; i < n; i++) {
+		c := s[i];
+		if(c > 16rFFFF) {
+			c -= 16r10000;
+			r[len r] = 16rD800 + (c >> 10);
+			c = 16rDC00 + (c & 16r3FF);
+		}
+		r[len r] = c;
+	}
+	return r;
 }
 
 fromjs(s: string): string
 {
-	return s;
+	n := len s;
+	for(i := 0; i < n; i++)
+		if((c := s[i]) >= 16rD800 && c <= 16rDBFF)
+			break;
+	if(i == n)
+		return s;
+	r := s[0:i];
+	for(; i < n; i++) {
+		c := s[i];
+		if(c >= 16rD800 && c <= 16rDBFF && i+1 < n && s[i+1] >= 16rDC00 && s[i+1] <= 16rDFFF) {
+			c = 16r10000 + ((c - 16rD800) << 10) + (s[i+1] - 16rDC00);
+			i++;
+		}
+		r[len r] = c;
+	}
+	return r;
 }
 
 # bytes as a string of one character each (0 to 255), and back
@@ -723,29 +796,42 @@ domnatives(): int
 	method(o, "insert", 3, dn_insert);
 	method(o, "remove", 1, dn_remove);
 	method(o, "children", 2, dn_children);
+	method(o, "onmiss", 2, dn_onmiss);
 	method(o, "descendants", 3, dn_descendants);
 	method(o, "match", 3, dn_match);
 	method(o, "attachshadow", 2, dn_attachshadow);
 	method(o, "adopt", 2, dn_adopt);
 	method(o, "shadowroots", 0, dn_shadowroots);
 	method(o, "select", 3, dn_select);
-	method(o, "parse", 2, dn_parse);
-	method(o, "markup", 2, dn_markup);
+	method(o, "parse", 3, dn_parse);
+	method(o, "parsedoc", 2, dn_parsedoc);
+	method(o, "charset", 0, dn_charset);
+	method(o, "markup", 3, dn_markup);
 	method(o, "box", 1, dn_box);
 	method(o, "image", 1, dn_image);
 	method(o, "computed", 2, dn_computed);
+	method(o, "taskno", 0, dn_taskno);
+	method(o, "live", 1, dn_live);
+	method(o, "still", 0, dn_still);
 	method(o, "media", 1, dn_media);
 	method(o, "viewport", 0, dn_viewport);
-	method(o, "elscroll", 4, dn_elscroll);
+	method(o, "elscroll", 5, dn_elscroll);
 	method(o, "now", 0, dn_now);
 	method(o, "timer", 2, dn_timer);
 	method(o, "fetch", 6, dn_fetch);
 	method(o, "fetchsync", 1, dn_fetchsync);
 	method(o, "navigate", 2, dn_navigate);
 	method(o, "scroll", 2, dn_scroll);
+	method(o, "history", 4, dn_history);
 	method(o, "log", 1, dn_log);
 	method(o, "eval", 2, dn_eval);
-	method(o, "evalmodule", 2, dn_evalmodule);
+	method(o, "modparse", 3, dn_modparse);
+	method(o, "modset", 3, dn_modset);
+	method(o, "modlink", 1, dn_modlink);
+	method(o, "modeval", 1, dn_modeval);
+	method(o, "modns", 1, dn_modns);
+	method(o, "modmeta", 2, dn_modmeta);
+	method(o, "digest", 2, dn_digest);
 	method(o, "random", 1, dn_random);
 	method(o, "gen", 0, dn_gen);
 	method(o, "storeload", 1, dn_storeload);
@@ -755,9 +841,20 @@ domnatives(): int
 	method(o, "hasjar", 0, dn_hasjar);
 	method(o, "storesave", 2, dn_storesave);
 	method(o, "drain", 0, dn_drain);
+	method(o, "fixproto", 1, dn_fixproto);
 	method(o, "loaded", 0, dn_loaded);
 	method(o, "focus", 1, dn_focus);
+	method(o, "press", 1, dn_press);
+	method(o, "textrects", 2, dn_textrects);
+	method(o, "nodeat", 2, dn_nodeat);
+	method(o, "rects", 1, dn_rects);
+	method(o, "bbox", 1, dn_bbox);
+	method(o, "canvas", 3, dn_canvas);
+	method(o, "worker", 3, dn_worker);
+	value(o, "inworker", bool(pgh.inworker));
 	value(o, "url", strv(tojs(pgh.url)));
+	value(o, "quirks", bool(pgh.doc.quirks == 1));
+	value(o, "xml", bool(pgh.doc.xml));
 	return o;
 }
 
@@ -830,6 +927,12 @@ dn_attr(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
 	name := jsarg(a, n, 1);
+	if(pgd.under != nil) {
+		(has, v) := pgd.own(x, name);
+		if(has)
+			return strv(tojs(v));
+		return null;
+	}
 	for(l := pgd.nodes[x].attrs; l != nil; l = tl l)
 		if((hd l).t0 == name)
 			return strv(tojs((hd l).t1));
@@ -851,15 +954,53 @@ dn_delattr(nil: V, a, n: int, nil: V, nil: int): V
 }
 
 # [name, value, name, value, ...]
+# an element's attributes as its page has them: without the engine's own
+# (popover-open, a namespace: a zero first), and a control's state as it
+# was given, not as it is (Dom->WAS)
+attrsof(nd: ref Dom->Node): list of (string, string)
+{
+	own := 0;
+	for(l := nd.attrs; l != nil && !own; l = tl l)
+		own = (hd l).t0 != nil && (hd l).t0[0] == 0;
+	if(!own)
+		return nd.attrs;
+	r, was: list of (string, string);
+	for(l = nd.attrs; l != nil; l = tl l) {
+		(k, v) := hd l;
+		if(k == nil || k[0] != 0 || len k > 4 && k[0:4] == "\u0000ns ")	# (one in a namespace of its own: dom.js's foreignattr)
+			r = hd l :: r;
+		else if(len k > len Dom->WAS && k[0:len Dom->WAS] == Dom->WAS)
+			was = (k[len Dom->WAS:], v) :: was;
+	}
+	out: list of (string, string);
+	for(; r != nil; r = tl r) {
+		(k, v) := hd r;
+		left: list of (string, string);
+		keep := 1;
+		for(; was != nil; was = tl was)
+			if((hd was).t0 == k) {
+				keep = (hd was).t1 != nil;
+				if(keep)
+					v = (hd was).t1[1:];
+			} else
+				left = hd was :: left;
+		was = left;
+		if(keep)
+			out = (k, v) :: out;
+	}
+	for(; was != nil; was = tl was)
+		if((hd was).t1 != nil)
+			out = ((hd was).t0, (hd was).t1[1:]) :: out;
+	return out;
+}
+
 dn_attrs(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
-	l := pgd.nodes[x].attrs;
+	l := attrsof(pgd.nodes[x]);
 	r := array[2 * len l] of V;
 	i := 0;
 	for(; l != nil; l = tl l) {
-		if((hd l).t0 != nil && (hd l).t0[0] == 0)
-			continue;	# the engine's own (popover-open, a namespace): no attribute of the page's
 		r[i++] = strv(tojs((hd l).t0));
 		r[i++] = strv(tojs((hd l).t1));
 	}
@@ -911,6 +1052,16 @@ dn_remove(nil: V, a, n: int, nil: V, nil: int): V
 }
 
 # the children of x, all or only its elements
+# the function that says what the document's named properties are, asked
+# where it has none of its own (Js's get)
+dn_onmiss(nil: V, a, n: int, nil: V, nil: int): V
+{
+	(o, f) := (arg(a, n, 0), arg(a, n, 1));
+	if(o.t == Tobj && iscallable(f))
+		(missobj, missfn) = (o.x, f);
+	return undef;
+}
+
 dn_children(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
@@ -947,7 +1098,7 @@ dn_descendants(nil: V, a, n: int, nil: V, nil: int): V
 			continue;
 		case how {
 		"name" =>
-			if(what != "*" && nd.name != what && !(nd.ns == Dom->HTML && nd.name == lname))
+			if(what != "*" && (pgd.xml || nd.ns != Dom->HTML || lname == what || nd.name != lname) && (nd.name != what || nd.ns == Dom->HTML && !pgd.xml && lname != what))
 				continue;
 		"class" =>
 			if(classes == nil || !hasclasses(pgd.attr(m, "class"), classes))
@@ -1097,7 +1248,10 @@ dn_parse(nil: V, a, n: int, nil: V, nil: int): V
 {
 	s := jsarg(a, n, 0);
 	whole := truthy(arg(a, n, 1));
-	src := pgh.parse(pgh.id, s, whole);
+	how := whole;
+	if(!whole && truthy(arg(a, n, 2)))	# (no scripts run there: dom.js's scriptless)
+		how = 4;
+	src := pgh.parse(pgh.id, s, how);
 	if(src == nil)
 		return objv(arrayof(array[0] of V));
 	if(whole) {
@@ -1128,6 +1282,26 @@ dn_parse(nil: V, a, n: int, nil: V, nil: int): V
 	return objv(arrayof(v));
 }
 
+# a whole document, HTML or XML, read from markup: its node, not in the
+# page's tree, and whether it is in quirks mode
+# what the page was decoded from
+dn_charset(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	return strv(tojs(pgd.charset));
+}
+
+dn_parsedoc(nil: V, a, n: int, nil: V, nil: int): V
+{
+	s := jsarg(a, n, 0);
+	whole := 3;
+	if(truthy(arg(a, n, 1)))
+		whole = 2;
+	src := pgh.parse(pgh.id, s, whole);
+	if(src == nil)
+		typeerr("the document cannot be read");
+	return objv(arrayof(array[] of {inum(copynode(src, 1)), bool(src.quirks == 1)}));
+}
+
 copynode(src: ref Dom->Doc, x: int): int
 {
 	s := src.nodes[x];
@@ -1135,21 +1309,41 @@ copynode(src: ref Dom->Doc, x: int): int
 	d := pgd.nodes[y];
 	d.attrs = s.attrs;
 	d.text = s.text;
+	if(s.tag == Dom->Tform && s.ns == Dom->HTML)
+		copied = (x, y);
+	else if(src.hasattr(x, "\u0000form")) {	# (html.b's mark: its form by its number here)
+		(was, now) := copied;
+		if(int src.attr(x, "\u0000form") == was)
+			pgd.setattr(y, "\u0000form", string now);
+		else
+			pgd.delattr(y, "\u0000form");
+	}
 	for(c := s.first; c != 0; c = src.nodes[c].next)
 		pgd.append(y, copynode(src, c));
 	return y;
 }
+copied: (int, int);	# the last form copynode copied, and what it made
 
 # node x as HTML (§13.3): itself and what it holds, or only what it holds
+# the first node in x: of a template whose contents a script has asked
+# for, the first of those, which are apart (dom.js's templatecontent)
+held(x: int): int
+{
+	if(pgd.nodes[x].tag == Dom->Ttemplate && pgd.hasattr(x, "\u0000content"))
+		x = int pgd.attr(x, "\u0000content");
+	return pgd.nodes[x].first;
+}
+
 dn_markup(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
 	outer := truthy(arg(a, n, 1));
+	noscripttext = !truthy(arg(a, n, 2));
 	parts: list of string;
 	if(outer)
 		parts = markup(x, parts);
 	else
-		for(c := pgd.nodes[x].first; c != 0; c = pgd.nodes[c].next)
+		for(c := held(x); c != 0; c = pgd.nodes[c].next)
 			parts = markup(c, parts);
 	return strv(tojs(joinrev(parts)));
 }
@@ -1190,10 +1384,38 @@ voidel(name: string): int
 rawtext(name: string): int
 {
 	case name {
-	"style" or "script" or "xmp" or "iframe" or "noembed" or "noframes" or "plaintext" or "noscript" =>
+	"style" or "script" or "xmp" or "iframe" or "noembed" or "noframes" or "plaintext" =>
 		return 1;
+	"noscript" =>
+		return noscripttext;
 	}
 	return 0;
+}
+noscripttext := 1;	# whether scripts run where what is being written out is
+
+# attribute k's name as it is written: with its prefix, if a script gave
+# it one in a namespace (dom.js's newprefix)
+qualname(nd: ref Dom->Node, k: string): string
+{
+	pre := "\u0000";
+	for(l := nd.attrs; l != nil; l = tl l)
+		if((hd l).t0 == "\u0000pre " + k)
+			pre = (hd l).t1;
+	i: int;
+	loc := k;
+	if(k != nil && k[0] == 0) {
+		for(i = len k; i > 0 && k[i-1] != ' '; i--)
+			;
+		loc = k[i:];
+	} else if(pre != "\u0000")
+		for(i = 0; i < len k; i++)
+			if(k[i] == ':') {
+				loc = k[i+1:];
+				break;
+			}
+	if(pre == "\u0000" || pre == nil)
+		return loc;
+	return pre + ":" + loc;
 }
 
 markup(x: int, parts: list of string): list of string
@@ -1202,12 +1424,12 @@ markup(x: int, parts: list of string): list of string
 	case nd.kind {
 	Dom->Element =>
 		s := "<" + nd.name;
-		for(l := nd.attrs; l != nil; l = tl l)
-			s += " " + (hd l).t0 + "=\"" + escapehtml((hd l).t1, 1) + "\"";
+		for(l := attrsof(nd); l != nil; l = tl l)
+			s += " " + qualname(nd, (hd l).t0) + "=\"" + escapehtml((hd l).t1, 1) + "\"";
 		parts = s + ">" :: parts;
 		if(nd.ns == Dom->HTML && voidel(nd.name))
 			return parts;
-		for(c := nd.first; c != 0; c = pgd.nodes[c].next)
+		for(c := held(x); c != 0; c = pgd.nodes[c].next)
 			parts = markup(c, parts);
 		parts = "</" + nd.name + ">" :: parts;
 	Dom->Text =>
@@ -1217,11 +1439,14 @@ markup(x: int, parts: list of string): list of string
 		else
 			parts = escapehtml(nd.text, 0) :: parts;
 	Dom->Comment =>
-		parts = "<!--" + nd.text + "-->" :: parts;
+		if(len nd.name > 1 && nd.name[0] == '?')	# a processing instruction
+			parts = "<" + nd.name + " " + nd.text + "?>" :: parts;
+		else
+			parts = "<!--" + nd.text + "-->" :: parts;
 	Dom->Doctype =>
 		parts = "<!DOCTYPE " + nd.name + ">" :: parts;
 	Dom->Document =>
-		for(c := nd.first; c != 0; c = pgd.nodes[c].next)
+		for(c := held(x); c != 0; c = pgd.nodes[c].next)
 			parts = markup(c, parts);
 	}
 	return parts;
@@ -1283,11 +1508,22 @@ dn_box(nil: V, a, n: int, nil: V, nil: int): V
 # [state, natural width, natural height]: Host.image
 dn_image(nil: V, a, n: int, nil: V, nil: int): V
 {
-	x := nodearg(a, n, 0);
+	x := nodearg0(a, n, 0);
 	if(pgh.image == nil)
-		return objv(arrayof(array[] of {inum(0), inum(0), inum(0)}));
+		return objv(arrayof(array[] of {inum(x == 0), inum(0), inum(0)}));
 	(st, w, h) := pgh.image(pgh.id, x);
 	return objv(arrayof(array[] of {inum(st), inum(w), inum(h)}));
+}
+
+dn_textrects(nil: V, a, n: int, nil: V, nil: int): V
+{
+	if(pgh.textrects == nil)
+		return objv(arrayof(array[0] of V));
+	r := pgh.textrects(pgh.id, jsarg(a, n, 0), truthy(arg(a, n, 1)));
+	v := array[len r] of V;
+	for(i := 0; i < len r; i++)
+		v[i] = inum(r[i]);
+	return objv(arrayof(v));
 }
 
 dn_computed(nil: V, a, n: int, nil: V, nil: int): V
@@ -1298,6 +1534,25 @@ dn_computed(nil: V, a, n: int, nil: V, nil: int): V
 	ncomputed++;
 	tcomputed += sys->millisec() - ct0;
 	return strv(tojs(cv));
+}
+
+# which task this is
+dn_taskno(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	return inum(ntasks);
+}
+
+# whether there is an element of that number
+dn_live(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := toint32(arg(a, n, 0));
+	return bool(x > 0 && x < pgd.n && pgd.nodes[x].kind == Dom->Element);
+}
+
+# the moment a picture of the page is asked for (/env/animtime), ms; -1: none
+dn_still(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	return num(stillat);
 }
 
 dn_media(nil: V, a, n: int, nil: V, nil: int): V
@@ -1311,18 +1566,124 @@ dn_viewport(nil: V, nil, nil: int, nil: V, nil: int): V
 	return objv(arrayof(array[] of {inum(w), inum(h), inum(sx), inum(sy)}));
 }
 
-# elscroll(n, x, y, set): element n's scroll container, scrolled to x, y
-# with set: [x, y, clientWidth, clientHeight, scrollWidth, scrollHeight],
+# elscroll(n, x, y, set, node): element n's scroll container, scrolled to
+# x, y with set, to show node if one is given: [x, y, clientWidth, clientHeight, scrollWidth, scrollHeight],
 # or null when it is not one
 dn_elscroll(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
 	if(pgh.elscroll == nil)
 		return null;
-	(sx, sy, cw, ch, sw, sh) := pgh.elscroll(pgh.id, x, toint32(arg(a, n, 1)), toint32(arg(a, n, 2)), truthy(arg(a, n, 3)));
+	set := truthy(arg(a, n, 3));
+	if(set && n > 4)
+		set |= toint32(arg(a, n, 4)) << 1;
+	(sx, sy, cw, ch, sw, sh) := pgh.elscroll(pgh.id, x, toint32(arg(a, n, 1)), toint32(arg(a, n, 2)), set);
 	if(cw < 0)
 		return null;	# (sx is negative scrolled from a right-hand origin: rtl)
 	return objv(arrayof(array[] of {inum(sx), inum(sy), inum(cw), inum(ch), inum(sw), inum(sh)}));
+}
+
+# nodeat(x, y): the element at a point of the page, 0 for none
+dn_nodeat(nil: V, a, n: int, nil: V, nil: int): V
+{
+	if(pgh.nodeat == nil)
+		return inum(0);
+	return inum(pgh.nodeat(pgh.id, toint32(arg(a, n, 0)), toint32(arg(a, n, 1))));
+}
+
+# rects(n): the element's boxes, four numbers each
+dn_rects(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg(a, n, 0);
+	v: array of int;
+	if(pgh.rects != nil)
+		v = pgh.rects(pgh.id, x);
+	r := array[len v] of V;
+	for(i := 0; i < len v; i++)
+		r[i] = inum(v[i]);
+	return objv(arrayof(r));
+}
+
+dn_bbox(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg(a, n, 0);
+	v: array of real;
+	if(pgh.bbox != nil)
+		v = pgh.bbox(pgh.id, x);
+	r := array[len v] of V;
+	for(i := 0; i < len v; i++)
+		r[i] = num(v[i]);
+	return objv(arrayof(r));
+}
+
+pgclosed := 0;	# a worker's close()
+
+# worker(op, n, s): Host.worker; "close" ends this one after its task
+dn_worker(nil: V, a, n: int, nil: V, nil: int): V
+{
+	op := jsarg(a, n, 0);
+	if(op == "close") {
+		pgclosed = pgh.inworker;
+		return undef;
+	}
+	s := tostring(arg(a, n, 2));
+	if(op == "new")
+		s = fromjs(s);
+	return num(real pgh.worker(pgh.id, op, toint32(arg(a, n, 1)), s));
+}
+
+# canvas(op, numbers, a string or a typed array): null where it may not be;
+# the bytes it gives as an array, clamped for ImageData; [numbers,
+# string] or strings; or numbers (Host.canvas)
+dn_canvas(nil: V, a, n: int, nil: V, nil: int): V
+{
+	op := jsarg(a, n, 0);
+	v := arg(a, n, 1);
+	x := array[0] of real;
+	if(v.t == Tobj) {
+		x = array[int lengthof(v)] of real;
+		for(i := 0; i < len x; i++)
+			x[i] = tonumber(getidx(v, real i));
+	}
+	s := "";
+	if((sv := arg(a, n, 2)).t == Tstr)
+		s = string utf8bytes(jsarg(a, n, 2));	# (one character each, however far up)
+	d: array of byte;
+	dv := arg(a, n, 2);
+	if(dv.t == Tobj && okind[dv.x] == Ktyped) {
+		t := tadata(dv.x);
+		l := talength(t) * tysize[t.ty];
+		if(l > 0)
+			d = bufof(t).b[t.off:t.off+l];
+	}
+	if(pgh.canvas == nil)
+		return objv(arrayof(nil));
+	(ok, rn, rs, rb) := pgh.canvas(pgh.id, op, x, s, d);
+	if(!ok)
+		return null;
+	if(rb != nil) {
+		ty := Tu8;
+		if(op == "get")
+			ty = Tu8c;
+		h := newta(ty, len rb, typroto[ty]);
+		bufof(tadata(h)).b[0:] = rb;
+		return objv(h);
+	}
+	r := array[len rs] of V;
+	for(i := 0; i < len rs; i++)
+		r[i] = strv(tojs(rs[i]));
+	if(rn == nil)
+		return objv(arrayof(r));
+	q := array[len rn] of V;
+	for(i = 0; i < len rn; i++)
+		q[i] = num(rn[i]);
+	nv := objv(arrayof(q));
+	if(len rs == 0)
+		return nv;
+	push(nv);
+	av := objv(arrayof(array[] of {nv, r[0]}));
+	sp--;
+	return av;
 }
 
 dn_now(nil: V, nil, nil: int, nil: V, nil: int): V
@@ -1448,9 +1809,23 @@ dn_navigate(nil: V, a, n: int, nil: V, nil: int): V
 	return undef;
 }
 
+# history(op, url, state, n): [where in it, of how many, the state there] of op ""
+dn_history(nil: V, a, n: int, nil: V, nil: int): V
+{
+	op := jsarg(a, n, 0);
+	if(op != "") {
+		# (in its place among the navigations: a fragment set and put
+		# back by replaceState was put back and then gone to)
+		pgpending = ref Pending.History(op, jsarg(a, n, 1), jsarg(a, n, 2), toint32(arg(a, n, 3))) :: pgpending;
+		return undef;
+	}
+	(p, l, st) := pgh.history(pgh.id, "", "", "", 0);
+	return objv(arrayof(array[] of {num(real p), num(real l), strv(st)}));
+}
+
 dn_scroll(nil: V, a, n: int, nil: V, nil: int): V
 {
-	pgpending = ref Pending.Scroll(toint32(arg(a, n, 0)), toint32(arg(a, n, 1))) :: pgpending;
+	pgh.scroll(pgh.id, toint32(arg(a, n, 0)), toint32(arg(a, n, 1)));
 	return undef;
 }
 
@@ -1461,6 +1836,15 @@ dn_log(nil: V, a, n: int, nil: V, nil: int): V
 }
 
 # run the jobs waiting (promise reactions), as after each script
+# fixproto(o): o's prototype is never another
+dn_fixproto(nil: V, a, n: int, nil: V, nil: int): V
+{
+	v := arg(a, n, 0);
+	if(v.t == Tobj)
+		fixedprotos = v.x :: fixedprotos;
+	return undef;
+}
+
 dn_drain(nil: V, nil, nil: int, nil: V, nil: int): V
 {
 	runjobs();
@@ -1473,6 +1857,16 @@ dn_focus(nil: V, a, n: int, nil: V, nil: int): V
 	x := nodearg0(a, n, 0);
 	if(pgh.focus != nil)
 		pgh.focus(pgh.id, x);
+	return undef;
+}
+
+# the element the pointer is down on (0: none): the host's focus takes
+# it as -1 less the node
+dn_press(nil: V, a, n: int, nil: V, nil: int): V
+{
+	x := nodearg0(a, n, 0);
+	if(pgh.focus != nil)
+		pgh.focus(pgh.id, -1 - x);
 	return undef;
 }
 
@@ -1884,260 +2278,122 @@ near(src, err: string): string
 	return " near «" + t + "»";
 }
 
-dn_evalmodule(nil: V, a, n: int, nil: V, nil: int): V
+# modules (modules.js, which has what they are of, fetches them and says
+# which imports which)
+
+# modparse(name, source, inline): [its number, the specifiers it imports,
+# each with its type after a NUL if it has one]
+dn_modparse(nil: V, a, n: int, nil: V, nil: int): V
 {
-	src := tostring(arg(a, n, 0));
-	url := jsarg(a, n, 1);
-	sp0 := sp;
-	nf := nframe;
-	{
-		runmodule(src, url);
-		sp = sp0;
-		return objv(arrayof(array[] of {inum(0), undef}));
-	} exception {
-	"js:throw" =>
-		sp = sp0;
-		nframe = nf;
-		return objv(arrayof(array[] of {inum(1), thrown}));
-	}
+	m := parsemodule(jsarg(a, n, 0), tostring(arg(a, n, 1)), truthy(arg(a, n, 2)));
+	r := array[1 + len m.requested] of V;
+	r[0] = inum(m.id);
+	i := 1;
+	for(l := revstrs(m.requested); l != nil; l = tl l)
+		r[i++] = strv(hd l);
+	return objv(arrayof(r));
+}
+
+modarg(a, n, i: int): ref Mod
+{
+	k := toint32(arg(a, n, i));
+	if(k < 1 || k >= nmod || mods[k] == nil)
+		throwerr(TypeError, "no such module");
+	return mods[k];
+}
+
+# modset(id, specifier, dep): what a specifier of a module's is; in the order it has them
+dn_modset(nil: V, a, n: int, nil: V, nil: int): V
+{
+	m := modarg(a, n, 0);
+	spec := tostring(arg(a, n, 1));
+	if(lookupres(m, spec) < 0)
+		m.resolved = (spec, modarg(a, n, 2).id) :: m.resolved;
 	return undef;
 }
 
-# a module's URL from its referrer's and the specifier, and its source
-# A module's imports are fetched all at once, as a browser fetches a
-# module graph: when a module is parsed (pagemodprefetch, through its
-# resolve hook), and before that, when its source comes, by a scan of it
-# for static imports with relative or absolute URLs (in the fetching
-# thread).  The loader takes each from here, so the graph comes in about
-# the time of its deepest path, not the sum of its fetches.
-Modfetch: adt {
-	done:	chan of int;
-	f:	ref Fetched;
-	got:	int;
-};
-modfetches: list of (string, ref Modfetch);
-modlk: chan of int;
-
-modfetchof(url: string): ref Modfetch
+# modlink(id): it and all it imports, or a SyntaxError
+dn_modlink(nil: V, a, n: int, nil: V, nil: int): V
 {
-	modlk <-= 1;
-	for(l := modfetches; l != nil; l = tl l)
-		if((hd l).t0 == url) {
-			<-modlk;
-			return (hd l).t1;
-		}
-	<-modlk;
-	return nil;
+	linkmodule(modarg(a, n, 0));
+	return undef;
 }
 
-# start fetching url unless it is already
-modstart(url: string)
+# modeval(id): the promise of its evaluation
+dn_modeval(nil: V, a, n: int, nil: V, nil: int): V
 {
-	modlk <-= 1;
-	for(l := modfetches; l != nil; l = tl l)
-		if((hd l).t0 == url) {
-			<-modlk;
-			return;
-		}
-	mf: ref Modfetch;
-	queued := 0;
-	{
-		mf = ref Modfetch(chan[1] of int, nil, 0);
-		if(nmodfetching >= Maxmodfetch) {
-			modq = (url, mf) :: modq;	# one of those at work takes it
-			queued = 1;
-		}
-		modfetches = (url, mf) :: modfetches;
-	} exception e {
-	"*" =>
-		<-modlk;	# (memory refused)
-		raise e;
+	return objv(evaluatemodule(modarg(a, n, 0)));
+}
+
+dn_modns(nil: V, a, n: int, nil: V, nil: int): V
+{
+	return objv(namespace(modarg(a, n, 0)));
+}
+
+# modmeta(id, value): import.meta.value of a module made of one (JSON, text, a style sheet)
+dn_modmeta(nil: V, a, n: int, nil: V, nil: int): V
+{
+	m := modarg(a, n, 0);
+	m.meta = newobj(Kord, -1);
+	defown(m.meta, intern("value"), Adefault, arg(a, n, 1));
+	return undef;
+}
+
+pageimport(spec, kind, referrer: string, id: int): V
+{
+	f := getv(objv(pghooks), intern("importcall"));
+	return call(f, objv(pghooks), array[] of {strv(spec), strv(kind), strv(referrer), inum(id)});
+}
+
+pagemeta(url: string, meta: int)
+{
+	f := getv(objv(pghooks), intern("importmeta"));
+	call2(f, objv(pghooks), objv(meta), strv(url));
+}
+
+# digest(name, bytes a character each): the SHA of them in base64 (Subresource Integrity)
+dn_digest(nil: V, a, n: int, nil: V, nil: int): V
+{
+	b := strbytes(jsarg(a, n, 1));
+	d: array of byte;
+	case jsarg(a, n, 0) {
+	"sha256" =>
+		d = array[Keyring->SHA256dlen] of byte;
+		keyring->sha256(b, len b, d, nil);
+	"sha384" =>
+		d = array[Keyring->SHA384dlen] of byte;
+		keyring->sha384(b, len b, d, nil);
+	"sha512" =>
+		d = array[Keyring->SHA512dlen] of byte;
+		keyring->sha512(b, len b, d, nil);
+	* =>
+		return undef;
 	}
-	if(!queued)
-		nmodfetching++;
-	<-modlk;
-	jarflush();
-	if(queued)
-		return;
-	spawn modfetchers(mf, url);
+	return strv(base64(d));
 }
 
-Maxmodfetch: con 32;
-nmodfetching := 0;
-modq: list of (string, ref Modfetch);
-
-modfetchers(mf: ref Modfetch, url: string)
+base64(d: array of byte): string
 {
-	for(;;) {
-		modfetcher(mf, url);
-		modlk <-= 1;
-		if(modq == nil) {
-			nmodfetching--;
-			<-modlk;
-			return;
-		}
-		(url, mf) = hd modq;
-		modq = tl modq;
-		<-modlk;
-	}
-}
-
-pagemodprefetch(referrer: string, specs: list of string)
-{
-	for(; specs != nil; specs = tl specs) {
-		(url, err) := modresolve(referrer, hd specs);
-		if(err == nil)
-			modstart(url);
-	}
-}
-
-modfetcher(mf: ref Modfetch, url: string)
-{
-	{
-		mf.f = webget(0, "GET", url, nil, nil);
-		if(mf.f.err == nil && mf.f.status >= 200 && mf.f.status < 300)
-			for(l := staticimports(string mf.f.body); l != nil; l = tl l)
-				if((u := urljoin(mf.f.url, hd l)) != nil)
-					modstart(u);
-	} exception e {
-	"*" =>
-		mf.f = ref Fetched(0, 0, "", url, "", "", nil, e);
-	}
-	mf.done <-= 1;
-}
-
-# the specifiers a module's static imports name by URL (from "x",
-# import "x"): a scan of the text, which may find one in a string or a
-# comment too, costing no more than a fetch never used
-staticimports(s: string): list of string
-{
-	l: list of string;
-	n := len s;
-	for(i := 0; i + 6 < n; i++) {
-		k := 0;
-		if(s[i] == 'f' && s[i:i+4] == "from")
-			k = 4;
-		else if(s[i] == 'i' && s[i:i+6] == "import")
-			k = 6;
-		else
-			continue;
-		if(i > 0 && isidchar(s[i-1]))
-			continue;
-		j := i + k;
-		while(j < n && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r'))
-			j++;
-		if(j >= n || s[j] != '"' && s[j] != '\'')
-			continue;
-		q := s[j];
-		e := j + 1;
-		while(e < n && s[e] != q && s[e] != '\n' && e - j < 1024)
-			e++;
-		if(e >= n || s[e] != q)
-			continue;
-		spec := s[j+1:e];
-		if(len spec > 0 && (spec[0] == '.' || spec[0] == '/' || len spec > 7 && (spec[0:7] == "http://" || spec[0:8] == "https://")))
-			l = spec :: l;
-		i = e;
-	}
-	return l;
-}
-
-isidchar(c: int): int
-{
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c >= 16r80;
-}
-
-# rel against base, for an http(s) base: absolute, scheme-relative,
-# root-relative and path-relative references (with . and ..); nil if
-# it is none of them
-urljoin(base, rel: string): string
-{
-	if(len rel > 7 && rel[0:7] == "http://" || len rel > 8 && rel[0:8] == "https://")
-		return rel;
-	(scheme, rest) := urlscheme(base);
-	if(scheme != "http" && scheme != "https" || len rest < 2 || rest[0:2] != "//")
-		return nil;
-	# authority, path
-	e := 2;
-	while(e < len rest && rest[e] != '/' && rest[e] != '?' && rest[e] != '#')
-		e++;
-	auth := rest[2:e];
-	path := rest[e:];
-	for(k := 0; k < len path; k++)
-		if(path[k] == '?' || path[k] == '#') {
-			path = path[0:k];
-			break;
-		}
-	if(len rel > 1 && rel[0:2] == "//")
-		return scheme + ":" + rel;
-	np: string;
-	if(len rel > 0 && rel[0] == '/')
-		np = rel;
-	else {
-		d := len path;
-		while(d > 0 && path[d-1] != '/')
-			d--;
-		np = path[0:d] + rel;
-		if(np == "" || np[0] != '/')
-			np = "/" + np;
-	}
-	# remove . and .. segments
-	(nil, segs) := sys->tokenize(np, "/");
-	out: list of string;
-	for(; segs != nil; segs = tl segs)
-		case hd segs {
-		"." =>
-			;
-		".." =>
-			if(out != nil)
-				out = tl out;
-		* =>
-			out = hd segs :: out;
-		}
+	c := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 	r := "";
-	for(; out != nil; out = tl out)
-		r = "/" + hd out + r;
-	if(r == "" || np[len np - 1] == '/')
-		r += "/";
-	return scheme + "://" + auth + r;
-}
-
-# a module specifier, as the page's resolve hook has it
-modresolve(referrer, spec: string): (string, string)
-{
-	{
-		f := getv(objv(pghooks), intern("resolve"));
-		u := call2(f, objv(pghooks), strv(tojs(referrer)), strv(tojs(spec)));
-		if(u.t != Tstr)
-			return (nil, "cannot resolve module " + spec);
-		return (fromjs(str(u.x)), nil);
-	} exception {
-	"js:throw" =>
-		return (nil, "cannot resolve module " + spec + ": " + showexc(thrown));
+	for(i := 0; i < len d; i += 3) {
+		x := int d[i] << 16;
+		if(i + 1 < len d)
+			x |= int d[i+1] << 8;
+		if(i + 2 < len d)
+			x |= int d[i+2];
+		r[len r] = c[(x >> 18) & 63];
+		r[len r] = c[(x >> 12) & 63];
+		if(i + 1 < len d)
+			r[len r] = c[(x >> 6) & 63];
+		else
+			r[len r] = '=';
+		if(i + 2 < len d)
+			r[len r] = c[x & 63];
+		else
+			r[len r] = '=';
 	}
-}
-
-pageloader(referrer, spec: string): (string, string, string)
-{
-	(url, rerr) := modresolve(referrer, spec);
-	if(rerr != nil)
-		return (nil, nil, rerr);
-	f: ref Fetched;
-	if((mf := modfetchof(url)) != nil) {
-		if(!mf.got) {
-			<-mf.done;
-			mf.got = 1;
-		}
-		f = mf.f;
-	} else {
-		jarflush();
-		f = webget(0, "GET", url, nil, nil);
-	}
-	if(f.err != nil)
-		return (nil, nil, "cannot load module " + spec + ": " + f.err);
-	if(f.status != 200 && f.status != 0)
-		return (nil, nil, sys->sprint("cannot load module %s: %d %s", spec, f.status, f.statustext));
-	return (f.url, jslex->utf16(f.body), nil);
+	return r;
 }
 
 dn_random(nil: V, a, n: int, nil: V, nil: int): V
@@ -2244,7 +2500,10 @@ reads(method: string): int
 dn_fetchsync(nil: V, a, n: int, nil: V, nil: int): V
 {
 	jarflush();
-	f := webget(0, "GET", jsarg(a, n, 0), nil, nil);
+	hdr: string;
+	if(n > 1)
+		hdr = jsarg(a, n, 1);	# (importScripts': a classic script's mode)
+	f := webget(0, "GET", jsarg(a, n, 0), hdr, nil);
 	if(f.err != nil)
 		return objv(arrayof(array[] of {inum(0), strv(f.err)}));
 	return objv(arrayof(array[] of {inum(f.status), strv(f.ctype),
@@ -2261,6 +2520,7 @@ webget(id: int, method, url, hdr: string, body: array of byte): ref Fetched
 		if(f.err == nil) {
 			f.status = 200;
 			f.statustext = "OK";
+			f.header = "Content-Type: " + f.ctype + "\r\n";
 		}
 	"file" =>
 		path := rest;
@@ -2317,6 +2577,11 @@ dataurl(s: string): (string, array of byte, string)
 	}
 	if(meta == "")
 		meta = "text/plain;charset=US-ASCII";
+	else if(meta[0] == ';')
+		meta = "text/plain" + meta;
+	for(i = 0; i < len meta; i++)
+		if(meta[i] < ' ')
+			meta[i] = ' ';	# (it goes in a header)
 	raw := pctdecode(data);
 	if(!b64)
 		return (meta, raw, nil);
@@ -2411,7 +2676,9 @@ webfsget(f: ref Fetched, method, hdr: string, body: array of byte)
 			f.err = sys->sprint("webfs: method %s: %r", method);
 			return;
 		}
-		if(body != nil) {
+		# a body goes only with a request maysend was asked about: one
+		# that reads (a HEAD, or a GET in another case) carries none
+		if(body != nil && !reads(method)) {
 			pfd := sys->open(dir + "/postbody", Sys->OWRITE);
 			if(pfd == nil || sys->write(pfd, body, len body) != len body) {
 				f.err = sys->sprint("webfs postbody: %r");

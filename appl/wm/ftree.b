@@ -153,6 +153,8 @@ Node: adt {
 	nunion:		int;		# number of union layers (0 = not a union)
 	unionlayers:	list of ref NsOp;	# union layers if > 1
 	isdevice:	int;		# 1 = kernel device (#X path)
+
+	dir:		ref Sys->Dir;	# as it was read, or nil
 };
 
 # ---------- Global state ----------
@@ -211,6 +213,7 @@ PROMPT_BIND_FLAGS: con 3;
 PROMPT_REMOVE: con 4;
 promptmode := 0;
 bindsrc_pending := "";		# stash source path during bind flow
+bindtarget := "";		# the folder the bind prompt names
 rmpending := "";		# the path Remove asks about
 
 # ---------- Initialisation ----------
@@ -344,8 +347,11 @@ init(ctxt: ref Draw->Context, argv: list of string)
 		if(c != nil && len c > 0 && c[0] == '!')
 			redraw();
 	key := <-top.ctxt.kbd =>
-		if(prompting)
+		if(prompting) {
+			# a click on the tree took the keys from the prompt
+			tk->cmd(top, "focus .prompt");
 			tk->keyboard(top, key);
+		}
 		else
 			handlekey(key);
 	p := <-top.ctxt.ptr =>
@@ -439,8 +445,9 @@ handleaction(a: string)
 	"promptdone" =>
 		val := tk->cmd(top, ".prompt get");
 		endprompt();
-		handleprompt(val);
+		mode := promptmode;
 		promptmode = PROMPT_NONE;
+		handleprompt(mode, val);	# may ask again
 		redraw();
 	"promptcancel" =>
 		endprompt();
@@ -596,9 +603,9 @@ handlekey(key: int)
 	redraw();
 }
 
-handleprompt(val: string)
+handleprompt(mode: int, val: string)
 {
-	case promptmode {
+	case mode {
 	PROMPT_GOTO =>
 		gotopath(val);
 	PROMPT_BIND_SRC =>
@@ -608,7 +615,7 @@ handleprompt(val: string)
 			beginprompt("Flags [-b|-a|-bc]:");
 		}
 	PROMPT_BIND_FLAGS =>
-		dobind(bindsrc_pending, val);
+		dobind(bindsrc_pending, bindtarget, val);
 		bindsrc_pending = "";
 	PROMPT_REMOVE =>
 		if(val == "yes" || val == "y")
@@ -623,7 +630,7 @@ handleprompt(val: string)
 beginprompt(label: string)
 {
 	prompting = 1;
-	tk->cmd(top, sys->sprint(".status configure -text {%s}", label));
+	tk->cmd(top, ".status configure -text " + tk->quote(label));
 	tk->cmd(top, ".prompt delete 0 end");
 	tk->cmd(top, "pack .prompt -side bottom -fill x");
 	tk->cmd(top, "focus .prompt");
@@ -1078,6 +1085,7 @@ startbind()
 	target := n.path;
 	if(!n.isdir)
 		target = dirof(n.path);
+	bindtarget = target;
 	promptmode = PROMPT_BIND_SRC;
 	beginprompt("Bind src (onto " + target + "):");
 }
@@ -1088,16 +1096,10 @@ startgoto()
 	beginprompt("Path:");
 }
 
-dobind(src, flagstr: string)
+# nil, or why not
+dobind(src, target, flagstr: string): string
 {
-	if(selected < 0 || selected >= nvisible)
-		return;
-	ni := visible[selected];
-	n := nodes[ni];
-	target := n.path;
-	if(!n.isdir)
-		target = dirof(n.path);
-
+	err: string;
 	flags := Sys->MREPL;
 	for(i := 0; i < len flagstr; i++) {
 		case flagstr[i] {
@@ -1108,18 +1110,21 @@ dobind(src, flagstr: string)
 	}
 	rc := sys->bind(src, target, flags);
 	if(rc < 0) {
-		setstatus(sys->sprint("bind failed: %r"));
+		err = sys->sprint("bind failed: %r");
+		setstatus(err);
 	} else {
 		setstatus(sys->sprint("bound %s on %s", src, target));
-		# Refresh namespace and tree: the folder bound on, which for a
-		# file is its parent
+		# Refresh namespace and tree: the folder bound on, if shown
 		loadnamespace();
-		if(!n.isdir && n.parent >= 0)
-			ni = n.parent;
-		refreshsubtree(ni);
+		for(ni := 0; ni < nnodes; ni++)
+			if(pathmatch(nodes[ni].path, target)) {
+				refreshsubtree(ni);
+				break;
+			}
 		annotatenodes();
 	}
 	redraw();
+	return err;
 }
 
 unmountselected()
@@ -1136,11 +1141,14 @@ unmountselected()
 	dounmount(n.path);
 }
 
-dounmount(path: string)
+# nil, or why not
+dounmount(path: string): string
 {
+	err: string;
 	rc := sys->unmount(nil, path);
 	if(rc < 0) {
-		setstatus(sys->sprint("unmount %s: %r", path));
+		err = sys->sprint("unmount %s: %r", path);
+		setstatus(err);
 	} else {
 		setstatus("unmounted " + path);
 		loadnamespace();
@@ -1148,6 +1156,7 @@ dounmount(path: string)
 		annotatenodes();
 	}
 	redraw();
+	return err;
 }
 
 # ---------- Copy, paste, remove (upstream's) ----------
@@ -1184,13 +1193,22 @@ pasteselected()
 	warningch := chan of (string, chan of int);
 	finishedch := chan of string;
 	spawn cptree->copyproc(cpfile, n.path, progressch, warningch, finishedch);
+	nwarn := 0;
+	warned := "";
 loop:	for(;;) alt {
 	m := <-progressch =>
 		setstatus(m);
 	(m, r) := <-warningch =>
-		setstatus("warning: " + m);
+		if(nwarn++ == 0)
+			warned = m;
 		r <-= 1;
 	m := <-finishedch =>
+		# what was not copied is said, not lost behind the end
+		if(m == nil && nwarn > 0) {
+			m = "not all copied: " + warned;
+			if(nwarn > 1)
+				m += sys->sprint(" (and %d more)", nwarn - 1);
+		}
 		setstatus(m);
 		break loop;
 	}
@@ -1258,7 +1276,7 @@ addnode(path, name: string, depth, isdir, parent: int): int
 		nodes = newnodes;
 	}
 	n := ref Node(path, name, depth, isdir, 0, 0, big 0, 0, 0, parent,
-		nil, "", "", 0, nil, 0);
+		nil, "", "", 0, nil, 0, nil);
 	idx := nnodes;
 	nodes[idx] = n;
 	nnodes++;
@@ -1309,7 +1327,7 @@ loadchildren(pi: int)
 			childpath := joinpath(p.path, d.name);
 			nodes[j] = ref Node(childpath, d.name, p.depth + 1,
 				1, 0, d.mode, big d.length, 0, 0, pi,
-				nil, "", "", 0, nil, 0);
+				nil, "", "", 0, nil, 0, d);
 			j++;
 		}
 	}
@@ -1320,7 +1338,7 @@ loadchildren(pi: int)
 			childpath := joinpath(p.path, d.name);
 			nodes[j] = ref Node(childpath, d.name, p.depth + 1,
 				0, 0, d.mode, big d.length, 0, 0, pi,
-				nil, "", "", 0, nil, 0);
+				nil, "", "", 0, nil, 0, d);
 			j++;
 		}
 	}
@@ -1381,9 +1399,30 @@ expandsubtree(ni: int)
 	for(i := ni + 1; i < nnodes; i++) {
 		if(nodes[i].depth <= n.depth)
 			break;
-		if(nodes[i].isdir)
+		# a folder that is one of those it is in has no bottom
+		if(nodes[i].isdir && !inself(i))
 			expand(i);
 	}
+}
+
+# Is the folder one of those it is in (a link or a bind to one)?
+inself(ni: int): int
+{
+	d := nodes[ni].dir;
+	if(d == nil)
+		return 0;
+	for(pi := nodes[ni].parent; pi >= 0; pi = nodes[pi].parent) {
+		p := nodes[pi].dir;
+		if(p == nil) {
+			(ok, sd) := sys->stat(nodes[pi].path);
+			if(ok < 0)
+				continue;
+			p = nodes[pi].dir = ref sd;
+		}
+		if(p.qid.path == d.qid.path && p.dtype == d.dtype && p.dev == d.dev)
+			return 1;
+	}
+	return 0;
 }
 
 collapseall()
@@ -1608,7 +1647,7 @@ redraw()
 	topset = 0;
 	tk->cmd(top, ".main.lb delete 0 end");
 	for(i := 0; i < nvisible; i++)
-		tk->cmd(top, sys->sprint(".main.lb insert end {%s}", rowtext(nodes[visible[i]])));
+		tk->cmd(top, ".main.lb insert end " + tk->quote(rowtext(nodes[visible[i]])));
 	recalcvislines();
 	clamptop();
 	tk->cmd(top, sys->sprint(".main.lb yview %d", topline));
@@ -1637,7 +1676,7 @@ updatestatus()
 	}
 	if(statusmsg != "")
 		right = statusmsg;
-	tk->cmd(top, sys->sprint(".status configure -text {%s    -    %s}", left, right));
+	tk->cmd(top, ".status configure -text " + tk->quote(left + "    -    " + right));
 }
 
 # Set a transient right-hand status message.
@@ -1678,18 +1717,19 @@ fmtsize(n: big): string
 
 # ---------- Navigation ----------
 
-gotopath(path: string)
+# nil, or why not
+gotopath(path: string): string
 {
 	if(path == nil || len path == 0)
-		return;
+		return nil;
 	(ok, d) := sys->stat(path);
 	if(ok < 0) {
 		setstatus(path + ": not found");
-		return;
+		return path + ": not found";
 	}
 	if(!(d.mode & Sys->DMDIR)) {
 		openfile(path);
-		return;
+		return nil;
 	}
 	rootpath = path;
 	nnodes = 0;
@@ -1705,6 +1745,7 @@ gotopath(path: string)
 	topline = 0;
 	topset = 1;
 	tkclient->settitle(top, "ftree — " + rootpath);
+	return nil;
 }
 
 # ---------- Helpers ----------
@@ -1915,8 +1956,7 @@ ftreecmd(cmd: string): (int, string)
 	"cd" or "goto" =>
 		if(toks == nil)
 			return (0, "usage: " + verb + " ...");
-		gotopath(hd toks);
-		return (1, nil);
+		return (1, gotopath(hd toks));
 	"select" =>
 		if(toks == nil)
 			return (0, "usage: " + verb + " ...");
@@ -1965,21 +2005,18 @@ ftreecmd(cmd: string): (int, string)
 			if(toks != nil)
 				flagstr = hd toks;
 		}
-		# Find or select target
+		# Select target, if it is shown
 		for(i := 0; i < nvisible; i++) {
 			if(nodes[visible[i]].path == target) {
 				selected = i;
 				break;
 			}
 		}
-		bindsrc_pending = src;
-		dobind(src, flagstr);
-		return (1, nil);
+		return (1, dobind(src, target, flagstr));
 	"unmount" =>
 		if(disallow || toks == nil)
 			return (0, ftreerefusal(verb));
-		dounmount(hd toks);
-		return (1, nil);
+		return (1, dounmount(hd toks));
 	"scroll" =>
 		if(toks == nil)
 			return (0, "usage: " + verb + " ...");

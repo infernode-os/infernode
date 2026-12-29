@@ -31,6 +31,7 @@ SYSMODULES=\
 	web/browser.m\
 	web/charonfs.m\
 	formatter.m\
+	animimage.m\
 
 DISBIN=$ROOT/dis/xenith/render
 

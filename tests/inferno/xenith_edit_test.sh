@@ -12,13 +12,16 @@
 #   - Xenith must be running
 #   - /mnt/xenith must be mounted
 #
-# tests/host/xenith_edit_test.sh starts Xenith and runs this.
+# tests/host/xenith_edit_test.sh starts Xenith and runs this, and
+# tests/host/acme_edit_test.sh Acme, whose windows have no xdata file:
+# the addresses are Xenith's alone.
 #
 # Expected strings are compared with ~, so they hold none of * ? [.
 
 load std
 
 XENITH=/mnt/xenith
+if {ftest -f /mnt/acme/new/ctl} {XENITH=/mnt/acme}
 
 if {! ftest -f $XENITH/new/ctl} {
 	raise 'skip:Xenith not mounted at /mnt/xenith'
@@ -60,6 +63,9 @@ fn check {
 # addr: the text an address selects in TEXT
 fn addr {
 	# addr name address want
+	if {ftest -f $W/xdata} {addr1 $*}
+}
+fn addr1 {
 	setbody $TEXT
 	echo -n $2 > $W/addr
 	x="{cat $W/xdata}
@@ -189,6 +195,38 @@ gamma delta
 end
 '
 
+# text on lines of its own, to one with a dot: that line went in too, as
+# a NUL and a newline
+edit 'append lines' '1a
+one
+.x
+.' 'alpha
+one
+.x
+beta
+gamma delta
+12 apples and 345 pears
+end
+'
+edit 'change to lines' '2,$c
+two
+.' 'alpha
+two
+'
+edit 'insert no lines' '1i
+.' $TEXT
+
+# a number past an int was taken for a small one: this deleted line 1
+edit 'line 2^32+1' '4294967297d' $TEXT
+edit 'character 2^32' '#4294967296,#5d' $TEXT
+setbody $TEXT
+echo -n '#0' > $W/addr
+echo -n 4294967297 > $W/addr >[2] /dev/null
+if {ftest -f $W/xdata} {
+	x="{cat $W/xdata}
+	check 'address line 2^32+1' $x ''
+}
+
 # y selects what lies between the matches
 setbody 'a1b22c'
 echo ',y/[0-9]+/c/-/' > $W/edit
@@ -259,6 +297,30 @@ gamma delta
 12 apples and 345 pears
 end
 '
+
+# a change on every line of a large file: the list of matches was copied for
+# each, and Xenith stood still for over a minute at 60000 (this took 35 s)
+{for i in 0 1 2 3 4 5 6 7 8 9 {echo 'the quick'}} > /tmp/xeditlarge
+for i in 1 2 3 {
+	f=/tmp/xeditlarge
+	cat $f $f $f $f $f $f $f $f $f $f $f $f $f $f $f $f > $f.n
+	mv $f.n $f
+}
+echo -n , > $W/addr
+cat /tmp/xeditlarge > $W/data
+rm -f /tmp/xeditlarge
+echo ',s/q/Q/g' > $W/edit &
+apid=$apid
+done=no
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 {
+	if {~ $done no} {
+		sleep 1
+		if {! ftest -d /prog/$apid} {done=yes}
+	}
+}
+check 'edit every line of a large file' $done yes
+n=`{grep 'the Quick' $W/body | wc -l}
+check 'each changed' $"n 40960
 
 # a pipe command while the window's rdsel is open, as the command before
 # in an x can still have it: the command had no input, and its text went

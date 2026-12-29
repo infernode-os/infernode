@@ -18,6 +18,11 @@ implement LimboGlobalcallTest;
 # the global holds the value assigned, under -c0 and -c1 (run by
 # tests/host/limbo_stale_test.sh), with both compilers.
 #
+# And an array made from what it replaces: a = array[] of {a[1], a[0]}
+# put the new array in a before its elements were computed, so they
+# were read from it (zeros, nils), whatever a was: a local, a global,
+# a member, an element, or set by an inlined call.
+#
 
 include "sys.m";
 	sys: Sys;
@@ -177,6 +182,58 @@ testPlain(t: ref T)
 	t.assertseq(l.s, "l", "local l.s");
 }
 
+P: adt {
+	v:	array of int;
+};
+ga: array of int;
+
+swap(x: array of int): array of int
+{
+	return array[] of {x[1], x[0]};
+}
+
+seta(): int
+{
+	ga = array[] of {7, 7};
+	return 5;
+}
+
+check2(t: ref T, what: string, a: array of int, x, y: int)
+{
+	t.asserteq(len a, 2, what + ": length");
+	t.asserteq(a[0], x, what + ": [0]");
+	t.asserteq(a[1], y, what + ": [1]");
+}
+
+testArray(t: ref T)
+{
+	x := array[] of {1, 2};
+	x = array[] of {x[1], x[0]};
+	check2(t, "x = {x[1], x[0]}", x, 2, 1);
+	x = swap(x);
+	check2(t, "x = swap(x)", x, 1, 2);
+	x = array[2] of {* => len x + x[1]};
+	check2(t, "x = {* => len x + x[1]}", x, 4, 4);
+	p := ref P(array[] of {3, 4});
+	p.v = array[] of {p.v[1], p.v[0]};
+	check2(t, "p.v = {p.v[1], p.v[0]}", p.v, 4, 3);
+	aa := array[] of {array[] of {1, 2}, nil};
+	aa[0] = array[] of {aa[0][1], aa[0][0]};
+	check2(t, "aa[0] = {aa[0][1], aa[0][0]}", aa[0], 2, 1);
+	ga = array[] of {1, seta()};
+	check2(t, "ga = {1, seta()}", ga, 1, 5);
+	ga = array[] of {ga[1], ga[0]};
+	check2(t, "ga = {ga[1], ga[0]}", ga, 5, 1);
+	r := array[] of {1.0, 2.0, 3.0};
+	for(i := 0; i < 3; i++)
+		r = array[] of {r[1], r[2], r[0] * 2.0};
+	t.assert(r[0] == 2.0 && r[1] == 4.0 && r[2] == 6.0, sys->sprint("reals turned round: %g %g %g", r[0], r[1], r[2]));
+	s := array[] of {"a", "b"};
+	s = array[] of {s[1] + s[0], s[0]};
+	t.assertseq(s[0], "ba", "strings: [0]");
+	t.assertseq(s[1], "a", "strings: [1]");
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -195,6 +252,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Inlined", testInlined);
 	run("Return", testReturn);
 	run("Plain", testPlain);
+	run("Array", testArray);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

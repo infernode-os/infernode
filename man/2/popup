@@ -1,0 +1,43 @@
+.TH POPUP 2
+.SH NAME
+popup: post \- pop up a menu of strings
+.SH SYNOPSIS
+.EX
+include "popup.m";
+popup := load Popup Popup->PATH;
+
+init:  fn();
+post:  fn(win: ref Tk->Toplevel, p: Draw->Point,
+          a: array of string, n: int): chan of int;
+.EE
+.SH DESCRIPTION
+.B Popup
+pops up a menu.
+A button that offers a choice of values is better made with Tk's own
+.IR choicebutton (9).
+.PP
+.B Init
+must be called once, before
+.BR post .
+.PP
+.B Post
+pops up a menu of the strings
+.I a
+in the Tk toplevel
+.IR win ,
+placed so that item
+.I n
+is at
+.IR p ,
+and returns a channel.
+When the menu has gone, the index of the item chosen is sent on the channel,
+or -1 if none was.
+The application must go on passing pointer events to
+.I win
+meanwhile, or the menu has none.
+.SH SOURCE
+.B /appl/lib/popup.b
+.SH SEE ALSO
+.IR tk (2),
+.IR choicebutton (9),
+.IR menu (9)

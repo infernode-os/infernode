@@ -249,6 +249,29 @@ vectors(const char *file)
 	}
 
 	/*
+	 * a digest is written into as many bytes as it is long and no
+	 * more: into a block of exactly that (the sanitizer's to watch),
+	 * and with a byte after it that stays as it was
+	 */
+	{
+		static struct { int len; void (*f)(const uchar*, ulong, uchar*); char *name; } d[] = {
+			{32, sha3_256, "SHA3-256"},
+			{64, sha3_512, "SHA3-512"},
+			{32, keccak256, "Keccak-256"},
+		};
+		uchar *exact, guard[65];
+
+		for(i = 0; i < 3; i++){
+			exact = malloc(d[i].len);
+			d[i].f(big, 100, exact);
+			memset(guard, 0xA5, sizeof guard);
+			d[i].f(big, 100, guard);
+			check(memcmp(exact, guard, d[i].len) == 0 && guard[d[i].len] == 0xA5, "a digest written past its length", i);
+			free(exact);
+		}
+	}
+
+	/*
 	 * out of turn (libsec.h): a squeeze with no finalize finalizes
 	 * first, and an absorb after a finalize takes nothing
 	 */

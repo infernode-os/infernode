@@ -3,8 +3,18 @@
 **Purpose:** Document how InferNode differs from canonical Inferno® OS
 
 **Reference:** https://github.com/inferno-os/inferno-os (standard Inferno®).
-The upstream import this tree started from is commit `46439007c`
-("20060303-partial") in this repository's history.
+This repository is a fork of it and contains all of its history up to
+`c7ebd2813` (13 August 2025), the last upstream commit here. **Compare with
+that commit** to see what InferNode has changed. The history begins with
+`46439007c` ("20060303-partial"), the first import, nineteen years older.
+
+The working files are not all from August 2025. The migration commit
+`e3914b1c7` (21 January 2026) copied in a tree whose version stamp is 28
+September 2012, over the fork. In `appl`, `module`, `lib9`, `libinterp`,
+`emu/port`, `libdraw`, `limbo` and `man`, 499 of the files it left had been
+changed upstream since 2006: 301 of them were still the 2025 version after it,
+75 were back at the 2006 one, and 123 were neither. Upstream fixes lost that
+way are being restored one at a time.
 
 ## High-Level Differences
 
@@ -27,9 +37,9 @@ The upstream import this tree started from is commit `46439007c`
 
 ## Directory Structure Differences
 
-### Present in the upstream import, absent here
+### Present upstream, absent here
 
-**Application categories:** `appl/alphabet/`, `appl/collab/`, `appl/demo/`,
+**Application categories:** `appl/collab/`, `appl/demo/`,
 `appl/ebook/`, `appl/spree/`, `appl/tiny/`
 
 **Libraries:** `libprefab/`, `libfreetype/`, `liblogfs/`, `libnandfs/`,
@@ -48,8 +58,8 @@ The upstream import this tree started from is commit `46439007c`
 - `appl/veltro/` — Veltro AI agent system
 - `appl/xenith/` — Xenith text environment (Acme fork)
 - `appl/matrix/` — Matrix compositional module runtime
-- `appl/mpeg/` — MPEG decoding
-- `os/` — native kernels: `os/arm64` and `os/riscv64` (architecture),
+- `os/` — upstream has native kernels too, for other machines (`os/pc`,
+  `os/sa1110`, `os/mpc` and more, not here). Added: `os/arm64` and `os/riscv64` (architecture),
   `os/port` (portable kernel), boards `os/bcm2837` (Raspberry Pi 3B+),
   `os/bcm2711` (Pi 4B), `os/bcm2712` (Pi 5), `os/virt` and `os/riscvvirt`
   (QEMU), `os/mpfs`
@@ -58,14 +68,16 @@ The upstream import this tree started from is commit `46439007c`
 - `formal-verification/` — TLA+, SPIN and CBMC models
 - `docs/`, `tests/` — documentation and the test suites
 
-The upstream import also tracked compiled bytecode in `dis/`. Here `dis/` is a
+Upstream also tracks compiled bytecode in `dis/`. Here `dis/` is a
 build product and is not tracked; see [QUICKSTART.md](../QUICKSTART.md).
+
+Moved: MPEG decoding is in `appl/mpeg/`, upstream's in `appl/wm/mpeg/`.
 
 ## lib/sh/profile
 
 **Standard Inferno®:** one line, `# emu sh initialisation here`.
 
-**InferNode:** about 340 lines. On macOS, Linux and Windows it:
+**InferNode:** about 600 lines. On macOS, Linux and Windows it:
 - mounts the host filesystem at `/n/local` with `trfs` and sets `home` to the
   host home directory;
 - union-binds the durable overlay in `~/.infernode` over `/usr`, `/lib/ndb`,
@@ -79,9 +91,9 @@ and the overlay already in place.
 
 ## Utilities
 
-`appl/cmd/` has about 210 `.b` files at its top level (more in subdirectories),
-against 157 in the upstream import. Additions include `llmsrv`, `lucifer` and
-its zone programs, `trfs`, `mail9p`, `auditfs` and `nsaudit`.
+`appl/cmd/` has 237 `.b` files at its top level (more in subdirectories),
+against 159 upstream. Additions include `llmsrv`, `lucifer` and
+its zone programs, `mail9p`, `auditfs` and `nsaudit`.
 
 ## Graphics
 
@@ -103,24 +115,23 @@ algorithms (ML-KEM, ML-DSA and SLH-DSA in `libsec/`, with keyring support in
 [CRYPTO-MODERNIZATION.md](CRYPTO-MODERNIZATION.md).
 
 Several of the changes are on the wire, and **an InferNode node cannot make an
-encrypted connection to standard Inferno®**, nor to an InferNode older than
-0.10.1:
+encrypted connection to standard Inferno®**, nor to an InferNode of release
+0.12.1 or older:
 
 - **Authentication** (`Keyring->auth`, the Station-to-Station handshake) is
-  protocol version 2: hybrid Diffie-Hellman and ML-KEM, its transcript signed
-  over SHA-256. Version 1 peers are refused.
+  protocol version 3: Diffie-Hellman and ML-KEM-1024 together, with ML-DSA-87
+  keys, the exchange signed over SHA-384. Peers of versions 1 and 2 are
+  refused.
 - **`ssl(3)`** offers `aes_256_gcm` (the default) and `hmac_sha384` (integrity
   alone), nothing else; `sha256`, `aes_128_cbc`, `aes_256_cbc` and the padded
   record are gone. Each direction has its own secret (`ssl(2)`'s
   `secrets`).
-- **`9cpu`, `import` and `9export`** talk to Plan 9, and authenticated with
-  its p9sk1, whose tickets are DES. DES is gone, and with it factotum's
-  `p9any` and `p9sk1` (and `auth9`, `oldauth` and `$Crypt`): factotum
-  refuses a start for either, saying so. `9cpu` is removed (both of its
-  methods were Plan 9's); `import -A` and `9export -A` (no authentication,
-  clear text) are what is left, and `mount -9`, `Factotum->mount`,
-  `Styxpersist`'s re-authentication and namespace(6)'s `import` and
-  `mount -9` are gone.
+- **Plan 9 and 9front.** Upstream authenticated to Plan 9 with p9sk1, whose
+  tickets are DES. DES is gone, and with it p9sk1, `auth9`, `oldauth` and
+  `$Crypt`, `mount -9`, `Factotum->mount`, `Styxpersist`'s
+  re-authentication and namespace(6)'s `import` and `mount -9`. `import -A`
+  and `9export -A` use no authentication and clear text. Added: 9front's
+  dp9ik, through factotum's `p9any`, for rcpu(1) and `rimport`.
 - **`crypt(1)`** uses AES-256-GCM with PBKDF2-HMAC-SHA-384 and a salt per
   file, not upstream's `md5/ideacbc`.
 - **Random numbers** come from NIST's HMAC_DRBG with SHA-512 (SP 800-90A) in

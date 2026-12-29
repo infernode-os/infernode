@@ -321,6 +321,20 @@ testLookupsAllOne(t: ref T)
 	intime(t, "names of lookups", sfnt(with(l, "GSUB", layout(1, 1, 1, 5000, 9000))), "ttf");
 	intime(t, "subtables", sfnt(with(l, "GPOS", layout(2, 20, 9000, 1, 1))), "ttf");
 	intime(t, "alternates", sfnt(with(l, "GSUB", alternates(9000, 9000))), "ttf");
+	intime(t, "components", sfnt(with(l, "GSUB", components(300, 300, 9000))), "ttf");
+}
+
+# one lookup of ns ligature sets, all one, of nl ligatures, all one, of
+# nc components
+components(ns, nl, nc: int): array of byte
+{
+	set := 6 + 2*ns;
+	sub := cat(words(1 :: 0 :: ns :: nil) :: times(u16(set), ns) ::
+		u16(nl) :: times(u16(2 + 2*nl), nl) ::
+		words(1 :: nc :: nil) :: times(u16(16rfff0), nc) :: nil);
+	fl := cat(u16(1) :: array of byte "liga" :: words(8 :: 0 :: 1 :: 0 :: nil) :: nil);
+	return cat(u32(16r10000) :: words(0 :: 10 :: 10 + len fl :: nil) :: fl ::
+		words(1 :: 4 :: 4 :: 0 :: 1 :: 8 :: nil) :: sub :: nil);
 }
 
 # a layout whose variations give each of n features another list, all

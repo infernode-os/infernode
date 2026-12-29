@@ -16,8 +16,17 @@ tools/ref/wptgate.py --flaky tools/ref/baseline/wpt-flaky.txt \
 	tools/ref/baseline/wpt-results.txt.gz tmp/wpt/results.txt
 ```
 
+A test that needs a person's hand (`test_driver.click`, `bless`, and
+`Actions` of the pointer and the wheel) has one: `testdriver-vendor.js`
+asks wptrun for it, `tests/charonbatch.b` does it to the session
+(`clickat`, `hover`, `wheel`) and says when it is done. Keys are not
+typed.
+
+A `-print` test is set for WPT's paper (5 inches by 3, margins of half an
+inch) by `charonbatch -p`, and its pages, one under another, compared.
+
 **The gate.** WPT is pinned: `wpt-commit` is the commit, `wpt-suites`
-the directories held to (about 14,000 reftests), `wpt-paths` what their
+the directories held to (about 31,000 tests), `wpt-paths` what their
 tests load, and `wpt-fetch.sh` checks out exactly that (by the commit's
 hash, which git checks every object against).
 `baseline/wpt-results.txt.gz` is a run at that commit; `wptgate.py`
@@ -51,6 +60,31 @@ first, noting those that were blank passes.  `wptdiff.py wptroot test`
 renders one test and its reference: test | reference | differences.
 `wptserve.py wptroot` serves the tree as wptrun does (XHTML as XHTML,
 `?pipe=status(N)`), for looking at tests by hand.
+
+**Asked by script: WPT's testharness.js tests.** The same directories
+hold 15,000 pages whose script asks the browser (`getComputedStyle`, an
+element's box, the DOM) and checks the answer. `wptjs.py` loads each in a
+browser session with testharness.js unchanged; `testharnessreport.js`,
+the file WPT leaves for a browser's maker, posts its results.
+
+```sh
+tools/ref/wptjs.py -j 4 tmp/wptsrc $(grep -v '^#' tools/ref/wpt-suites)
+tools/ref/wptjsgate.py --flaky tools/ref/baseline/wptjs-flaky.txt \
+	tools/ref/baseline/wptjs tmp/wptjs/results.txt
+tests/charon/grind/jsgaps.py            # beside Chrome's and Edge's
+```
+
+`results.txt` has a line for each subtest, `messages.txt` what each
+failure said. The gate is the reftests', by subtest. Not run, and
+counted in `summary.txt`: pages that need https, a worker's own page,
+and a person's hand.
+
+**The language: test262.** `test262-fetch.sh tmp/test262` checks out the
+commit `test262-commit` pins; `test262.py run tmp/test262` runs it on
+Charon's engine (`tests/js/t262.b`, which says what is skipped) and
+`test262.py gate tmp/test262-out` fails if a test fails that is not in
+`baseline/test262-fails.txt.gz`, or fewer were run
+(`.github/workflows/test262.yml`).
 
 **Real sites, no network: the corpus.** `corpus.py` holds Charon to
 real sites that need no site to answer: documentation and project sites

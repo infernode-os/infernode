@@ -1901,10 +1901,14 @@ translate(char *in, char *out, char *dbg)
 	nfns = 0;
 	descriptors = nil;
 
-	if(bout != nil)
-		Bterm(bout);
-	if(bsym != nil)
-		Bterm(bsym);
+	if(bout != nil && Bterm(bout) < 0){
+		fprint(2, "can't write %s\n", out);
+		errors++;
+	}
+	if(bsym != nil && Bterm(bsym) < 0){
+		fprint(2, "can't write %s\n", dbg);
+		errors++;
+	}
 	toterrors += errors;
 	if(errors && bout != nil)
 		remove(out);

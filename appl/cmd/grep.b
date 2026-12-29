@@ -99,6 +99,8 @@ init(nil: ref Context, argv: list of string)
 				matched += grep(re, f, hd argv);
 		}
 	}
+	if (nerr)
+		raise "fail:errors";
 	if (!matched)
 		raise "fail:no matches";
 }
@@ -108,6 +110,8 @@ usage()
 	sys->fprint(stderr, "usage: grep [-lnviLs] pattern [file...]\n");
 	raise "fail:usage";
 }
+
+nerr := 0;		# files not read to their ends
 
 grep(re: Re, f: ref Iobuf, file: string): int
 {
@@ -127,26 +131,40 @@ grep(re: Re, f: ref Iobuf, file: string): int
 			matched = 1;
 			if(lflag || sflag) {
 				if (!sflag)
-					sys->print("%s\n", file);
+					out(sys->sprint("%s\n", file));
 				return matched;
 			}
 			if (!Lflag) {
 				if(nflag)
 					if(multi)
-						sys->print("%s:%d: %s\n", file, line, t);
+						out(sys->sprint("%s:%d: %s\n", file, line, t));
 					else
-						sys->print("%d:%s\n", line, t);
+						out(sys->sprint("%d:%s\n", line, t));
 				else
 					if(multi)
-						sys->print("%s: %s\n", file, t);
+						out(sys->sprint("%s: %s\n", file, t));
 					else
-						sys->print("%s\n", t);
+						out(sys->sprint("%s\n", t));
 			}
 		}
 	}
+	if(f.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "grep: error reading %s: %r\n", file);
+		nerr++;
+		return matched;
+	}
 	if (Lflag && matched == 0 && !sflag)
-		sys->print("%s\n", file);
+		out(sys->sprint("%s\n", file));
 	return matched;
+}
+
+# print, or end saying why it could not
+out(s: string)
+{
+	if(sys->print("%s", s) < 0){
+		sys->fprint(sys->fildes(2), "grep: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 tolower(s: string): string

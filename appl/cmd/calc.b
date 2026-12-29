@@ -123,8 +123,11 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	popscope();
 	popscope();
+	if(readerr)
+		raise "fail:read error";
 }
 
+readerr: int;
 bits: int;
 debug: int;
 strict: int;
@@ -564,8 +567,13 @@ getc(): int
 	if((c := bufc) != None)
 		bufc = None;
 	else if(bin != nil){
-		if((c = bin.getc()) < 0)
-			c = Eof;		# or an error
+		if((c = bin.getc()) < 0){
+			if(c == Bufio->ERROR && !readerr){
+				sys->fprint(sys->fildes(2), "calc: read error: %r\n");
+				readerr = 1;
+			}
+			c = Eof;
+		}
 	}
 	else{
 		if(garg == nil){
@@ -2559,7 +2567,10 @@ printnum(v: real, s: string)
 	base := int pbase.val;
 	if(!isinteger(pbase.val) || base < 2 || base > 36)
 		base = 10;
-	sys->print("%s%s", cvt(v, base), s);
+	if(sys->print("%s%s", cvt(v, base), s) < 0){
+		sys->fprint(sys->fildes(2), "calc: write error: %r\n");
+		raise "fail:write error";
+	}
 	if(bits){
 		r := array[1] of real;
 		b := array[8] of byte;

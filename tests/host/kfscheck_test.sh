@@ -22,6 +22,7 @@ name=${dir##*/}
 dd if=/dev/zero of="$dir/k.img" bs=1048576 count=64 2>/dev/null
 
 out=$(with_timeout 60 "$EMU" -c0 -r"$ROOT" /dis/sh.dis -c "
+load std
 mkdir /$name/mnt
 mount -c {disk/kfs -r -n kfscheck /$name/k.img} /$name/mnt
 echo hello > /$name/mnt/a
@@ -33,6 +34,12 @@ echo x | dd -of /$name/mnt/b -bs 1024 -oseek 2097157
 echo again > /$name/mnt/b
 cat /$name/mnt/b | sed 's/^/AFTERFARWRITE /'
 dd -if /$name/mnt/a -bs 1024 -iseek 2097157 -count 1 | wc -c | sed 's/^ */FARREAD /'
+unmount /$name/mnt
+sleep 1
+mount -c {disk/kfs -R -n kfscheck /$name/k.img} /$name/mnt
+for(f in c d f t w){ disk/kfscmd -n kfscheck 'check '^\$f; echo RONLY \$f '='^\$status }
+disk/kfscmd -n kfscheck 'check q'
+cat /$name/mnt/b | sed 's/^/AFTERRONLY /'
 echo halt > /dev/sysctl" 2>&1)
 
 fail=0
@@ -52,6 +59,15 @@ for w in FIRSTCHECKRETURNED SECONDCHECKRETURNED; do
         echo "PASS: kfscheck: $w"
     else
         echo "FAIL: kfscheck: $w -- kfscmd check did not return"
+        fail=1
+    fi
+done
+# mounted read only, a check that writes ended kfs, and was success
+for w in 'RONLY c =error' 'RONLY d =error' 'RONLY f =error' 'RONLY t =error' 'RONLY w =error' 'AFTERRONLY again'; do
+    if printf '%s\n' "$out" | grep -qx "$w"; then
+        echo "PASS: kfscheck, read only: $w"
+    else
+        echo "FAIL: kfscheck, read only: no '$w'"
         fail=1
     fi
 done

@@ -35,9 +35,10 @@ mute() {	# mode, first of five ports
 	rm -rf "$D"; mkdir -p "$D/src/d1/d2"
 	echo hello > "$D/src/a"; echo deep > "$D/src/d1/d2/f"; echo x > "$D/src/d1/g"
 	: > "$D/data"; : > "$D/index"
-	python3 -I "$ROOT/tests/host/venti/mute.py" $(($2+2)) $2 > /dev/null 2>&1 & a=$!
-	python3 -I "$ROOT/tests/host/venti/mute.py" $(($2+3)) $2 5 > /dev/null 2>&1 & b=$!
-	python3 -I "$ROOT/tests/host/venti/mute.py" -t $(($2+4)) $2 5 > /dev/null 2>&1 & d=$!
+	python3 -I "$ROOT/tests/host/venti/mute.py" $(($2+2)) $2 > "$D/all" 2>&1 & a=$!
+	python3 -I "$ROOT/tests/host/venti/mute.py" $(($2+3)) $2 5 > "$D/some" 2>&1 & b=$!
+	python3 -I "$ROOT/tests/host/venti/mute.py" -t $(($2+4)) $2 5 > "$D/drip" 2>&1 & d=$!
+	i=0; while [ "$(cat "$D/all" "$D/some" "$D/drip" | grep -c ready)" != 3 ] && [ $i -lt 100 ]; do sleep .2; i=$((i+1)); done
 	with_timeout 150 "$EMU" -c$1 -r"$ROOT" /dis/sh.dis -c "sh /tests/venti/mute.sh /tmp/vacfsmute$1 $2 $(($2+2)) $(($2+3)) $(($2+4)); echo halt > /dev/sysctl" > "$D/out" 2>&1 < /dev/null
 	kill $a $b $d 2>/dev/null; wait $a $b $d 2>/dev/null
 	for k in all some drip; do

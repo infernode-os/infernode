@@ -328,11 +328,11 @@ L() {
 	gone $one
 	until_ 40 said two '^signed by a' && pass "the first killed, the second takes over" || fail "the first killed, the second takes over"
 	gone $two
-	# every port taken: said
+	# every port taken: said, once each has been asked, ten seconds at a time, to boot and to watch
 	python3 -I "$ROOT/tests/host/distwatch/ports.py" all "$D/st/lock" & pids="$pids $!"
 	sleep 1
 	start three /tests/dist/watch.sh "#U*$D/st" 2
-	until_ 90 said three 'no loopback port to be had.* not watched' && pass "every port taken by other programs: said" || fail "every port taken by other programs: said"
+	until_ 200 said three 'no loopback port to be had.* not watched' && pass "every port taken by other programs: said" || fail "every port taken by other programs: said"
 }
 
 hash() { if command -v sha384sum > /dev/null; then sha384sum "$1"; else shasum -a 384 "$1"; fi | cut -d' ' -f1; }

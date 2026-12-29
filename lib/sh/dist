@@ -108,15 +108,22 @@ fn passed {
 # $1 is the list of a tree read whole
 fn listed {grep -s '^whole$' $1 && ! grep -v -s '^([0-9a-f]+	\./.*|whole)$' $1}
 fn names {sed -e '/^whole$/d' -e 's/^[^	]*	//' $* | sort}
-# copy $1 is its list
+# copy $1 is its list.  Checked is no if that could not be found out, the list
+# made of it not whole: the disk is full, and the copy may well be right
 fn good {
+	checked=yes
 	if {! has $1/list || ! listed $1/list} {say its list is damaged; status bad} {
 		partsof $1
 		sums $1 $parts > now
 		if {cmp -s now $1/list} {
 			# for an emulator that starts while a release is put here, with no list
 			echo $parts > now
-			if {cmp -s now $1/parts >[2] /dev/null} {status ''} {cp now $1/parts}
+			if {cmp -s now $1/parts >[2] /dev/null} {} {cp now $1/parts}
+			status ''
+		} {! grep -s '^whole$' now} {
+			checked=no
+			say release ${read1 $1/release}^: no room on the disk to check it
+			status bad
 		} {
 			k=$1; x=`{comm -3 now $k/list | sed 's,.*	./,,' | sed 1q}
 			say release ${read1 $1/release}^: $"x is not as in the release: not booted
@@ -170,14 +177,15 @@ fn put {
 		# an empty one, that nothing runs from: all at once
 		to=$distdir/$c; skip=$but; if {~ $3 shipped} {skip=$machines}
 		if {! {
-			pctl forkns
+			pctl forkns; bad=()
 			cd $t2
 			for p in $parts {
 				files='{filter {not {match -ar '''^$skip^'''}} {walk '^$p^'}}'
-				if {! fs write $to/$p $files} {raise fail:copy}
+				if {~ $#bad 0 && ! fs write $to/$p $files} {bad=x}	# not raise: that would go past what follows
 			}
-			status ''
+			~ $#bad 0
 		} < /dev/null} {
+			full $c
 			say release $3: not installed
 			raise fail:copy
 		}
@@ -199,7 +207,7 @@ fn put {
 		}
 		for f in $changed {mv $c/$f.new $c/$f}
 	} {
-		for f in $changed {if {! cp $2/$f $c/$f} {say release $3: not installed; raise fail:copy}}
+		for f in $changed {if {! cp $2/$f $c/$f} {full $c; say release $3: not installed; raise fail:copy}}
 	}
 	for f in $gone {if {ftest -f $c/$f} {rm $c/$f}}	# not one that is a directory now
 	echo $3 > $c/release
@@ -217,10 +225,36 @@ fn points {
 }
 # a release goes under running programs only where a bind is of a name: the
 # host's own files, and not Windows's, where an open file cannot be removed
+# Copy $1, which nothing runs from, could not be put: if the disk is full it goes, or
+# the machine is left with none for anything else.  After a store's failure it is kept,
+# for what it has not to be fetched again.
+fn full {
+	# full: not three megabytes left, as small files go on after a large one did not
+	cat new new new new new new new new > want >[2] /dev/null
+	if {! ~ `{wc -c < want} `{echo `{wc -c < new} | awk '{print 8*$1}'}} {say the disk is full; rm -r $1}
+	drop want
+}
 fn replaces {~ $distdir '#U'* && ! ~ $#emuhost^$"emuhost 1Nt}
 fn other {if {~ $1 a} {echo b} {echo a}}
 
+# Whether copy $1 can be booted; one that is not its list is dropped.  With no room
+# to look, a copy with no list, left by an install cut short, makes some: nothing
+# runs from one as a boot begins.
+fn try {
+	if {good $1} {status ''} {
+		if {~ $checked no} {
+			for o in a b {if {! has $o/list && has $o} {rm -r $o}}
+			good $1
+		}
+		if {~ $status ''} {status ''} {
+			if {~ $checked yes} {drop $1/list} {unchecked=yes}
+			status bad
+		}
+	}
+}
 fn start {
+	drop new old names oldnames newdirs olddirs want got now	# room, on a full disk
+	unchecked=no
 	echo none > run
 	r=()
 	for c in a b {
@@ -238,20 +272,20 @@ fn start {
 	}
 	for c in a b {
 		if {~ $#r 0 && has $c/list && ! has $c/ok} {
-			if {good $c} {
+			if {try $c} {
 				r=$c
 				if {has $c/try2} {> $c/try3} {has $c/try1} {> $c/try2} {> $c/try1}
-			} {drop $c/list}
+			}
 		}
 	}
 	# both ok: a power cut in done; the one that was tried is the newer
 	l=(a b); if {has b/try1} {l=(b a)}
 	for c in $l {
 		if {~ $#r 0 && has $c/list && has $c/ok} {
-			if {good $c} {r=$c} {drop $c/list}
+			if {try $c} {r=$c}
 		}
 	}
-	if {~ $#r 0 && replaces} {
+	if {~ $#r 0 && replaces && ~ $unchecked no} {
 		if {put a / shipped ${built}} {> a/ok; r=a}
 	}
 	if {~ $#r 0} {r=none} {points $r}

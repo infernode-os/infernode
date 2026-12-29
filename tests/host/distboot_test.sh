@@ -49,7 +49,7 @@ LIMBO=$(command -v limbo)
 [ -x "$LIMBO" ] || { echo "SKIP: no native limbo (on PATH or under $ROOT/$EMUHOST)"; exit 77; }
 
 rc=0
-more=$(sed -n 's/^\([a-z]*\)$/\1/p' "$ROOT/lib/dist/parts" | grep -v '^dis$\|^lib$\|^mnt$')	# dist_parts_test.sh has mnt
+more=$(sed -n 's/^\([a-z]*\)$/\1/p' "$ROOT/lib/dist/parts" | grep -vE '^(dis|lib|mnt)$')	# dist_parts_test.sh has mnt
 for c in ${1:-1 0}; do
 	S=$ROOT/tmp/distboot$c
 	I=/tmp/distboot$c
@@ -228,6 +228,13 @@ for c in ${1:-1 0}; do
 		out=$(emu "$card $I/rel2 2")
 		out=$(emu "$card")
 		check "N: the next in the other copy" '^running b 2$'
+		# a card with room for one: what was put of the other goes, and the first runs on
+		python3 "$ROOT/tools/mkcard.py" "$S/card.img" 64 /dist="$S/seed" >/dev/null || { echo "FAIL: -c$c: N: no small card"; rc=1; }
+		out=$(emu "$card $I/rel1 1"); out=$(emu "$card $I/rel2 2")
+		check "N: a card with no room for a second: said" '^dist: the disk is full$'
+		out=$(emu "$card; if {! ftest -e $I/card/dist/st/b} {echo only a}")
+		check "N: and the first still runs" '^running a 1$'
+		check "N: the other's part gone" '^only a$'
 		python3 "$ROOT/tests/host/dist_cuts.py" "$EMU" "$ROOT" "$S" $c || { echo "FAIL: -c$c: dist_cuts.py, by a FAIL above or its own end"; rc=1; }
 	else
 		echo "SKIP: -c$c: N, K: no python3"

@@ -472,6 +472,10 @@ fresh install, file by file.
   among it, would be. A release's mount points that are missing are made as empty
   directories, as the login profile makes them. A bind of the release's `mnt`
   behind the machine's was tried: every name in `/mnt` was then listed twice.
+- **A copy that cannot be checked is not a bad copy.** With the disk full, the list
+  made of it at boot is cut short: a copy half put is removed to make room, and one
+  that still cannot be checked is not run that time, and kept. (It was thrown away.) An
+  install that fills the disk removes what it had put.
 - **A signed list cannot name a directory that is the machine's**: `usr`, `tmp`,
   `dev` and their like are refused by name, as a mistake in signing would hide the
   user's files.

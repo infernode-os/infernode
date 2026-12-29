@@ -17,7 +17,9 @@
 #     installed whole.
 #  F  the disk full (a small tmpfs; Linux, where a user may mount one): not
 #     installed, and no file of the running copy changed (an empty
-#     directory of the release's may stay).
+#     directory of the release's may stay).  And a boot with the disk full makes
+#     room of a copy half put, and does not throw a good one away for want
+#     of room to check it.
 #
 import os, random, re, shutil, signal, subprocess, sys, time
 
@@ -97,9 +99,8 @@ def kill(p):
 		os.killpg(p.pid, signal.SIGKILL)
 	except ProcessLookupError:
 		pass
-	except PermissionError:	# macOS: of one that has exited and is not yet waited for
-		if p.poll() is None:
-			raise
+	except PermissionError:	# macOS: of one that is exiting, or has and is not waited for
+		p.wait(10)
 	return p.communicate()[0].decode(errors="replace")
 
 def run(cmds):
@@ -214,11 +215,23 @@ size = sum(len(b) // 4096 + 1 for b in trees["shipped"].values()) * 4	# K
 script = f"""mount -t tmpfs -o size={size*5//2}k none '{R}/st' || exit 77
 touch '{R}/st/on'
 '{emu}' -c{mode} '-r{R}' /dis/sh.dis -c "load std; distdir='#U*{R}/st'; run /lib/sh/distboot start; run /lib/sh/distboot done; run /lib/sh/distboot install /rel/1 1; echo halt > /dev/sysctl" < /dev/null
-for p in dis lib; do diff -r "{R}/$p" "{R}/st/$(cat '{R}/st/run')/$p"; done | grep -v ': only1$' | grep -q . || echo SAME"""
-p = subprocess.run(["unshare", "-rm", "sh", "-c", script], capture_output=True, text=True, timeout=60) if shutil.which("unshare") else None
+for p in dis lib; do diff -r "{R}/$p" "{R}/st/$(cat '{R}/st/run')/$p"; done | grep -v ': only1$' | grep -q . || echo SAME
+# full to the last block, and a copy left half put: it makes room to check the other
+b() {{ '{emu}' -c{mode} '-r{R}' /dis/sh.dis -c "load std; distdir='#U*{R}/st'; run /lib/sh/distboot start; echo halt > /dev/sysctl" < /dev/null; }}
+cd '{R}/st'; rm -f new old names oldnames newdirs olddirs want got now; [ -e a/list ] && [ -e b/list ] && rm a/list
+dd if=/dev/zero of=fill bs=4k 2> /dev/null; b; echo "HALF $(cat run) $(ls -d a b 2> /dev/null | tr '\n' ' ')"
+# and with nothing to give up: not booted, not thrown away either, and booted once there is room
+rm -f now; dd if=/dev/zero of=fill2 bs=1k 2> /dev/null; b; ls */list; echo "NONE $(cat run)"
+rm fill fill2; b; echo "ROOM $(cat run)"
+"""
+p = subprocess.run(["unshare", "-rm", "sh", "-c", script], capture_output=True, text=True, timeout=100) if shutil.which("unshare") else None
 if p is None or p.returncode == 77 or "UP" not in p.stdout and "SAME" not in p.stdout and "unshare" in p.stderr:
 	print(f"SKIP: -c{mode}: F: cannot mount a small disk here")
 elif "SAME" in p.stdout and "release 1: not installed" in p.stdout + p.stderr:
 	print(f"PASS: -c{mode}: F: the disk full: not installed, and the running copy as it was")
+	if "HALF b b " in p.stdout and "ROOM b" in p.stdout and "NONE a" not in p.stdout:
+		print(f"PASS: -c{mode}: F: and at boot: room made of a copy half put, and a good one not thrown away unchecked")
+	else:
+		fail("F: a boot with the disk full", p.stdout + p.stderr)
 else:
 	fail("F: the disk full", p.stdout + p.stderr)

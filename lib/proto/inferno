@@ -237,7 +237,6 @@ appl
 			arch.m
 			ckproto.b
 			create.b
-			eproto.b
 			info.b
 			inst.b
 			install.b

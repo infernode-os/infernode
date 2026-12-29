@@ -239,6 +239,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `md/fmt` `ns2mmd` `tokenize` `randpass` `dbm/list` `dbm/keys` `auth/getpk` `install/proto2list` | output that could not be written was success; `md/fmt` and `ns2mmd` took a failed read for the end of the text |
 | `calc` | digits past 64 bits wrapped (24 digits of pi were -7.2e-05); `max(1,2)!` was `max((1,2)!)`; `//` rounded what it divided; truth went by 32 bits; a comment took its newline with it; Infinity in another base, a `)` in braces and endless calls did not end |
 | `wm/editor`'s paste, Lucifer's chat and document views, Matrix, Slack, contacts, maps, `alphabet` | a character that is not ASCII lying across two reads became replacement characters |
+| `ndb/regquery`, `wm/keyring`, the wallet, Settings, `wm/osk`'s words, the DHCP client | the same; a key with such a name could not be deleted |
 | `date` `sleep` | a time too large for an int was another time |
 | `xargs` `time` `stream` | a command or file that was not found was success |
 | `stream` `raw2iaf` `auplay` `sdr/rawiq` | what they copied cut short, by a disk full or a read that failed, with success reported |

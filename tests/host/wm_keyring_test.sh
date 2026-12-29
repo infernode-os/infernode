@@ -32,7 +32,17 @@ run() {
 		/dis/sh.dis -c "bind -c /$T/$1 /tmp; wm/wm sh /tests/keyring/cases.sh $1" \
 		</dev/null >"$T/$1/log" 2>&1 || true
 }
-run shared & run blank & run typed & run unsaved &
+mkdir -p "$T/accent"
+python3 -I - "$T/accent" <<'PY'
+import sys
+d = sys.argv[1]
+open(d+'/note1', 'w').write('n'*8000)
+# one byte more before the characters than an even number, or not
+lines = "key proto=pass service=web user=u note=%s !password?\n" % ('n'*8000)
+at = len(lines) + len("key proto=pass service=mail user=u note=")
+open(d+'/note2', 'w').write('x'*((at+1) % 2) + '\u00e9'*100)
+PY
+run shared & run blank & run typed & run unsaved & run accent &
 wait
 
 failed=0
@@ -48,6 +58,11 @@ if [ "$(keys blank)" = 1 ] && grep -q '^K .*service=other' "$T/blank/log"; then
 	echo "PASS: a key with a blank in its service is deleted, alone"
 else
 	bad "a key with a blank in its service was not deleted alone" blank
+fi
+if [ "$(keys accent)" = 1 ] && grep -q '^K .*service=web' "$T/accent/log"; then
+	echo "PASS: a key is deleted whose characters lie across two reads of the list"
+else
+	bad "a key with a character across two reads was not deleted" accent
 fi
 if grep -qxF "P apikey it's a pass=word {x}" "$T/typed/log"; then
 	echo "PASS: a password with blanks and a quote is kept as typed"

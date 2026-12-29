@@ -271,6 +271,15 @@ if {! ~ $#ghome 0}{
 		if {~ $h b59d5d75705834b4fe39e3a34239a2f545959b60 516ae01ff24ab4787b92ab8e9a82da78e717417f 394dd8443bd9324e9cee99004958129c972a627e} {
 			cp /usr/inferno/lib/profile $infhome/usr/inferno/lib/profile
 		}
+		# An edited copy of it still halts the emulator, before the login
+		# screen: set aside, not run.  (0.10 to 0.12 seeded it and never
+		# ran it, so an edit did no harm until now.)
+		if {grep -s '^echo halt > /dev/sysctl' $infhome/usr/inferno/lib/profile} {
+			_old=profile.old.^`{date -n}
+			mv $infhome/usr/inferno/lib/profile $infhome/usr/inferno/lib/$_old
+			cp /usr/inferno/lib/profile $infhome/usr/inferno/lib/profile
+			echo 'profile: your lib/profile ends by halting InferNode, as the one an older release put there did; it is kept as' $infhome/usr/inferno/lib/$_old 'and not run. Put what you added to it in' $infhome/usr/inferno/lib/profile >[1=2]
+		}
 	}
 
 	# Writable overlay mounts. /usr is bound WHOLE: names present on the

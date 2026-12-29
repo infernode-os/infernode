@@ -114,7 +114,7 @@ VERSION5: con "secstore5";
 # login has worked.  Version 6 is spoken, and version 5 only to move an
 # account at version 4 to 6 (VERIFIER secstore6 and nothing else in the
 # session); an account at version 3 or 1, whose exchanges are
-# classical, is not moved: it is made again.
+# classical, is not moved here: InferNode 0.12.1 moves it.
 #
 VERSION6: con "secstore6";
 Maxfilesize: con 128*1024;

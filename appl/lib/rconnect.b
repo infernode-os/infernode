@@ -73,6 +73,8 @@ connect1(host, keyspec, script: string): (ref Sys->FD, ref Authinfo, string)
 	(ok, c) := sys->dial(a, nil);
 	if(ok < 0)
 		return (nil, nil, sys->sprint("cannot dial %s: %r", a));
+	if(c.cfd != nil)
+		sys->fprint(c.cfd, "keepalive");	# as mount(1) does: a machine that died says nothing
 	afd := factotum->open();
 	if(afd == nil)
 		return (nil, nil, sys->sprint("cannot open factotum: %r"));

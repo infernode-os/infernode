@@ -101,6 +101,9 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(ok < 0)
 		error(sys->sprint("dial server failed: %r"));
 
+	if(c.cfd != nil)
+		sys->fprint(c.cfd, "keepalive");	# as mount(1) does: a machine that died says nothing
+
 	fd := c.dfd;
 	if (doauth) {
 		ai := kr->readauthinfo(keyfile);

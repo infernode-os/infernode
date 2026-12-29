@@ -266,6 +266,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `auth/aescbc` | a read that failed part way through decrypting gave scrambled output, and success |
 | `os` | the last of a command's standard error was lost, one run in seven; it never ended once no one read its output |
 | `rcmd` | arguments joined with blanks: `rcmd host rm 'my file'` removed `my` and `file`; the certificate named for the machine never looked at |
+| `cpu` `rcmd` `rcpu` `rimport` | a session with a machine that lost its power or its network waited for ever |
 | `trfs` `mntgen` | each `trfs` unmounted left a process and its export; a name looked for below one of `mntgen`'s directories left that listed for good |
 | `dbfs` `rawdbfs` | removing neighbouring records, or writing one of 10000 bytes, made a `rawdbfs` file unreadable; `dbfs` lost every record to a full disk, ended at an odd count of bytes with no newline, and left records out of its listing; `rawdbfs` gave a record it could not read as an empty one |
 | `vacput` `vacget` | one large file in 170 stored as its last block alone, success said and the archive not to be restored; `vacget -p` stopped at a directory not to be written in; `vacput -b` of a small number an array bounds error |

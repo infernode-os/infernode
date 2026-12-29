@@ -1223,6 +1223,7 @@ dis/tests/pdf_hostile_test.dis
 dis/tests/pdf_test.dis
 dis/tests/pdfrender.dis
 dis/tests/pdftext_test.dis
+dis/tests/persist_ops.dis
 dis/tests/pgrp_race_test.dis
 dis/tests/sysret_race_test.dis
 dis/tests/phone_fuzz.dis

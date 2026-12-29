@@ -56,6 +56,12 @@ namely create, rename, remove, and write to an append-only file.
 If a fileserver dies while such a request is outstanding, it is unclear
 what it should do. Currently it returns an error to the client if such a sitution occurs.
 .PP
+Other requests are sent again.  If only the connection was lost, the old server may
+still be at one, and do it after the new connection has done it and more:
+a file opened with
+.B OTRUNC
+can lose what was written to it just after.
+.PP
 An attach the client authenticated on the connection itself (with
 .IR sys-fauth (2))
 is not made again on a new connection: the files under it give errors from then on.

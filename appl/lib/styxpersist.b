@@ -125,6 +125,7 @@ styxpersistproc(clientfd: ref Sys->FD, connectc: chan of chan of ref Sys->FD)
 	m := <-rmsg =>
 		if(m == nil || tagof(m) == tagof(Tmsg.Readerror)){
 			if(Debug) sys->print("**************** reconnect {\n");
+			settle();
 			do{
 				connect(connectc);
 			} while(resurrectfids() == 0);
@@ -170,8 +171,10 @@ handletmsg(t: ref Tag): ref Rmsg
 		fid = tmsgfid(m);
 	}
 	if(fid != NOFID){
+		# one not known here is that of a walk given up on before its
+		# answer came: the server may have it
 		f := getfid(fid);
-		if(f.state == DEAD){
+		if(f != nil && f.state == DEAD){
 			if(tagof(t.m) == tagof(Tmsg.Clunk)){
 				fids.del(f.fid);
 				return ref Rmsg.Clunk(t.m.tag);
@@ -190,8 +193,14 @@ handlermsg(rm: ref Rmsg, tm: ref Tmsg): string
 		return nil;
 	if(tagof(rm) != tagof(Rmsg.Error) && rm.mtype() != tm.mtype()+1)
 		return "type mismatch, got "+rm.text()+", reply to "+tm.text();
+	# the client gave up on the request and clunked its fid
+	if(tagof(tm) != tagof(Tmsg.Attach) && (f := tmsgfid(tm)) != NOFID && getfid(f) == nil)
+		return nil;
 
 	pick m := tm {
+	Flush =>
+		# no answer will come to it now, and its tag is used again
+		gettag(m.oldtag, 1);
 	Auth =>
 		fid := newfid(m.afid);	# XXX should we be concerned about this failing?
 		fid.state = AUTH;
@@ -229,7 +238,8 @@ handlermsg(rm: ref Rmsg, tm: ref Tmsg): string
 	Open =>
 		fid := getfid(m.fid);
 		fid.state = OPEN;
-		fid.omode = m.mode;
+		# opened again, it must not lose what has been written since
+		fid.omode = m.mode & ~Sys->OTRUNC;
 		pick r := rm {
 		Open =>
 			fid.qid = r.qid;
@@ -237,7 +247,8 @@ handlermsg(rm: ref Rmsg, tm: ref Tmsg): string
 	Create =>
 		fid := getfid(m.fid);
 		fid.state = OPEN;
-		fid.omode = m.mode;
+		fid.omode = m.mode & ~(Sys->OTRUNC|Sys->OEXCL);
+		fid.path = m.name :: fid.path;	# it is the new file now
 		pick r := rm {
 		Create =>
 			fid.qid = r.qid;
@@ -322,6 +333,42 @@ version(): int
 	}
 }
 
+# What the old server did not answer and is not to be asked of the new one.
+# A clunked or removed fid is gone either way, and is not to be made again
+# for the client's next use of its number; a request that was flushed is
+# given up on.
+settle()
+{
+	for(pass := 0; pass < 2; pass++)
+		for(i := 0; i < len tags; i++)
+			for(l := slottags(i); l != nil; l = tl l){
+				pick m := hd l {
+				Clunk =>
+					fids.del(m.fid);
+					gettag(m.tag, 1);
+					sendrmsg(ref Rmsg.Clunk(m.tag));
+				Remove =>
+					fids.del(m.fid);
+					gettag(m.tag, 1);
+					sendrmsg(ref Rmsg.Error(m.tag, Epartial));
+				Flush =>
+					if(pass == 0)	# what it names may be one of those
+						break;
+					gettag(m.oldtag, 1);
+					gettag(m.tag, 1);
+					sendrmsg(ref Rmsg.Flush(m.tag));
+				}
+			}
+}
+
+slottags(slot: int): list of ref Tmsg
+{
+	l: list of ref Tmsg;
+	for(t := tags[slot]; t != nil; t = t.next)
+		l = t.m :: l;
+	return l;
+}
+
 resurrecttags()
 {
 	# make sure that we send the tmsgs in the same order that
@@ -342,15 +389,18 @@ resurrecttags()
 					pick m := t.m {
 					Create =>
 						partial = 1;
-					Remove =>
-						partial = 1;
 					Wstat =>
 						partial = (m.stat.name != nil && f.path != nil && hd f.path != m.stat.name);
 					Write =>
 						partial = (f.qid.qtype & Sys->QTAPPEND);
 					}
-					if(partial)
+					if(partial){
+						# answered: sent again, its reply would
+						# be taken for that of the tag's next user
 						sendrmsg(ref Rmsg.Error(t.m.tag, Epartial));
+						t.dead = 1;
+						continue;
+					}
 				}
 			}
 			all[n++] = t;
@@ -359,17 +409,7 @@ resurrecttags()
 	all = all[0:n];
 	sort(all);
 	for(i = 0; i < len all; i++){
-		t := all[i];
-		pick m := t.m {
-		Flush =>
-			ot := gettag(m.oldtag, 0);
-			if(ot == nil || ot.dead){
-				sendrmsg(ref Rmsg.Flush(t.m.tag));
-				t.dead = 1;
-				continue;
-			}
-		}
-		sendtmsg(t.m);
+		sendtmsg(all[i].m);
 	}
 	tags = array[len tags] of ref Tag;
 	ntags = 0;

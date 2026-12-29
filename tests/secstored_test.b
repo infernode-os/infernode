@@ -331,7 +331,7 @@ testVersion4(t: ref T)
 		pakfile := store + "/" + user + "/PAK";
 		was := readfile(pakfile);
 		(conn, diag) = login(user, pass);
-		t.assert(conn == nil && has(diag, "not quantum-resistant"), "a " + vers[i] + " account is not moved, saying how: " + diag);
+		t.assert(conn == nil && has(diag, "InferNode 0.12.1 once"), "a " + vers[i] + " account is not moved, saying how: " + diag);
 		t.assertseq(readfile(pakfile), was, "and its verifier is as it was");
 	}
 
@@ -431,7 +431,7 @@ testVersion5(t: ref T)
 	# an account at version 3 is not moved: its exchange is classical,
 	# and the refusal says what to do
 	(conn, diag) = login6("pqold", "pqold's password");
-	t.assert(conn == nil && has(diag, "not quantum-resistant"),
+	t.assert(conn == nil && has(diag, "InferNode 0.12.1 once"),
 		"an account at version 3 is not moved, saying how: " + diag);
 	# at version 6, version 5 is not spoken to it
 	r = rawdial(t);

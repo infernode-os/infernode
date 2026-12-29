@@ -98,7 +98,10 @@ regquery(server: string, addr: string, namesonly: int): int
 		}else{
 			buf := array[Sys->ATOMICIO] of byte;
 			while((n := sys->read(fd, buf, len buf)) > 0)
-				sys->print("%s", string buf[0:n]);
+				if(sys->write(sys->fildes(1), buf, n) != n){
+					sys->fprint(sys->fildes(2), "regquery: write error: %r\n");
+					raise "fail:write error";
+				}
 			if(n == 0)
 				return 1;
 		}

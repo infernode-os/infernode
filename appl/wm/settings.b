@@ -3101,11 +3101,15 @@ snarfget(): string
 		return "";
 	s := "";
 	buf := array[4096] of byte;
+	cut := 0;	# bytes of a character that a read's end cut
 	for(;;){
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[cut:], len buf - cut);
 		if(n <= 0)
 			break;
-		s += string buf[:n];
+		whole := sys->utfbytes(buf, cut + n);
+		s += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
 	}
 	return s;
 }
@@ -4168,8 +4172,13 @@ runcmd(pidc: chan of int, argv: list of string, input: string, c: chan of (strin
 	in[1] = nil;
 	txt := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(out[0], buf, len buf)) > 0)
-		txt += string buf[0:n];
+	cut := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(out[0], buf[cut:], len buf - cut)) > 0){
+		whole := sys->utfbytes(buf, cut + n);
+		txt += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
+	}
 	err := <-done;
 	c <-= (txt, err);
 }
@@ -4221,8 +4230,13 @@ readlist(path: string): list of string
 		return nil;
 	txt := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		txt += string buf[0:n];
+	cut := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[cut:], len buf - cut)) > 0){
+		whole := sys->utfbytes(buf, cut + n);
+		txt += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
+	}
 	return lines(txt);
 }
 

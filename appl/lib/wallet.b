@@ -205,11 +205,15 @@ storedchain(svc: string): string
 		return "";
 	buf := array[8192] of byte;
 	all := "";
+	cut := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[cut:], len buf - cut);
 		if(n <= 0)
 			break;
-		all += string buf[0:n];
+		whole := sys->utfbytes(buf, cut + n);
+		all += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
 	}
 	(nil, lines) := sys->tokenize(all, "\n");
 	for(; lines != nil; lines = tl lines) {
@@ -237,11 +241,15 @@ listaccounts(): list of ref Account
 
 	buf := array[8192] of byte;
 	all := "";
+	cut := 0;	# bytes of a character that a read's end cut
 	for(;;) {
-		n := sys->read(fd, buf, len buf);
+		n := sys->read(fd, buf[cut:], len buf - cut);
 		if(n <= 0)
 			break;
-		all += string buf[0:n];
+		whole := sys->utfbytes(buf, cut + n);
+		all += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
 	}
 
 	# Parse lines looking for service=wallet-*

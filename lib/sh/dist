@@ -114,13 +114,14 @@ fn good {
 	checked=yes
 	if {! has $1/list || ! listed $1/list} {say its list is damaged; status bad} {
 		partsof $1
-		sums $1 $parts > now
+		drop now
+		rescue '*' {} {sums $1 $parts > now}
 		if {cmp -s now $1/list} {
 			# for an emulator that starts while a release is put here, with no list
-			echo $parts > now
+			rescue '*' {} {echo $parts > now}
 			if {cmp -s now $1/parts >[2] /dev/null} {} {cp now $1/parts}
 			status ''
-		} {! grep -s '^whole$' now} {
+		} {! has now || ! grep -s '^whole$' now} {
 			checked=no
 			say release ${read1 $1/release}^: no room on the disk to check it
 			status bad
@@ -230,8 +231,9 @@ fn points {
 # for what it has not to be fetched again.
 fn full {
 	# full: not three megabytes left, as small files go on after a large one did not
-	cat new new new new new new new new > want >[2] /dev/null
-	if {! ~ `{wc -c < want} `{echo `{wc -c < new} | awk '{print 8*$1}'}} {say the disk is full; rm -r $1}
+	drop want
+	rescue '*' {} {cat new new new new new new new new > want >[2] /dev/null}	# not even a name for it
+	if {! has want || ! ~ `{wc -c < want} `{echo `{wc -c < new} | awk '{print 8*$1}'}} {say the disk is full; rm -r $1}
 	drop want
 }
 fn replaces {~ $distdir '#U'* && ! ~ $#emuhost^$"emuhost 1Nt}

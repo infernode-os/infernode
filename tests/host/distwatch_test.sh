@@ -121,8 +121,8 @@ E() {
 		until_ 20 alive && pass "the connection is kept alive" || fail "the connection is kept alive"
 	fi
 	gone $one
-	refuses two 'release 3 has no lib/crypt/suite' "the first killed, the second takes over; a release without a piece of the core refused" publish 3
-	until_ 10 reported 'failed 3 running 2 .*release 3 has no lib/crypt/suite' && pass "the server is told, and why" || fail "the server is told, and why"
+	refuses two 'release 3 has no dis/lib/crypt/suite' "the first killed, the second takes over; a release without a piece of the core refused" publish 3
+	until_ 10 reported 'failed 3 running 2 .*release 3 has no dis/lib/crypt/suite' && pass "the server is told, and why" || fail "the server is told, and why"
 	tell archive 4; tell sign a 4
 	gone $srv
 	cp "$D/state/releases/a" "$D/a.log"
@@ -268,7 +268,7 @@ C() {
 	installed one 1 "a machine with a certificate"
 	until_ 10 reported '^alice ok 1 running 1$' && pass "installed, reported under its name" || fail "installed, reported under its name"
 	tell publish 3
-	until_ 40 reported '^alice failed 3 running 1 .*has no lib/crypt/suite' && pass "a failure too, and why" || fail "a failure too, and why"
+	until_ 40 reported '^alice failed 3 running 1 .*has no dis/lib/crypt/suite' && pass "a failure too, and why" || fail "a failure too, and why"
 	sleep 3
 	said two '^runs release' && fail "none: nothing had" || pass "none: nothing had"
 	said three '^runs release' && fail "another signer's: nothing had" || pass "another signer's: nothing had"
@@ -461,17 +461,17 @@ fi
 
 rm -rf "$S"; mkdir -p "$S"
 for r in 1 2 3 4; do
-	mkdir "$S/rel$r"; cp -r "$ROOT/dis" "$S/rel$r/dis"
+	mkdir "$S/rel$r"; cp -r "$ROOT/dis" "$S/rel$r/dis"; cp -r "$ROOT/lib" "$S/rel$r/lib"
 	rm -f "$S/rel$r/dis/xenith/render/.gitkeep"
 	echo "release$r" > "$S/rel$r/dis/distmark"
 done
 rm "$S/rel3/dis/lib/crypt/suite/aes-256-gcm-sha384.dis"
 mkdir "$S/rel4/dis/only4"; echo here > "$S/rel4/dis/only4/only4.in"
-with_timeout 120 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; for r in 1 2 3 4 {sh /lib/sh/dist /tmp/distwatch list /tmp/distwatch/rel\$r/dis > /tmp/distwatch/rel\$r/list}; echo halt > /dev/sysctl" < /dev/null > /dev/null 2>&1
+with_timeout 120 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; for r in 1 2 3 4 {sh /lib/sh/dist /tmp/distwatch list /tmp/distwatch/rel\$r dis lib > /tmp/distwatch/rel\$r/list}; echo halt > /dev/sysctl" < /dev/null > /dev/null 2>&1
 # release 2 with the list of a tree that has a file more, as a store that
 # leaves one out and says nothing would show it; and with no list
-mkdir "$S/rel5" "$S/rel6"; ln -s ../rel2/dis "$S/rel5/dis"; ln -s ../rel2/dis "$S/rel6/dis"
-sed 's,\./ls\.dis$,&x,' "$S/rel2/list" > "$S/rel5/list"; : > "$S/rel6/list"
+mkdir "$S/rel5" "$S/rel6"; for r in 5 6; do ln -s ../rel2/dis ../rel2/lib "$S/rel$r"; done
+sed 's,\./dis/ls\.dis$,&x,' "$S/rel2/list" > "$S/rel5/list"; : > "$S/rel6/list"
 rc=0
 trap 'kill $jobs 2>/dev/null; exit 1' TERM INT HUP
 # a few at a time: each is several emulators

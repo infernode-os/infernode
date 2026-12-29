@@ -1101,7 +1101,7 @@ replyfixed(n: ref Navop.Readdir, ents: array of big)
 # registering each child in passtab so its synthetic qid is stable.
 replypassdir(n: ref Navop.Readdir, dirq: big, rpath: string)
 {
-	(entries, nent) := readdir->init(rpath, Readdir->NAME);
+	(entries, nent) := readdir->init(rpath, Readdir->NAME|Readdir->COMPACT);
 	i := n.offset;
 	count := n.count;
 	for(; i < nent && count > 0; i++) {
@@ -1695,7 +1695,7 @@ drawpicker(dst: ref Image)
 	n := 0;
 	if(readdir != nil)
 		(entries, n) = readdir->init("/lib/matrix/compositions",
-			Readdir->NAME);
+			Readdir->NAME|Readdir->COMPACT);
 
 	if(n == 0) {
 		msg := "no compositions in /lib/matrix/compositions/";
@@ -2637,7 +2637,7 @@ rebuildctxmenu()
 	# "Load ..." entries, one per pinned composition.
 	if(readdir != nil) {
 		(entries, n) := readdir->init("/lib/matrix/compositions",
-			Readdir->NAME);
+			Readdir->NAME|Readdir->COMPACT);
 		# Append in directory order so list reverse yields alphabetical.
 		for(i := n - 1; i >= 0; i--) {
 			nm := entries[i].name;

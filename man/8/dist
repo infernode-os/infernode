@@ -31,7 +31,9 @@ dist, distboot, distwatch \- the machine's own copies of the system tree, and re
 .SH DESCRIPTION
 .I Dist
 keeps up to two copies of the system tree
-.RB ( /dis )
+.RB ( /dis
+and
+.BR /lib )
 in
 .I dir
 (default
@@ -43,12 +45,17 @@ if it is exactly that: every file with its hash, and no other file.
 .I Install
 makes a copy the
 .IR tree ,
-any directory named from the root, and calls it
+any directory with a
+.B dis
+and a
+.B lib
+in it, named from the root, and calls it
 .IR release ,
 one word.
-A tree with a file or directory that cannot be read, or without one of the core's pieces
-.RB ( /lib/sh/core ),
-is not installed.
+What else is in the directory is not looked at.
+A tree with a file or directory that cannot be read, or without one of the pieces its own
+.B lib/sh/core
+names, is not installed.
 On a Linux or macOS host the running copy is changed while it runs.
 Every new file is written first, beside the one it is for, and then each is
 moved into its place by
@@ -113,8 +120,14 @@ It mounts the copy chosen on
 read-only
 .RB ( "post -r" ,
 .IR post (1)),
-and binds that over
-.BR /dis ,
+and binds its
+.B dis
+and
+.B lib
+over
+.B /dis
+and
+.BR /lib ,
 before anything else is bound there.
 If it cannot, it says so and the application's own tree runs.
 .IR Osinit 's
@@ -138,6 +151,40 @@ One that starts while that one is still starting waits, two minutes at most, to
 see which copy that is.
 A port that some other program has is passed over for the next, of three made from
 the key; with none to be had the console says that releases are not watched for.
+.SS What is this machine's own in /lib
+The user's own files, which the login profile binds over parts of
+.B /lib
+(on a host, from
+.BR ~/.infernode/lib ),
+go over a release's as they do over the tree shipped.
+A user's file over one of
+.B /lib/sh
+or
+.BR /lib/veltro/nsaudit ,
+which would hide the release's rules, is said at each boot.
+.PP
+Some directories of the
+.B /lib
+shipped are where a machine keeps things:
+.BR ndb ,
+.BR dict ,
+.BR speech ,
+.BR matrix/compositions .
+They are bound after the release's, so what is there is still seen, and new
+files are made there.
+Dictionaries and speech models are not copied.
+.PP
+Anything else put in the
+.B /lib
+shipped by hand, such as a certificate, is not seen once a release runs.
+The first release installed says what there was.
+Keep it in a directory of your own, and bind that in your own profile
+.RB ( lib/profile
+in your home, which the login runs):
+.IP
+.EX
+bind -a /usr/inferno/lib/certs /lib/certs
+.EE
 .SS Releases as they are published
 .I Watch
 starts
@@ -189,19 +236,24 @@ failed 43 running 42 dist: release 43: its tree cannot be read
 .PP
 and the venti the archive of each release: its
 .BR dis ,
+its
+.BR lib ,
 and
 .BR list ,
-that tree's files and their hashes, as
+their files and hashes, as
 .B sh /lib/sh/dist
 .I dir
 .B list
 .I tree
-prints them.
+.B dis lib
+prints them
+(with no names after it, those of the whole
+.IR tree ).
 A release whose tree is not its list is not installed.
 .IP
 .EX
-sh /lib/sh/dist /tmp list /n/43/dis > /n/43/list
-cd /n/43; vacput -a tcp!store!17035 dis list
+sh /lib/sh/dist /tmp list /n/43 dis lib > /n/43/list
+cd /n/43; vacput -a tcp!store!17035 dis lib list
 .EE
 .PP
 If the state directory has a file
@@ -284,7 +336,7 @@ Install a release from a venti archive:
 .IP
 .EX
 mount {vacfs -a tcp!store!17034 vac:\fIscore\fP} /n/rel
-run /lib/sh/distboot install /n/rel/dis 43
+run /lib/sh/distboot install /n/rel 43
 .EE
 .PP
 Use one for this name space alone, installing nothing:
@@ -293,12 +345,12 @@ Use one for this name space alone, installing nothing:
 bind -b /n/rel/dis /dis
 .EE
 .SH FILES
-.TF "/usr/inferno/dist/a/dis, a/list"
+.TF "/usr/inferno/dist/a/dis, a/lib, a/list"
 .TP
 .B /usr/inferno/dist/on
 updates are asked for
 .TP
-.B /usr/inferno/dist/a/dis, a/list
+.B /usr/inferno/dist/a/dis, a/lib, a/list
 a copy and its list
 .TP
 .B /usr/inferno/dist/a/ok, a/try1
@@ -342,6 +394,19 @@ held to nothing but the date the application was built.
 A list says that a copy is whole, not who made it: someone who can write
 .I dir
 can write both.
+.br
+The login profile and
+.I distboot start
+run before a release is there, and are the ones shipped, but on a board, where
+.I osinit
+runs
+.I start
+and the profile is the release's.
+.br
+A file of the
+.B /lib
+shipped that was edited, and not added, is the release's again and nothing says so;
+nor does a board, or Windows, say what was added.
 .br
 One
 .I install

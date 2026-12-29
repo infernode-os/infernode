@@ -27,7 +27,7 @@ def check(what, ok, out=""):
 
 # what is waited for is written A^B, which the shell prints as AB: the
 # console echoes what is typed
-def boot(lines, secs=600):
+def boot(lines, secs=1200):
 	p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img, "-display", "none", "-serial", "stdio",
 		"-drive", f"file={card},if=none,format=raw,id=sd", "-device", "virtio-blk-device,drive=sd",
 		"-netdev", "user,id=n0", "-device", "virtio-net-device,netdev=n0", "-device", "usb-kbd"],
@@ -61,20 +61,23 @@ def boot(lines, secs=600):
 
 shutil.rmtree(rel, ignore_errors=True)
 # the tests are most of a tree's files after the programs, and a card is slow
-shutil.copytree(root + "/dis", rel, ignore=lambda d, n: ["tests"] if d == root + "/dis" else [])
-open(rel + "/distmark", "w").write("release1\n")
+shutil.copytree(root + "/dis", rel + "/dis", ignore=lambda d, n: ["tests"] if d == root + "/dis" else [])
+shutil.copytree(root + "/lib", rel + "/lib")
+open(rel + "/lib/distlib", "w").write("lib1\n")
+open(rel + "/dis/distmark", "w").write("release1\n")
 os.makedirs(build + "/dist-st", exist_ok=True)
 open(build + "/dist-st/on", "w").close()
 # most of the copy is there already, as after any release but the first:
 # all of it is a thousand files, five minutes of an emulated card
 shutil.rmtree(build + "/dist-st/a", ignore_errors=True)
-shutil.copytree(rel, build + "/dist-st/a/dis")
+shutil.copytree(rel, build + "/dist-st/a")
 shutil.rmtree(build + "/dist-st/a/dis/lib/crypt")
 shutil.rmtree(build + "/dist-st/a/dis/ndb")
+shutil.rmtree(build + "/dist-st/a/lib/ndb")
 open(build + "/dist-st/a/dis/gone.dis", "w").write("not in the release")
 open(build + "/dist-rootpath", "w").write("local\n")
 open(build + "/dist-skip", "w").close()
-subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "192"] + [f"/{d}={root}/{d}" for d in
+subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "256"] + [f"/{d}={root}/{d}" for d in
 	("dis", "lib", "fonts", "icons", "acme", "xenith")] + ["/usr=", "/usr/inferno/dist=" + build + "/dist-st",
 	"/rel1=" + rel, "/rootpath=" + build + "/dist-rootpath", "/skiplogon=" + build + "/dist-skip"], check=True, stdout=subprocess.DEVNULL)
 
@@ -84,13 +87,14 @@ check("the tree on the card, before any release", "\nrunning the tree shipped\n"
 check("a release put on the card for the next restart", "\nrelease 1 starts at the next restart\n" in o, o)
 check("nothing panics", "panic:" not in o, o)
 
-o = boot(["cat /dis/distmark", "run /lib/sh/distboot status", "sh -c 'echo x > /dis/scribble'", "rm /dis/distmark",
-	"echo GONE^IS `{ftest -e /dis/gone.dis; echo $status}", "echo PROTO^DIR `{ls -d /dis/lib/crypt/proto}", "echo MOUNTS^IS `{ns | grep mnt/dist | wc -l}"])
+o = boot(["cat /dis/distmark", "cat /lib/distlib", "sh -c 'echo x > /lib/scribble'", "ls /lib/ndb/common", "run /lib/sh/distboot status", "sh -c 'echo x > /dis/scribble'", "rm /dis/distmark",
+	"echo GONE^IS `{ftest -e /dis/gone.dis; echo $status}", "echo PROTO^DIR `{ls -d /dis/lib/crypt/proto}", "echo MOUNTS^IS `{ns | grep 'mnt/dist/dis ' | wc -l}"])
 i, j = o.find("init: dist:"), o.find("release1\n")
 check("the next boot runs the release", j >= 0 and "\nrunning a 1\n" in o, o)
 check("put there by osinit", 0 <= i < j, o)
 check("good once the boot is through", "\ngood a 1\n" in o, o)
 check("which cannot be written", "scribble: mounted directory forbids creation" in o or "scribble: file system read only" in o or "scribble: permission denied" in o, o)
+check("its /lib too", "\nlib1\n" in o and "/lib/ndb/common\n" in o and "/lib/scribble" in o, o)
 check("nor removed", "rm: /dis/distmark:" in o, o)
 check("its empty directory there", "PROTODIR /dis/lib/crypt/proto\n" in o, o)
 check("what the release has not, gone", "GONEIS false\n" in o, o)
@@ -100,7 +104,7 @@ check("the login finished on it", "running headless" in o and "panic:" not in o,
 
 o = boot(["echo x >> /n/dos/usr/inferno/dist/a/dis/date.dis"])
 o = boot(["run /lib/sh/distboot status"])
-check("a changed file said", "date.dis is not as in the release" in o, o)
+check("a changed file said", "dis/date.dis is not as in the release" in o, o)
 check("and the tree on the card runs instead", "\nrunning the tree shipped\n" in o and "panic:" not in o, o)
 print(f"virt: dist: {time.time() - t:.0f} s")
 shutil.rmtree(rel); os.remove(card)

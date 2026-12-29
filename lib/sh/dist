@@ -4,12 +4,12 @@
 # them (dist(8), docs/UPDATES.md).  /lib/sh/distboot runs it:
 #
 #	sh /lib/sh/dist dir start | done | status | install tree release [time [list]]
-#	sh /lib/sh/dist dir list tree
+#	sh /lib/sh/dist dir list tree [part ...]
 #	sh /lib/sh/dist dir lock | hold | older [time] | passed time
 #
-# dir holds two copies, a and b, each: dis, the tree; list, its files'
+# dir holds two copies, a and b, each: dis and lib, the tree; list, their files'
 # SHA-384 hashes; release, its name; date, when it was signed; ok, made when it has finished a boot;
-# try1 to try3, made as boots of it begin.  A copy is used only if dis is
+# try1 to try3, made as boots of it begin.  A copy is used only if dis and lib are
 # exactly its list, and the list goes first and comes last when a copy is
 # changed: cut short anywhere, it is no copy, and the other is booted.
 #
@@ -19,9 +19,12 @@
 # a <{} here: a board has no /fd, which it needs.
 #
 load std
-if {~ $#* 0 1} {echo usage: sh /lib/sh/dist dir 'start | done | status | install tree release [time [list]] | list tree | lock | hold | older [time] | passed time' >[1=2]; raise fail:usage}
-distdir=$1; op=$2; tree=$3; release=$4; time=$5; signed=$6
-run /lib/sh/core names	# corepieces: a release without one of them is not used
+if {~ $#* 0 1} {echo usage: sh /lib/sh/dist dir 'start | done | status | install tree release [time [list]] | list tree [part ...] | lock | hold | older [time] | passed time' >[1=2]; raise fail:usage}
+args=($*); distdir=$1; op=$2; tree=$3; release=$4; time=$5; signed=$6
+parts=(./dis ./lib)	# what a release is, of whatever else is beside them
+# What a machine keeps in the lib it was shipped with, speech models of gigabytes
+# among it: no part of its copies.  distboot leaves it in sight.
+machines='^\./lib/(dict|speech/models|speech/voices)/'
 
 # In dir, in a name space of its own, by relative names: attached afresh
 # (dir is named from its device), so nothing bound over /dis covers what is
@@ -33,16 +36,22 @@ subfn read1 {f_=$1; result=`{cat $f_ >[2] /dev/null}; if {~ $#result 0} {result=
 fn has {ftest -e $1}
 fn drop {for f in $* {if {has $f} {rm $f}}}
 fn say {echo dist: $* >[1=2]}
-# The files of a tree, hash and name.  What could not be read is said on the
+# The files of these parts of a tree, hash and name.  What could not be read is said on the
 # standard error, a directory that fs(1) could not list among it, and that
 # is put in the list: a line that is no hash and name.  The last line shows
 # the list was not cut short, by a full disk say: a list without it would
 # have good files removed.
-fn sums {
-	t=$1
+but='^$'
+fn sums {	# tree parts...
+	t=$1; ps=${tl $*}
 	{
 		pctl forkns
-		if {! cd $t || ! fs exec -n 5000 @{load std; if {! sha1sum -2 384 $file} {echo unreadable}} {select {not {mode +d}} {entries {walk .}}}} {echo unreadable}
+		if {! cd $t} {echo unreadable; ps=()}
+		for p in $ps {
+			# fs(1) has no variables in what it is given
+			files='{select {not {or {mode +d} {match -ar '''^$but^'''}}} {entries {walk '^$p^'}}}'
+			if {! fs exec -n 5000 @{load std; if {! sha1sum -2 384 $file} {echo unreadable}} $files} {echo unreadable}
+		}
 	} >[2=1] | sort
 	echo whole
 }
@@ -53,7 +62,7 @@ fn dirsof {
 	t=$1
 	{
 		pctl forkns
-		if {! cd $t || ! fs print {select {mode +d} {walk .}}} {echo unreadable}
+		if {! cd $t} {echo unreadable} {for p in $parts {dirs='{select {mode +d} {walk '^$p^'}}'; if {! fs print $dirs} {echo unreadable}}}
 	} >[2=1] | sort
 }
 # When this application was built, from the version its emulator was given: the
@@ -85,7 +94,7 @@ fn names {sed -e '/^whole$/d' -e 's/^[^	]*	//' $* | sort}
 # copy $1 is its list
 fn good {
 	if {! has $1/list || ! listed $1/list} {say its list is damaged; status bad} {
-		sums $1/dis > now
+		sums $1 $parts > now
 		if {cmp -s now $1/list} {status ''} {
 			k=$1; x=`{comm -3 now $k/list | sed 's,.*	./,,' | sed 1q}
 			say release ${read1 $1/release}^: $"x is not as in the release: not booted
@@ -100,34 +109,51 @@ fn good {
 # beside the old one, and all are there before the first moves.
 fn put {
 	c=$1
-	mkdir -p $c/dis
-	sums $2 > new
+	mkdir -p $c/dis $c/lib
+	if {~ $3 shipped} {but=$machines}
+	sums $2 $parts > new
+	but='^$'
 	if {! listed new || ~ `{wc -l < new} 1} {say release $3: its tree cannot be read; raise fail:unreadable}
 	if {! ~ $#5 0 && ! cmp -s new $5} {say release $3: its tree is not the list signed with it; raise fail:list}
 	drop $1/list $1/ok $1/try1 $1/try2 $1/try3
-	sums $c/dis > old
+	sums $c $parts > old
 	names old > oldnames
 	changed=`{comm -23 new old | names}
 	gone=`{names new | comm -13 - oldnames}
 	t2=$2
-	dirsof $c/dis > olddirs
+	dirsof $c > olddirs
 	dirsof $t2 > newdirs
 	if {grep -v -s '^\.' newdirs} {say release $3: its tree cannot be read; raise fail:unreadable}
 	dirs=`{comm -23 newdirs olddirs}
-	for f in $dirs {mkdir -p $c/dis/$f}
-	if {replaces} {
+	for f in $dirs {mkdir -p $c/$f}
+	if {~ `{wc -l < old} 1} {
+		# an empty one, that nothing runs from: all at once
+		to=$distdir/$c; skip=$but; if {~ $3 shipped} {skip=$machines}
+		if {! {
+			pctl forkns
+			cd $t2
+			for p in $parts {
+				files='{filter {not {match -ar '''^$skip^'''}} {walk '^$p^'}}'
+				if {! fs write $to/$p $files} {raise fail:copy}
+			}
+			status ''
+		} < /dev/null} {
+			say release $3: not installed
+			raise fail:copy
+		}
+	} {replaces} {
 		for f in $changed {
-			if {! cp $2/$f $c/dis/$f.new} {
-				for f in $changed {drop $c/dis/$f.new}
+			if {! cp $2/$f $c/$f.new} {
+				for f in $changed {drop $c/$f.new}
 				say release $3: not installed
 				raise fail:copy
 			}
 		}
-		for f in $changed {mv $c/dis/$f.new $c/dis/$f}
+		for f in $changed {mv $c/$f.new $c/$f}
 	} {
-		for f in $changed {cp $2/$f $c/dis/$f}
+		for f in $changed {cp $2/$f $c/$f}
 	}
-	for f in $gone {rm $c/dis/$f}
+	for f in $gone {rm $c/$f}
 	echo $3 > $c/release
 	echo $4 > $c/date
 	cp new $c/list
@@ -170,7 +196,7 @@ fn start {
 		}
 	}
 	if {~ $#r 0 && replaces} {
-		if {put a /dis shipped ${built}} {> a/ok; r=a}
+		if {put a / shipped ${built}} {> a/ok; r=a}
 	}
 	if {~ $#r 0} {r=none}
 	echo $r > run
@@ -182,12 +208,22 @@ fn start {
 fn keep {	# running
 	r=$1; o=`{other $r}
 	if {! has $o/ok || ! cmp -s $o/list $r/list} {
-		if {put $o $r/dis ${read1 $r/release} ${dateof $r}} {> $o/ok} {status bad}
+		if {put $o $r ${read1 $r/release} ${dateof $r}} {> $o/ok} {status bad}
 	} {status ''}
+}
+
+# A release changes a machine's rules only if they are what it sees: a file of the
+# user's own over one of them is said at each boot.
+fn covered {
+	c=$1
+	for f in `{names $c/list | sed -n 's,^\./(lib/(sh|veltro/nsaudit)/.*)$,\1,p'} {
+		if {! cmp -s $c/$f /$f} {say /$f is not release ${read1 $c/release}^'''s: something of this machine''s own is over it'}
+	}
 }
 
 fn done {
 	r=${read1 run}
+	if {~ $r a b} {covered $r}
 	if {has $r/try1 && has $r/list} {
 		> $r/ok
 		if {! replaces} {drop `{other $r}^/list `{other $r}^/ok}
@@ -196,13 +232,27 @@ fn done {
 	if {has $r/ok} {drop $r/try1 $r/try2 $r/try3}
 }
 
+# The first release after the tree shipped: what was in that one's /lib and is not in
+# the release is no longer seen, and may have been put there by hand (put's oldnames).
+fn lost {
+	c=$1; n=$2
+	l=`{names $c/list | comm -13 - oldnames | sed -n 's,^\.(/lib/.*)$,\1,p' | grep -v '^/lib/(ndb|dict|speech|matrix/compositions)/'}
+	if {! ~ $#l 0} {
+		say release $n has not `{for f in $l {echo $f} | sed 5q} '('^$#l files of /lib in all')'^: what was put there by hand goes in a directory of your own, dist'(8)'
+	}
+}
+
 fn install {	# tree release time list
 	r=${read1 run}
 	if {! ~ `{echo $release | wc -w} 1 || ~ $2 unnamed} {say a release^'''s' name is one word; raise fail:name}
 	if {~ $2 ${read1 bad}} {say release $2 did not boot here; raise fail:bad}
 	if {has $r/try1} {say this boot has not finished; raise fail:unfinished}
-	for p in $corepieces {
-		if {! ftest -f $1/lib/crypt/$p.dis} {say release $2 has no lib/crypt/$p.dis: not installed; raise fail:incomplete}
+	# the core is what the release's own record says it is, and is all there
+	from=$1	# not t: the functions below have it
+	core=`{grep '^corepieces=' $from/lib/sh/core >[2] /dev/null | sed 's/^corepieces=//' | tr -d '()'}
+	if {~ $#core 0} {say release $2 has no lib/sh/core: not installed; raise fail:incomplete}
+	for p in $core {
+		if {! ftest -f $1/dis/lib/crypt/$p.dis} {say release $2 has no dis/lib/crypt/$p.dis: not installed; raise fail:incomplete}
 	}
 	o=`{other $r}
 	if {! ~ $r none && replaces} {
@@ -210,9 +260,12 @@ fn install {	# tree release time list
 			if {! keep $r || ! good $o} {raise fail:keep}
 		}
 		# the commands that do it stay those of the release kept
-		t=$1; n=$2; w=$3; l=$4
-		{pctl forkns; bind $distdir/$o/dis /dis; put $r $t $n $w $l} < /dev/null
-		if {good $r} {echo release $2 is running} {raise fail:install}
+		n=$2; w=$3; l=$4; was=${read1 $r/release}
+		{pctl forkns; bind $distdir/$o/dis /dis; put $r $from $n $w $l} < /dev/null
+		if {good $r} {
+			if {~ $was shipped && ! ~ $n shipped} {lost $r $n}
+			echo release $2 is running
+		} {raise fail:install}
 	} {
 		if {put $o $1 $2 $3 $4} {echo release $2 starts at the next restart} {raise fail:install}
 	}
@@ -324,7 +377,10 @@ if {~ $op start} {start} {~ $op done} {done} {~ $op status} {status_} {~ $op loc
 	# by hand, it is the owner's word, as of now
 	if {~ $#time 0} {time=`{date -n}}
 	install $tree $release $time $signed
-} {~ $op passed && ! ~ $#tree 0} {passed $tree} {~ $op list && ! ~ $#tree 0} {sums $tree} {~ $op older} {
+} {~ $op passed && ! ~ $#tree 0} {passed $tree} {~ $op list && ! ~ $#tree 0} {if {~ $#release 0} {sums $tree .} {
+		ps=(); for p in ${tl ${tl ${tl $args}}} {ps=($ps ./$p)}
+		sums $tree $ps
+	}} {~ $op older} {
 	if {~ $#tree 0} {tree=${dateof ${read1 run}}}
 	older $tree
 } {

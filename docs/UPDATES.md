@@ -102,8 +102,8 @@ release into it by replacing files. It is a shell script,
 `lib/sh/dist`, on commands the system has: `fs` and `sha1sum -2 384` list
 a tree, `comm` compares two lists, `cp` and `mv` change the files.
 
-- **The machine runs its own copy** of `/dis`, in
-  `~/.infernode/usr/inferno/dist`, put over `/dis` at boot by an export
+- **The machine runs its own copy** of `/dis` and `/lib`, in
+  `~/.infernode/usr/inferno/dist`, put over them at boot by an export
   that refuses every change (`post -r`), before anything is bound there.
   The application's own tree is never written (it may be
   signed, or read-only).
@@ -328,7 +328,7 @@ owner's rights on the machine can edit its keys (section 8).
 
 - **Boot reads local files.** `lib/sh/distboot`, run by the login profile
   and by `osinit` on a board, asks `lib/sh/dist` which copy to boot and
-  puts it over `/dis`, read-only (`post -r`, as every tree is lent to be
+  puts it over `/dis` and `/lib`, read-only (`post -r`, as every tree is lent to be
   read). No venti, no network. If it cannot, it says so and the
   application's own tree runs. It does nothing on a machine that has not
   asked for updates. On a board the drivers compiled into the kernel
@@ -336,7 +336,7 @@ owner's rights on the machine can edit its keys (section 8).
   own root, `#/`: a release has none of them.
 - **Every file is checked at every boot** against the copy's list of
   SHA-384 hashes, and a file the list does not have refuses the copy too.
-  1,520 files add about half a second on a PC. The list says a copy is whole; it
+  2,100 files add under a second on a PC. The list says a copy is whole; it
   is not signed (section 10).
 - **Two copies.** As a boot ends, the release it ran is put in the other
   copy; an install then changes the running one alone. A new release becomes the one to fall back to when a
@@ -359,45 +359,56 @@ owner's rights on the machine can edit its keys (section 8).
   The watcher waits a minute. A cut soon after an install may boot
   the release before it, so the watcher compares at boot.
 - **A full disk** refuses the release and leaves the running files alone.
-- **The update machinery updates itself** in part: the commands it uses are
-  in `/dis`. The script is in `/lib`, and is the installed one.
+- **The update machinery updates itself**: the commands it uses are in
+  `/dis` and its scripts in `/lib`. What chooses the copy to boot is the
+  installed one (section 6a), so a release cannot break the way back.
 - **The local store is not compacted.** Nothing yet reclaims room in one.
 
-## 6a. `/lib`: what was tried
+## 6a. `/lib`
 
-`/lib` is system content by the persistence contract (PERSISTENCE.md),
-with the machine's own files bound over parts of it from `~/.infernode`.
-Each way of joining a release's was tried on a copy of the system, under
-the real login profile, with a user's model endpoint, theme, edited agent
-prompt and signer key in place (a board only by the same binds in the
-hosted emulator, not on hardware):
+A release is `/dis` and `/lib`: programs, and the scripts, certificates,
+agent prompts and security rules they run by. `/lib` is system content by
+the persistence contract (PERSISTENCE.md), with the machine's own files
+bound over parts of it from `~/.infernode` (on a board, from its owner's
+home). The two are one copy, with one list, checked and installed
+together.
+
+**The order is what matters.** Each way of joining a release's `/lib` to a
+machine's was tried under the real login profile:
 
 | Way | Machine's own files | The release's changes |
 |---|---|---|
-| Release bound over `/lib` after the user's layers | **Lost from view**: all four | Seen |
-| Release bound first, the user's layers over it | Kept, across a live switch too | Seen |
-| The same, with an old copy of `nsaudit/` in the user's layer | Kept | **Hidden**: a new rule was not there |
-| Files edited or added in the installed `/lib` itself (a site's CA, `ndb/local`) | **Lost from view**, with nothing said | Seen |
-| A board (no user's layers: settings are written into the card's `/lib`), release over | **Lost from view** | Seen |
-| A board, release under the card's | Kept | **Hidden**, a new security rule among them |
+| Release bound over `/lib` after the user's layers | **Lost from view** | Seen |
+| **Release bound first, the user's layers over it** (what is done) | Kept, across a live switch too | Seen |
 
-Nothing is deleted in any of them: the files are on disk, out of the name
-space. A first boot puts four files in the user's layer (the endpoint,
-the theme, two agent prompts) and no `nsaudit/`: that row needs someone
-to have put one there.
+What is left over from that, and what is done about each:
 
-The core is `/dis/lib/crypt` as built, and its record (`/lib/sh/core`,
-which security-check holds the machine to) is in `/lib`. With `/dis` alone
-from a release, the record is the installed one. So until `/lib` is served, **a release may not rename
-or remove a piece the installed core names**. One that does is not
-installed, and a copy without a piece is not booted.
+- **A user's own copy of a security rule** (`veltro/nsaudit`, `sh/core`)
+  would hide the release's. It is the user's machine, so it is left, and
+  said at each boot.
+- **What a machine keeps in the `/lib` it was shipped with**: `ndb/local`,
+  dictionaries, fetched speech models, saved compositions. Those
+  directories, named in `distboot`, are bound after the release's: the
+  release's file is first where both have one, the machine's is still
+  seen, and a new one is made where they were. Models can be gigabytes,
+  so they are not copied or checked at boot. All of `/lib` is not done so:
+  a certificate a release has withdrawn would still be trusted.
+- **Anything else added to it by hand** (a site's CA) is no longer seen. The first
+  release says what there was, and dist(8) where it belongs. An edited
+  file cannot be told from one a release changed, and is not said.
+- **The core's record** (`/lib/sh/core`) comes with the pieces it names, so
+  a release may now rename one. It is held to its own record as it is
+  installed.
+- **A mount point the profile makes in `/lib`** cannot be made in a tree that
+  is read-only: `lib/keyring` is in the source for that. One added to the profile
+  has to be too.
 
-So serving `/lib` needs: the release bound before the user's layers;
-security policy (`nsaudit`, `sh/core`) taken from where no user's layer
-covers it; local changes to the installed `/lib` found and reported, as
-Inferno's installer did; and a layer of its own for a board's settings.
-The login profile and `distboot` run before a release is there, and stay
-the installed ones.
+The login profile and `distboot start` run before a release is there, and
+stay the installed ones on a host; a change to them comes with a new
+application. On a board `osinit` runs `distboot`, and the profile is the
+release's. So **what is in the state directory has to be read by the
+`dist` of one release and written by another's**: change its form with
+care.
 
 
 ## 7. What building it found
@@ -450,7 +461,7 @@ last, the releases are copies of the built `/dis` archived in a real
 | A switch of release | What confines a program is a bind over `/dis`, and the switch uncovers it | Files are replaced, never directories; the release is put over `/dis` before anything is bound there; the core is `/dis/lib/crypt` as built, with nothing bound | **Done** (`distboot_test.sh`) |
 | A release without a piece the core names | An empty core: no TLS on the machine, updates included | Not installed, and not booted | **Done** (`distboot_test.sh`) |
 
-**Accepted costs:** twice `/dis` on the disk (21 MB each), the check at
+**Accepted costs:** twice `/dis` and `/lib` on the disk (some 30 MB each), the check at
 boot, and files that venti has checked once, when installed, and the list
 checks at each boot, rather than venti at each read.
 
@@ -476,6 +487,7 @@ checks at each boot, rather than venti at each read.
 | SHA-384 venti; old stores set aside at login | **Done**: `module/venti.m`, `appl/lib/venti.b`, `appl/cmd/ventisrv.b`, `lib/sh/profile`, `tests/host/venti_roundtrip_test.sh` |
 | vacfs: errors not empty listings (styxservers), whole listings, whole reads | **Done**: `appl/lib/styxservers.b`, `appl/cmd/vacfs.b`, `appl/lib/vac.b`; `tests/host/vacfs_gone_test.sh`. Not fuzzed yet |
 | Releases put into a running machine, and boot with a copy to fall back to | **Done**: `lib/sh/dist` and `lib/sh/distboot`, dist(8) (nothing unless asked for); `tests/host/distboot_test.sh`, and `dist_board.py` for a board (QEMU). At the next restart only, on boards and Windows |
+| `/lib` in a release, with the machine's own files kept | **Done**: `lib/sh/dist`, `lib/sh/distboot`; `distboot_test.sh` (L, M, P), `dist_board.py`; section 6a |
 | The list signed with the release, and what is installed held to it | **Done**: `lib/sh/dist`, `distwatch_test.sh` (A). Boot holds a copy to its list, and not the list to a signature |
 | The application upgraded: its own tree runs, not an older copy | **Done**: `lib/sh/dist`, `distwatch_test.sh` (U) |
 | What became of each release, written to the server's `report` file | **Done**: `lib/sh/distwatch`, `distwatch_test.sh` (E, C) |

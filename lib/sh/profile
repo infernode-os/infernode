@@ -83,9 +83,10 @@ fn ventisha1aside {
 }
 
 # ── The system tree (docs/UPDATES.md) ───────────────────────
-# /dis from the machine's own copy of the current release, on a machine
+# /dis and /lib from the machine's own copy of the current release, on a machine
 # that asked for updates; any other keeps the tree it shipped with.
-# Before anything is bound on /dis, and before anything that speaks to
+# Before anything is bound on /dis or /lib (the user's own files go over a
+# release's, not under), and before anything that speaks to
 # anyone is started: only /n's and the host's files are served by now.
 run /lib/sh/distboot start
 

@@ -21,7 +21,8 @@
 # Then tests/js/pages/svg.html: SMIL's timing and values (smil.js,
 # smil.b), where an svg's shapes and characters are, what is on a stroke;
 # and values.html: images loaded and chosen, computed values and
-# animations part way, dataset, events made; and page.html: a page's
+# animations part way, dataset, events made, what observes sizes and what
+# shows (observers.js) told of each change; and page.html: a page's
 # history (entries made by a script, back, forty addresses in one task),
 # modules that wait, a script whose integrity is not its own refused,
 # clicks on what is turned, round or inert, a form a table is in the way

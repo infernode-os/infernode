@@ -87,3 +87,5 @@ png
 webvtt/rendering
 html/interaction
 html/browsers
+resize-observer
+intersection-observer

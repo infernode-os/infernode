@@ -1632,7 +1632,7 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					pe = pseudo + "::scroll-marker";
 				else if(pseudo == "column" || pseudo == "before::column" || pseudo == "after::column")
 					return (nil, i, nil);	# (nothing else is of a column)
-				else if(!pefollows(pseudo))
+				else if(!pefollows(pseudo) || pe == "part" && pseudo != nil)
 					return (nil, i, nil);
 				pseudo = pe;
 				if(pt.kind == Kfunction)
@@ -1678,6 +1678,11 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					return (nil, i, nil);
 				if(s == nil)
 					return (nil, i, nil);
+				if(pseudo != nil)	# (it has no place in a tree, and no states of its own)
+					case lower(pt.s) {
+					"has" or "state" or "host" or "host-context" or "nth-child" or "nth-last-child" or "nth-of-type" or "nth-last-of-type" =>
+						return (nil, i, nil);
+					}
 			* =>
 				return (nil, i, nil);
 			}
@@ -1955,6 +1960,8 @@ attrsel(v: array of ref Tok): ref Simple
 
 # (the selectors inside are parsed with compound too: what it has
 # said of the compound around them is kept)
+hasdepth := 0;	# in a :has()'s argument
+
 pseudofn(t: ref Tok, parent: array of ref Sel): ref Simple
 {
 	ct := cptyped;
@@ -1983,10 +1990,14 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 		if(s.sub == nil)
 			return nil;
 		for(k := 0; k < len s.sub; k++)
-			if(ishighlight(s.sub[k].pseudo))
+			if(s.sub[k].pseudo != nil)
 				return nil;	# (no pseudo-element is taken there)
 	"has" =>
+		if(hasdepth)
+			return nil;	# (none in another: Selectors 4 4.5)
+		hasdepth++;
 		s.sub = relatives(args, parent);
+		hasdepth--;
 		if(len s.sub == 0)
 			return nil;
 	"nth-child" or "nth-last-child" or "nth-of-type" or "nth-last-of-type" =>
@@ -2015,6 +2026,11 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 		nsdepth = deep;
 		if(len s.sub != 1 || len s.sub[0].parts != 1 || s.sub[0].pseudo != nil)
 			return nil;
+		for(k := 0; k < len s.sub[0].parts[0]; k++)
+			if((x := s.sub[0].parts[0][k]).kind == Spseudo && x.name == "not")
+				for(j := 0; j < len x.sub; j++)
+					if(len x.sub[j].parts != 1)
+						return nil;	# (compound selectors alone)
 	"active-view-transition-type" =>
 		l := splitcommas(args);
 		if(l == nil)
@@ -2594,9 +2610,20 @@ identstr(s: string): string
 		if(c <= ' ' || c < 16r80 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'))
 			break;
 	}
-	if(i == len s)
+	d := 0;	# a digit it begins with, after a '-' or not
+	if(len s > 1 && s[0] == '-')
+		d = 1;
+	if(d >= len s || s[d] < '0' || s[d] > '9')
+		d = -1;
+	if(i == len s && d < 0)
 		return s;
+	if(d >= 0)
+		i = d;
 	r := s[0:i];
+	if(d >= 0) {
+		r += sys->sprint("\\%x ", s[d]);
+		i++;
+	}
 	for(; i < len s; i++) {
 		c := s[i];
 		if(c < ' ' || c == 16r7f)

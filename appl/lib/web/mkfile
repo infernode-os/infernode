@@ -51,6 +51,7 @@ SYSMODULES=\
 	web/print.m\
 	web/originfs.m\
 	web/canvas.m\
+	jpeg.m\
 	web/mathml.m\
 	web/declared.m\
 	web/aria.m\

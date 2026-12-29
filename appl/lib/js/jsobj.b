@@ -112,6 +112,14 @@ getproto(h: int): int
 
 fixedprotos: list of int;	# a host's objects whose prototype is as it was made (WebIDL's immutable ones)
 
+fixedproto(h: int): int
+{
+	for(l := fixedprotos; l != nil; l = tl l)
+		if(hd l == h)
+			return 1;
+	return 0;
+}
+
 setproto(h, p: int): int
 {
 	if(okind[h] == Kproxy)
@@ -122,9 +130,8 @@ setproto(h, p: int): int
 		return 0;
 	if((oflags[h] & Oext) == 0)
 		return 0;
-	for(l := fixedprotos; l != nil; l = tl l)
-		if(hd l == h)
-			return 0;
+	if(fixedproto(h))
+		return 0;
 	for(q := p; q >= 0; q = oproto[q]) {
 		if(q == h)
 			return 0;
@@ -146,8 +153,8 @@ preventext(h: int): int
 {
 	if(okind[h] == Kproxy)
 		return proxypreventext(h);
-	if(okind[h] == Ktyped && typedvariable(h))
-		return 0;
+	if(okind[h] == Ktyped && typedvariable(h) || fixedproto(h))
+		return 0;	# (the window and its location stay extensible: HTML 7.2.3.4)
 	oflags[h] &= ~Oext;
 	return 1;
 }

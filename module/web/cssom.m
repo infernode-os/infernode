@@ -19,5 +19,6 @@ Cssom: module
 	names:	fn(): array of string;
 	colour:	fn(st: ref Style->St, c: int): string;	# a pixel's, st's own for currentcolor
 	num:	fn(v: real): string;
+	physical:	fn(st: ref Style->St, p: string): string;	# a flow-relative property's physical one, or its own name
 	length:	fn(px: real): string;	# device pixels as "npx"
 };

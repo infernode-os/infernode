@@ -17,6 +17,8 @@ include "filter.m";
 	deflate: Filter;
 include "math.m";
 	math: Math;
+include "jpeg.m";
+	jpegenc: Jpegenc;
 include "web/canvas.m";
 
 Maxside: con 16384;
@@ -38,6 +40,7 @@ init(d: ref Display): string
 	if(bufio == nil || svg == nil)
 		return sys->sprint("cannot load modules: %r");
 	svg->init(bufio);
+	jpegenc = load Jpegenc Jpegenc->PATH;
 	deflate = load Filter Filter->DEFLATEPATH;
 	if(deflate != nil)
 		deflate->init();
@@ -400,6 +403,51 @@ setof(img: ref Image, r: Rect, d: array of byte, part: Rect, opaque: int)
 }
 
 # ---- PNG (RGBA, 8 bits) ----
+
+jpeg(b: ref Bitmap, quality: int): array of byte
+{
+	(w, h) := (b.img.r.dx(), b.img.r.dy());
+	if(jpegenc == nil || w > 65535 || h > 65535 || (d := get(b, b.img.r, 0)) == nil)
+		return nil;
+	(cw, ch) := ((w + 1) / 2, (h + 1) / 2);
+	yp := array[w * h] of byte;
+	(us, vs) := (array[cw * ch] of {* => 0}, array[cw * ch] of {* => 0});	# (the sums of each cell's)
+	(k, x, y) := (0, 0, 0);
+	for(y = 0; y < h; y++)
+		for(x = 0; x < w; x++) {
+			(r, g, bl, a) := (int d[4*k], int d[4*k+1], int d[4*k+2], int d[4*k+3]);
+			if(a != 255)
+				(r, g, bl) = ((r * a + 127) / 255, (g * a + 127) / 255, (bl * a + 127) / 255);
+			yp[k++] = byte ((19595 * r + 38470 * g + 7471 * bl + 32768) >> 16);
+			c := (y >> 1) * cw + (x >> 1);
+			us[c] += -11059 * r - 21709 * g + 32768 * bl;
+			vs[c] += 32768 * r - 27439 * g - 5329 * bl;
+		}
+	(u, v) := (array[cw * ch] of byte, array[cw * ch] of byte);
+	for(y = 0; y < ch; y++)
+		for(x = 0; x < cw; x++) {
+			n := 4;
+			if(2 * x + 1 >= w)
+				n /= 2;
+			if(2 * y + 1 >= h)
+				n /= 2;
+			c := y * cw + x;
+			u[c] = chroma(us[c] / n);
+			v[c] = chroma(vs[c] / n);
+		}
+	(r, nil) := jpegenc->encode(w, h, yp, u, v, quality);
+	return r;
+}
+
+chroma(s: int): byte
+{
+	c := (s + (128 << 16) + 32768) >> 16;
+	if(c < 0)
+		c = 0;
+	if(c > 255)
+		c = 255;
+	return byte c;
+}
 
 png(b: ref Bitmap): array of byte
 {

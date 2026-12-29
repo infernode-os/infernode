@@ -441,6 +441,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	d := p.doc;
 	(fe, fp) := (frameel, framepg);
 	(frameel, framepg) = (0, nil);
+	d.scripted = scripting && fp == nil;
 	if(fp != nil)
 		framegives(p, fp, fe);
 	if(d.lang == nil && lang != nil) {
@@ -2364,19 +2365,24 @@ Pg.target(p: self ref Pg, frag: string): int
 		if((frag = fid) == "")
 			return 0;
 	}
-	frag = pctdecode(frag);
+	# (as it is, then decoded: HTML 7.4.6.4)
+	(raw, dec) := (frag, pctdecode(frag));
 	# the empty fragment is the top of the page: an attribute that is
 	# not there is nil too, and the first element with no id matched it
 	if(frag == nil)
 		return 0;
 	d := p.doc;
 	n := 0;
-	for(i := 1; i < d.n && n == 0; i++) {
-		nd := d.nodes[i];
-		if(nd.kind != Dom->Element || !attached(d, i))
-			continue;
-		if(d.attr(i, "id") == frag || nd.tag == Dom->Ta && d.attr(i, "name") == frag)
-			n = i;
+	for(frag = raw; n == 0; frag = dec) {
+		for(i := 1; i < d.n && n == 0; i++) {
+			nd := d.nodes[i];
+			if(nd.kind != Dom->Element || !attached(d, i))
+				continue;
+			if(d.attr(i, "id") == frag || nd.tag == Dom->Ta && d.attr(i, "name") == frag)
+				n = i;
+		}
+		if(frag == dec)
+			break;
 	}
 	if(n == 0)
 		return 0;
@@ -2785,6 +2791,9 @@ Pg.custom(p: self ref Pg, st: ref Style->St, name: string, what: int): string
 	return r;
 }
 
+animdoc: ref Doc;	# what stylefor last had its SVG animations' values for
+animgen: int;
+
 Pg.stylefor(p: self ref Pg, n: int): ref Style->St
 {
 	st: ref Style->St;
@@ -2800,6 +2809,10 @@ Pg.stylefor(p: self ref Pg, n: int): ref Style->St
 		} else {
 			if(resheet(p))
 				p.computed = nil;	# (the next styling is of the whole, with these sheets)
+			if(p.doc != animdoc || p.doc.gen != animgen) {
+				animated(p, p.doc);
+				(animdoc, animgen) = (p.doc, p.doc.gen);
+			}
 			style->settimes(p.times);
 			style->setcontainers(p.cqs);
 			style->setstate(p.state);

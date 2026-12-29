@@ -111,6 +111,7 @@ Dom: module
 		secret:	list of int;
 		seed:	int;	# what CSS's random() is drawn from: each document's own
 		sheets:	int;	# bumped by every change that may be one of its style sheets' (a style or link element, or what holds one)
+		scripted:	int;	# its scripts run: a custom element is not :defined until they define it
 		new:	fn(url: string): ref Doc;
 		create:	fn(d: self ref Doc, kind: int, name: string, ns: int): int;
 		append:	fn(d: self ref Doc, parent, child: int);

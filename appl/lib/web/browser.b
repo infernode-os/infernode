@@ -7096,6 +7096,109 @@ hseen1(r: ref Realm, n: int): string
 	return s;
 }
 
+# element n's border and content boxes' widths and heights, where the
+# content is in its padding box, whether its lines run down, its zoom;
+# nothing if it has no box of its own (an inline one's are its lines')
+hsizes(id: int, r: ref Realm, n: int): string
+{
+	laidout(r);
+	s := "";
+	turned := 0;
+	if((cs := r.pg.computed) != nil && n < len cs.st && cs.st[n] != nil)
+		turned = cs.st[n].wmode != Style->WMhtb;
+	r.pg.take();
+	{
+		seenbox = nil;
+		(how, nil, nil, w, h) := hbox1(r, n, 0, 0);
+		if((b := seenbox) != nil && how && b.orth != nil)
+			s = sys->sprint("%d %d %g", w, h, b.st.zoom);	# (its edges are in a turned frame: below)
+		else if(b != nil && how && b.kind != Layout->Kinline) {
+			(cw, ch) := (w - cssn(b.bl + b.br + b.pl + b.pr), h - cssn(b.bt + b.bb + b.pt + b.pb));
+			s = sys->sprint("%d %d %d %d %d %d %d %g", w, h, cw, ch, cssn(b.pl), cssn(b.pt), turned, b.st.zoom);
+		}
+		seenbox = nil;
+	} exception e {
+	"*" =>
+		r.pg.give();
+		raise e;
+	}
+	r.pg.give();
+	(nw, wl) := sys->tokenize(s, " ");
+	if(nw == 3) {
+		e := array[4] of {* => 0.0};
+		p := array[4] of {* => 0.0};
+		side := array[] of {"left", "right", "top", "bottom"};
+		for(i := 0; i < 4; i++) {
+			e[i] = real hcomputed(id, n, "border-" + side[i] + "-width");
+			p[i] = real hcomputed(id, n, "padding-" + side[i]);
+		}
+		z := real hd tl tl wl;
+		(w, h) := (int hd wl, int hd tl wl);
+		s = sys->sprint("%d %d %d %d %d %d %d %g", w, h, w - int ((e[0]+e[1]+p[0]+p[1])*z), h - int ((e[2]+e[3]+p[2]+p[3])*z),
+			int (p[0]*z), int (p[2]*z), turned, z);
+	}
+	return s;
+}
+
+# what an intersection observer sees of element n (observers.js's
+# meeting): w its root, or 0, the root's margins and its scrollers', and
+# a rectangle in n's border box if it is that and not n
+hinter(r: ref Realm, n: int, w: string): string
+{
+	(nf, l) := sys->tokenize(w, " ");
+	if(nf < 17)
+		return "";
+	rn := int hd l;
+	l = tl l;
+	m := array[nf - 1] of real;
+	for(i := 0; i < len m; i++) {
+		m[i] = real hd l;
+		l = tl l;
+	}
+	laidout(r);
+	s := "";
+	r.pg.take();
+	{
+		(sx, sy) := (r.s.scrollx, r.s.scroll);
+		layout->stickscroll(sx, sy);
+		root: ref Layout->Box;
+		seenbox = nil;
+		if(rn > 0) {
+			hbox1(r, rn, 0, 0);
+			root = seenbox;
+			seenbox = nil;
+		}
+		if(rn == 0 || root != nil)
+			hbox1(r, n, 0, 0);
+		if((b := seenbox) != nil) {
+			given: ref Rect;
+			if(len m >= 20) {
+				z := page->dpr();
+				(x, y) := (int (m[16] * z), int (m[17] * z));
+				given = ref Rect((x, y), (x + int (m[18] * z), y + int (m[19] * z)));
+			}
+			(how, a, c, q) := layout->interrect(b, given, root, m[0:8], m[8:16]);
+			if(fixedbox(r.pg.root, b))
+				sx = sy = 0;
+			o := Point(sx, sy);
+			s = string how + rectwords(a.subpt(o)) + rectwords(c.subpt(o)) + rectwords(q.subpt(o));
+		}
+		seenbox = nil;
+		layout->unstick();
+	} exception e {
+	"*" =>
+		r.pg.give();
+		raise e;
+	}
+	r.pg.give();
+	return s;
+}
+
+rectwords(r: Rect): string
+{
+	return sys->sprint(" %d %d %d %d", cssn(r.min.x), cssn(r.min.y), cssn(r.dx()), cssn(r.dy()));
+}
+
 # from n's border box to the window: "a b c d e f", in its px
 hctm(r: ref Realm, n: int): string
 {
@@ -7290,7 +7393,7 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 		if(b == nil)
 			return (1, array[] of {0.0}, nil, nil);
 		return (1, array[] of {real b.id}, nil, nil);
-	"draw" or "show" or "free" or "get" or "set" or "png" or "tainted" =>
+	"draw" or "show" or "free" or "get" or "set" or "png" or "jpeg" or "tainted" =>
 		if(len a > 0)
 			b = can->find(int a[0]);
 		if(b == nil)
@@ -7347,6 +7450,10 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 		if(b.taint)
 			return (0, nil, nil, nil);
 		return (1, none, nil, can->png(b));
+	"jpeg" =>	# id, the quality from 1 to 100
+		if(b.taint)
+			return (0, nil, nil, nil);
+		return (1, none, nil, can->jpeg(b, int a[1]));
 	"pic" =>	# img or svg image node (0: s is an address), w, h an SVG is wanted at, as stored
 		return (1, canvaspic(mine, can, node, int a[1], int a[2], int a[3], q.s), nil, nil);
 	"text" =>	# node, right to left; s: declarations, NUL, the text
@@ -8068,6 +8175,10 @@ hcomputed(id, n: int, prop: string): string
 		return r.pg.pathabs(d.attr(n, "d"));
 	if(prop == "\u0000seen")	# (dom.js's seenbox)
 		return hseen(id, n);
+	if(prop == "\u0000sizes")	# (observers.js)
+		return hsizes(id, r, n);
+	if(prefix(prop, "\u0000inter "))
+		return hinter(r, n, prop[7:]);
 	if(r.pg.asks != nil)
 		laidout(r);	# (what a scroll timeline drives, by where things are)
 	if(prefix(prop, "\u0000tl ")) {	# a timeline, and a range of it (animate.js's Tline)
@@ -8283,6 +8394,8 @@ hcomputed(id, n: int, prop: string): string
 	(w, h) := (0, 0);
 	if(!ps && prefix(prop, "margin") && (ms := anchored(r, n, st, ps)) != nil)
 		st = ms;	# (a fallback's own, position-try-004)
+	if(!asis && !ps && st != nil && (prefix(prop, "padding-") || prefix(prop, "margin-") || prefix(prop, "inset-")))
+		prop = cssom->physical(st, prop);
 	if((!asis || st != nil && st.anch != 0) && (!ps || st != nil && st.position != Style->Pstatic || prop == "width" || prop == "height") && haslayout(prop) && (u := used(r, n, st, prop, ps)) != nil)
 		return u;
 	case prop {
@@ -8314,7 +8427,12 @@ hcomputed(id, n: int, prop: string): string
 		if((u := cssom->value(st, prop, 0, 0, ps)) != "auto")
 			return u;
 		c := r.pg.computed;
-		if(!ps && c != nil && (q := d.nodes[n].parent) > 0 && q < len c.st && c.st[q] != nil)
+		if(st.display == Style->Dnone)
+			return "0px";
+		q := d.nodes[n].parent;
+		while(!ps && c != nil && q > 0 && q < len c.st && c.st[q] != nil && c.st[q].display == Style->Dcontents)
+			q = d.nodes[q].parent;
+		if(!ps && c != nil && q > 0 && q < len c.st && c.st[q] != nil)
 			case c.st[q].display {
 			Style->Dflex or Style->Dinlineflex or Style->Dgrid or Style->Dinlinegrid or Style->Dgridlanes or Style->Dinlinegridlanes =>
 				return u;
@@ -8390,6 +8508,23 @@ svgport(d: ref Doc, n: int): (real, real)
 	return (w, h);
 }
 
+# a list with commas, each item that is a made b
+swapped(v, a, b: string): string
+{
+	s := "";
+	for((nil, l) := sys->tokenize(v, ","); l != nil; l = tl l) {
+		t := hd l;
+		while(len t > 0 && t[0] == ' ')
+			t = t[1:];
+		if(t == a)
+			t = b;
+		s += ", " + t;
+	}
+	if(s == "")
+		return s;
+	return s[2:];
+}
+
 otherwise(r: ref Realm, id, n: int, st: ref Style->St, pre, prop: string): string
 {
 	which := "";	# (a pseudo-element's name, pre being ::it and a blank)
@@ -8404,6 +8539,23 @@ otherwise(r: ref Realm, id, n: int, st: ref Style->St, pre, prop: string): strin
 		for(i := 0; ll != nil; (i, ll) = (i+1, tl ll))
 			if((a[i] = hcomputed(id, n, pre + hd ll)) == "")
 				return "";
+		if(p == "animation") {
+			# its durations of nothing go unsaid but where there is a delay
+			a[0] = swapped(a[0], "0s", "auto");
+			(nil, tl1) := sys->tokenize(decl->assemble(p, a), ",");
+			s := "";
+			for(; tl1 != nil; tl1 = tl tl1) {
+				t := hd tl1;
+				while(len t > 0 && t[0] == ' ')
+					t = t[1:];
+				if(prefix(t, "auto "))
+					t = "0s " + t[5:];
+				s += ", " + t;
+			}
+			if(s != "")
+				s = s[2:];
+			return s;
+		}
 		return decl->assemble(p, a);
 	}
 	(v, inh) := decl->initial(p);
@@ -8458,6 +8610,8 @@ otherwise(r: ref Realm, id, n: int, st: ref Style->St, pre, prop: string): strin
 		if(len tk == 1 && tk[0].kind == Css->Knumber)
 			return cssom->length(tk[0].n);
 	}
+	if(p == "animation-duration" && hcomputed(id, n, pre + "animation-timeline") == "auto")
+		return swapped(v, "auto", "0s");	# (Animations 2 4.2: as it was before there were timelines)
 	if(p == "stroke-dasharray" && v != "none") {	# (its numbers are px)
 		s := "";
 		tk := css->tokenize(v);

@@ -37,4 +37,6 @@ Canvas: module
 	SPsrgb, SPp3: con iota;
 	SPlinear: con 2;
 	png:	fn(b: ref Bitmap): array of byte;
+	# (over black, as a JPEG has no alpha; quality 1 to 100)
+	jpeg:	fn(b: ref Bitmap, quality: int): array of byte;
 };

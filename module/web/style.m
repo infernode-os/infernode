@@ -92,6 +92,7 @@ Style: module
 	Ovisible, Ohidden, Oclip, Oscroll, Oauto: con iota;	# overflow
 	# contain
 	CTpaint, CTlayout, CTsize, CTstyle, CTinlinesize: con 1 << iota;
+	CTsaid:	con 16r10000;	# in St.contain: more than was said, which is that << 17 (saidcontain)
 	WBbox, WBvert, WBclamp, WBclampht, WBdiscard, WBcollapse, WBclone: con 1 << iota;
 	WBalign, WBpack: con 8 + 3*iota;	# (where in wbox -webkit-box-align and -pack are, three bits each: 0 unset, start, end, center, then baseline and stretch, or justify)
 	CBpadding, CBcontent, CBborder: con iota;	# St.clipbox
@@ -105,7 +106,7 @@ Style: module
 	TTmath: con 16;	# math-auto
 	TTcase: con 3;	# the case's bits
 	TDunder, TDover, TDthrough, TDblink, TDspelling, TDgrammar: con 1<<iota;			# text-decoration-line bits
-	VAbaseline, VAtop, VAmiddle, VAbottom, VAtexttop, VAtextbottom, VAsub, VAsuper, VAlen: con iota;
+	VAbaseline, VAtop, VAmiddle, VAbottom, VAtexttop, VAtextbottom, VAsub, VAsuper, VAlen, VAbasemid: con iota;	# (VAbasemid: Blink's -webkit-baseline-middle)
 	# unicode-bidi
 	UBnormal, UBembed, UBisolate, UBoverride, UBisolateoverride, UBplaintext: con iota;
 	FSnormal, FSitalic, FSoblique: con iota;			# font-style
@@ -822,6 +823,7 @@ Style: module
 	# round as asked) and as a pixel; whether a space has a hue
 	mixspace:	fn(name: string): int;
 	xmllang:	fn(d: ref Dom->Doc, n: int): string;	# its xml:lang, where that names a language: not one written in HTML
+	saidcontain:	fn(st: ref St): int;	# contain as declared, without what content-visibility adds
 	holds:	fn(cond: string): int;	# whether a <supports-condition>, or a declaration alone, holds
 	exactcolour:	fn(t: ref Css->Tok, cur: int): ref Pcol;	# nil: no colour
 	fnprelude:	fn(v: array of ref Css->Tok): string;	# an @function's, "name\u0001returns\u0001a\u0001type\u0001d(default)|-..."; nil if it is none

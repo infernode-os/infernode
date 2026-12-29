@@ -9777,6 +9777,8 @@ nodesig(m: ref M, n: int): big
 	nm := nd.name;
 	if(nd.ns != Dom->HTML)
 		nm = lower(nm);	# as compound compares it
+	if(nd.ns < 0 || nd.ns >= Dom->OtherNS)
+		nm = localpart(nm);
 	sg = big 1 | featbit("t" + nm);
 	if((id := d.attr(n, "id")) != nil)
 		sg |= featbit("#" + id);
@@ -9878,9 +9880,9 @@ compound(m: ref M, c: array of ref Simple, n: int): int
 		x := c[i];
 		case x.kind {
 		Css->Stype =>
-			if(d.xml || nd.ns < 0 || nd.ns >= 16) {	# (these an XML document a script parsed has)
+			if(d.xml || nd.ns < 0 || nd.ns >= Dom->OtherNS) {	# (these an XML document a script parsed has)
 				nm := nd.name;
-				if(nd.ns < 0 || nd.ns >= 16)	# (with its prefix, as written)
+				if(nd.ns < 0 || nd.ns >= Dom->OtherNS)	# (with its prefix, as written)
 					nm = localpart(nm);
 				if(x.val != nil && nm != x.val || x.val == nil && nm != x.name)
 					return 0;
@@ -10195,7 +10197,11 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"-charon-base" =>
 		return inbase(d, n);
 	"defined" =>
-		return 1;
+		# a custom element once its class is there (dom.js); with no
+		# scripts, none waits for one
+		if(!d.scripted || nd.ns != Dom->HTML || nd.tag != Dom->Tnone || !customname(nd.name))
+			return 1;
+		return d.hasattr(n, "\u0000defined");
 	"indeterminate" =>
 		return isindeterminate(d, n);
 	"default" =>
@@ -10230,6 +10236,27 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 }
 
 # is n an option of a disabled <optgroup> (HTML §4.10.10)?
+customname(s: string): int
+{
+	if(s == nil || s[0] < 'a' || s[0] > 'z')
+		return 0;
+	for(i := 1; i < len s; i++)
+		if(s[i] == '-')
+			return 1;
+	return 0;
+}
+
+# whether option n is in an optgroup that is disabled
+optgroupoff(d: ref Doc, n: int): int
+{
+	for(p := d.nodes[n].parent; p != 0; p = d.nodes[p].parent)
+		case d.nodes[p].tag {
+		Dom->Toptgroup =>	return d.hasattr(p, "disabled");
+		Dom->Tselect or Dom->Toption or Dom->Tdatalist or Dom->Thr =>	return 0;
+		}
+	return 0;
+}
+
 groupdisabled(d: ref Doc, n: int): int
 {
 	case d.nodes[n].tag {
@@ -10247,15 +10274,25 @@ groupdisabled(d: ref Doc, n: int): int
 			c = p;
 		}
 		return 0;
-	Dom->Toption =>
+	Dom->Toption or Dom->Toptgroup =>
 		;
 	* =>
 		return 0;
 	}
+	# by its group and its select, but not from inside another option,
+	# a group in a group, an hr or a datalist (HTML 4.10.10)
+	groups := d.nodes[n].tag == Dom->Toptgroup;
 	for(p := d.nodes[n].parent; p != 0; p = d.nodes[p].parent)
 		case d.nodes[p].tag {
-		Dom->Toptgroup =>	return d.hasattr(p, "disabled");
-		Dom->Tselect =>	return 0;
+		Dom->Toptgroup =>
+			if(groups++)
+				return 0;
+			if(d.hasattr(p, "disabled"))
+				return 1;
+		Dom->Toption or Dom->Thr or Dom->Tdatalist =>
+			return 0;
+		Dom->Tselect =>
+			return d.hasattr(p, "disabled") || groupdisabled(d, p);
 		}
 	return 0;
 }
@@ -10307,7 +10344,7 @@ shownoption(d: ref Doc, n: int): int
 		if(d.nodes[o].tag == Dom->Toption) {
 			if(d.hasattr(o, "selected"))
 				return 0;
-			if(r == 0 && !d.hasattr(o, "disabled")) {
+			if(r == 0 && !d.hasattr(o, "disabled") && !optgroupoff(d, o)) {
 				r = o;
 				if(r != n)
 					return 0;
@@ -11072,9 +11109,12 @@ term(t: ref Tok, env: ref Env, media: int): int
 			case lower(x[0].s) {
 			"media" or "supports" or "import" or "layer" or "scope" or "container" or "font-face" or
 			"keyframes" or "-webkit-keyframes" or "namespace" or "property" or "counter-style" or
-			"position-try" or "page" or "font-palette-values" or "font-feature-values" =>
+			"position-try" or "page" or "font-palette-values" or "font-feature-values" or "starting-style" or
+			"swash" or "annotation" or "ornaments" or "stylistic" or "styleset" or "character-variant" or "view-transition" =>
 				return 1;
 			}
+	"named-feature" =>
+		return one == "anchor-position-follows-transforms";
 	"font-format" =>
 		case one {
 		"opentype" or "truetype" or "woff" or "woff2" =>
@@ -11138,20 +11178,39 @@ inparens(v0: array of ref Tok, env: ref Env, media: int): int
 selsupported(v: array of ref Tok): int
 {
 	l := css->parsesels(css->tostring(v));
-	return l != nil && len l == 1 && strictsel(v);
+	return l != nil && len l == 1 && strictsel(v, 0, 0);
 }
 
-strictsel(v: array of ref Tok): int
+# :has()'s argument without the combinator it may begin with
+uncombined(v: array of ref Tok): array of ref Tok
+{
+	for(i := 0; i < len v && v[i].kind == Kws; i++)
+		;
+	if(i < len v && v[i].kind == Kdelim && (v[i].s == ">" || v[i].s == "+" || v[i].s == "~"))
+		i++;
+	return v[i:];
+}
+
+strictsel(v: array of ref Tok, depth, inhas: int): int
 {
 	for(i := 0; i < len v; i++) {
 		t := v[i];
 		if(t.kind == Kfunction && i > 0 && v[i-1].kind == Kcolon)
 			case t.s {
 			"is" or "where" or "not" or "has" or "-webkit-any" =>
-				for(l := splitcommas(t.kids); l != nil; l = tl l)
-					if(css->parsesels(css->tostring(hd l)) == nil || !strictsel(hd l))
+				if(t.s == "has" && inhas)
+					return 0;
+				for(l := splitcommas(t.kids); l != nil; l = tl l) {
+					x := hd l;
+					if(t.s == "has")
+						x = uncombined(x);
+					if(css->parsesels(css->tostring(x)) == nil || !strictsel(x, 1, inhas || t.s == "has"))
 						return 0;
+				}
 			}
+		if(depth && t.kind == Kident && i > 0 && v[i-1].kind == Kcolon && (i > 1 && v[i-2].kind == Kcolon ||
+		   (one := lower(t.s)) == "before" || one == "after" || one == "first-line" || one == "first-letter"))
+			return 0;	# (no pseudo-element in :is() and the like)
 		if(t.kind == Kident && i > 1 && v[i-1].kind == Kcolon && v[i-2].kind == Kcolon && prefix(lower(t.s), "-webkit-"))
 			case lower(t.s) {
 			"-webkit-scrollbar" or "-webkit-scrollbar-button" or "-webkit-scrollbar-thumb" or
@@ -11536,6 +11595,8 @@ supportsdecl(v: array of ref Tok): int
 		return 0;
 	nm := lower(v[0].s);
 	val := trim(v[2:]);
+	if(nm == "unicode-range" || nm == "src")
+		return 0;	# (a descriptor of @font-face, no property)
 	# one !important may end it; no other '!' or ';' at its top level
 	n := len val;
 	if(n >= 2 && val[n-1].kind == Kident && lower(val[n-1].s) == "important") {
@@ -14196,8 +14257,9 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 				st.float = Fleft + Fright - st.float;
 			if(st.flog & 2)
 				st.clear = Cleft + Cright - st.clear;
+			st.flog |= 4;
 		}
-		st.flog = 0;
+		st.flog = st.flog & 4 | (st.flog & 3) << 4;	# (settled: what cssom says of it)
 	}
 	if(st.appearance == 4 || d.nodes[n].tag == Dom->Tselect)
 		if(d.nodes[n].tag == Dom->Tselect && d.nodes[n].ns == Dom->HTML) {
@@ -15013,6 +15075,8 @@ matchedof(m: ref M, idx: ref Index, n: int, filter: array of int): list of ref E
 	nm := nd.name;
 	if(nd.ns != Dom->HTML)
 		nm = lower(nm);
+	if(nd.ns < 0 || nd.ns >= Dom->OtherNS)
+		nm = localpart(nm);
 	r = trybucket(m, idx.tag[strhash(nm, Nbucket)], nm, n, filter, r);
 	if((id := d.attr(n, "id")) != nil)
 		r = trybucket(m, idx.id[strhash(id, Nbucket)], id, n, filter, r);
@@ -16968,16 +17032,30 @@ hascurrent(v: array of ref Tok): int
 	return 0;
 }
 
+saidcontain(st: ref St): int
+{
+	if(st.contain & CTsaid)
+		return st.contain >> 17 & 31;
+	return st.contain;
+}
+
 # Values settled once everything has been applied.
 # boxparent is the style of the element whose box st's box goes in:
 # parent, unless parent is display: contents.
 fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 {
-	if(st.flog != 0 && boxparent != nil && boxparent.dirrtl) {
+	if((lg := st.flog & 3) != 0)
+		st.flog = lg << 4 | lg;
+	if(lg != 0 && boxparent != nil && boxparent.dirrtl) {
+		st.flog |= 4;	# (told round: cssom's float, clear)
 		if(st.flog & 1)
 			st.float = Fleft + Fright - st.float;
 		if(st.flog & 2)
 			st.clear = Cleft + Cright - st.clear;
+	}
+	if(parent != nil && parent.safe & JIlegacy && !(st.safe & JIsaid)) {
+		st.justifyitems = parent.justifyitems;	# (justify-items: legacy, its initial value: Align 3 7.1)
+		st.safe |= JIlegacy;
 	}
 	settransform(st);
 	for(cl := st.colexprs; cl != nil; cl = tl cl) {
@@ -17083,6 +17161,7 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 			st.display = Dmath;
 		}
 	}
+	ct0 := st.contain;
 	if(st.cvis != 0 && (st.display == Dtable || st.display == Dinlinetable))
 		st.contain |= CTlayout|CTstyle|CTpaint;	# (its contents are not skipped: content-visibility-094, -095)
 	if(st.cvis != 0 && !(st.display == Dinline && !hasreplaced(d, n) || st.display == Dcontents || st.display == Dnone ||
@@ -17109,6 +17188,8 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 			st.contain |= CTsize;
 	} else
 		st.cvis = 0;
+	if(st.contain != ct0)
+		st.contain |= CTsaid | ct0 << 17;
 	if(d != nil && isroot(d, n) && st.display == Dcontents)
 		st.display = Dblock;
 	if(d != nil && st.display == Dcontents && n > 0 && d.nodes[n].kind == Dom->Element && d.nodes[n].ns == Dom->MathML)
@@ -21825,6 +21906,9 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 			return nil;
 		return (hd sub, array[] of {h[0], u[0]}) :: (hd tl sub, array[] of {h[len h - 1], u[len u - 1]}) :: nil;
 	"gap" or "grid-gap" =>
+		for(k := 0; k < len x; k++)
+			if((x[k].kind == Knumber || x[k].kind == Kdimension || x[k].kind == Kpercent) && x[k].n < 0.0)
+				return nil;	# (one that is wrong is all of it)
 		if(len x == 1)
 			return ("row-gap", x) :: ("column-gap", x) :: nil;
 		if(len x == 2)
@@ -23774,6 +23858,22 @@ joinl(l: list of ref Tok, dflt: string, acc: list of ref Tok): list of ref Tok
 	return acc;
 }
 
+# whether a calculation has an angle in it
+angular(t: ref Tok): int
+{
+	for(i := 0; i < len t.kids; i++) {
+		k := t.kids[i];
+		if(k.kind == Kdimension)
+			case lower(k.s) {
+			"deg" or "rad" or "grad" or "turn" =>
+				return 1;
+			}
+		if(k.kids != nil && angular(k))
+			return 1;
+	}
+	return 0;
+}
+
 font(x: array of ref Tok): list of (string, array of ref Tok)
 {
 	if(len x == 1 && x[0].kind == Kident)
@@ -23794,10 +23894,19 @@ font(x: array of ref Tok): list of (string, array of ref Tok)
 				if(lower(t.s) == "oblique" && k+2 < len x && x[k+1].kind == Kdimension)
 					case lower(x[k+1].s) {
 					"deg" or "rad" or "grad" or "turn" =>
+						(aok, a) := angle(x[k+1:k+2], nil);
+						a *= 180.0 / Math->Pi;
+						if(!aok || a < -90.0 || a > 90.0)
+							return nil;
 						r = ("font-style", x[k:k+2]) :: r;
 						k++;
 						continue;
 					}
+				if(lower(t.s) == "oblique" && k+2 < len x && x[k+1].kind == Kfunction && angular(x[k+1])) {
+					r = ("font-style", x[k:k+2]) :: r;
+					k++;
+					continue;
+				}
 				r = ("font-style", x[k:k+1]) :: r;
 				continue;
 			"small-caps" =>
@@ -24051,9 +24160,16 @@ viscolours(st, v: ref St)
 }
 
 # d's word of how an alignment is safe, and whose start it is, from s
+# in St.safe, of justify-items: legacy left, right or center; and given
+# as anything but legacy alone, which is its container's when that is
+JIlegacy:	con 16r2000;
+JIsaid:	con 16r4000;
+
 safeof(d, s: ref St, bit: int)
 {
 	m := bit | bit << 4 | bit << 8;
+	if(bit == 8 << 16)
+		m |= JIlegacy | JIsaid;
 	d.safe = d.safe & ~m | s.safe & m;
 	d.unsafe = d.unsafe & ~bit | s.unsafe & bit;
 }
@@ -24077,7 +24193,7 @@ neverneg(nm: string): int
 	"border-spacing" or "-webkit-border-horizontal-spacing" or "-webkit-border-vertical-spacing" or
 	"animation-duration" or "transition-duration" or "animation-iteration-count" or
 	"outline-width" or "perspective" or "tab-size" or "widows" or "orphans" or "stroke-width" or "aspect-ratio" or
-	"font-weight" or "font-stretch" or "stroke-miterlimit" or
+	"font-weight" or "font-stretch" or "stroke-miterlimit" or "font-style" or
 	"border-top-left-radius" or "border-top-right-radius" or "border-bottom-left-radius" or "border-bottom-right-radius" =>
 		return 1;
 	}
@@ -24092,16 +24208,24 @@ clamped(nm: string, v, w: array of ref Tok, ctx: ref Ctx): array of ref Tok
 	lo := 0.0;
 	if(nm == "column-count" || nm == "widows" || nm == "orphans" || nm == "font-weight" || nm == "stroke-miterlimit")
 		lo = 1.0;
+	hi := math->Infinity;
+	if(nm == "font-weight")
+		hi = 1000.0;
+	else if(nm == "font-style")
+		(lo, hi) = (-90.0, 90.0);
 	r := w;
 	for(i := 0; i < len w; i++)
 		if(v[i].kind == Kfunction) {
 			t := w[i];
 			case t.kind {
 			Knumber or Kdimension or Kpercent =>
-				if(t.n >= lo)
+				if(t.n >= lo && t.n <= hi || nm == "font-style" && t.s != "deg")
 					continue;
 				t = ref *t;
-				t.n = lo;
+				if(t.n < lo)
+					t.n = lo;
+				else
+					t.n = hi;
 			Kfunction =>
 				if(!ismath(t.s) || t.s == "anchor-size" || (e := calcexpr(t, ctx)) == nil)
 					continue;
@@ -25734,6 +25858,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 					a = r * 180.0 / Math->Pi;
 					if(a < -90.0 || a > 90.0)
 						return 0;
+					if(a == 14.0)
+						a = 14.000001;	# (said, where the word alone says none: getComputedStyle)
 				}
 				st.fontstyle = FSoblique;
 				st.slant = a;
@@ -26145,6 +26271,20 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				return 1;
 			}
 		}
+		if(nm == "text-wrap") {
+			(wr, ws) := (1, 0);
+			for(k := 0; k < len x; k++)
+				case lower(x[k].s) {
+				"nowrap" =>	wr = 0;
+				"wrap" or "auto" =>	;
+				"balance" or "stable" or "pretty" =>	ws = wrapstyle(lower(x[k].s));
+				* =>	return 0;
+				}
+			st.textwrap = ws;
+			x = css->tokenize("nowrap");
+			if(wr)
+				x = css->tokenize("wrap");
+		}
 		for(k := 0; k < len x; k++) {
 			if(x[k].kind != Kident)
 				return 0;
@@ -26168,8 +26308,6 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				Wpre => st.whitespace = Wprewrap;
 				Wnowrap => st.whitespace = Wnormal;
 				}
-				if(nm == "text-wrap")
-					st.textwrap = wrapstyle(lower(x[k].s));
 			"pre-wrap" => st.whitespace = Wprewrap;
 			"pre-line" or "preserve-breaks" => st.whitespace = Wpreline;
 			"break-spaces" => st.whitespace = Wbreakspaces;
@@ -26282,6 +26420,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 				st.lbmode = 1;
 			else if(id == "strict")
 				st.lbmode = 2;
+			else if(id == "normal")
+				st.lbmode = 3;	# (as auto)
 		"anywhere" =>
 			st.breakall = 2;
 			st.lbmode = 0;
@@ -26334,6 +26474,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(t.kind == Kstring) {
 			st.ellipsis = 1;
 			st.ellipsistext = t.s;
+			if(t.s == "")
+				st.ellipsis = 2;
 		} else if(t.kind == Kident && (t.s == "ellipsis" || t.s == "clip"))
 			st.ellipsis = t.s == "ellipsis";
 		else
@@ -26608,6 +26750,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"baseline" => st.valign = VAbaseline;
 		"top" => st.valign = VAtop;
 		"middle" => st.valign = VAmiddle;
+		"-webkit-baseline-middle" => st.valign = VAbasemid;
 		"bottom" => st.valign = VAbottom;
 		"text-top" => st.valign = VAtexttop;
 		"text-bottom" => st.valign = VAtextbottom;
@@ -26804,15 +26947,15 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		st.order = n;
 	"justify-content" or "align-items" or "align-self" or "align-content" or "justify-items" or "justify-self" =>
 		a := alignment(nows(v));
-		if(a < 0 || a == ALanchor && nm == "justify-content" || a == ALanchor && nm == "align-content")
+		if(a < 0 || a == ALanchor && nm != "align-self" && nm != "justify-self")
 			return 0;
 		bit := 0;
 		case nm {
 		"justify-content" => st.justifycontent = a; bit = 2;
-		"align-items" => st.alignitems = a; bit = 4;
+		"align-items" => st.alignitems = a; bit = 4 << 16;
 		"align-self" => st.alignself = a; bit = 4;
 		"align-content" => st.aligncontent = a; bit = 1;
-		"justify-items" => st.justifyitems = a; bit = 8;
+		"justify-items" => st.justifyitems = a; bit = 8 << 16;
 		"justify-self" => st.justifyself = a; bit = 8;
 		}
 		if(sawsafe)
@@ -26835,6 +26978,13 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			st.safe |= bit << 8;
 		else
 			st.safe &= ~(bit << 8);
+		if(nm == "justify-items") {
+			st.safe &= ~(JIlegacy | JIsaid);
+			if(sawlegacy && a != ALnormal)
+				st.safe |= JIlegacy;
+			if(!sawlegacy || a != ALnormal)
+				st.safe |= JIsaid;
+		}
 		if(bit == 1) {
 			st.safe &= ~16r1000;
 			if(sawunsafe)
@@ -27477,6 +27627,7 @@ display(x: array of ref Tok): int
 sawunsafe := 0;
 sawsafe := 0;
 sawwm := 0;
+sawlegacy := 0;
 sawself := 0;	# and self-start or self-end: the item's own direction's
 
 alignment(x: array of ref Tok): int
@@ -27485,6 +27636,7 @@ alignment(x: array of ref Tok): int
 	sawsafe = sawunsafe = 0;
 	sawwm = 0;
 	sawself = 0;
+	sawlegacy = 0;
 	for(k := 0; k < len x; k++) {
 		if(x[k].kind != Kident)
 			return -1;
@@ -27518,10 +27670,12 @@ alignment(x: array of ref Tok): int
 		"flow-end" => a = ALflowend;
 		"safe" => sawsafe = 1;
 		"unsafe" => sawunsafe = 1;
-		"legacy" => ;
+		"legacy" => sawlegacy = 1;
 		* => return -1;
 		}
 	}
+	if(a < 0 && sawlegacy && len x == 1)
+		a = ALnormal;
 	return a;
 }
 
@@ -27538,9 +27692,11 @@ gridline(x: array of ref Tok): (int, Gline)
 			* => g.name = t.s;
 			}
 		Knumber =>
-			if(g.span)
+			if(g.span) {
 				g.span = int t.n;
-			else
+				if(g.span < 1)
+					g.span = 1;
+			} else
 				g.n = int t.n;
 		* =>
 			return (0, g);
@@ -27548,6 +27704,8 @@ gridline(x: array of ref Tok): (int, Gline)
 	}
 	if(g.span && g.n != 0) {
 		g.span = g.n;
+		if(g.span < 1)
+			g.span = 1;	# (one worked out)
 		g.n = 0;
 	}
 	return (1, g);
@@ -28546,7 +28704,7 @@ copyprop(d, s: ref St, nm: string)
 		d.z = s.z;
 		d.zauto = s.zauto;
 	"overflow-x" => d.overflowx = s.overflowx;
-	"contain" => d.contain = s.contain;
+	"contain" => d.contain = saidcontain(s);
 	"word-space-transform" => d.wst = s.wst;
 	"hyphens" => d.hyphens = s.hyphens;
 	"hyphenate-character" => d.hyphenchar = s.hyphenchar;
@@ -28822,10 +28980,10 @@ copyprop(d, s: ref St, nm: string)
 	"flex-basis" => d.basis = s.basis;
 	"order" => d.order = s.order;
 	"justify-content" => d.justifycontent = s.justifycontent; safeof(d, s, 2);
-	"align-items" => d.alignitems = s.alignitems; safeof(d, s, 4);
+	"align-items" => d.alignitems = s.alignitems; safeof(d, s, 4 << 16);
 	"align-self" => d.alignself = s.alignself; safeof(d, s, 4);
 	"align-content" => d.aligncontent = s.aligncontent; safeof(d, s, 1);
-	"justify-items" => d.justifyitems = s.justifyitems; safeof(d, s, 8);
+	"justify-items" => d.justifyitems = s.justifyitems; safeof(d, s, 8 << 16);
 	"justify-self" => d.justifyself = s.justifyself; safeof(d, s, 8);
 	"row-gap" => d.rowgap = s.rowgap;
 	"column-gap" => d.colgap = s.colgap;
@@ -29270,7 +29428,10 @@ hints(d: ref Doc, n: int): list of ref Decl
 			case lower(d.attr(n, "align")) {
 			"left" => s += "float:left;";
 			"right" => s += "float:right;";
-			"middle" or "center" or "absmiddle" => s += "vertical-align:middle;";
+			"middle" or "center" => s += "vertical-align:-webkit-baseline-middle;";
+			"absmiddle" or "abscenter" => s += "vertical-align:middle;";
+			"texttop" => s += "vertical-align:text-top;";
+			"absbottom" => s += "vertical-align:bottom;";
 			"top" => s += "vertical-align:top;";
 			"bottom" or "baseline" => s += "vertical-align:baseline;";
 			}

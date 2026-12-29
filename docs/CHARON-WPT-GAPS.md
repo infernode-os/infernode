@@ -2,7 +2,7 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29366 of 30759. Of the 1393 it fails, 695 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29373 of 30767. Of the 1394 it fails, 695 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
@@ -13,7 +13,7 @@ Charon passes 29366 of 30759. Of the 1393 it fails, 695 pass in Chrome or Edge (
 | Needs more of the test harness | 44 | 11 |
 | Sub-pixel placement (held) | 79 | 78 |
 | Cannot pass with the tests beside them | 25 | 23 |
-| Failing in Chromium too | 519 | 0 |
+| Failing in Chromium too | 520 | 0 |
 
 ## Bugs, known
 
@@ -1118,7 +1118,7 @@ Charon passes 29366 of 30759. Of the 1393 it fails, 695 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (519)
+- Fails in Chrome and Edge too; not looked into (520)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1442,7 +1442,6 @@ Charon passes 29366 of 30759. Of the 1393 it fails, 695 pass in Chrome or Edge (
   - `css/css-transforms/backface-visibility-hidden-003.html`
   - `css/css-transforms/css-transform-inherit-rotate.html`
   - `css/css-transforms/css-transform-scale-001-manual.html`
-  - `css/css-values/attr-namespace-case-sensitivity.xhtml`
   - `css/css-values/viewport-units-scrollbars-auto-vhw-001.html`
   - `css/css-writing-modes/available-size-003.html`
   - `css/css-writing-modes/available-size-005.html`
@@ -1514,6 +1513,7 @@ Charon passes 29366 of 30759. Of the 1393 it fails, 695 pass in Chrome or Edge (
   - `html/semantics/forms/the-select-element/customizable-select/standalone-option-no-shadow-tree-after-select.html`
   - `html/semantics/forms/the-select-element/customizable-select/standalone-option-no-shadow-tree.html`
   - `html/semantics/grouping-content/the-li-element/grouping-li-reftest-007.html`
+  - `intersection-observer/cross-origin-tall-iframe-rendering.sub.html`
   - `mathml/presentation-markup/operators/mo-fallback-font.html`
   - `mathml/presentation-markup/operators/mo-lspace-rspace.html`
   - `mathml/presentation-markup/scripts/stretchy-mover-2a.html`
@@ -1523,6 +1523,7 @@ Charon passes 29366 of 30759. Of the 1393 it fails, 695 pass in Chrome or Edge (
   - `mathml/relations/css-styling/first-line-first-letter-pseudo-elements-002.html`
   - `mathml/relations/css-styling/first-line-first-letter-pseudo-elements-003.html`
   - `mathml/relations/css-styling/table-width-3.html`
+  - `resize-observer/iframe-same-origin.html`
   - `selection/visible-selection-form-controls.html`
   - `svg/animations/media-fragment-override-animation.html`
   - `svg/coordinate-systems/viewBox-synthesized-in-img-001.tentative.html`

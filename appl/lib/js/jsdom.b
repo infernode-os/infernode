@@ -59,7 +59,7 @@ Fetched: adt {
 
 Prelude: con "/lib/js/dom.js";
 # parts of it, each put where it has a line that is "// " and its name
-Preludeparts := array[] of {"cssrules.js", "canvas.js", "svg.js", "smil.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "typedom.js", "animate.js", "worker.js", "keys.js", "drag.js", "internals.js", "partial.js", "modules.js"};
+Preludeparts := array[] of {"cssrules.js", "canvas.js", "svg.js", "smil.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "observers.js", "typedom.js", "animate.js", "worker.js", "keys.js", "drag.js", "internals.js", "partial.js", "modules.js"};
 
 Intlsrc: con "/lib/js/intl.js";
 
@@ -832,6 +832,7 @@ domnatives(): int
 	method(o, "modns", 1, dn_modns);
 	method(o, "modmeta", 2, dn_modmeta);
 	method(o, "digest", 2, dn_digest);
+	method(o, "bytes", 2, dn_bytes);
 	method(o, "random", 1, dn_random);
 	method(o, "gen", 0, dn_gen);
 	method(o, "storeload", 1, dn_storeload);
@@ -1087,6 +1088,8 @@ dn_descendants(nil: V, a, n: int, nil: V, nil: int): V
 	how := jsarg(a, n, 1);
 	what := jsarg(a, n, 2);
 	classes: list of string;
+	if(how == "classq")	# (without case, as a quirks page's are)
+		(nil, classes) = sys->tokenize(lowerascii(what), " \t\n\r\f");
 	if(how == "class")
 		(nil, classes) = sys->tokenize(what, " \t\n\r\f");
 	lname := lowerascii(what);
@@ -1103,8 +1106,11 @@ dn_descendants(nil: V, a, n: int, nil: V, nil: int): V
 		"class" =>
 			if(classes == nil || !hasclasses(pgd.attr(m, "class"), classes))
 				continue;
+		"classq" =>
+			if(classes == nil || !hasclasses(lowerascii(pgd.attr(m, "class")), classes))
+				continue;
 		"id" =>
-			if(pgd.attr(m, "id") != what)
+			if(what == "" || pgd.attr(m, "id") != what)
 				continue;
 			return inum(m);
 		"nameattr" =>
@@ -1468,15 +1474,9 @@ escapehtml(s: string, attr: int): string
 		16rA0 =>
 			r += "&nbsp;";
 		'<' =>
-			if(attr)
-				r[len r] = c;
-			else
-				r += "&lt;";
+			r += "&lt;";
 		'>' =>
-			if(attr)
-				r[len r] = c;
-			else
-				r += "&gt;";
+			r += "&gt;";
 		'"' =>
 			if(attr)
 				r += "&quot;";
@@ -2351,6 +2351,119 @@ pagemeta(url: string, meta: int)
 	call2(f, objv(pghooks), objv(meta), strv(url));
 }
 
+# a Uint8Array's bytes (another array's: its numbers), and one of some
+bytesarg(v: V): array of byte
+{
+	if(v.t != Tobj)
+		return array[0] of byte;
+	if(okind[v.x] == Ktyped) {
+		t := tadata(v.x);
+		if(tysize[t.ty] == 1) {
+			l := talength(t);
+			b := array[l] of byte;
+			if(l > 0)
+				b[0:] = bufof(t).b[t.off:t.off+l];
+			return b;
+		}
+	}
+	b := array[int lengthof(v)] of byte;
+	for(i := 0; i < len b; i++)
+		b[i] = byte int tonumber(getidx(v, real i));
+	return b;
+}
+
+u8array(b: array of byte): V
+{
+	h := newta(Tu8, len b, typroto[Tu8]);
+	if(len b > 0)
+		bufof(tadata(h)).b[0:] = b;
+	return objv(h);
+}
+
+# bytes(what, x), what scripts do to files and bodies, which a loop in
+# one of theirs is slow at:
+#	utf8	a string's bytes		text	and back
+#	bin	a string's, one a character	str	and back
+#	btoa	a string's in base64, undefined if it has a character past 255
+#	atob	and back, of what has been found to be base64
+dn_bytes(nil: V, a, n: int, nil: V, nil: int): V
+{
+	case jsarg(a, n, 0) {
+	"utf8" =>
+		return u8array(utf8bytes(tostring(arg(a, n, 1))));
+	"bin" =>
+		return u8array(strbytes(tostring(arg(a, n, 1))));
+	"text" =>
+		return strv(tojs(utf8text(bytesarg(arg(a, n, 1)))));
+	"str" =>
+		return strv(latin1(bytesarg(arg(a, n, 1))));
+	"btoa" =>
+		s := tostring(arg(a, n, 1));
+		for(i := 0; i < len s; i++)
+			if(s[i] > 255)
+				return undef;
+		return strv(base64(strbytes(s)));
+	"atob" =>
+		return strv(latin1(base64dec(strbytes(tostring(arg(a, n, 1))))));
+	}
+	return undef;
+}
+
+latin1(b: array of byte): string
+{
+	c := array[len b] of byte;
+	hi := 0;
+	for(i := 0; i < len b; i++)
+		if(b[i] >= byte 16r80 || b[i] == byte 0) {
+			c[i] = byte ' ';
+			hi = 1;
+		} else
+			c[i] = b[i];
+	s := string c;
+	if(hi)
+		for(i = 0; i < len b; i++)
+			if(b[i] >= byte 16r80 || b[i] == byte 0)
+				s[i] = int b[i];
+	return s;
+}
+
+# as TextDecoder has it: U+FFFD for each byte that begins nothing
+utf8text(b: array of byte): string
+{
+	for(i := 0; i < len b; i++)
+		if(b[i] >= byte 16r80 || b[i] == byte 0)
+			break;
+	if(i == len b)
+		return string b;
+	s := latin1(b[0:i]);
+	while(i < len b) {
+		c := int b[i];
+		(cp, n) := (16rFFFD, 1);
+		if(c < 16r80)
+			cp = c;
+		else if(c >= 16rC2 && c < 16rE0)
+			(cp, n) = (c & 31, 2);
+		else if(c >= 16rE0 && c < 16rF0)
+			(cp, n) = (c & 15, 3);
+		else if(c >= 16rF0 && c < 16rF5)
+			(cp, n) = (c & 7, 4);
+		if(n > 1) {
+			ok := i + n <= len b;
+			for(j := 1; ok && j < n; j++) {
+				if((int b[i+j] & 16rC0) != 16r80)
+					ok = 0;
+				else
+					cp = cp << 6 | int b[i+j] & 63;
+			}
+			if(!ok || n == 3 && (cp < 16r800 || cp >= 16rD800 && cp <= 16rDFFF) || n == 4 && (cp < 16r10000 || cp > 16r10FFFF))
+				(cp, n) = (16rFFFD, 1);
+		}
+		s[len s] = cp;
+		i += n;
+	}
+	return s;
+}
+
 # digest(name, bytes a character each): the SHA of them in base64 (Subresource Integrity)
 dn_digest(nil: V, a, n: int, nil: V, nil: int): V
 {
@@ -2374,26 +2487,24 @@ dn_digest(nil: V, a, n: int, nil: V, nil: int): V
 
 base64(d: array of byte): string
 {
-	c := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-	r := "";
+	c := array of byte "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	r := array[(len d + 2) / 3 * 4] of {* => byte '='};
+	k := 0;
 	for(i := 0; i < len d; i += 3) {
 		x := int d[i] << 16;
 		if(i + 1 < len d)
 			x |= int d[i+1] << 8;
 		if(i + 2 < len d)
 			x |= int d[i+2];
-		r[len r] = c[(x >> 18) & 63];
-		r[len r] = c[(x >> 12) & 63];
+		r[k] = c[(x >> 18) & 63];
+		r[k+1] = c[(x >> 12) & 63];
 		if(i + 1 < len d)
-			r[len r] = c[(x >> 6) & 63];
-		else
-			r[len r] = '=';
+			r[k+2] = c[(x >> 6) & 63];
 		if(i + 2 < len d)
-			r[len r] = c[x & 63];
-		else
-			r[len r] = '=';
+			r[k+3] = c[x & 63];
+		k += 4;
 	}
-	return r;
+	return string r;
 }
 
 dn_random(nil: V, a, n: int, nil: V, nil: int): V

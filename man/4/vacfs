@@ -33,6 +33,20 @@ Disable permission checking.
 Dial
 .I address
 instead of the default venti server.
+An address that is a file is a connection already made, opened and used as it is:
+.IR dial (1)'s,
+which can authenticate and encrypt one, is
+.B #d/1
+in a command it runs under
+.IR mount (1).
+.SH EXAMPLES
+Mount an archive from a store that asks for a certificate:
+.IP
+.EX
+dial -k $home/keyring/default tcp!store!17034 {
+	mount {vacfs -a '#d/1' vac:\fIscore\fP} /n/rel
+}
+.EE
 .SH SOURCE
 .B /appl/cmd/vacfs.b
 .SH SEE ALSO
@@ -48,7 +62,11 @@ so a server that answers with other bytes is refused, not served.
 When the venti connection is broken, each request fails with the
 connection's error; a directory is not listed as empty.
 A server that keeps the connection and does not answer a request for a block
-within about a minute is hung up on, and is then a broken connection.
+within about a minute is hung up on, and is then a broken connection
+(a file given for an address is hung up by the
+.B ctl
+beside it, or beside the connection under it if it is
+.IR ssl (3)'s).
 .SH BUGS
 Vacfs does not dial its server again: once the connection is broken it
 fails every request until it is mounted again.

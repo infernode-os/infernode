@@ -120,6 +120,12 @@ E() {
 	if [ -r /proc/net/tcp ]; then
 		until_ 20 alive && pass "the connection is kept alive" || fail "the connection is kept alive"
 	fi
+	# a server that announces without end is given a look at a time, with a rest between
+	x=$(wc -l < "$D/reports")
+	tell flood 3000
+	sleep 3
+	x=$(($(wc -l < "$D/reports")-x))
+	[ $x -ge 1 ] && [ $x -le 9 ] && pass "3000 announcements in some ten seconds: a few looks" || fail "3000 announcements in some ten seconds: $x looks"
 	gone $one
 	refuses two 'release 3 has no dis/lib/crypt/suite' "the first killed, the second takes over; a release without a piece of the core refused" publish 3
 	until_ 10 reported 'failed 3 running 2 .*release 3 has no dis/lib/crypt/suite' && pass "the server is told, and why" || fail "the server is told, and why"
@@ -163,7 +169,8 @@ A() {
 	# a store without it: dialled again a little later, each time
 	echo "vac:$(printf '%096d' 7)" > "$D/state/score9"
 	tell sign a 9
-	refuses one 'vacfs|mount' "a release the store does not have" wake
+	refuses one 'no such score' "a release the store does not have" wake
+	until_ 10 reported 'retry 9 running 2 ' && ! reported 'failed 9 ' && pass "told as one that is tried again, not as failed" || fail "told as one that is tried again, not as failed"
 	until_ 20 again one 'release 9' 1 && pass "asked for again" || fail "asked for again"
 	# a store that refuses the block of a directory: a release without its
 	# files is not the one signed (they were taken for files it has not)
@@ -179,6 +186,7 @@ sys.exit(i < 0)
 PY
 		tell sign a 4
 		refuses one 'release 4: its tree cannot be read' "a store that refuses a directory of the release" wake
+		until_ 10 reported 'retry 4 running 2 .*cannot be read' && until_ 60 again one 'release 4: its tree cannot' 1 && pass "which is asked for again too" || fail "which is asked for again too"
 		python3 -I - "$D/state/data" "$D/data.true" <<'PY'
 import sys
 t = open(sys.argv[2], 'rb').read()
@@ -273,6 +281,13 @@ C() {
 	said two '^runs release' && fail "none: nothing had" || pass "none: nothing had"
 	said three '^runs release' && fail "another signer's: nothing had" || pass "another signer's: nothing had"
 	[ "$(count two 'mount failed')" = 1 ] && [ "$(count three 'authentication failed')" = 1 ] && pass "each said once" || fail "each said once"
+	# the store too: known by its score alone, the release was anybody's
+	with_timeout 30 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; bind -a '#I' /net; s=\`{cat $I/state/score1}; a=tcp!127.0.0.1!$((port+1))
+		fn try {if {dial \$2 \$3 \$a {mount {vacfs -a '#d/1' \$s} /n/remote} >[2] /dev/null && ftest -f /n/remote/dis/sh.dis} {echo \$1 had; unmount /n/remote} {echo \$1 refused}}
+		try alice -k $I/keys/alice; try mallory -k $I/keys/mallory; echo halt > /dev/sysctl" < /dev/null > "$D/store.out" 2>&1
+	grep -q '^alice had' "$D/store.out" && grep -q '^mallory refused' "$D/store.out" && pass "the store: a certified machine is served, another signer's is not" || fail "the store: a certified machine is served, another signer's is not"
+	with_timeout 30 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; bind -a '#I' /net; mount {vacfs -a tcp!127.0.0.1!$((port+1)) \`{cat $I/state/score1}} /n/remote; ftest -f /n/remote/dis/sh.dis && echo had; echo ended; echo halt > /dev/sysctl" < /dev/null > "$D/bare.out" 2>&1
+	said bare '^had' && fail "nor one with no certificate" || pass "nor one with no certificate"
 	[ -s "$D/reports" ] && ! grep -qv '^alice ' "$D/reports" && ! said one hungup && pass "no other report" || fail "no other report"
 }
 
@@ -317,9 +332,9 @@ L() {
 
 hash() { if command -v sha384sum > /dev/null; then sha384sum "$1"; else shasum -a 384 "$1"; fi | cut -d' ' -f1; }
 entry() { for k in "$@"; do printf ' %s=%s' "$k" "$(hash "$D/$k.pub")"; done; }
-# a look for every event so far, by the one machine there: one report for each, and for its connection
-looked() { tell wake; until_ 60 level; }
-level() { [ "$(wc -l < "$D/reports")" -gt "$(count server '^did (wake|swap|publish)')" ]; }
+# a look begun after all that was done so far, by the one machine there: the
+# first report after a wake may be of one that was under way, the second is not
+looked() { for i in 1 2; do x=$(wc -l < "$D/reports"); tell wake; until_ 60 newreport "$x" || return 1; done; }
 same() {	# set what: the machine st is at it still
 	looked || fail "$2: no look"
 	n=1; for f in "$D"/st/keys.*/set; do [ -s "$f" ] && n=$(basename "$(dirname "$f")" | sed 's/keys\.//'); done

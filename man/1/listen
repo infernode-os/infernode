@@ -328,6 +328,9 @@ is redirected to the network connection (standard
 error is unaffected).
 .I Dial
 fails if the command does.
+It has the network probe an idle connection (`keepalive', see
+.IR ip (3)),
+so a far end that has gone without a word is found out.
 .SH EXAMPLES
 Run a custom login daemon and an echo server that
 logs incoming connections:

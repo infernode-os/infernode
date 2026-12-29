@@ -221,8 +221,13 @@ as soon as a release is installed or is not:
 .B ok
 (it runs),
 .B restart
-(it runs at the next one) or
-.BR failed ;
+(it runs at the next one),
+.B failed
+or
+.B retry
+(the venti did not give all of it: it is asked for again
+.I seconds
+later, and then after twice as long each time, up to 32 times that);
 the release, or
 .B -
 if none could be read; the word
@@ -231,7 +236,7 @@ and what does; and, unless all is well, why.
 .IP
 .EX
 ok 43 running 43
-failed 43 running 42 dist: release 43: its tree cannot be read
+retry 43 running 42 dist: release 43: its tree cannot be read
 .EE
 .PP
 and the venti the archive of each release: its
@@ -260,18 +265,23 @@ If the state directory has a file
 .BR cert ,
 a certificate as
 .IR getauthinfo (8)
-makes, the connection to the file server is authenticated with it and
+makes, the connections to the file server and to the venti are authenticated with it and
 encrypted
 .RB ( dial
 .BR -k ,
 .IR listen (1)):
-the server then knows whose machine each report is from.
+the server then knows whose machine each report is from, and both can refuse
+who is not theirs
+.RI ( ventisrv (8)
+has how a venti does).
 Nothing polls: the watcher waits in a read of
 .BR event ,
 and looks when it connects and each time that returns.
-A connection lost is dialled again a minute
-.RI ( seconds )
-later.
+After a look it rests a minute
+.RI ( seconds ),
+and what is announced meanwhile is one look; a connection lost is dialled again
+as long after.
+So no server can keep a machine busy.
 .PP
 A log is used as far as its last signature, and no further.
 It must hold what was last seen of it, which is kept in

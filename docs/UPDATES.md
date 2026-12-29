@@ -235,9 +235,12 @@ shipped: a machine is given them, or takes no releases.
      beneath saying what it could not read; installs it (dist(8)), and
      writes a line to the machine's own audit log, if it has one.
    - **It reports, if the server has a `report` file**: after each look, one line,
-     `ok 43 running 43`, or `failed 43 running 42` and why. With a certificate
+     `ok 43 running 43`, or `failed 43 running 42` and why (`retry` if the store
+     did not give all of it, which is tried again). With a certificate
      in `cert` the connection is authenticated and encrypted (`dial -k`,
-     `listen -k`).
+     `listen -k`), and the store's too: vacfs is given the connection `dial`
+     made. A block needs no trust in who sends it; this is for the store, which
+     can then serve its own machines and nobody else.
    - **The newest runs.** A release has the time its signer signed it, and the
      application the date it was built (its emulator's version). What was signed before the application was built is not
      installed, and a copy of it is not booted: upgrade the application and its
@@ -448,6 +451,9 @@ last, the releases are copies of the built `/dis` archived in a real
 | Anyone | Replays an old signed release | Each key's log must hold what was last seen of it | **Done** (`distwatch_test.sh`). At a machine's first sight of a key, nothing from before its application was built |
 | The file server | Withholds updates | It can. `dist status` says when each key last signed | **Done** (`distwatch_test.sh`) |
 | Another program or user of the host | Takes the port the machine's emulators agree by, or calls it without end, and updates stop | It has not the key, and is passed over or hung up on; with all three ports taken the console says so. One that calls without end while a second emulator starts can have that one think the port a stranger's. Then two have the copies at once, and may both change them: a copy can be left under the other release's name, or the one that is running emptied, so that programs do not start until a restart, when each copy is held to its list. Neither ever holds what was not signed for, or shipped | **Done** (`distwatch_test.sh` L); the last accepted |
+| The file server | Announces without end, to keep machines busy | A rest of a minute after each look; what is announced meanwhile is one look | **Done** (`distwatch_test.sh` E) |
+| Anyone who can reach the store | Fetches, or ties it up | With certificates, `listen -k` stands before it: a stranger is refused before `ventisrv` reads a byte of theirs | **Done** (`distwatch_test.sh` C) |
+| A store, or anything on the path | Messages that are none | An error, whatever the bytes | **Done** (`venti_verify_test.b` Messages; one kind was an exception) |
 | A store, or anything on the path | Refuses parts of a release, saying so or not | Not installed unless the tree is the list signed with it | **Done** (`distwatch_test.sh` A, `vacfs_gone_test.sh`) |
 | The file server | A log edited, another key's, none, one without end; a line no signature covers; a store without the release | Refused, saying why, the machine left as it was; the next true log is taken | **Done** (`distwatch_test.sh`, `auditverify_test.b`) |
 | Whoever has one key of several | Releases alone, or replaces the others with their own | Every key must sign a release, and a change of keys needs as many signatures (section 5a) | **Done** (`distwatch_test.sh`) |

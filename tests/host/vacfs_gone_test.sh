@@ -21,7 +21,8 @@
 # And stores that keep the connection and stop answering (mute.py): from the
 # start, after some reads, and a byte every five seconds.  Each is given a
 # minute for a block, and hung up on; a good store asked for nothing meanwhile
-# is not.  These run beside the rest: they are waits.
+# is not.  One is behind authentication (tests/venti/front.sh), vacfs given the
+# connection dial(1) made: it finds the one under it to hang up.  These run beside the rest: they are waits.
 #
 # Skips (exit 77) when there is no emulator.
 #
@@ -39,9 +40,9 @@ mute() {	# mode, first of five ports
 	python3 -I "$ROOT/tests/host/venti/mute.py" $(($2+3)) $2 5 > "$D/some" 2>&1 & b=$!
 	python3 -I "$ROOT/tests/host/venti/mute.py" -t $(($2+4)) $2 5 > "$D/drip" 2>&1 & d=$!
 	i=0; while [ "$(cat "$D/all" "$D/some" "$D/drip" | grep -c ready)" != 3 ] && [ $i -lt 100 ]; do sleep .2; i=$((i+1)); done
-	with_timeout 150 "$EMU" -c$1 -r"$ROOT" /dis/sh.dis -c "sh /tests/venti/mute.sh /tmp/vacfsmute$1 $2 $(($2+2)) $(($2+3)) $(($2+4)); echo halt > /dev/sysctl" > "$D/out" 2>&1 < /dev/null
+	with_timeout 150 "$EMU" -c$1 -r"$ROOT" /dis/sh.dis -c "sh /tests/venti/mute.sh /tmp/vacfsmute$1 $2 $(($2+2)) $(($2+3)) $(($2+4)) $(($2+5)); echo halt > /dev/sysctl" > "$D/out" 2>&1 < /dev/null
 	kill $a $b $d 2>/dev/null; wait $a $b $d 2>/dev/null
-	for k in all some drip; do
+	for k in all some drip auth; do
 		if awk -v k=$k '$1 == k && $2 >= 55 && $2 <= 110 && /no answer in 60 seconds/ {ok = 1} END {exit !ok}' "$D/out"; then
 			echo "PASS: -c$1: a store that stops answering is hung up on ($k)"
 		else echo "FAIL: -c$1: a store that stops answering ($k):"; cat "$D/out"; fi
@@ -100,7 +101,7 @@ done
 if [ -n "$m1" ]; then
 	wait $m1 $m0
 	cat "$ROOT/tmp/vacfsmute1.said" "$ROOT/tmp/vacfsmute0.said"
-	[ "$(cat "$ROOT"/tmp/vacfsmute[10].said | grep -c '^PASS')" = 8 ] || rc=1
+	[ "$(cat "$ROOT"/tmp/vacfsmute[10].said | grep -c '^PASS')" = 10 ] || rc=1
 	rm -f "$ROOT/tmp/vacfsmute1.said" "$ROOT/tmp/vacfsmute0.said"
 fi
 exit $rc

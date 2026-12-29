@@ -650,9 +650,9 @@ gbytes(a: array of byte, o: int): (array of byte, int)
 	if(o < 0 || o+1 > len a)
 		return (nil, -1);
 	n := int a[o];
-	if(1+n > len a)
-		return (nil, -1);
 	no := o+1+n;
+	if(no > len a)
+		return (nil, -1);
 	return (a[o+1:no], no);
 }
 

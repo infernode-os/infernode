@@ -274,6 +274,18 @@ it is not necessary to use
 .I stat
 to retrieve the initial values first.
 .PP
+An
+.I fwstat
+of
+.B sys->nulldir
+itself changes nothing, and asks the server to put what has been written
+to the file on its disk before it answers.
+On the host's file system it is the host's
+.IR fsync
+(on macOS and iOS
+.BR F_FULLFSYNC ,
+which empties the drive's cache too).
+.PP
 The constant
 .B zerodir
 has all its elements initialised to zero.

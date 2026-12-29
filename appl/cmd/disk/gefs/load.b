@@ -254,6 +254,7 @@ reamfs(dev: string)
 	fs.fd = sys->open(dev, Sys->ORDWR);
 	if(fs.fd == nil)
 		error(sys->sprint("open %s: %r", dev));
+	flushinit();
 	sz := devsize(fs.fd);
 	sys->fprint(sys->fildes(2), "gefs: reaming %s\n", dev);
 	if(sz < big 128*MiB + big Blksz)

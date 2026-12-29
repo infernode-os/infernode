@@ -15,7 +15,8 @@ mount {vacfs -a $r $s} $d/mnt
 echo up `{ls $d/mnt/src}
 echo killgrp > /prog/$vpid/ctl
 sleep 1
-for c in 'ls '^$d^'/mnt/src/d1' 'cat '^$d^'/mnt/src/a' 'ls '^$d^'/mnt/src/d1/d2' {
+# the last a name at a time: of a walk of several names 9P gives only the first's error
+for c in 'ls '^$d^'/mnt/src/d1' 'cat '^$d^'/mnt/src/a' 'cd '^$d^'/mnt; cd src; cd d1; cd d2; ls' {
 	{sh -c $c > $d/out >[2] $d/err; echo returned $status `{cat $d/out} err `{cat $d/err}} &
 	sleep 3
 }

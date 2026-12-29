@@ -288,10 +288,10 @@ C() {
 	[ "$(count two 'mount failed')" = 1 ] && [ "$(count three 'authentication failed')" = 1 ] && pass "each said once" || fail "each said once"
 	# the store too: known by its score alone, the release was anybody's
 	with_timeout 30 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; bind -a '#I' /net; s=\`{cat $I/state/score1}; a=tcp!127.0.0.1!$((port+1))
-		fn try {if {dial \$2 \$3 \$a {mount {vacfs -a '#d/1' \$s} /n/remote} >[2] /dev/null && ftest -f /n/remote/dis/sh.dis} {echo \$1 had; unmount /n/remote} {echo \$1 refused}}
+		fn try {if {dial \$2 \$3 \$a {mount {vacfs -a '#d/1' \$s} /mnt} >[2] /dev/null && ftest -f /mnt/dis/sh.dis} {echo \$1 had; unmount /mnt} {echo \$1 refused}}
 		try alice -k $I/keys/alice; try mallory -k $I/keys/mallory; echo halt > /dev/sysctl" < /dev/null > "$D/store.out" 2>&1
 	grep -q '^alice had' "$D/store.out" && grep -q '^mallory refused' "$D/store.out" && pass "the store: a certified machine is served, another signer's is not" || fail "the store: a certified machine is served, another signer's is not"
-	with_timeout 30 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; bind -a '#I' /net; mount {vacfs -a tcp!127.0.0.1!$((port+1)) \`{cat $I/state/score1}} /n/remote; ftest -f /n/remote/dis/sh.dis && echo had; echo ended; echo halt > /dev/sysctl" < /dev/null > "$D/bare.out" 2>&1
+	with_timeout 30 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; bind -a '#I' /net; mount {vacfs -a tcp!127.0.0.1!$((port+1)) \`{cat $I/state/score1}} /mnt; ftest -f /mnt/dis/sh.dis && echo had; echo ended; echo halt > /dev/sysctl" < /dev/null > "$D/bare.out" 2>&1
 	said bare '^had' && fail "nor one with no certificate" || pass "nor one with no certificate"
 	[ -s "$D/reports" ] && ! grep -qv '^alice ' "$D/reports" && ! said one hungup && pass "no other report" || fail "no other report"
 }
@@ -479,7 +479,7 @@ P() {
 load std
 d=$1	# a {} in the background has arguments of its own
 {while {} {
-	if {ftest -e $d/looknow} {rm $d/looknow; sh /lib/sh/dist $d status; echo junk; {pctl forkns; mount -A '#sdistwatch/fs' /n/remote; echo junk > /n/remote/ctl}; sh /lib/sh/dist $d resume}
+	if {ftest -e $d/looknow} {rm $d/looknow; sh /lib/sh/dist $d status; echo junk; {pctl forkns; mount -A '#sdistwatch/fs' /mnt; echo junk > /mnt/ctl}; sh /lib/sh/dist $d resume}
 	if {ftest -e $d/pausenow} {rm $d/pausenow; sh /lib/sh/dist $d pause; echo paused, status '<'^$"status^'>'}
 	sleep 1
 }} &

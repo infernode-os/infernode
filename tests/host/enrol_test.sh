@@ -40,7 +40,7 @@ if {! ftest -e /keydb/signerkey} {
 memfs /mnt/audit
 file2chan /mnt/audit/log {rread ''} {echo audit \`{fetchwdata}; rwrite}
 listen -t -A tcp!127.0.0.1!inflogin {auth/logind&}
-memfs /n/remote; bind -a $I/pub /n/remote
+mkdir -p /n/remote; memfs /n/remote; bind -a $I/pub /n/remote
 logfile -64 /n/remote/event
 post -r pub$port /n/remote &
 sleep 1; mkdir -p /n/pub; mount -A '#spub'^$port^/fs /n/pub

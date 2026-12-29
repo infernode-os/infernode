@@ -20,7 +20,8 @@ fn try {
 	t=`{cat /dev/time}
 	if {if {~ $#how 0} {mount {vacfs -a $from $score >[2] $d/err.$name} $d/m.$name} {dial $how {mount {vacfs -a $from $score >[2] $d/err.$name} $d/m.$name}} >[2] /dev/null} {
 		if {~ $name idle} {cat $d/m.$name/src/a > /dev/null; sleep 80}
-		cat $d/m.$name/src/d1/d2/f $d/m.$name/src/d1/g > /dev/null >[2] $d/err.$name
+		# a name at a time: of a walk of several 9P gives only the first's error
+		sh -c 'cd '^$d/m.$name^'; cd src; cd d1; cat g; cd d2; cat f' > /dev/null >[2] $d/err.$name
 	}
 	echo $name `{echo $t `{cat /dev/time} | awk '{print int(($2-$1)/1000000)}'} `{sed 1q $d/err.$name} > $d/said.$name
 }

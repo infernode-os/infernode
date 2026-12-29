@@ -6,8 +6,9 @@
 # whole group is killed (its connection closed), and then a directory
 # never listed, a file never read and a directory below are asked for.
 # Each fails with the venti client's error, none waiting for ever; and
-# the root, listed once while venti was up, fails too when listed again:
-# vacfs's BUGS entry ("directories appear empty") was styxservers
+# the root, listed once while venti was up, is listed whole (vac(2) keeps the
+# last blocks read, and a block is what its score says) or fails, and is never
+# empty: vacfs's BUGS entry ("directories appear empty") was styxservers
 # dropping a navigator's error and ending the listing.  Under
 # -c1 and -c0.
 #
@@ -74,10 +75,10 @@ for c in 1 0; do
 	else
 		echo "FAIL: -c$c: after venti went ($n of 3 returned, $errs with errors):"; echo "$out" | grep '^returned'; rc=1
 	fi
-	# the mount's root, listed before venti went: an error now, not an
+	# the mount's root, listed before venti went: whole or an error, not an
 	# empty directory (styxservers dropped a navigator's error)
-	if echo "$out" | grep -qE '^root +err .*(eof reading message|write failed)'; then
-		echo "PASS: -c$c: the root, listed again with venti gone, fails with the error, not an empty directory"
+	if echo "$out" | grep -qE '^root (.*/mnt/src err *$| *err .*(eof reading message|write failed))'; then
+		echo "PASS: -c$c: the root, listed again with venti gone, is whole or an error, not an empty directory"
 	else
 		echo "FAIL: -c$c: the root listed with venti gone:"; echo "$out" | grep '^root'; rc=1
 	fi

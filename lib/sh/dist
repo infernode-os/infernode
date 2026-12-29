@@ -382,7 +382,7 @@ fn hold {
 # the watcher in this emulator, if there is one: its file ctl (distwatch)
 fn watcher {
 	c=$1
-	{pctl forkns; if {ftest -e '#sdistwatch/fs' && mount -A '#sdistwatch/fs' /n/remote} {cd /n/remote; sh -c $c}} >[2] /dev/null < /dev/null
+	{pctl forkns; if {ftest -e '#sdistwatch/fs' && mount -A '#sdistwatch/fs' /mnt} {cd /mnt; sh -c $c}} >[2] /dev/null < /dev/null
 }
 fn pause {if {! > paused} {say the state directory cannot be written; raise fail:pause}; status ''}
 # what was published meanwhile is looked for a rest later

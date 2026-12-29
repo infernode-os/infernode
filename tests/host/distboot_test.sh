@@ -68,7 +68,7 @@ for c in ${1:-1 0}; do
 	echo gone > "$S/rel1/dis/gone.dis"; echo gone > "$S/rel1/lib/certs/gone.pem"
 	printf patched >> "$S/rel2/dis/$aes"
 	mv "$S/rel3/dis/$aes" "$S/rel3/dis/lib/crypt/suite/renamed.dis"
-	size=$(wc -c < "$S/rel1/dis/$aes")
+	size=$(($(wc -c < "$S/rel1/dis/$aes")))	# macOS's wc pads it
 
 	emu() {	# shell command
 		with_timeout 100 "$EMU" -c$c -r"$ROOT" /dis/sh.dis -c "$1; echo halt > /dev/sysctl" 2>&1 < /dev/null

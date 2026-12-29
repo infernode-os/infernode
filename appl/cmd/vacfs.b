@@ -253,7 +253,7 @@ init(nil: ref Draw->Context, args: list of string)
 	say("have connection");
 
 	fd := cc.dfd;
-	session = Session.new(fd);
+	session = Session.newlimit(fd, cc.cfd, 60*1000);
 	if(session == nil)
 		fail(sprint("handshake: %r"));
 	say("have handshake");

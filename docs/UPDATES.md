@@ -417,6 +417,7 @@ Each is fixed, with a test that fails without the fix.
 | A directory `fs` could not list was only said on its standard error | `lib/sh/dist` | A store that refused a directory's block had the release installed without its files |
 | The lock's holder gave its secret to whoever connected; then, with an exchange written for it, had no end to the callers it kept, and ports anyone could work out. It is listen(1)'s and dial(1)'s own authentication now | `lib/sh/dist` | Any program of the host could hold the lock and stop updates, or fill the emulator with calls that said nothing |
 | An error with no text was no error | `appl/lib/venti.b`, `appl/cmd/vacfs.b` | A store that refused a block and gave no reason had the directory listed without it, and a signed release installed with parts cut out |
+| A store that kept its connection and stopped answering was waited for for ever | `appl/lib/venti.b`, `appl/cmd/vacfs.b` | A machine stopped getting releases, and said nothing; now a block has about a minute, then the connection is hung up and dialled again |
 | Numbers in a vac archive used before they were looked at | `appl/lib/vac.b`, `appl/lib/venti.b`, `appl/cmd/vacfs.b` | An archive made to do it ended vacfs's server with its mount still there, and what used the mount waited for ever |
 | A client killed for what it asked kept its place | `appl/cmd/ventisrv.b` | 64 of them and the store took nobody |
 

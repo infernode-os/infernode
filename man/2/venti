@@ -11,6 +11,7 @@ init:			fn();
 
 Session: adt {
 	new:		fn(fd: ref Sys->FD): ref Session;
+	newlimit:	fn(fd, ctl: ref Sys->FD, ms: int): ref Session;
 	read:		fn(s: self ref Session, score: Venti->Score, etype: int, maxn: int): array of byte;
 	write:	fn(s: self ref Session, etype: int, buf: array of byte): (int, Venti->Score);
 	sync:	fn(s: self ref Session): int;
@@ -68,6 +69,21 @@ represents a session with a Venti server.
 performs the initial handshake with the Venti server,
 returning established
 .BR Session .
+.TP
+.BI Session.newlimit( fd ,\ ctl ,\ ms )
+.B Newlimit
+is
+.B new
+with a limit on each call, the handshake included, whichever process or module
+makes it: one not answered whole in
+.I ms
+milliseconds, or up to a half more, has
+.B hangup
+written to
+.IR ctl ,
+the control file of the connection, and fails, as does every call after it.
+Otherwise a server that keeps its connection and says nothing is waited for.
+It leaves a process running until the program's group is killed.
 .TP
 .IB s .read(\fIscore\fP,\ \fIetype\fP,\ \fImaxn\fP)
 .B Read

@@ -152,11 +152,22 @@ Venti: module {
 		parse:	fn(s: string): (int, Score);
 		zero:		fn(): Score;
 	};
+	# a call sent and not yet answered, how many there have been, and word
+	# to the watcher that there is one
+	Watch: adt {
+		calls:	chan of int;
+		busy:	int;
+		ncall:	int;
+		late:	string;
+	};
 	Session: adt {
 		fd:		ref Sys->FD;
 		version:	string;
+		watch:	ref Watch;
 
 		new:		fn(fd: ref Sys->FD): ref Session;
+		# ctl's connection is hung up if a call is not answered in ms
+		newlimit:	fn(fd, ctl: ref Sys->FD, ms: int): ref Session;
 		read:		fn(s: self ref Session, score: Venti->Score, etype: int, maxn: int): array of byte;
 		write:	fn(s: self ref Session, etype: int, buf: array of byte): (int, Venti->Score);
 		sync:	fn(s: self ref Session): int;

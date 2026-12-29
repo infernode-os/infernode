@@ -86,5 +86,62 @@ grep -q '^finished' "$D/read.out"; check $? "a disk with its end gone is served"
 grep -q '^not read' "$D/read.out"; check $? "a file that cannot be read is an error" "$(cat "$D/read.out")"
 grep -q '^not listed' "$D/read.out"; check $? "and a directory that cannot" "$(cat "$D/read.out")"
 grep -q '^not removed' "$D/read.out"; check $? "which is not removed as an empty one" "$(cat "$D/read.out")"
+
+# Addresses and names that are not what they should be.  An address less
+# than nothing, and a name that is no UTF-8 at a check, ended kfs with
+# "array bounds error"; it waited for itself at a block of addresses that
+# held its own.  Its mount was left open, so all that used it waited.
+head -c 3000000 /dev/zero > "$D/disk"
+head -c 100000 /dev/urandom > "$D/some"
+cat > "$D/make3.sh" <<E2
+load std
+cd $T
+mount -c {disk/kfs -r -n $N disk} m
+cp some m/negative; cp some m/noname; cp some m/itself; cp some m/keep
+disk/kfscmd -n $N sync
+unmount m
+echo halt > '#c/sysctl'
+E2
+cat > "$D/bad.sh" <<E2
+load std
+cd $T
+fn try {n=\$1; if {sh -c \$2 >[2] /dev/null > /dev/null} {echo \$n ok} {echo \$n failed}}
+disk=\$1
+mount -c {disk/kfs -P -W -n $N \$disk} m
+try first 'cp some m/first'
+try negative 'cat m/negative'
+try check 'disk/kfscmd -n $N ''check q'''
+try itself 'rm m/itself'
+try write 'cp some m/new'
+try keep 'cmp some m/keep'
+echo finished
+echo halt > '#c/sysctl'
+E2
+with_timeout 20 "$EMU" -c1 -r"$ROOT" /dis/sh.dis "$T/make3.sh" < /dev/null > "$D/make.out" 2>&1
+python3 - "$D" <<'E3'
+import struct, sys
+d = sys.argv[1]
+b = bytearray(open(d+"/disk", "rb").read())
+at = lambda name: b.index(name.encode() + bytes(28-len(name)))	# its directory entry
+get = lambda o: struct.unpack_from("<i", b, o)[0]
+free = bytearray(b)
+struct.pack_into("<i", b, at("negative")+48, -5)	# its first block
+i = get(at("itself")+72)				# its block of addresses
+struct.pack_into("<i", b, i*1024+40, i)
+o = at("noname")
+b[o:o+27] = b"\xff"*27
+open(d+"/bad", "wb").write(b)
+struct.pack_into("<i", free, 1024+32+4*get(1024+32), -5)	# the next free block
+open(d+"/badfree", "wb").write(free)
+E3
+for i in bad badfree; do
+	with_timeout 20 "$EMU" -c1 -r"$ROOT" /dis/sh.dis "$T/bad.sh" $i < /dev/null > "$D/$i.out" 2>&1
+	grep -q '^finished' "$D/$i.out" && grep -q '^keep ok' "$D/$i.out"; check $? "$i: a damaged disk is still served" "$(cat "$D/make.out" "$D/$i.out")"
+done
+grep -q '^negative failed' "$D/bad.out"; check $? "a file whose block is less than nothing is an error" "$(cat "$D/bad.out")"
+grep -q '^check ok' "$D/bad.out"; check $? "a check goes past a name that is none" "$(cat "$D/bad.out")"
+grep -q '^itself ok' "$D/bad.out"; check $? "a file that is part of itself is removed" "$(cat "$D/bad.out")"
+grep -q '^write ok' "$D/bad.out"; check $? "and another written" "$(cat "$D/bad.out")"
+grep -q '^first ok' "$D/bad.out" && grep -q '^first failed' "$D/badfree.out"; check $? "nothing is written at an address the free list cannot have" "$(cat "$D/badfree.out")"
 [ $rc = 0 ] && echo "PASS: kfs_diskerror_test"
 exit $rc

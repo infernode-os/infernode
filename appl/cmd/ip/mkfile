@@ -1,9 +1,5 @@
 <$ROOT/mkconfig
 
-DIRS=\
-#	ppp\
-#	nppp\
-
 TARG=\
 	ping.dis\
 	sntp.dis\
@@ -33,4 +29,3 @@ DISBIN=$ROOT/dis/ip
 MODULES=
 
 <$ROOT/mkfiles/mkdis
-<$ROOT/mkfiles/mksubdirs

@@ -258,26 +258,7 @@ appl
 			wrap2list.b
 		ip
 			mkfile
-			nppp
-				mkfile
-				modem.b
-				modem.m
-				pppchat.b
-				ppplink.b
-				ppptest.b
-				script.b
-				script.m
 			ping.b
-			ppp
-				mkfile
-				modem.b
-				modem.m
-				pppclient.b
-				pppclient.m
-				pppdial.b
-				ppptest.b
-				script.b
-				script.m
 		kill.b
 		limbo
 			arg.m

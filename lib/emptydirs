@@ -51,8 +51,6 @@ dis/grid
 dis/grid/lib
 dis/install
 dis/ip
-dis/ip/nppp
-dis/ip/ppp
 dis/lib
 dis/lib/convcs
 dis/lib/crypt

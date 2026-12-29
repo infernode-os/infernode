@@ -168,8 +168,10 @@ All notable changes to InferNode are documented in this file.
     or signer of the ChaCha20 suite is refused: update it. An account
     whose secret is of the old form (SHA-256) is refused: set it again
     with `changelogin` (or `passwd` with the old password). A secstore
-    account at version 3 or 1 is refused: make it again on the server; one
-    at version 4 is still moved at its next unlock. An httpd
+    account at version 3 or 1 (made by InferNode 0.10 or older, and not
+    unlocked since with 0.11 or 0.12) is refused and left as it is:
+    unlock it once with 0.12.1, which moves it; one at version 4 is still
+    moved at its next unlock. An httpd
     `pbkdf2-sha256` password line is left out: make it again with
     `svc/httpd/passwd`.
   - **Found by running two nodes, boards and the exceptions in the
@@ -330,6 +332,27 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **Upgrading from 0.12.1 is tested, and three things that went wrong are
+  mended.** The keys, settings and audit log of a 0.12.1 home open as they
+  are, and go back to 0.12.1 (`docs/UPGRADING.md`).
+  `tests/host/upgrade_test.sh` makes a home with the published 0.12.1
+  package and starts this version on it; a release's Linux packages are
+  not published if it fails. It found:
+  - A key 0.12.1 took and this version refuses (one with a control
+    character) was left out when the keys were next saved: gone. It is now
+    kept, encrypted, in the account's file `factotum.refused`, at the login
+    screen and in factotum, and if it cannot be nothing is saved.
+  - An edited `lib/profile`, which this version runs at login and 0.12.1
+    never did, ended by halting InferNode as the file first seeded there
+    does: the login screen never came. It is set aside as `profile.old.*`,
+    saying so.
+  - `snapd`'s first snapshot waited for good reading the theme's `event`
+    file, so a machine with snapshots turned on had none. In releases since
+    0.10.1; check `/usr/inferno/snapshots/log`.
+- **An account of 0.10 is told what to do.** The refusal said to make the
+  account again on the server, which would have lost the keys in it. It
+  says to unlock it once with 0.12.1.
+- **A remote LLM refused for its key file says why** at boot.
 - **gefs on a file of the host's survives the host's power being cut.**
   Its commits depend on the disk being flushed between their steps, and
   only a disk under `#S` was: on a host's file every flush did nothing,

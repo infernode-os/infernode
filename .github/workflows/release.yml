@@ -523,6 +523,15 @@ jobs:
         # start page was in no package): fails the release if not.
         sh tests/host/release_smoke_test.sh "$STAGE" bin/emu resources gui
 
+        # a user of the last release starts this package on their home:
+        # keys, settings, audit log, snapshots, and back again.  On a copy,
+        # as a run may write in its tree; fails the release if not.
+        python3 -c 'import cryptography' 2>/dev/null || sudo apt-get -o Acquire::Retries=5 install -y python3-cryptography
+        cp -a "$STAGE" "$RUNNER_TEMP/upgrade"
+        UPGRADE_REQUIRED=1 NEWEMU="$RUNNER_TEMP/upgrade/bin/emu" NEWROOT="$RUNNER_TEMP/upgrade/resources" \
+          ROOT="$ROOT" bash tests/host/upgrade_test.sh
+        rm -rf "$RUNNER_TEMP/upgrade"
+
         tar czf "${STAGE}.tar.gz" -C "$STAGE" .
         echo "Archive: $(ls -lh ${STAGE}.tar.gz)"
 
@@ -1053,6 +1062,15 @@ jobs:
         # Charon in the package as a user meets it (0.8.0 shipped one whose
         # start page was in no package): fails the release if not.
         sh tests/host/release_smoke_test.sh "$STAGE" bin/emu resources gui
+
+        # a user of the last release starts this package on their home:
+        # keys, settings, audit log, snapshots, and back again.  On a copy,
+        # as a run may write in its tree; fails the release if not.
+        python3 -c 'import cryptography' 2>/dev/null || sudo apt-get -o Acquire::Retries=5 install -y python3-cryptography
+        cp -a "$STAGE" "$RUNNER_TEMP/upgrade"
+        UPGRADE_REQUIRED=1 NEWEMU="$RUNNER_TEMP/upgrade/bin/emu" NEWROOT="$RUNNER_TEMP/upgrade/resources" \
+          ROOT="$ROOT" bash tests/host/upgrade_test.sh
+        rm -rf "$RUNNER_TEMP/upgrade"
 
         tar czf "${STAGE}.tar.gz" -C "$STAGE" .
         echo "Archive: $(ls -lh ${STAGE}.tar.gz)"

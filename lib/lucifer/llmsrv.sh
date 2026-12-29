@@ -28,7 +28,7 @@ if {~ $llmmode remote} {
 		mkdir -p /mnt/llm >[2] /dev/null
 		llmauth=`{sed -n 's/^auth=//p' /lib/ndb/llm >[2] /dev/null}
 		llmkey=`{sed -n 's/^keyfile=//p' /lib/ndb/llm >[2] /dev/null}
-		if {~ $llmkey ''} { llmkey=/lib/keyring/serve-llm }
+		if {~ $#llmkey 0} { llmkey=/lib/keyring/serve-llm }
 		if {~ $llmauth keyring} {
 			# Biometric secstore opportunistic unlock (INFR-169
 			# follow-up). If /phone/bio_status reports available
@@ -53,6 +53,9 @@ if {~ $llmmode remote} {
 						if {! ftest -e /mnt/llm/new} {sleep 5}
 					}
 				}
+				# still not there: once more, saying why (a key file of an
+				# older release is refused, and must be made again)
+				if {! ftest -e /mnt/llm/new} {mount -k $llmkey $llmdial /mnt/llm}
 			}{
 				echo 'llm: keyring auth requested but keyfile not found at' $llmkey
 			}

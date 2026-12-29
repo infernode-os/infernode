@@ -7,7 +7,9 @@
 # "ok" in the status file nor in the log (it was both), and vacput(1)
 # prints no score for it.  A store nearly full is said in the status
 # file, which the snapshot's "ok" replaced.  A tree that cannot be read
-# is named there.  A snapshot that is well is as it was.
+# is named there.  A snapshot that is well is as it was.  The theme's
+# event file (themefs) is left out: the first snapshot of a machine that
+# had been logged in to waited on a read of it for good.
 #
 # Runs on any emulator build, headless included.  Needs python3.
 #
@@ -87,6 +89,8 @@ echo cut status \`{cat \$s/status}
 echo vacput printed \`{vacput -a \$c \$d/tree}
 if {snapd -1 -a \$w -p \$d/none} {echo none ok} {echo none failed}
 echo none status \`{cat \$s/status}
+themefs
+if {snapd -1 -a \$w -p /lib/lucifer/theme} {echo theme ok} {echo theme failed}
 echo log \`{wc -l < \$s/log}
 echo halt > '#c/sysctl'
 X
@@ -106,6 +110,7 @@ check "a store nearly full said in the status" '^full ok$' '^full status ok .* v
 check "one venti did not put on its disk has failed" '^cut failed$' '^cut status snapshot failed: syncing server'
 check "and has no score" '^vacput printed *$'
 check "a tree not read is named" '^none failed$' '^none status snapshot failed: opening .*/none'
-check "the log has the two kept" '^log 2$'
+check "the theme's files archived, not its event file, a read of which waits" '^theme ok$'
+check "the log has the three kept" '^log 3$'
 [ $rc -eq 0 ] || cat "$D/log"
 exit $rc

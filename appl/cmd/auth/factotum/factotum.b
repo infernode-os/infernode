@@ -1765,13 +1765,13 @@ secstoreload(): string
 		if(back != nil)
 			secstore->erasekey(back);
 	}
-	secstore->bye(conn);
 
 	# Parse key lines
 	s := string plaintext;
 	secstore->erasekey(plaintext);
 
 	nloaded := 0;
+	refused := "";
 	while(len s > 0){
 		eol := len s;
 		for(j := 0; j < len s; j++)
@@ -1793,8 +1793,28 @@ secstoreload(): string
 		if(k != nil){
 			allkeys = addkey(allkeys, k);
 			nloaded++;
+			if(!saveable(k))
+				refused += "key " + line + "\n";
 		}
 	}
+
+	# A key an older version took and this one does not write (saveable)
+	# would be gone from the store at the next save: kept in a file of its
+	# own first, as wm/logon does, or nothing is saved (an error here
+	# forbids it).
+	if(refused != ""){
+		e: string;
+		if(secstorevault != nil)
+			(nil, e) = secstore->showvault(conn, secstorevault);
+		if(e == nil)
+			e = secstore->keep(conn, "factotum.refused", array of byte refused, secstorerootkey);
+		if(e != nil){
+			secstore->bye(conn);
+			return "keys this version cannot save again could not be kept apart: " + e;
+		}
+		sys->fprint(sys->fildes(2), "factotum: keys this version cannot save again are kept in secstore's file factotum.refused\n");
+	}
+	secstore->bye(conn);
 
 	if(debug)
 		sys->fprint(sys->fildes(2), "factotum: secstore: loaded %d keys\n", nloaded);

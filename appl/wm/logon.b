@@ -151,6 +151,10 @@ biopass: string;	# the password just used, while the offer is up
 biofailed := 0;		# the face or fingerprint did not unlock this time
 biochan: chan of string;
 
+# secstore's file for keys the factotum of this version does not take
+REFUSED: con "factotum.refused";
+nosave: string;		# why factotum is not to save this session
+
 display_g: ref Display;
 top: ref Tk->Toplevel;
 logo_g: ref Image;	# cached brand image
@@ -1241,7 +1245,9 @@ dounlock(): int
 # outlived the boot, and its readers ask /mnt/factotum/secstore now.)
 unlocked(pass: string): string
 {
-	serr := enablesecstoresave(pass);
+	serr := nosave;
+	if(serr == nil)
+		serr = enablesecstoresave(pass);
 	if(serr != nil && top != nil){
 		statusmsg = "Unlocked. Keys added now will not be saved: " + serr;
 		redraw();
@@ -1384,7 +1390,7 @@ connectfactotum1(user, recoverypass, fidopin: string, c: ref Secstore->Creds): s
 	# 2FA accounts encrypt the factotum blob under a data key wrapped in
 	# YubiKey/recovery key-slots; legacy password-only accounts have no slots
 	# and take the unchanged path below. Strictly additive — no slots, no change.
-	plaintext: array of byte;
+	plaintext, vaultdk: array of byte;
 	twofaslot := load Twofaslot Twofaslot->PATH;
 	is2fa := 0;
 	if(twofaslot != nil){
@@ -1398,6 +1404,7 @@ connectfactotum1(user, recoverypass, fidopin: string, c: ref Secstore->Creds): s
 		if(dk != nil){
 			plaintext = secstore->decrypt3(file, dk, nil, nil);
 			if(plaintext != nil){
+				vaultdk = dk;
 				current2fadkhex = tohex(dk);	# retain DK so save-back stays DK-encrypted (no downgrade)
 				# the vault has been read under the data key: from
 				# now nothing under the password alone is the vault
@@ -1449,40 +1456,68 @@ connectfactotum1(user, recoverypass, fidopin: string, c: ref Secstore->Creds): s
 		if(!current)
 			movefile(conn, "factotum", plaintext, c.root6);
 	}
-	secstore->bye(conn);
 
 	# Parse key lines and add to running factotum
 	lines := string plaintext;
 	secstore->erasekey(plaintext);
 
 	fd := sys->open("/mnt/factotum/ctl", Sys->OWRITE);
-	if(fd == nil)
+	if(fd == nil){
+		secstore->bye(conn);
 		return sys->sprint("cannot open factotum: %r");
+	}
 
-	nloaded := 0;
+	nloaded := nrefused := 0;
+	refused := array[0] of byte;
 	line := "";
-	for(i := 0; i < len lines; i++) {
-		if(lines[i] == '\n') {
-			if(len line > 4 && line[0:4] == "key ") {
-				b := array of byte line;
-				if(sys->write(fd, b, len b) == len b)
-					nloaded++;
-				else
-					sys->fprint(stderr, "logon: factotum refused a key: %r\n");
-				secstore->erasekey(b);
-			}
-			line = "";
-		} else
+	for(i := 0; i <= len lines; i++) {
+		if(i < len lines && lines[i] != '\n') {
 			line[len line] = lines[i];
+			continue;
+		}
+		if(len line > 4 && line[0:4] == "key ") {
+			b := array of byte line;
+			if(sys->write(fd, b, len b) == len b)
+				nloaded++;
+			else {
+				sys->fprint(stderr, "logon: factotum refused a key: %r\n");
+				nrefused++;
+				r := array[len refused + len b + 1] of byte;
+				r[0:] = refused;
+				r[len refused:] = b;
+				r[len r - 1] = byte '\n';
+				secstore->erasekey(refused);
+				refused = r;
+			}
+			secstore->erasekey(b);
+		}
+		line = "";
 	}
-	if(len line > 4 && line[0:4] == "key ") {
-		b := array of byte line;
-		if(sys->write(fd, b, len b) == len b)
-			nloaded++;
-		else
-			sys->fprint(stderr, "logon: factotum refused a key: %r\n");
-		secstore->erasekey(b);
+
+	# factotum saves the keys it holds over the file these came from, so
+	# one it refused (its rules grow stricter: a control character in a
+	# password was once taken) would be gone at the next save, a line on
+	# the console its only trace.  It is kept in a file of its own first;
+	# if it cannot be, nothing is saved this session.
+	nosave = nil;
+	if(nrefused > 0) {
+		root := c.root6;
+		e: string;
+		if(vaultdk != nil) {
+			root = vaultdk;
+			(nil, e) = secstore->showvault(conn, secstore->vaultkey(vaultdk));
+		}
+		if(e == nil)
+			e = secstore->keep(conn, REFUSED, refused, root);
+		if(e == nil)
+			sys->fprint(stderr, "logon: %d of the keys refused, kept in secstore's file %s\n", nrefused, REFUSED);
+		else {
+			nosave = sys->sprint("%d of the keys in secstore are not taken by this version, and could not be kept apart: %s", nrefused, e);
+			sys->fprint(stderr, "logon: %s\n", nosave);
+		}
 	}
+	secstore->erasekey(refused);
+	secstore->bye(conn);
 
 	sys->fprint(stderr, "logon: loaded %d keys from secstore\n", nloaded);
 

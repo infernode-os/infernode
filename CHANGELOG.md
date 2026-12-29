@@ -336,8 +336,9 @@ All notable changes to InferNode are documented in this file.
   mended.** The keys, settings and audit log of a 0.12.1 home open as they
   are, and go back to 0.12.1 (`docs/UPGRADING.md`).
   `tests/host/upgrade_test.sh` makes a home with the published 0.12.1
-  package and starts this version on it; a release's Linux packages are
-  not published if it fails. It found:
+  package, for Linux or macOS, and starts this version on it; a release's
+  Linux packages and `InferNode.app` are not published if it fails. It
+  found:
   - A key 0.12.1 took and this version refuses (one with a control
     character) was left out when the keys were next saved: gone. It is now
     kept, encrypted, in the account's file `factotum.refused`, at the login

@@ -28,7 +28,9 @@ Things some people will meet:
   `cpu`, a remote LLM, a shared secstore). Upgrade both ends together: an old
   and a new one refuse each other. The certificates made by 0.12.1 are refused
   too: on the signer run `auth/createsignerkey`, then `getauthinfo` for each
-  user and machine. This does not touch the keys in secstore.
+  user and machine. This does not touch the keys in secstore. (Certificates
+  0.12.1 made with `CNSAMODE=1` set, signer's key and all, are taken as they
+  are.)
 - **You turned snapshots on.** Look at
   `~/.infernode/usr/inferno/snapshots/log`. In releases to 0.12.1 the first
   snapshot could wait for good and never be recorded; if there is no log, there
@@ -53,6 +55,8 @@ with the same secret.
 ## From 0.10 or older
 
 Go through 0.12.1: install it, unlock once, quit, then install this version.
+If you set `CNSAMODE=1`, start 0.12.1 without it that once: with it, 0.12.1
+does not move the account either.
 This version does not speak the key exchange those accounts use; it says so
 and leaves the account as it was. Do not make a new account over the old one:
 the keys are in the old one.
@@ -66,10 +70,10 @@ been tried by a test: keep the copy (or the old card) until you have unlocked.
 
 ## What is tested
 
-`tests/host/upgrade_test.sh` takes the published 0.12.1 Linux package, makes a
+`tests/host/upgrade_test.sh` takes the published 0.12.1 Linux or macOS package, makes a
 user's home with it at its login screen, starts the new version on that home,
 and compares every key and file; then goes back to 0.12.1; then an account of
 0.10 by way of 0.12.1. CI runs it on every change, and the release jobs run it
-on the Linux packages themselves, which are not published if it fails. macOS,
-Windows and the Raspberry Pi keep the same files and are not run by it, nor is
-an account with a security key as its second factor.
+on the Linux packages and on `InferNode.app` themselves, which are not published
+if it fails. Windows and the Raspberry Pi keep the same files and are not run
+by it, nor is an account with a security key as its second factor.

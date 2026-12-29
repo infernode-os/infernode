@@ -29,22 +29,32 @@
 # NEWEMU and NEWROOT: a package's own emulator and tree in place of
 # this one's (release.yml).  OLDPKG: a directory the package is unpacked
 # in already.  UPGRADE_REQUIRED=1: no skip for want of the package.
-# Needs the SDL emulator, Linux, Python's cryptography.  Ports of the
-# login screen's are fixed, so each boot has a network of its own where
-# it can (unshare), and they run one at a time where not.
+# Needs the SDL emulator, Linux or macOS, Python's cryptography.  The
+# ports of the login screen's services are fixed, so each boot has a
+# network of its own where it can (unshare), and they run one at a time
+# where not (macOS), each when nothing else holds the ports: an InferNode
+# running beside it would answer in place of the one tested, with its
+# user's own store.
 #
 . "$(dirname "$0")/common.sh"
 set -u
 OLDVER=0.12.1
-case "$OBJTYPE" in
-amd64)	OLDSUM=5ceca03de586fcc071bb1d028983f6ea61ae779afa27bbc3638fc5e5253766f8 ;;
-arm64)	OLDSUM=3977c3d766d0391f8884239822929159e3211a855671d6b18fca218a8fe621e5 ;;
-*)	echo "SKIP: no $OLDVER package for $OBJTYPE"; exit 77 ;;
+PKGBIN=bin PKGROOT=resources	# in the package: the emulator's directory, the tree
+case "$EMUHOST-$OBJTYPE" in
+Linux-amd64)	OLDSUM=5ceca03de586fcc071bb1d028983f6ea61ae779afa27bbc3638fc5e5253766f8 ;;
+Linux-arm64)	OLDSUM=3977c3d766d0391f8884239822929159e3211a855671d6b18fca218a8fe621e5 ;;
+MacOSX-amd64)	OLDSUM=26372468412c35235acafa40f4d9a46952ffe5cce6c3f48603dbd48846da0eec ;;
+MacOSX-arm64)	OLDSUM=f608067f360c8b0394f45d7cbb8f168486e1e12f9fda9309e3e4d2b64110fd00 ;;
+*)	echo "SKIP: no $OLDVER package for $EMUHOST $OBJTYPE"; exit 77 ;;
 esac
+if [ "$EMUHOST" = MacOSX ]; then
+	PKGBIN=InferNode.app/Contents/MacOS PKGROOT=InferNode.app/Contents/Resources
+fi
+# the host's own keys and settings are not the test's
+unset ANTHROPIC_API_KEY BRAVE_API_KEY OPENAI_API_KEY SECSTORE_PASSWORD AUDITMODE CNSAMODE CNSATLS EMUHOME
 NEWEMU=${NEWEMU:-$EMU}
 NEWROOT=${NEWROOT:-$ROOT}
 skip() { [ -z "${UPGRADE_REQUIRED:-}" ] || { echo "FAIL: $1"; exit 1; }; echo "SKIP: $1"; exit 77; }
-[ "$EMUHOST" = Linux ] || skip "Linux only"
 [ -x "$NEWEMU" ] || skip "no emulator at $NEWEMU"
 grep -aq SDL_Init "$NEWEMU" || skip "$NEWEMU is a headless build"
 python3 -c 'import cryptography' 2>/dev/null || skip "no Python cryptography"
@@ -58,14 +68,25 @@ bad() { echo "FAIL: $1"; fails=$((fails+1)); }
 check() { if [ "$1" = 0 ]; then ok "$2"; else bad "$2"; fi; }
 
 # the release's package
-OLDPKG=${OLDPKG:-$ROOT/tmp/release-$OLDVER-$OBJTYPE}
-if [ ! -x "$OLDPKG/bin/emu" ]; then
+OLDPKG=${OLDPKG:-$ROOT/tmp/release-$OLDVER-$EMUHOST-$OBJTYPE}
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | sed 's/ .*//'; }
+if [ ! -x "$OLDPKG/$PKGBIN/emu" ]; then
 	t=infernode-$OLDVER-linux-$OBJTYPE-gui.tar.gz
+	[ "$EMUHOST" = Linux ] || t=infernode-$OLDVER-macos-$OBJTYPE.dmg
 	curl -sSfL --retry 3 -o "$W/$t" "https://github.com/infernode-os/infernode/releases/download/v$OLDVER/$t" ||
 		skip "cannot fetch $t"
-	echo "$OLDSUM  $W/$t" | sha256sum -c - >/dev/null || { echo "FAIL: $t is not the release's"; exit 1; }
+	[ "$(sha256 "$W/$t")" = "$OLDSUM" ] || { echo "FAIL: $t is not the release's"; exit 1; }
 	mkdir -p "$W/pkg"
-	tar xzf "$W/$t" -C "$W/pkg" --no-same-owner
+	if [ "$EMUHOST" = MacOSX ]; then
+		# as a user has it: the app copied out of the disk image
+		mkdir "$W/dmg"
+		hdiutil attach -quiet -nobrowse -readonly -mountpoint "$W/dmg" "$W/$t" || { echo "FAIL: cannot open $t"; exit 1; }
+		cp -a "$W/dmg/InferNode.app" "$W/pkg/"; rc=$?
+		hdiutil detach -quiet "$W/dmg" || hdiutil detach -quiet -force "$W/dmg"
+		[ $rc = 0 ] || { echo "FAIL: cannot copy InferNode.app from $t"; exit 1; }
+	else
+		tar xzf "$W/$t" -C "$W/pkg" --no-same-owner
+	fi
 	mkdir -p "$(dirname "$OLDPKG")"
 	rm -rf "$OLDPKG"
 	mv "$W/pkg" "$OLDPKG"
@@ -84,19 +105,40 @@ NET=
 for n in "unshare -n" "unshare -rn"; do
 	if $n python3 "$W/loup.py" true 2>/dev/null; then NET="$n python3 $W/loup.py"; break; fi
 done
-if [ -z "$NET" ] && python3 -c "import socket; socket.create_connection(('127.0.0.1', 5356), 1)" 2>/dev/null; then
-	skip "port 5356 is in use, and no network of its own to be had"
-fi
+# portsfree SECONDS: nothing answers on the ports of the login screen's
+# services (secstored, the snapshots' and the audit log's venti), waited for
+portsfree() {
+	python3 - "$1" <<'PY'
+import socket, sys, time
+end = time.time() + int(sys.argv[1])
+while True:
+    used = []
+    for p in 5356, 17034, 17040:
+        s = socket.socket()
+        s.settimeout(1)
+        if s.connect_ex(("127.0.0.1", p)) == 0:
+            used.append(p)
+        s.close()
+    if not used:
+        sys.exit(0)
+    if time.time() >= end:
+        sys.exit("in use: %s" % used)
+    time.sleep(1)
+PY
+}
+[ -n "$NET" ] || portsfree 0 || skip "the ports are in use, and no network of its own to be had"
 UPUSER=$($NET id -un)
 export UPUSER
 together() { [ -n "$NET" ] || wait; }	# boots beside each other, or in turn
 
 # emu old|new HOME LOG shell-commands: a login shell of either
 emu() {
-	if [ "$1" = old ]; then e="$OLDPKG/bin/emu" r="$OLDPKG/resources" l="$OLDPKG/bin"
+	# (never beside another InferNode: it would be its store that is typed at)
+	[ -n "$NET" ] || portsfree 60 || { echo "FAIL: another program took the ports"; kill $$; exit 1; }
+	if [ "$1" = old ]; then e="$OLDPKG/$PKGBIN/emu" r="$OLDPKG/$PKGROOT" l="$OLDPKG/$PKGBIN"
 	else e="$NEWEMU" r="$NEWROOT" l="$(dirname "$NEWEMU")"; fi
 	SDL_VIDEODRIVER=dummy HOME="$2" LD_LIBRARY_PATH="$l${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-		$NET timeout 150 "$e" -c1 -pheap=512m -pmain=512m -pimage=512m -g1024x768 -r"$r" \
+		with_timeout 150 $NET "$e" -c1 -pheap=512m -pmain=512m -pimage=512m -g1024x768 -r"$r" \
 		/dis/sh.dis -l -c "$4" </dev/null >"$W/$3.log" 2>&1
 }
 # boot old|new HOME PHASE LOG: the desktop, driven
@@ -145,7 +187,7 @@ if finished new; then
 	[ "$out" = "proto=pass service=esckey user=win" ]; check $? "a key this factotum refuses is kept in factotum.refused ($out)"
 	chk keys "$W/home/$store/factotum" | grep -q service=added; check $? "a key added is saved"
 	cmp -s "$W/was/$store/PAK" "$W/home/$store/PAK"; check $? "the account's verifier is as it was"
-	out=$(chk tree "$W/was" "$W/home" "$OLDPKG/resources" "$NEWROOT"); check $? "no file of the home lost or changed: $out"
+	out=$(chk tree "$W/was" "$W/home" "$OLDPKG/$PKGROOT" "$NEWROOT"); check $? "no file of the home lost or changed: $out"
 	said new 'crypt hello crypt'; check $? "a file crypt encrypted opens"
 	said new 'theme glenda' && said new 'prompt my own prompt' && said new 'llm .*model=mymodel'; check $? "theme, prompt and model settings kept"
 	said new 'auditverify .*ok: '; check $? "the audit log verifies: $(grep -a '^R auditverify' "$W/new.log")"

@@ -15,6 +15,7 @@
 #	report		if it is there, how this machine stands, written after
 #			each look: a line of ok, restart, failed or retry, the release,
 #			what runs, and why
+#	code		if it is there, a code (enrol) for a new certificate
 #	keys/h		if they change, the public keys, each named by its SHA-384
 # and the machine has the public keys it trusts in dir/keys.  Every one of
 # them must have signed for the same newest release: one key is one
@@ -37,6 +38,10 @@
 #
 # With a certificate in dir/cert both connections are authenticated, and encrypted:
 # the servers know whose machine it is, and the machine whose servers.
+#
+# A certificate with less than half a year to go is replaced with the code the
+# file server has for it, after a look (enrol -c): over the connection made with
+# the old one, which is good until the new one is in its place.
 #
 # Nothing here polls, and no server can keep a machine busy: what it announces
 # while the machine rests is one look, afterwards.  A connection that is lost is dialled again a minute
@@ -235,6 +240,19 @@ fn tell {
 	}
 }
 
+# The ninth line of a certificate's file (keyring-certtostr(2)) is when it
+# expires, 0 for never.
+fn renew {
+	if {ftest -e cert && ftest -e /tmp/dist/code} {
+		if {~ `{sed -n 9p cert | awk '$1 > 0 && $1 - now < 180*86400 {print "due"}' 'now='^`{date -n}} due} {
+			code=`{cat /tmp/dist/code >[2] /dev/null | sed 1q}
+			if {~ $#code 1} {
+				if {sh /lib/sh/enrol -c $server $code < /dev/null >[2] /tmp/enrolled} {say certificate renewed} {show /tmp/enrolled}
+			}
+		}
+	}
+}
+
 # On the connection, which is descriptor 0 until it is mounted.  A release
 # or a log refused waits for the next event: dialling again would bring the
 # same one.  A store that does not answer is another matter.
@@ -249,6 +267,7 @@ if {~ $op connected} {
 			> /tmp/tries
 			tell $state
 		}
+		renew
 	}
 	{
 		turn

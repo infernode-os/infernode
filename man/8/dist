@@ -19,6 +19,12 @@ dist, distboot, distwatch \- the machine's own copies of the system tree, and re
 .br
 .B run /lib/sh/distboot status
 .PP
+.B sh /lib/sh/enrol
+[
+.B -c
+]
+.I server code
+.PP
 .B sh /lib/sh/dist
 .I dir request
 [
@@ -283,6 +289,47 @@ and what is announced meanwhile is one look; a connection lost is dialled again
 as long after.
 So no server can keep a machine busy.
 .PP
+A certificate with less than half a year to go is replaced:
+after a look the watcher reads
+.BR code
+from the file server, if it is there, and does
+.B "enrol -c"
+with what it says.
+The old certificate is good until the new one is in its place.
+.SS Enrolment
+.IP
+.EX
+sh /lib/sh/enrol \fIserver\fP \fIcode\fP
+.EE
+.PP
+makes the state directory for a machine that has been given a
+.IR code :
+an account of
+.IR logind (8)'s
+on the host of the file server
+.I server
+.RB ( tcp!host!port ),
+its name and its password in one, eight letters and digits and sixteen more,
+however they are grouped.
+The machine makes a key of its own, which
+.IR getauthinfo (8)
+has certified; the code itself is not sent, and a server that does not know it is found out.
+Then it asks the file server, by that certificate, for
+.BR from ,
+its addresses, and for the public halves of the release keys, each taken only if it is the one
+.B /lib/dist/keys
+says, by its SHA-384:
+that file came with InferNode, so who runs the servers cannot name keys of their own.
+Keys already in the state directory stay.
+.B On
+is made last.
+A code may be good for one use: if that is as far as it goes, the certificate is kept in
+.BR cert.new ,
+and the same command goes on from there.
+With
+.B -c
+first the certificate is replaced and nothing else done.
+.PP
 A log is used as far as its last signature, and no further.
 It must hold what was last seen of it, which is kept in
 .BR seen .
@@ -371,6 +418,9 @@ where releases come from, whose they are (the set of keys used is the highest
 .I n
 that is whole), whose this machine is, and what has
 been seen
+.TP
+.B /lib/dist/keys
+the release keys a machine is enrolled with, by their SHA-384
 .TP
 .B /usr/inferno/dist/lock, port, starting
 the key of the emulator that has the copies, where it is, and there until it has

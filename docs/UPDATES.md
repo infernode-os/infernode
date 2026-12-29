@@ -332,6 +332,33 @@ of the old keys, even at different times, can release to that machine. The dates
 owner's rights on the machine can edit its keys (section 8).
 
 
+## 5b. Enrolling a machine
+
+A machine that takes releases needs three things: where they come from, a
+certificate the servers know it by, and the public keys it is to trust.
+`sh /lib/sh/enrol server code` gets them, from a code a person was given
+(dist(8)). It is a script over commands there were:
+
+- **The code is an account of `logind(8)`'s**, name and password in one. What is
+  typed proves itself to the server and the server to it (login(6)); it does not
+  cross the wire, so a false server learns nothing and is found out, and a guess
+  is one try, counted. The machine makes its own key: no copy of it is
+  anywhere else, and a lost certificate is replaced, not restored.
+- **The keys to trust come with InferNode**, in `/lib/dist/keys`, as SHA-384
+  hashes. The server hands over the public halves and cannot choose them: whoever
+  breaks into it can enrol machines and keep releases back, and cannot have a
+  program run. A set already on the machine is left, as it may be a later one.
+- **Nothing half done.** The directory is seen to be writable before the code is
+  spent; the certificate is kept the moment it is had, so that a connection lost
+  after it costs no second code; the file that asks for releases is written last,
+  and a certificate in use is replaced last.
+- **Renewal** is the same script, by the watcher: with less than half a year to go
+  on its certificate, it reads a code from the server over the connection it has.
+  The machine decides, from its own certificate: a server that counted what it had
+  given would believe a renewal the machine never finished.
+
+`tests/host/enrol_test.sh` has each of these fail as well as work.
+
 ## 6. Boot, and the local store
 
 - **Boot reads local files.** `lib/sh/distboot`, run by the login profile
@@ -439,6 +466,7 @@ Each is fixed, with a test that fails without the fix.
 | A store that kept its connection and stopped answering was waited for for ever | `appl/lib/venti.b`, `appl/cmd/vacfs.b` | A machine stopped getting releases, and said nothing; now a block has about a minute, then the connection is hung up and dialled again |
 | Numbers in a vac archive used before they were looked at | `appl/lib/vac.b`, `appl/lib/venti.b`, `appl/cmd/vacfs.b` | An archive made to do it ended vacfs's server with its mount still there, and what used the mount waited for ever |
 | A client killed for what it asked kept its place | `appl/cmd/ventisrv.b` | 64 of them and the store took nobody |
+| A pipeline whose first command ends while the words of the next are made was waited for for ever: `` a \| b `{c} `` | `appl/cmd/sh/sh.b` | The shell was told `a` had ended as it waited for `c`, and dropped it: any script could stop there, the watcher among them |
 
 The tests: `tests/venti_verify_test.b`, `tests/vac_hostile_test.b`,
 `tests/host/venti_roundtrip_test.sh`, `tests/host/ventisrv_clients_test.sh`,
@@ -466,6 +494,8 @@ last, the releases are copies of the built `/dis` archived in a real
 | A hostile archive | Blocks made to exploit vacfs | Only a signed release is mounted | Partly: vacfs is not fuzzed yet |
 | Anyone | A block read as another type | Not a threat once every block is checked: a block's meaning comes from its parent, which the signed root covers | **Closed** without code (section 2) |
 | A local process | Writes the copies, edits the trusted keys | `/dis` is read-only in every name space; the copies are the owner's files, as the application's are. The list checked at boot is not signed. An attacker who can replace the emulator binary on the host is beyond this design | Partly accepted |
+| Whoever guesses or steals a code | A certificate, so releases, and no say in what runs elsewhere | `logind(8)`'s count of failures; a server can take each code once, and then its owner's use is refused and seen | **Done** (`enrol_test.sh`) |
+| The server a machine is enrolled at | Its own keys in place of the release keys | Held to the hashes in `/lib/dist/keys` | **Done** (`enrol_test.sh`) |
 | Venti unreachable or stalled | `/dis` appears empty, or every load waits for ever | Nothing that runs reads venti: only an install does, and one cut short changes nothing. vacfs answers errors | **Done** (`vacfs_gone_test.sh`, `distboot_test.sh`) |
 | A bad release | Machines fail to boot | A/B fallback | **Done** (`distboot_test.sh`) |
 | An interface change | Running programs fail their link check | Loud, never silent; those programs are restarted | By hand |

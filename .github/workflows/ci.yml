@@ -2529,7 +2529,8 @@ jobs:
       run: |
         # as the Linux job runs it, from the published InferNode.app
         python3 -m venv "$RUNNER_TEMP/upgradevenv"
-        "$RUNNER_TEMP/upgradevenv/bin/pip" install --quiet cryptography
+        "$RUNNER_TEMP/upgradevenv/bin/pip" install --quiet --only-binary :all: --require-hashes \
+          -r .github/requirements-upgrade-test.txt
         export PATH="$RUNNER_TEMP/upgradevenv/bin:$PATH"
         UPGRADE_REQUIRED=1 ROOT=. bash tests/host/upgrade_test.sh
 

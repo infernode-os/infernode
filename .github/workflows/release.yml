@@ -1336,7 +1336,8 @@ jobs:
         # Linux packages are tried above.  On a copy, as a run may write in
         # its tree; fails the release if not.
         python3 -m venv "$RUNNER_TEMP/upgradevenv"
-        "$RUNNER_TEMP/upgradevenv/bin/pip" install --quiet cryptography
+        "$RUNNER_TEMP/upgradevenv/bin/pip" install --quiet --only-binary :all: --require-hashes \
+          -r .github/requirements-upgrade-test.txt
         cp -a "$APP" "$RUNNER_TEMP/upgrade.app"
         PATH="$RUNNER_TEMP/upgradevenv/bin:$PATH" UPGRADE_REQUIRED=1 \
           NEWEMU="$RUNNER_TEMP/upgrade.app/Contents/MacOS/emu" NEWROOT="$RUNNER_TEMP/upgrade.app/Contents/Resources" \

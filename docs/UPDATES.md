@@ -472,6 +472,9 @@ fresh install, file by file.
   among it, would be. A release's mount points that are missing are made as empty
   directories, as the login profile makes them. A bind of the release's `mnt`
   behind the machine's was tried: every name in `/mnt` was then listed twice.
+- **A signed list cannot name a directory that is the machine's**: `usr`, `tmp`,
+  `dev` and their like are refused by name, as a mistake in signing would hide the
+  user's files.
 - **A part that a later release has not** is left in the copy until the next start,
   which does not put it in place: programs may have it over their own.
 

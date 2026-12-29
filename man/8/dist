@@ -171,6 +171,12 @@ Each is put over the machine's own directory of that name, if it has one.
 is mount points: those the machine's
 .B /mnt
 has not are made there, and nothing of the machine's is copied.
+A release with a directory that is never InferNode's to replace, such as
+.B usr
+or
+.BR tmp ,
+is refused, whoever signed it.
+A part the machine did not run before is seen from the next start.
 .PP
 What is not in a release is as InferNode was installed: the user's files, the
 wiki's pages, the time zone, the fonts, and the emulator or kernel itself.
@@ -197,9 +203,9 @@ They are bound after the release's, so what is there is still seen, and new
 files are made there.
 Dictionaries and speech models are not copied.
 .PP
-Anything else put in the
+Anything else put by hand in the
 .B /lib
-shipped by hand, such as a certificate, is not seen once a release runs.
+shipped, or in another part, such as a certificate, is not seen once a release runs.
 The first release installed says what there was.
 Keep it in a directory of your own, and bind that in your own profile
 .RB ( lib/profile

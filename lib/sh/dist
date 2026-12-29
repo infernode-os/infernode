@@ -8,8 +8,8 @@
 #	sh /lib/sh/dist dir lock | hold | older [time] | passed time
 #
 # dir holds two copies, a and b, each: dis, lib and the other directories of
-# /lib/dist/parts, the tree; list, their files' SHA-384 hashes; release, its
-# name; date, when it was signed; ok, made when it has finished a boot;
+# /lib/dist/parts, the tree; list, their files' SHA-384 hashes; parts, the
+# directories; release, its name; date, when it was signed; ok, made when it has finished a boot;
 # try1 to try3, made as boots of it begin.  A copy is used only if those directories are
 # exactly its list, and the list goes first and comes last when a copy is
 # changed: cut short anywhere, it is no copy, and the other is booted.
@@ -25,6 +25,9 @@ args=($*); distdir=$1; op=$2; tree=$3; release=$4; time=$5; signed=$6
 # What a machine keeps in the lib it was shipped with, speech models of gigabytes
 # among it: no part of its copies.  distboot leaves it in sight.
 machines='^\./lib/(dict|speech/models|speech/voices)/'
+
+nl='
+'	# ${split $nl "{...}} is its lines: a name may have a blank in it, as `{} would cut
 
 # In dir, in a name space of its own, by relative names: attached afresh
 # (dir is named from its device), so nothing bound over /dis covers what is
@@ -110,7 +113,11 @@ fn good {
 	if {! has $1/list || ! listed $1/list} {say its list is damaged; status bad} {
 		partsof $1
 		sums $1 $parts > now
-		if {cmp -s now $1/list} {status ''} {
+		if {cmp -s now $1/list} {
+			# for an emulator that starts while a release is put here, with no list
+			echo $parts > now
+			if {cmp -s now $1/parts >[2] /dev/null} {status ''} {cp now $1/parts}
+		} {
 			k=$1; x=`{comm -3 now $k/list | sed 's,.*	./,,' | sed 1q}
 			say release ${read1 $1/release}^: $"x is not as in the release: not booted
 			status bad
@@ -126,7 +133,7 @@ fn put {
 	c=$1; theirs=$5
 	partsof $2 $theirs
 	# never the machine's own /mnt: what is mounted there would be copied, keys too
-	if {~ $3 shipped} {ps=(); for p in $parts {if {! ~ $p ./mnt} {ps=($ps $p)}}; parts=$ps}
+	if {~ $3 shipped || ~ $2 /} {ps=(); for p in $parts {if {! ~ $p ./mnt} {ps=($ps $p)}}; parts=$ps}
 	for p in $parts {mkdir -p $c/$p}
 	if {~ $#theirs 0} {
 		if {~ $3 shipped} {but=$machines}
@@ -149,14 +156,16 @@ fn put {
 	# it over their own until the next start, which looks at the list
 	sums $c $parts > old
 	names old > oldnames
-	changed=`{comm -23 new old | names}
-	gone=`{names new | comm -13 - oldnames}
+	changed=${split $nl "{comm -23 new old | names}}
+	gone=${split $nl "{names new | comm -13 - oldnames}}
 	t2=$2
 	dirsof $c > olddirs
 	dirsof $t2 > newdirs
 	if {grep -v -s '^\.' newdirs} {say release $3: its tree cannot be read; raise fail:unreadable}
-	dirs=`{comm -23 newdirs olddirs}
-	for f in $dirs {mkdir -p $c/$f}
+	# what was a file and is a directory, or the other way, makes room for it
+	names new > names
+	for f in ${split $nl "{comm -12 newdirs oldnames}} ${split $nl "{comm -12 names olddirs}} {rm -r $c/$f}
+	for f in ${split $nl "{comm -23 newdirs olddirs}} {mkdir -p $c/$f}
 	if {~ `{wc -l < old} 1} {
 		# an empty one, that nothing runs from: all at once
 		to=$distdir/$c; skip=$but; if {~ $3 shipped} {skip=$machines}
@@ -192,11 +201,12 @@ fn put {
 	} {
 		for f in $changed {if {! cp $2/$f $c/$f} {say release $3: not installed; raise fail:copy}}
 	}
-	for f in $gone {rm $c/$f}
+	for f in $gone {if {ftest -f $c/$f} {rm $c/$f}}	# not one that is a directory now
 	echo $3 > $c/release
 	echo $4 > $c/date
 	cp new $c/list
-	good $1
+	# no list on what is not it: that would be said to run, and be as it should
+	if {good $1} {status ''} {drop $1/list $1/release; status bad}
 }
 # A release's mount points, made in the machine's own /mnt, where it has them not
 fn points {
@@ -278,11 +288,11 @@ fn done {
 	if {has $r/ok} {drop $r/try1 $r/try2 $r/try3}
 }
 
-# The first release after the tree shipped: what was in that one's /lib, or beside Acme's commands, and is not in
+# The first release after the tree shipped: what was in that one's directories, but programs, and is not in
 # the release is no longer seen, and may have been put there by hand (put's oldnames).
 fn lost {
 	c=$1; n=$2
-	l=`{names $c/list | comm -13 - oldnames | sed -n 's,^\.(/(lib|acme|xenith)/.*)$,\1,p' | grep -v '^/lib/(ndb|dict|speech|matrix/compositions)/'}
+	l=${split $nl "{names $c/list | comm -13 - oldnames | sed -n 's,^\.(/.*)$,\1,p' | grep -v '^/dis/' | grep -v '^/lib/(ndb|dict|speech|matrix/compositions)/'}}
 	if {! ~ $#l 0} {
 		say release $n has not `{for f in $l {echo $f} | sed 5q} '('^$#l files in all')'^: what was put there by hand goes in a directory of your own, dist'(8)'
 	}
@@ -293,6 +303,14 @@ fn install {	# tree release time list
 	if {! ~ `{echo $release | wc -w} 1 || ~ $2 unnamed} {say a release^'''s' name is one word; raise fail:name}
 	if {~ $2 ${read1 bad}} {say release $2 did not boot here; raise fail:bad}
 	if {has $r/try1} {say this boot has not finished; raise fail:unfinished}
+	# a part goes over the machine's directory of that name: never over these, whoever signed
+	partsof $1 $4
+	for p in $parts {
+		if {~ $p ./usr ./tmp ./dev ./env ./net ./prog ./chan ./fd ./n ./root || {echo $p | grep -v -s '^\./[a-z0-9]+$'}} {
+			say release $2 has a directory $p^, which no release may have: not installed
+			raise fail:parts
+		}
+	}
 	# the core is what the release's own record says it is, and is all there
 	from=$1	# not t: the functions below have it
 	core=`{grep '^corepieces=' $from/lib/sh/core >[2] /dev/null | sed 's/^corepieces=//' | tr -d '()'}
@@ -306,10 +324,12 @@ fn install {	# tree release time list
 			if {! keep $r || ! good $o} {raise fail:keep}
 		}
 		# the commands that do it stay those of the release kept
+		before=`{cat $r/parts >[2] /dev/null}
 		n=$2; w=$3; l=$4; was=${read1 $r/release}
 		{pctl forkns; bind $distdir/$o/dis /dis; put $r $from $n $w $l} < /dev/null
 		if {good $r} {
 			if {~ $was shipped && ! ~ $n shipped} {lost $r $n}
+			for p in $parts {if {! ~ $p ./mnt $before} {say /`{echo $p | sed 's,\./,,'} of release $n is seen from the next start}}
 			points $r
 			echo release $2 is running
 		} {raise fail:install}

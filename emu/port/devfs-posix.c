@@ -713,6 +713,29 @@ fsremove(Chan *c)
 	fsfree(c);
 }
 
+/*
+ * What was written to fd is on the medium when this returns.  On macOS
+ * and iOS fsync leaves it in the drive's own cache, which the drive may
+ * write in any order; F_FULLFSYNC empties that too.  A file system that
+ * has no F_FULLFSYNC (a network's) has fsync.
+ */
+#ifdef __APPLE__
+#ifndef F_FULLFSYNC
+#define F_FULLFSYNC	51	/* sys/fcntl.h hides it under _POSIX_C_SOURCE */
+#endif
+#endif
+static int
+fssync(int fd)
+{
+#ifdef F_FULLFSYNC
+	if(fcntl(fd, F_FULLFSYNC) >= 0)
+		return 0;
+	if(errno == EIO)
+		return -1;
+#endif
+	return fsync(fd);
+}
+
 static int
 fswstat(Chan *c, uchar *buf, int nb)
 {
@@ -891,7 +914,7 @@ fswstat(Chan *c, uchar *buf, int nb)
 	poperror();
 	free(d);
 	cnameclose(nm);
-	if(tsync && FS(c)->fd >= 0 && fsync(FS(c)->fd) < 0)
+	if(tsync && FS(c)->fd >= 0 && fssync(FS(c)->fd) < 0)
 		oserror();
 	return nb;
 }

@@ -19,7 +19,6 @@ TARG=\
 	log.dis\
 	mergelog.dis\
 	updatelog.dis\
-	eproto.dis\
 
 MODULES=\
 	wrap.m\

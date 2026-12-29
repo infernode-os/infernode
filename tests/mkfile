@@ -107,6 +107,7 @@ TARG=\
 	osk_accuracy.dis\
 	hcistress.dis\
 	ninep_bench.dis\
+	persist_ops.dis\
 	readfault.dis\
 	crossbench.dis\
 	ninep_msize_test.dis\

@@ -962,6 +962,21 @@ fswstat(Chan *c, uchar *buf, int n)
 		error(Eshortstat);
 
 	/*
+	 * A wstat that changes nothing is a sync (stat(5)), as
+	 * devfs-posix.c has it: gefs(4)'s commits depend on it.  A handle
+	 * not open to write has nothing to flush, and is refused.
+	 */
+	if(emptystr(dir.name) && emptystr(dir.uid) && emptystr(dir.gid)
+	&& dir.mode == ~0 && dir.atime == ~0 && dir.mtime == ~0
+	&& dir.length == ~(uvlong)0){
+		if((c->flag & COPEN) && !(c->qid.type & QTDIR)
+		&& ((c->mode & 3) == OWRITE || (c->mode & 3) == ORDWR)
+		&& !FlushFileBuffers(FS(c)->fd))
+			oserror();
+		return n;
+	}
+
+	/*
 	 * path and newpath are NTPATH bytes and a name here can be near
 	 * a thousand: fspath refuses (Etoolong) what does not fit before
 	 * it copies anything, for the file's own name and for the new one

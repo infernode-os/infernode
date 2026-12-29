@@ -333,7 +333,6 @@ dis/fs/write.dis
 dis/ftest.dis
 dis/ftpfs.dis
 dis/ftrans.dis
-dis/gateprobe.dis
 dis/getauthinfo.dis
 dis/getkey.dis
 dis/getline.dis
@@ -355,7 +354,6 @@ dis/install/applylog.dis
 dis/install/arch.dis
 dis/install/ckproto.dis
 dis/install/create.dis
-dis/install/eproto.dis
 dis/install/info.dis
 dis/install/inst.dis
 dis/install/install.dis
@@ -377,10 +375,6 @@ dis/ip/sntp.dis
 dis/ip/wpa.dis
 dis/jitbench.dis
 dis/jitbench2.dis
-dis/jitbug.dis
-dis/jitbug2.dis
-dis/jitcrash.dis
-dis/jitshift.dis
 dis/jittest.dis
 dis/js.dis
 dis/jsfs.dis
@@ -1229,6 +1223,7 @@ dis/tests/pdf_hostile_test.dis
 dis/tests/pdf_test.dis
 dis/tests/pdfrender.dis
 dis/tests/pdftext_test.dis
+dis/tests/persist_ops.dis
 dis/tests/pgrp_race_test.dis
 dis/tests/sysret_race_test.dis
 dis/tests/phone_fuzz.dis

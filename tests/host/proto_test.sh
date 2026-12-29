@@ -8,7 +8,8 @@
 # quotes in them); a name no proto file can give is said and fails.
 # disk/mkfs takes the mode, owner, group and source a line gives (it
 # ignored them all) and fs the mode with a letter before it; a mode of a
-# letter alone is refused.  ckproto, proto2list and disk/ftl fail when they
+# letter alone is refused.  fs's proto and alphabet's write the same tree of
+# one file: names quoted, *, sources, the root with its own mode.  ckproto, proto2list and disk/ftl fail when they
 # fail, disk/ftl for an image it could not write whole too.
 #
 # Skips (exit 77) when there is no emulator.
@@ -21,6 +22,7 @@ mkdir -p "$ROOT/tmp"
 D=$(mktemp -d "$ROOT/tmp/proto.XXXXXX")
 trap 'rm -rf "$D"' EXIT
 T=/tmp/${D##*/}
+chmod 755 "$D"	# what is made in a directory has no more than its mode
 mkdir -p "$D/t/dir" "$D/t/empty" "$D/bad" "$D/mem"
 echo 1 > "$D/t/dir/two words"; echo 2 > "$D/t/dir/plain"; echo 3 > "$D/t/it's"
 echo 4 > "$D/t/#hash"; echo five > "$D/t/zz"
@@ -28,6 +30,11 @@ echo 6 > "$D/bad/\$x"; echo 7 > "$D/bad/ok"
 printf 'dir d700\n\tplain 600 bob grp\nzz - - - /dir/plain\n' > "$D/fields"
 printf 'zz d\n' > "$D/letter"
 head -c 100352 /dev/zero > "$D/kfs"
+mkdir -p "$D/s/dir/sub" "$D/s/empty"
+echo 1 > "$D/s/dir/f"; echo 2 > "$D/s/dir/sub/g"; echo 3 > "$D/s/a b"; echo 4 > "$D/s/h"
+chmod 755 "$D/s" "$D/s/empty" "$D/s/dir/sub"; chmod 700 "$D/s/dir"
+printf "dir\\td755\\n\\t*\\nempty\\n\\tnew - - - $T/s/h\\n'a b'\\nh\\nlast - - - $T/s/h\\n" > "$D/all"
+printf '+\nzzz\n' > "$D/notlast"
 cat > "$D/run.sh" <<EOF
 load std
 cd $T
@@ -39,6 +46,14 @@ st fs fs entries {proto -r $T/t mkproto.out}
 st mkfs disk/mkfs -a -s $T/t mkproto.out
 st fields disk/mkfs -a -s $T/t fields
 st fsmode fs entries {filter {mode go-rx} {proto -r $T/t fields}}
+st last fs entries {proto -r $T/s notlast}
+st fswrite fs write fsw {proto -r $T/s all}
+load alphabet
+typeset /fs
+type /string /fd /fs/fs /status
+import /fs/proto /fs/write
+autoconvert string fd /read
+-{write {proto -r $T/s $T/all} $T/alw}
 st letter disk/mkfs -a -s $T/t letter
 st cknone install/ckproto nosuch
 st listnone install/proto2list nosuch
@@ -76,6 +91,22 @@ grep -aA1 '^/zz ' "$D/fields.out" | grep -qx 2
 check $? "and its source" "$(cat "$D/fields.out")"
 grep -q '/dir$' "$D/fsmode.out"
 check $? "fs takes a mode with a letter before it" "$(cat "$D"/fsmode.*)"
+is last failed && grep -q '/h$' "$D/last.out" && grep -q 'zzz not found' "$D/last.err"
+check $? "a last name that is not there is said (it ended fs)" "$(cat "$D"/last.*)"
+want="d755 
+d755 dir
+d755 dir/sub
+d755 empty
+fa b
+fdir/f
+fempty/new
+fh
+flast"
+for i in fsw alw; do
+	got=$(cd "$D/$i" && find . \( -type d -printf 'd%m %P\n' \) -o -printf 'f%P\n' | LC_ALL=C sort)
+	[ "$got" = "$(echo "$want" | LC_ALL=C sort)" ]
+	check $? "$i: all that a proto file names is written, directories with their modes" "$got"
+done
 grep -q 'bad mode' "$D/letter.err" && grep -aq '^/zz ' "$D/letter.out"
 check $? "a mode of a letter alone is refused" "$(cat "$D/letter.err")"
 is cknone failed && is listnone failed

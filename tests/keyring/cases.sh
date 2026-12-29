@@ -26,10 +26,20 @@ if {~ $case unsaved} {
 	add 'service=one' 'user=u'
 	add 'service=other' 'user=u'
 }
+if {~ $case accent} {
+	# the second key's note lies across 8192 bytes of factotum's list,
+	# with one of its two-byte characters cut there
+	add 'service=web' 'user=u' 'note='^`{cat /tmp/note1}
+	add 'service=mail' 'user=u' 'note='^`{cat /tmp/note2}
+}
 wm/keyring &
 sleep 5
 if {~ $case shared blank unsaved} {
 	click 40 14
+	key 007f
+}
+if {~ $case accent} {
+	click 40 34
 	key 007f
 }
 if {~ $case typed} {

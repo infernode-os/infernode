@@ -224,6 +224,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `yacc` | past 63 levels of precedence (`%left` and its kin) the levels wrapped, and the parser made was wrong with nothing said; more than 62 types were stored past the table; in Limbo `''` was an array bounds error; in C a grammar larger than the table, and a quoted token of many `"`, were written past it, and an error message that named something printed whatever was in memory (`tools/yaccfuzz`, `CASES`) |
 | `rm` | `-r` went through a host's symbolic link to a directory and removed what was there |
 | `sys->dirread` (`rm`, `fs`, and all that list a directory) | a mounted server that names an entry `..`, or a path, had `rm -r` of the mount remove files outside it, and `fs write` write outside its destination; an empty name went round for ever |
+| `mount -P` (`styxpersist`) | a file being written when the connection went lost what it had, with success reported; a file just made could not be written again; replies went to the wrong requests; the mount hung for good |
 | `cp` | `-r` of a directory into itself went on for ever; one reached by two names was taken for a loop and left out; a directory that could not be read was copied as an empty one with no error |
 | `fcp` | no read or write that failed was noticed: a copy to a full disk succeeded; what has no length (a device) was copied as an empty file; `cp -r`'s faults |
 | `snapd` `vacput` | a snapshot the store did not put on its disk recorded as good, and its score printed; the warning of a full store replaced at once by `ok`; `vacput` crashed when the store filled up as it wrote the last of a backup |
@@ -239,6 +240,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `md/fmt` `ns2mmd` `tokenize` `randpass` `dbm/list` `dbm/keys` `auth/getpk` `install/proto2list` | output that could not be written was success; `md/fmt` and `ns2mmd` took a failed read for the end of the text |
 | `calc` | digits past 64 bits wrapped (24 digits of pi were -7.2e-05); `max(1,2)!` was `max((1,2)!)`; `//` rounded what it divided; truth went by 32 bits; a comment took its newline with it; Infinity in another base, a `)` in braces and endless calls did not end |
 | `wm/editor`'s paste, Lucifer's chat and document views, Matrix, Slack, contacts, maps, `alphabet` | a character that is not ASCII lying across two reads became replacement characters |
+| `ndb/regquery`, `wm/keyring`, the wallet, Settings, `wm/osk`'s words, the DHCP client | the same; a key with such a name could not be deleted |
 | `date` `sleep` | a time too large for an int was another time |
 | `xargs` `time` `stream` | a command or file that was not found was success |
 | `stream` `raw2iaf` `auplay` `sdr/rawiq` | what they copied cut short, by a disk full or a read that failed, with success reported |
@@ -249,6 +251,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `archfs` | a length below nothing went round the archive for ever; a name with `/` last ended it; it could not read a name `mkfs` had quoted; a read at an absurd offset or count ended the server |
 | `disk/mkext` | a name with `..` in it, or none of `/` first, was made outside the directory given |
 | `gettar` `disk/mkext` `install/inst` | a file asked for by name that is not in the archive was success |
+| `fs`: `proto`, the typed shell's too | a last name not there, after `+`, ended it; the top directory was made with every mode bit; the typed shell's left out files given a source, quoted names and what `*` names, and took no mode for a directory |
 | `fs`: `unbundle` | made a file wherever its name said (`../up`); a directory left out by a filter ended at its first directory's end, and what followed was put in the wrong place; a bundle cut short was waited on for ever |
 | `9660srv` | a directory whose listing is over 8K lost a file at each 8K; what lies past 2GB was read from elsewhere; a Rock Ridge field of no length, or one continued in itself, was read for ever, and one longer than its record ended the server; a name with a `/` in it was given as it was, and nothing in its directory could be listed |
 | `dossrv` | a long name's runes were cut to bytes for its short one, so a name in Ā ended its directory there and one in ǥ was a removed entry; an entry with no date, or one past the 12th month, ended the server when listed; `>>` to a file of 2GB or more cut it to what was added; a file removed or truncated while open was written on, in the next file's entry and clusters; removing a file took its neighbour's long name; runes past U+FFFF were kept as others; names over 195 characters lost entries; `..` failed past a directory's first cluster; four hundred like names took 22 s to make (now 2); a write the card refused was dropped in silence, and `rm` and `mv` told it was done |
@@ -265,6 +268,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `auth/aescbc` | a read that failed part way through decrypting gave scrambled output, and success |
 | `os` | the last of a command's standard error was lost, one run in seven; it never ended once no one read its output |
 | `rcmd` | arguments joined with blanks: `rcmd host rm 'my file'` removed `my` and `file`; the certificate named for the machine never looked at |
+| `cpu` `rcmd` `rcpu` `rimport` | a session with a machine that lost its power or its network waited for ever |
 | `trfs` `mntgen` | each `trfs` unmounted left a process and its export; a name looked for below one of `mntgen`'s directories left that listed for good |
 | `dbfs` `rawdbfs` | removing neighbouring records, or writing one of 10000 bytes, made a `rawdbfs` file unreadable; `dbfs` lost every record to a full disk, ended at an odd count of bytes with no newline, and left records out of its listing; `rawdbfs` gave a record it could not read as an empty one |
 | `vacput` `vacget` | one large file in 170 stored as its last block alone, success said and the archive not to be restored; `vacget -p` stopped at a directory not to be written in; `vacput -b` of a small number an array bounds error |

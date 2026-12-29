@@ -406,7 +406,7 @@ certificate the servers know it by, and the public keys it is to trust.
 
 ## 6a. `/lib`
 
-A release is `/dis` and `/lib`: programs, and the scripts, certificates,
+This is about `/lib`; the rest of what a release has is section 6b. `/dis` and `/lib` are programs, and the scripts, certificates,
 agent prompts and security rules they run by. `/lib` is system content by
 the persistence contract (PERSISTENCE.md), with the machine's own files
 bound over parts of it from `~/.infernode` (on a board, from its owner's
@@ -450,6 +450,30 @@ release's. So **what is in the state directory has to be read by the
 `dist` of one release and written by another's**: change its form with
 care.
 
+
+## 6b. What a release has
+
+`/lib/dist/parts` accounts for every directory InferNode is shipped as: a part of
+every release, or `not` and why. `dist_parts_test.sh` holds it to what
+`release.yml` ships, and holds an old machine that has taken a release to a
+fresh install, file by file.
+
+| | |
+|---|---|
+| In | `dis`, `lib`, `acme` and `xenith` (programs of their own), `icons` (a program naming one that is not there fails), `man`, `module`, `mnt` (mount points) |
+| Not | `usr`, `services` (the wiki's pages), `locale` (the time zone): the machine's own, which a release over them would hide |
+| Not | `fonts`: 66 MB, kept twice, that hardly ever change. A new one goes in `/lib` |
+| Cannot be | The emulator, or a board's kernel. A fault there is mended by installing InferNode again |
+
+- **The parts are those the signed list names**, not those the machine's own copy of
+  the file does: a machine that knew only its own would refuse the first
+  release with one more.
+- **`/mnt` is never copied from a machine.** Whatever is mounted there, factotum
+  among it, would be. A release's mount points that are missing are made as empty
+  directories, as the login profile makes them. A bind of the release's `mnt`
+  behind the machine's was tried: every name in `/mnt` was then listed twice.
+- **A part that a later release has not** is left in the copy until the next start,
+  which does not put it in place: programs may have it over their own.
 
 ## 7. What building it found
 
@@ -507,7 +531,7 @@ last, the releases are copies of the built `/dis` archived in a real
 | A switch of release | What confines a program is a bind over `/dis`, and the switch uncovers it | Files are replaced, never directories; the release is put over `/dis` before anything is bound there; the core is `/dis/lib/crypt` as built, with nothing bound | **Done** (`distboot_test.sh`) |
 | A release without a piece the core names | An empty core: no TLS on the machine, updates included | Not installed, and not booted | **Done** (`distboot_test.sh`) |
 
-**Accepted costs:** twice `/dis` and `/lib` on the disk (some 30 MB each), the check at
+**Accepted costs:** twice what a release has on the disk (some 35 MB each), the check at
 boot, and files that venti has checked once, when installed, and the list
 checks at each boot, rather than venti at each read.
 

@@ -35,6 +35,8 @@ for d in "dev env net prog chan fd n mnt/dist tmp usr rel st".split():
 	os.makedirs(f"{R}/{d}")
 for f in ["dist", "distboot", "core"]:
 	copy("lib/sh/" + f)
+copy("lib/dist/parts")	# of them it has these, and acme is put in place after
+parts = ["acme", "dis", "lib"]
 for f in "sh emuinit echo tr unmount cat cd fs sha1sum sort uniq comm cmp cp mv rm mkdir grep sed ftest wc bind post mount sleep".split():
 	if os.path.exists(f"{root}/dis/{f}.dis"):
 		copy(f"dis/{f}.dis")
@@ -53,14 +55,17 @@ def tree(d):
 	return t
 
 def whole(d):	# what a release is
-	return {p + "/" + f: b for p in ("dis", "lib") for f, b in tree(d + "/" + p).items()}
+	return {p + "/" + f: b for p in parts for f, b in tree(d + "/" + p).items()}
 
+os.makedirs(R + "/acme/dis")
+for i in range(10):
+	open(f"{R}/acme/dis/cmd{i}", "w").write(str(i) * 500)
 for i in range(30):	# and data
 	open(f"{R}/lib/data{i}", "w").write(str(i) * 3000)
 trees = {"shipped": whole(R)}
 for n in "1234":
 	d = f"{R}/rel/{n}"
-	for p in ("dis", "lib"):
+	for p in parts:
 		shutil.copytree(f"{R}/{p}", f"{d}/{p}")
 	for i, f in enumerate(sorted(trees["shipped"])):
 		if i % 2 == int(n) % 2:

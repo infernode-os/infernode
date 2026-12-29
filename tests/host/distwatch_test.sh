@@ -527,20 +527,23 @@ if [ -n "$PART" ]; then
 fi
 
 rm -rf "$S"; mkdir -p "$S"
+parts=$(sed -n 's/^\([a-z]*\)$/\1/p' "$ROOT/lib/dist/parts")
+links() { for d in $parts; do ln -s ../rel2/$d "$S/rel$1/$d"; done; }
 for r in 1 2 3 4; do
-	mkdir "$S/rel$r"; cp -r "$ROOT/dis" "$S/rel$r/dis"; cp -r "$ROOT/lib" "$S/rel$r/lib"
+	mkdir -p "$S/rel$r/mnt/dist"; : > "$S/rel$r/mnt/dist/.gitkeep"
+	for d in $parts; do [ $d = mnt ] || cp -r "$ROOT/$d" "$S/rel$r/$d"; done
 	rm -f "$S/rel$r/dis/xenith/render/.gitkeep"
 	echo "release$r" > "$S/rel$r/dis/distmark"
 done
 rm "$S/rel3/dis/lib/crypt/suite/aes-256-gcm-sha384.dis"
 mkdir "$S/rel4/dis/only4"; echo here > "$S/rel4/dis/only4/only4.in"
-with_timeout 120 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; for r in 1 2 3 4 {sh /lib/sh/dist /tmp/distwatch list /tmp/distwatch/rel\$r dis lib > /tmp/distwatch/rel\$r/list}; echo halt > /dev/sysctl" < /dev/null > /dev/null 2>&1
+with_timeout 120 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; for r in 1 2 3 4 {sh /lib/sh/dist /tmp/distwatch list /tmp/distwatch/rel\$r $(echo $parts) > /tmp/distwatch/rel\$r/list}; echo halt > /dev/sysctl" < /dev/null > /dev/null 2>&1
 # release 2 with the list of a tree that has a file more, as a store that
 # leaves one out and says nothing would show it; and with no list
-mkdir "$S/rel5" "$S/rel6"; for r in 5 6; do ln -s ../rel2/dis ../rel2/lib "$S/rel$r"; done
+mkdir "$S/rel5" "$S/rel6"; for r in 5 6; do links $r; done
 sed 's,\./dis/ls\.dis$,&x,' "$S/rel2/list" > "$S/rel5/list"; : > "$S/rel6/list"
 # and with the list of a tree whose ls is another file
-mkdir "$S/rel7"; ln -s ../rel2/dis ../rel2/lib "$S/rel7"
+mkdir "$S/rel7"; links 7
 h=$(printf '%096d' 0); sed "s,^[0-9a-f]*\(.*\./dis/ls\.dis\)\$,$h\1," "$S/rel2/list" | LC_ALL=C sort | sed '/^whole$/d' > "$S/rel7/list"; echo whole >> "$S/rel7/list"
 rc=0
 trap 'kill $jobs 2>/dev/null; exit 1' TERM INT HUP

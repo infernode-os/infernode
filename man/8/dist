@@ -37,9 +37,11 @@ dist, distboot, distwatch \- the machine's own copies of the system tree, and re
 .SH DESCRIPTION
 .I Dist
 keeps up to two copies of the system tree
-.RB ( /dis
-and
-.BR /lib )
+.RB ( /dis ,
+.B /lib
+and the other directories that
+.B /lib/dist/parts
+names)
 in
 .I dir
 (default
@@ -157,6 +159,21 @@ One that starts while that one is still starting waits, two minutes at most, to
 see which copy that is.
 A port that some other program has is passed over for the next, of three made from
 the key; with none to be had the console says that releases are not watched for.
+.SS What a release has
+.B /lib/dist/parts
+has a line for each directory InferNode is shipped as: a part of every release, or
+.B not
+and why.
+A machine takes a release's parts from the names in its list, not from that file, so
+a part it has never heard of is installed too.
+Each is put over the machine's own directory of that name, if it has one.
+.B Mnt
+is mount points: those the machine's
+.B /mnt
+has not are made there, and nothing of the machine's is copied.
+.PP
+What is not in a release is as InferNode was installed: the user's files, the
+wiki's pages, the time zone, the fonts, and the emulator or kernel itself.
 .SS What is this machine's own in /lib
 The user's own files, which the login profile binds over parts of
 .B /lib
@@ -256,15 +273,16 @@ their files and hashes, as
 .I dir
 .B list
 .I tree
-.B dis lib
+.I part ...
 prints them
 (with no names after it, those of the whole
 .IR tree ).
 A release whose tree is not its list is not installed.
 .IP
 .EX
-sh /lib/sh/dist /tmp list /n/43 dis lib > /n/43/list
-cd /n/43; vacput -a tcp!store!17035 dis lib list
+cd /n/43; parts=`{sed -n 's,^([a-z]+)$,\e1,p' lib/dist/parts}
+sh /lib/sh/dist /tmp list /n/43 $parts > list
+vacput -a tcp!store!17035 $parts list
 .EE
 .PP
 If the state directory has a file
@@ -451,6 +469,9 @@ been seen
 .TP
 .B /usr/inferno/dist/paused
 no release is installed while it is there
+.TP
+.B /lib/dist/parts
+what a release has
 .TP
 .B /lib/dist/keys
 the release keys a machine is enrolled with, by their SHA-384

@@ -49,6 +49,7 @@ LIMBO=$(command -v limbo)
 [ -x "$LIMBO" ] || { echo "SKIP: no native limbo (on PATH or under $ROOT/$EMUHOST)"; exit 77; }
 
 rc=0
+more=$(sed -n 's/^\([a-z]*\)$/\1/p' "$ROOT/lib/dist/parts" | grep -v '^dis$\|^lib$\|^mnt$')	# dist_parts_test.sh has mnt
 for c in ${1:-1 0}; do
 	S=$ROOT/tmp/distboot$c
 	I=/tmp/distboot$c
@@ -58,7 +59,7 @@ for c in ${1:-1 0}; do
 	aes=lib/crypt/suite/aes-256-gcm-sha384.dis
 	for r in 1 2 3; do
 		mkdir -p "$S/rel$r"
-		cp -r "$ROOT/dis" "$S/rel$r/dis"; cp -r "$ROOT/lib" "$S/rel$r/lib"
+		for d in dis lib $more; do cp -r "$ROOT/$d" "$S/rel$r/$d"; done
 		echo "lib$r" > "$S/rel$r/lib/distlib"; echo "echo note$r" > "$S/rel$r/lib/sh/distnote"
 		rm -f "$S/rel$r/dis/xenith/render/.gitkeep"	# as a card's tree is
 		echo "release$r" > "$S/rel$r/dis/distmark"

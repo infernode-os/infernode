@@ -63,6 +63,10 @@ shutil.rmtree(rel, ignore_errors=True)
 # the tests are most of a tree's files after the programs, and a card is slow
 shutil.copytree(root + "/dis", rel + "/dis", ignore=lambda d, n: ["tests"] if d == root + "/dis" else [])
 shutil.copytree(root + "/lib", rel + "/lib")
+for d in ["acme", "icons", "man", "module", "xenith"]:	# the rest of lib/dist/parts; the board has no /man or /module
+	shutil.copytree(f"{root}/{d}", f"{rel}/{d}")
+os.makedirs(rel + "/mnt/dist"); open(rel + "/mnt/dist/.gitkeep", "w").close()
+open(rel + "/acme/dis/distacme", "w").write("acme1\n")
 open(rel + "/lib/distlib", "w").write("lib1\n")
 open(rel + "/dis/distmark", "w").write("release1\n")
 os.makedirs(build + "/dist-st", exist_ok=True)
@@ -87,7 +91,7 @@ check("the tree on the card, before any release", "\nrunning the tree shipped\n"
 check("a release put on the card for the next restart", "\nrelease 1 starts at the next restart\n" in o, o)
 check("nothing panics", "panic:" not in o, o)
 
-o = boot(["cat /dis/distmark", "cat /lib/distlib", "sh -c 'echo x > /lib/scribble'", "ls /lib/ndb/common", "run /lib/sh/distboot status", "sh -c 'echo x > /dis/scribble'", "rm /dis/distmark",
+o = boot(["cat /dis/distmark", "cat /lib/distlib", "cat /acme/dis/distacme", "sh -c 'echo x > /lib/scribble'", "ls /lib/ndb/common", "run /lib/sh/distboot status", "sh -c 'echo x > /dis/scribble'", "rm /dis/distmark",
 	"echo GONE^IS `{ftest -e /dis/gone.dis; echo $status}", "echo PROTO^DIR `{ls -d /dis/lib/crypt/proto}", "echo MOUNTS^IS `{ns | grep 'mnt/dist/dis ' | wc -l}"])
 i, j = o.find("init: dist:"), o.find("release1\n")
 check("the next boot runs the release", j >= 0 and "\nrunning a 1\n" in o, o)
@@ -95,6 +99,7 @@ check("put there by osinit", 0 <= i < j, o)
 check("good once the boot is through", "\ngood a 1\n" in o, o)
 check("which cannot be written", "scribble: mounted directory forbids creation" in o or "scribble: file system read only" in o or "scribble: permission denied" in o, o)
 check("its /lib too", "\nlib1\n" in o and "/lib/ndb/common\n" in o and "/lib/scribble" in o, o)
+check("Acme's commands the release's", "\nacme1\n" in o, o)
 check("nor removed", "rm: /dis/distmark:" in o, o)
 check("its empty directory there", "PROTODIR /dis/lib/crypt/proto\n" in o, o)
 check("what the release has not, gone", "GONEIS false\n" in o, o)

@@ -7,9 +7,10 @@
 #	sh /lib/sh/dist dir list tree [part ...]
 #	sh /lib/sh/dist dir lock | hold | older [time] | passed time
 #
-# dir holds two copies, a and b, each: dis and lib, the tree; list, their files'
-# SHA-384 hashes; release, its name; date, when it was signed; ok, made when it has finished a boot;
-# try1 to try3, made as boots of it begin.  A copy is used only if dis and lib are
+# dir holds two copies, a and b, each: dis, lib and the other directories of
+# /lib/dist/parts, the tree; list, their files' SHA-384 hashes; release, its
+# name; date, when it was signed; ok, made when it has finished a boot;
+# try1 to try3, made as boots of it begin.  A copy is used only if those directories are
 # exactly its list, and the list goes first and comes last when a copy is
 # changed: cut short anywhere, it is no copy, and the other is booted.
 #
@@ -21,7 +22,6 @@
 load std
 if {~ $#* 0 1} {echo usage: sh /lib/sh/dist dir 'start | done | status | pause | resume | install tree release [time [list]] | list tree [part ...] | lock | hold | older [time] | passed time' >[1=2]; raise fail:usage}
 args=($*); distdir=$1; op=$2; tree=$3; release=$4; time=$5; signed=$6
-parts=(./dis ./lib)	# what a release is, of whatever else is beside them
 # What a machine keeps in the lib it was shipped with, speech models of gigabytes
 # among it: no part of its copies.  distboot leaves it in sight.
 machines='^\./lib/(dict|speech/models|speech/voices)/'
@@ -32,6 +32,18 @@ machines='^\./lib/(dict|speech/models|speech/voices)/'
 pctl forkns
 if {! cd $distdir} {raise fail:dir}
 
+# What a release is, of whatever else is beside it: the directories its list names,
+# or, of a tree that has none, those its own lib/dist/parts names and it has.
+parts=()
+fn partsof {	# tree [list]
+	t=$1; l=$2
+	if {~ $#l 0 && has $t/list} {l=$t/list}
+	if {! ~ $#l 0} {parts=`{sed -n 's,^[^	]*	(\./[^/]*)/.*$,\1,p' $l | sort | uniq}} {
+		parts=()
+		for p in `{sed -n 's,^([a-z]+)$,./\1,p' $t/lib/dist/parts >[2] /dev/null} {if {ftest -d $t/$p} {parts=($parts $p)}}
+		if {~ $#parts 0} {parts=(./dis ./lib)}	# from before there was one
+	}
+}
 subfn read1 {f_=$1; result=`{cat $f_ >[2] /dev/null}; if {~ $#result 0} {result=unnamed}}
 fn has {ftest -e $1}
 fn drop {for f in $* {if {has $f} {rm $f}}}
@@ -96,6 +108,7 @@ fn names {sed -e '/^whole$/d' -e 's/^[^	]*	//' $* | sort}
 # copy $1 is its list
 fn good {
 	if {! has $1/list || ! listed $1/list} {say its list is damaged; status bad} {
+		partsof $1
 		sums $1 $parts > now
 		if {cmp -s now $1/list} {status ''} {
 			k=$1; x=`{comm -3 now $k/list | sed 's,.*	./,,' | sed 1q}
@@ -111,7 +124,10 @@ fn good {
 # beside the old one, and all are there before the first moves.
 fn put {
 	c=$1; theirs=$5
-	mkdir -p $c/dis $c/lib
+	partsof $2 $theirs
+	# never the machine's own /mnt: what is mounted there would be copied, keys too
+	if {~ $3 shipped} {ps=(); for p in $parts {if {! ~ $p ./mnt} {ps=($ps $p)}}; parts=$ps}
+	for p in $parts {mkdir -p $c/$p}
 	if {~ $#theirs 0} {
 		if {~ $3 shipped} {but=$machines}
 		sums $2 $parts > new
@@ -129,6 +145,8 @@ fn put {
 		cp $theirs new
 	}
 	drop $1/list $1/ok $1/try1 $1/try2 $1/try3
+	# a directory of an earlier release's that this has not is left: programs have
+	# it over their own until the next start, which looks at the list
 	sums $c $parts > old
 	names old > oldnames
 	changed=`{comm -23 new old | names}
@@ -180,6 +198,13 @@ fn put {
 	cp new $c/list
 	good $1
 }
+# A release's mount points, made in the machine's own /mnt, where it has them not
+fn points {
+	for m in $1/mnt/* {
+		if {ftest -d $m} {m=/mnt/`{echo $m | sed 's,.*/,,'}} {m=/mnt}	# or there are none
+		if {! ftest -d $m && ! mkdir $m} {say mount point $m, which this release has, cannot be made}
+	}
+}
 # a release goes under running programs only where a bind is of a name: the
 # host's own files, and not Windows's, where an open file cannot be removed
 fn replaces {~ $distdir '#U'* && ! ~ $#emuhost^$"emuhost 1Nt}
@@ -219,7 +244,7 @@ fn start {
 	if {~ $#r 0 && replaces} {
 		if {put a / shipped ${built}} {> a/ok; r=a}
 	}
-	if {~ $#r 0} {r=none}
+	if {~ $#r 0} {r=none} {points $r}
 	echo $r > run
 }
 
@@ -253,13 +278,13 @@ fn done {
 	if {has $r/ok} {drop $r/try1 $r/try2 $r/try3}
 }
 
-# The first release after the tree shipped: what was in that one's /lib and is not in
+# The first release after the tree shipped: what was in that one's /lib, or beside Acme's commands, and is not in
 # the release is no longer seen, and may have been put there by hand (put's oldnames).
 fn lost {
 	c=$1; n=$2
-	l=`{names $c/list | comm -13 - oldnames | sed -n 's,^\.(/lib/.*)$,\1,p' | grep -v '^/lib/(ndb|dict|speech|matrix/compositions)/'}
+	l=`{names $c/list | comm -13 - oldnames | sed -n 's,^\.(/(lib|acme|xenith)/.*)$,\1,p' | grep -v '^/lib/(ndb|dict|speech|matrix/compositions)/'}
 	if {! ~ $#l 0} {
-		say release $n has not `{for f in $l {echo $f} | sed 5q} '('^$#l files of /lib in all')'^: what was put there by hand goes in a directory of your own, dist'(8)'
+		say release $n has not `{for f in $l {echo $f} | sed 5q} '('^$#l files in all')'^: what was put there by hand goes in a directory of your own, dist'(8)'
 	}
 }
 
@@ -285,6 +310,7 @@ fn install {	# tree release time list
 		{pctl forkns; bind $distdir/$o/dis /dis; put $r $from $n $w $l} < /dev/null
 		if {good $r} {
 			if {~ $was shipped && ! ~ $n shipped} {lost $r $n}
+			points $r
 			echo release $2 is running
 		} {raise fail:install}
 	} {

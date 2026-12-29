@@ -81,7 +81,7 @@ fn sign {
 }
 fn wake {echo $1 > $srv/event}
 fn flood {n=$1; for i in `{seq $n} {echo $i > $srv/event}}
-fn archive {cd $d/rel$1; vacput -a $write dis lib list > $d/state/score$1}
+fn archive {cd $d/rel$1; vacput -a $write `{sed -n 's,^([a-z]+)$,\1,p' lib/dist/parts} list > $d/state/score$1}
 fn publish {archive $1; for k in $ks {sign $k $1}; wake $1}
 # a release in the log and no signature over it
 fn tell {k=$1; f=$d/state/score$2; echo dist release $2 `{cat $f} > /mnt/$1/log; put $1}

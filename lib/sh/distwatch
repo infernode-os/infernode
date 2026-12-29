@@ -11,7 +11,7 @@
 #	event		read again and again: a read waits for the next release
 #	releases/k	for each key, an auditfs(4) log, signed by it, with a line
 #			dist release name vac:score  for each release:
-#			an archive of dis and lib, and of list, their files (dist(8))
+#			an archive of the parts of a release, and of list, their files (dist(8))
 #	report		if it is there, how this machine stands, written after
 #			each look: a line of ok, restart, failed or retry, the release,
 #			what runs, and why

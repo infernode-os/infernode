@@ -19,8 +19,8 @@
 # state directory ($distdir, default /usr/inferno/dist).
 #
 # start puts the copy at /mnt/dist, served by post -r (post(1)), which refuses
-# every change (a release changes by dist(8) alone), and its dis and lib over /dis
-# and /lib.  It comes before anything is bound on those (legacy(2), Acme's
+# every change (a release changes by dist(8) alone), and its dis, lib and other
+# directories over those of /.  It comes before anything is bound on those (legacy(2), Acme's
 # commands, the user's own files over /lib), which it would cover: where /mnt/dist is there already, a login shell of a machine
 # that is up, it changes nothing.  Where it cannot be, it says so, the
 # application's own tree runs, and no copy is marked as booted.
@@ -47,6 +47,9 @@ if {ftest -f $distdir/on} {
 						# those inside another first: after it they would be bound on themselves
 						for _i in ndb dict speech/models speech/voices speech matrix/compositions {
 							if {ftest -d /lib/$_i && ftest -d /mnt/dist/lib/$_i} {bind -ac /lib/$_i /mnt/dist/lib/$_i}
+						}
+						for _i in `{sed -n 's,^[^	]*	\./([^/]*)/.*$,\1,p' $distdir/$_dt/list | sort | uniq} {
+							if {! ~ $_i dis lib mnt && ftest -d /$_i} {bind /mnt/dist/$_i /$_i}
 						}
 					}
 					if {! ftest -f /mnt/dist/dis/sh.dis || ! bind /mnt/dist/lib /lib || ! bind /mnt/dist/dis /dis} {

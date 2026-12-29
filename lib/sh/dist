@@ -58,11 +58,13 @@ fn sums {	# tree parts...
 # Its directories, those with nothing in them too: the core's proto is one, and
 # what is bound on it has to find it there.  Not in the list: one a later release
 # has not is left, as programs may have something bound over it.
-fn dirsof {
-	t=$1
+fn dirsof {walkof $1 '{mode +d}'}
+fn filesof {walkof $1 '{not {mode +d}}'}
+fn walkof {	# tree gate
+	t=$1; gate=$2
 	{
 		pctl forkns
-		if {! cd $t} {echo unreadable} {for p in $parts {dirs='{select {mode +d} {walk '^$p^'}}'; if {! fs print $dirs} {echo unreadable}}}
+		if {! cd $t} {echo unreadable} {for p in $parts {those='{select '^$gate^' {walk '^$p^'}}'; if {! fs print $those} {echo unreadable}}}
 	} >[2=1] | sort
 }
 # When this application was built, from the version its emulator was given: the
@@ -108,13 +110,24 @@ fn good {
 # another emulator too: where a file can be replaced under them, each is made
 # beside the old one, and all are there before the first moves.
 fn put {
-	c=$1
+	c=$1; theirs=$5
 	mkdir -p $c/dis $c/lib
-	if {~ $3 shipped} {but=$machines}
-	sums $2 $parts > new
-	but='^$'
-	if {! listed new || ~ `{wc -l < new} 1} {say release $3: its tree cannot be read; raise fail:unreadable}
-	if {! ~ $#5 0 && ! cmp -s new $5} {say release $3: its tree is not the list signed with it; raise fail:list}
+	if {~ $#theirs 0} {
+		if {~ $3 shipped} {but=$machines}
+		sums $2 $parts > new
+		but='^$'
+		if {! listed new || ~ `{wc -l < new} 1} {say release $3: its tree cannot be read; raise fail:unreadable}
+	} {
+		# Its files are those of the list, by name, and each that is not here
+		# already is held to its hash once it is fetched: reading them all to
+		# find the few that changed is thousands of round trips to a store
+		if {! listed $theirs || ~ `{wc -l < $theirs} 1} {say release $3: its tree is not the list signed with it; raise fail:list}
+		filesof $2 > names
+		if {grep -v -s '^\.' names} {say release $3: its tree cannot be read; raise fail:unreadable}
+		names $theirs > oldnames
+		if {! cmp -s names oldnames} {say release $3: its tree is not the list signed with it; raise fail:list}
+		cp $theirs new
+	}
 	drop $1/list $1/ok $1/try1 $1/try2 $1/try3
 	sums $c $parts > old
 	names old > oldnames
@@ -149,9 +162,17 @@ fn put {
 				raise fail:copy
 			}
 		}
+		# what programs run from is not touched until all that arrived is right
+		comm -23 new old > want
+		for f in $changed {sha1sum -2 384 $c/$f.new} | sed -e 's/\.new$//' -e 's,	'^$c^'/,	,' | sort > got
+		if {! cmp -s want got} {
+			for f in $changed {drop $c/$f.new}
+			say release $3: its files are not those of the list signed with it
+			raise fail:list
+		}
 		for f in $changed {mv $c/$f.new $c/$f}
 	} {
-		for f in $changed {cp $2/$f $c/$f}
+		for f in $changed {if {! cp $2/$f $c/$f} {say release $3: not installed; raise fail:copy}}
 	}
 	for f in $gone {rm $c/$f}
 	echo $3 > $c/release

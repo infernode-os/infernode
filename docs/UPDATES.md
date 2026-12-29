@@ -232,7 +232,12 @@ shipped: a machine is given them, or takes no releases.
      client checking every block as it arrives, and a release with anything
      that could not be read, a directory too, refused, and so is a tree that is not
      the archive's `list`: that a release is whole does not rest on every layer
-     beneath saying what it could not read; installs it (dist(8)), and
+     beneath saying what it could not read. **It fetches only what it has not:** the
+     tree's names must be the list's, and each file whose hash the machine does
+     not hold already is fetched and held to that hash before any file that
+     runs is replaced. A release that changes one file is some 300 reads of the
+     store; when all of the tree was read to compare it, it was 53000, over an
+     hour at 80 ms each. Then it installs it (dist(8)), and
      writes a line to the machine's own audit log, if it has one.
    - **It reports, if the server has a `report` file**: after each look, one line,
      `ok 43 running 43`, or `failed 43 running 42` and why (`retry` if the store

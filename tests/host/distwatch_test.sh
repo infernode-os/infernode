@@ -42,11 +42,14 @@
 #     starting, and runs what it does (it ran the tree shipped); the first
 #     killed as it starts, the second starts in its place; the lock's key
 #     unreadable once is kept, a file that is no key replaced
+#  W  what a release costs: one that changes a file is had with some hundreds of
+#     reads of the store, not one for each block of it again and again (it was
+#     53000: over an hour from a store 80 ms away)
 # The parts run a few at once, each on ports and a directory of its own.
 # An emulator checks two whole trees as it starts, which took more than 40
 # seconds on a loaded CI machine: what waits for a start gives it 120.
 #
-# E, A, T, U, C, L, K, N or B runs that alone.  Skips (exit 77) with no emulator.
+# E, A, T, U, C, L, K, N, B or W runs that alone.  Skips (exit 77) with no emulator.
 #
 . "$(dirname "$0")/common.sh"
 [ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
@@ -137,7 +140,7 @@ E() {
 }
 
 A() {
-	releases 1 2 4 5 6
+	releases 1 2 4 5 6 7
 	server a,z
 	machine st a
 	start one /tests/dist/watch.sh "#U*$D/st" 2
@@ -166,6 +169,8 @@ A() {
 	[ "$(count one '^runs release')" = 2 ] && pass "a release no signature covers" || fail "a release no signature covers"
 	refuses one 'release 5: its tree is not the list signed with it' "a tree that is not the list signed with it" publish 5
 	refuses one 'release 6: its tree is not the list signed with it' "or with no list" publish 6
+	refuses one 'release 7: its files are not those of the list' "or whose file is not what the list says" publish 7
+	cmp -s "$D/st/a/dis/ls.dis" "$ROOT/dis/ls.dis" && [ ! -e "$D/st/a/dis/ls.dis.new" ] && pass "the file as it was" || fail "the file as it was"
 	# a store without it: dialled again a little later, each time
 	echo "vac:$(printf '%096d' 7)" > "$D/state/score9"
 	tell sign a 9
@@ -464,12 +469,28 @@ B() {
 	[ "$(wc -c < "$D/st/lock")" -gt 100 ] && [ "$(grep -c '^lock <>$' "$D/key.out")" = 2 ] && pass "a file that is no key: another made" || fail "a file that is no key: another made"
 }
 
+W() {
+	command -v python3 > /dev/null || { echo "SKIP: $P: no python3"; return; }
+	releases 1 2
+	server a
+	python3 -I "$ROOT/tests/host/venti/count.py" $((port+4)) $((port+1)) > "$D/count.out" 2>&1 & pids="$pids $!"
+	machine st a
+	echo "tcp!127.0.0.1!$port tcp!127.0.0.1!$((port+4))" > "$D/st/from"
+	start one /tests/dist/watch.sh "#U*$D/st" 2
+	for r in 1 2; do
+		tell publish $r
+		installed one $r "release $r"
+	done
+	until_ 60 sh -c "[ \"\$(grep -c '^read ' '$D/count.out')\" = 2 ]"
+	awk '$1 == "read" {n++; if($2 < 20 || $2 > 1000) bad = 1} END {exit bad || n != 2}' "$D/count.out" && pass "each with a few hundred reads" || fail "reads of the store: $(tr '\n' ' ' < "$D/count.out")"
+}
+
 if [ -n "$PART" ]; then
 	P=$PART; D=$S/$P; I=/tmp/distwatch/$P
 	mkdir -p "$D"
 	trap 'kill -9 $pids 2>/dev/null' EXIT
 	trap 'exit 1' TERM INT HUP
-	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; B) port=17290;; esac
+	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; B) port=17290;; W) port=17300;; esac
 	$P
 	exit $bad
 fi
@@ -487,10 +508,13 @@ with_timeout 120 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; for r in 1 2 3 4
 # leaves one out and says nothing would show it; and with no list
 mkdir "$S/rel5" "$S/rel6"; for r in 5 6; do ln -s ../rel2/dis ../rel2/lib "$S/rel$r"; done
 sed 's,\./dis/ls\.dis$,&x,' "$S/rel2/list" > "$S/rel5/list"; : > "$S/rel6/list"
+# and with the list of a tree whose ls is another file
+mkdir "$S/rel7"; ln -s ../rel2/dis ../rel2/lib "$S/rel7"
+h=$(printf '%096d' 0); sed "s,^[0-9a-f]*\(.*\./dis/ls\.dis\)\$,$h\1," "$S/rel2/list" | LC_ALL=C sort | sed '/^whole$/d' > "$S/rel7/list"; echo whole >> "$S/rel7/list"
 rc=0
 trap 'kill $jobs 2>/dev/null; exit 1' TERM INT HUP
 # a few at a time: each is several emulators
-for batch in "${1:-E A T}" "U C L K N B"; do
+for batch in "${1:-E A T}" "U C L W" "K N B"; do
 	for p in $batch; do
 		PART=$p with_timeout 400 sh "$0" > "$S/$p.log" 2>&1 &
 		eval "job$p=$!"; jobs="$jobs $!"

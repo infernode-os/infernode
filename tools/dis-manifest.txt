@@ -954,6 +954,7 @@ dis/tests/dial_edge_test.dis
 dis/tests/dial_kernel_test.dis
 dis/tests/dial_lib_test.dis
 dis/tests/dial_test.dis
+dis/tests/dirnames_test.dis
 dis/tests/dialnorm_test.dis
 dis/tests/dialog_strip.dis
 dis/tests/dialspeech_test.dis

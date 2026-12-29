@@ -330,6 +330,16 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **gefs on a file of the host's survives the host's power being cut.**
+  Its commits depend on the disk being flushed between their steps, and
+  only a disk under `#S` was: on a host's file every flush did nothing,
+  so a power cut or a host's crash could leave its blocks written in any
+  order. (The emulator being killed did no harm.) It now has the host
+  sync the file, and goes read only if that fails. A wstat that changes
+  nothing, which is how a program asks for a sync, empties the drive's own
+  cache on macOS and iOS (`F_FULLFSYNC`) and flushes the file on Windows,
+  where it did nothing; neither of those has been run.
+  `tests/host/gefs_hostsync_test.sh`.
 - **Typing at a board's serial console while it prints does not stop
   it.** A character typed is echoed on the screen from an interrupt, and
   it waited there up to half a second for the print it had interrupted to

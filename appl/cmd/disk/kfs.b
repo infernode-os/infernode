@@ -2484,6 +2484,11 @@ balloc(dev: ref Device, tag: int, qpath: int): int
 	if(n < 0 || n >= FEPERBUF)
 		panic("balloc: bad freelist");
 	a := get4(sb.fbuf, 4+n*4);
+	if(a != 0 && (a <= ROOTADDR || a >= sb.fsize)){
+		eprint(sys->sprint("bad block address in free list: %d", a));
+		sb.put();
+		return 0;
+	}
 	if(n == 0){
 		if(a == 0){
 			sb.tfree = 0;
@@ -2506,6 +2511,10 @@ balloc(dev: ref Device, tag: int, qpath: int): int
 		sb.touched();
 	}
 	bp := Iobuf.get(dev, a, Bmod);
+	if(bp == nil){
+		sb.put();
+		return 0;
+	}
 	bp.iobuf[0:] = emptyblock;
 	bp.settag(tag, qpath);
 	if(tag == Tind1 || tag == Tind2 || tag == Tdir)
@@ -2532,11 +2541,13 @@ bfree(dev: ref Device, addr: int, d: int)
 	}
 
 	# stop outstanding i/o
+	ioerr = 0;
 	p := Iobuf.get(dev, addr, Bprobe);
 	if(p != nil){
 		p.flags &= ~(Bmod|Bimm);
 		p.put();
-	}
+	}else if(ioerr)
+		return;	# what names it is what it is part of, and still there
 
 	s := Superb.get(dev, Bread|Bmod);
 	if(s == nil)
@@ -2547,7 +2558,7 @@ bfree(dev: ref Device, addr: int, d: int)
 
 addfree(dev: ref Device, addr: int, sb: ref Superb)
 {
-	if(addr >= sb.fsize){
+	if(addr <= ROOTADDR || addr >= sb.fsize){
 		sys->print("addfree: bad addr %ud\n", addr);
 		return;
 	}
@@ -2695,8 +2706,18 @@ Hiob.newbuf(hb: self ref Hiob): ref Iobuf
 	return p;
 }
 
+#
+# nil if the block cannot be had: addresses come from the disk, and a
+# damaged one can be negative, or that of a block already held.  All is
+# done under mainlock, so to wait for that one would be to wait for ourselves.
+#
 Iobuf.get(dev: ref Device, addr: int, flags: int): ref Iobuf
 {
+	if(addr < 0){
+		eprint(sys->sprint("bad block address %d", addr));
+		ioerr = 1;
+		return nil;
+	}
 	hb := hiob[addr%len hiob];
 	p: ref Iobuf;
 Search:
@@ -2718,7 +2739,11 @@ Search:
 					hb.link = p;
 				}
 				hb.lk.unlock();
-				p.lock();
+				if(!p.canlock()){
+					eprint(sys->sprint("block %d is part of itself", addr));
+					ioerr = 1;
+					return nil;
+				}
 				if(p.addr != addr || p.dev != dev){
 					# lost race
 					p.unlock();
@@ -3638,7 +3663,6 @@ Check.fsck(c: self ref Check, d: ref Dentry): int
 	ns := len c.name;
 	i = styx->utflen(d.name);
 	if(i >= NAMELEN){
-		d.name[NAMELEN-1] = 0;	# TO DO: not quite right
 		cprint(sys->sprint("%q.name (%q) not terminated", c.name, d.name));
 		return 0;
 	}

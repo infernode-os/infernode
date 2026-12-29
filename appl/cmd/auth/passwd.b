@@ -168,6 +168,8 @@ init(nil: ref Draw->Context, args: list of string)
 		login->zero(new);
 		if(e != nil){
 			login->zero(old);
+			if(e == Lost)
+				err(sys->sprint("the connection was lost before %s answered: the secret of %s may have been changed; try the new one, then the old", signer, user));
 			sys->fprint(stderr, "passwd: can't update secret for %s: %s\n", user, e);
 			raise "fail:error";
 		}
@@ -234,6 +236,7 @@ eq(a, b: array of byte): int
 Version: con "keysrv 3 ";
 Prooflabel: con "infernode keysrv 2 proof";
 Wraplabel: con "infernode keysrv 2 new secret";
+Lost: con "connection lost";
 
 putsecret(user: string, oldpw: array of byte, new: array of byte): string
 {
@@ -276,8 +279,13 @@ putsecret(user: string, oldpw: array of byte, new: array of byte): string
 	}
 	login->zero(prk);
 	b := array of byte msg;
-	if(sys->write(fd, b, len b) < 0)
-		return sys->sprint("%r");
+	if(sys->write(fd, b, len b) < 0){
+		e := sys->sprint("%r");
+		# with the connection gone the answer is lost, not the request
+		if(new != nil && sys->stat(keysrv).t0 < 0)
+			return Lost;
+		return e;
+	}
 	return nil;
 }
 

@@ -332,6 +332,11 @@ of the old keys, even at different times, can release to that machine. The dates
 owner's rights on the machine can edit its keys (section 8).
 
 
+**Pausing.** `dist pause` (a file, `paused`) has new releases held back and what
+runs go on; it is not taking `on` away, which would put the machine back on the
+tree it was shipped with at the next start. `resume` has the watcher look again.
+Settings' Updates panel is these, `dist status` and `enrol`.
+
 ## 5b. Enrolling a machine
 
 A machine that takes releases needs three things: where they come from, a

@@ -3,7 +3,7 @@
 # dist: a machine's own copies of the system tree, and releases put into
 # them (dist(8), docs/UPDATES.md).  /lib/sh/distboot runs it:
 #
-#	sh /lib/sh/dist dir start | done | status | install tree release [time [list]]
+#	sh /lib/sh/dist dir start | done | status | pause | resume | install tree release [time [list]]
 #	sh /lib/sh/dist dir list tree [part ...]
 #	sh /lib/sh/dist dir lock | hold | older [time] | passed time
 #
@@ -19,7 +19,7 @@
 # a <{} here: a board has no /fd, which it needs.
 #
 load std
-if {~ $#* 0 1} {echo usage: sh /lib/sh/dist dir 'start | done | status | install tree release [time [list]] | list tree [part ...] | lock | hold | older [time] | passed time' >[1=2]; raise fail:usage}
+if {~ $#* 0 1} {echo usage: sh /lib/sh/dist dir 'start | done | status | pause | resume | install tree release [time [list]] | list tree [part ...] | lock | hold | older [time] | passed time' >[1=2]; raise fail:usage}
 args=($*); distdir=$1; op=$2; tree=$3; release=$4; time=$5; signed=$6
 parts=(./dis ./lib)	# what a release is, of whatever else is beside them
 # What a machine keeps in the lib it was shipped with, speech models of gigabytes
@@ -379,14 +379,24 @@ fn hold {
 	drop starting	# it runs already
 }
 
+# the watcher in this emulator, if there is one: its file ctl (distwatch)
+fn watcher {
+	c=$1
+	{pctl forkns; if {ftest -e '#sdistwatch/fs' && mount -A '#sdistwatch/fs' /n/remote} {cd /n/remote; sh -c $c}} >[2] /dev/null < /dev/null
+}
+fn pause {if {! > paused} {say the state directory cannot be written; raise fail:pause}; status ''}
+# what was published meanwhile is looked for a rest later
+fn resume {if {has paused && ! rm paused} {raise fail:resume}; watcher 'echo look > ctl'; status ''}
 fn status_ {
 	r=${read1 run}
-	if {~ $r none} {echo running the tree shipped} {echo running $r ${read1 $r/release}}
+	if {! ~ $r a b} {echo running the tree shipped} {echo running $r ${read1 $r/release}}
 	for c in a b {if {has $c/list} {
 		n=0; for t in 1 2 3 {if {has $c/try$t} {n=$t}}
 		if {has $c/ok} {echo good $c ${read1 $c/release}} {echo new $c ${read1 $c/release} tries $n}
 	}}
 	if {has bad} {echo bad ${read1 bad}}
+	if {has paused} {echo paused}
+	watcher 'cat ctl' | awk 'NR == 1 {print "watcher", $0} NR > 1 {l = $0} END {if(NR > 1) print "said", l}'
 	# when each key last signed anything that reached the watcher (distwatch)
 	for k in `{ls seen >[2] /dev/null | sed 's,.*/,,'} {
 		t=`{awk '{print $3}' seen/$k}
@@ -394,7 +404,7 @@ fn status_ {
 	}
 }
 
-if {~ $op start} {start} {~ $op done} {done} {~ $op status} {status_} {~ $op lock} {await} {~ $op hold} {hold} {~ $op install && ! ~ $#release 0} {
+if {~ $op start} {start} {~ $op done} {done} {~ $op status} {status_} {~ $op pause} {pause} {~ $op resume} {resume} {~ $op lock} {await} {~ $op hold} {hold} {~ $op install && ! ~ $#release 0} {
 	# by hand, it is the owner's word, as of now
 	if {~ $#time 0} {time=`{date -n}}
 	install $tree $release $time $signed

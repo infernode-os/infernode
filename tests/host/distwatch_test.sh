@@ -469,6 +469,37 @@ B() {
 	[ "$(wc -c < "$D/st/lock")" -gt 100 ] && [ "$(grep -c '^lock <>$' "$D/key.out")" = 2 ] && pass "a file that is no key: another made" || fail "a file that is no key: another made"
 }
 
+# paused: what is published is held back, the machine goes on, and it is had once
+# they are resumed and the watcher told to look, as wm/settings does
+P() {
+	releases 1 2
+	server a
+	machine st a
+	cat > "$D/look.sh" <<'M'
+load std
+d=$1	# a {} in the background has arguments of its own
+{while {} {
+	if {ftest -e $d/looknow} {rm $d/looknow; sh /lib/sh/dist $d status; echo junk; {pctl forkns; mount -A '#sdistwatch/fs' /n/remote; echo junk > /n/remote/ctl}; sh /lib/sh/dist $d resume}
+	if {ftest -e $d/pausenow} {rm $d/pausenow; sh /lib/sh/dist $d pause; echo paused, status '<'^$"status^'>'}
+	sleep 1
+}} &
+run /tests/dist/watch.sh $1 2
+M
+	start one "$I/look.sh" "#U*$D/st"
+	tell publish 1
+	installed one 1 "a release, not paused"
+	touch "$D/st/pausenow"; until_ 10 said one "^paused, status <>" && [ -e "$D/st/paused" ] && pass "paused, by dist" || fail "paused, by dist"
+	tell publish 2
+	until_ 20 said one 'release 2 is held back: updates are paused' && pass "paused: the next is held back, saying so" || fail "paused: the next is held back, saying so"
+	until_ 10 reported 'paused 2 running 1 ' && pass "and the server told" || fail "and the server told"
+	sleep 3
+	said one '^runs release2' && fail "what ran goes on" || pass "what ran goes on"
+	touch "$D/st/looknow"
+	until_ 20 said one '^said .*held back' && said one '^watcher connected$' && pass "status has the watcher's word: connected, and what it last said" || fail "status has the watcher's word: connected, and what it last said"
+	installed one 2 "resumed and told to look: had, nothing being published"
+	said one 'look is all there is' && pass "nothing else taken" || fail "nothing else taken"
+}
+
 W() {
 	command -v python3 > /dev/null || { echo "SKIP: $P: no python3"; return; }
 	releases 1 2
@@ -490,7 +521,7 @@ if [ -n "$PART" ]; then
 	mkdir -p "$D"
 	trap 'kill -9 $pids 2>/dev/null' EXIT
 	trap 'exit 1' TERM INT HUP
-	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; B) port=17290;; W) port=17300;; esac
+	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; B) port=17290;; W) port=17300;; P) port=17310;; esac
 	$P
 	exit $bad
 fi
@@ -514,7 +545,7 @@ h=$(printf '%096d' 0); sed "s,^[0-9a-f]*\(.*\./dis/ls\.dis\)\$,$h\1," "$S/rel2/l
 rc=0
 trap 'kill $jobs 2>/dev/null; exit 1' TERM INT HUP
 # a few at a time: each is several emulators
-for batch in "${1:-E A T}" "U C L W" "K N B"; do
+for batch in "${1:-E A T}" "U C L W" "K N B P"; do
 	for p in $batch; do
 		PART=$p with_timeout 400 sh "$0" > "$S/$p.log" 2>&1 &
 		eval "job$p=$!"; jobs="$jobs $!"

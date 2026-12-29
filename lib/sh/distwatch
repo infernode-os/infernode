@@ -36,6 +36,12 @@
 # machine has, is installed.  They can only keep releases back, and  dist status  says when
 # each key last signed.
 #
+# While there is a file dir/paused no release is installed; what runs goes on.
+#
+# The file ctl posted as #sdistwatch/fs (post(1)), in the watcher's emulator, says whether there is a connection,
+# and the last that was said; look, written to it, hangs up, so that the next look
+# is a rest away.
+#
 # With a certificate in dir/cert both connections are authenticated, and encrypted:
 # the servers know whose machine it is, and the machine whose servers.
 #
@@ -199,21 +205,26 @@ fn look {
 			state=ok
 		} {
 			if {sh /lib/sh/dist $distdir passed $time} {say release $name was signed before one this machine has: not installed; raise refused}
-			say release $name
-			# the connection is dial's, and vacfs has it as its 1 (mount(1) is its 0)
-			> /tmp/vacerr
-			if {! dial $auth $store {mount {vacfs -a '#d/1' $score >[2] /tmp/vacerr} /tmp/rel} >[2] /tmp/storeerr} {
-				if {ftest -s /tmp/vacerr} {show /tmp/vacerr} {show /tmp/storeerr}
-				raise store
+			if {ftest -e paused} {
+				say release $name is held back: updates are paused
+				state=paused
+			} {
+				say release $name
+				# the connection is dial's, and vacfs has it as its 1 (mount(1) is its 0)
+				> /tmp/vacerr
+				if {! dial $auth $store {mount {vacfs -a '#d/1' $score >[2] /tmp/vacerr} /tmp/rel} >[2] /tmp/storeerr} {
+					if {ftest -s /tmp/vacerr} {show /tmp/vacerr} {show /tmp/storeerr}
+					raise store
+				}
+				run /lib/sh/distboot install /tmp/rel $name $time /tmp/rel/list > /tmp/inst >[2=1]
+				s=$status
+				show /tmp/inst
+				unmount /tmp/rel
+				if {~ $s ''} {if {ftest -e /mnt/audit/log} {echo dist installed release'='$name content'='$score > /mnt/audit/log}}
+				if {~ $s fail:unreadable fail:copy} {raise store}
+				state=${stands $name}
+				if {! ~ $s '' || ~ $#state 0} {state=failed}
 			}
-			run /lib/sh/distboot install /tmp/rel $name $time /tmp/rel/list > /tmp/inst >[2=1]
-			s=$status
-			show /tmp/inst
-			unmount /tmp/rel
-			if {~ $s ''} {if {ftest -e /mnt/audit/log} {echo dist installed release'='$name content'='$score > /mnt/audit/log}}
-			if {~ $s fail:unreadable fail:copy} {raise store}
-			state=${stands $name}
-			if {! ~ $s '' || ~ $#state 0} {state=failed}
 		}
 	} {~ $state failed} {
 		say release $name did not boot here
@@ -257,6 +268,7 @@ fn renew {
 # or a log refused waits for the next event: dialling again would bring the
 # same one.  A store that does not answer is another matter.
 if {~ $op connected} {
+	echo $net > /tmp/net
 	if {! mount -A '#d/0' /tmp/dist >[2] /tmp/mnterr} {once /tmp/mnterr; exit}
 	> /tmp/said
 	fn turn {
@@ -284,11 +296,24 @@ memfs -m 50331648
 mkdir /tmp/dist /tmp/rel
 > /tmp/said
 > /tmp/tries
+mkdir /tmp/srv
+load file2chan
+file2chan /tmp/srv/ctl {
+	rreadone "{if {ftest -s /tmp/net} {echo connected} {echo not connected}; cat /tmp/why >[2] /dev/null}
+} {
+	if {~ ${rget data} look*} {
+		rwrite
+		> /tmp/tries
+		if {ftest -s /tmp/net} {echo hangup > `{cat /tmp/net}^/ctl}
+	} {rerror 'look is all there is'}
+}
+post distwatch /tmp/srv >[2] /dev/null &
 # until what the boot wrote is on the disk (dist(8), BUGS)
 if {~ $#op 0} {op=60}
 sleep $op
 while {} {
 	dial $auth $server {sh /lib/sh/distwatch $distdir connected $op >[2] /dev/cons} >[2] /tmp/err
+	rm -f /tmp/net
 	once /tmp/err
 	# twice as long after each look in a row that the store, or this disk,
 	# did not see through, up to 32 times: each fetches a release again

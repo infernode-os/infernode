@@ -296,6 +296,36 @@ from the file server, if it is there, and does
 .B "enrol -c"
 with what it says.
 The old certificate is good until the new one is in its place.
+.SS Pausing
+.B sh /lib/sh/dist
+.I dir
+.B pause
+has no release installed until
+.BR resume ,
+which has the watcher look again a rest later: what is published meanwhile is
+reported to the server as
+.BR paused ,
+and what runs goes on.
+.PP
+The watcher posts
+.RI ( post (1))
+.BR #sdistwatch/fs ,
+with a file
+.B ctl
+whose first line is
+.B connected
+or
+.BR "not connected" ,
+the rest the last it said;
+.B look
+written to it hangs up, so that the next look is a rest away.
+.B Status
+has both as
+.B watcher
+and
+.BR said .
+.IR Wm/settings 's
+Updates panel is these commands with buttons.
 .SS Enrolment
 .IP
 .EX
@@ -418,6 +448,9 @@ where releases come from, whose they are (the set of keys used is the highest
 .I n
 that is whole), whose this machine is, and what has
 been seen
+.TP
+.B /usr/inferno/dist/paused
+no release is installed while it is there
 .TP
 .B /lib/dist/keys
 the release keys a machine is enrolled with, by their SHA-384

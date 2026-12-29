@@ -112,6 +112,9 @@ init(nil: ref Context, argv: list of string)
 		raise "fail:dial error";
 	}
 
+	if(c.cfd != nil)
+		sys->fprint(c.cfd, "keepalive");	# as mount(1) does: a machine that died says nothing
+
 	ai := kr->readauthinfo(cert);
 
 	# Encrypt and authenticate every record unless told otherwise. The

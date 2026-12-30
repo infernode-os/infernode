@@ -364,6 +364,7 @@ fn lost {
 
 fn install {	# tree release time list
 	r=${read1 run}
+	if {! ~ $r a b} {r=none}	# or it has never been started
 	drop patch; was=()
 	if {has was} {rm -r was}
 	if {! ~ `{echo $release | wc -w} 1 || ~ $2 unnamed} {say a release^'''s' name is one word; raise fail:name}

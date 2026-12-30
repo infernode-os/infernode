@@ -55,6 +55,15 @@ and is constructed specially. Passing that path with
 does not recursively grant or stage it. Tools and ordinary path capabilities
 are selected explicitly on the command line; child provisioning can only
 narrow the declared delegation budget.
+A
+.B -p
+path that names no permission is granted
+.BR ro ,
+and is changed or taken back through
+.B ctl
+.RB ( setperm ,
+.BR unbindpath )
+as any other.
 .SS "Where tools come from"
 A tool is a module that implements Veltro's tool interface, in
 .BR /dis/veltro/tools/\fIname\fP.dis .

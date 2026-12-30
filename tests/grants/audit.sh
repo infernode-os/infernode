@@ -12,17 +12,20 @@ path=(/dis/veltro /dis/cmd /dis .)
 bind -a '#I' /net >[2] /dev/null
 ndb/cs
 
-mkdir -p /tmp/branch /tmp/usr/inferno/audit
+mkdir -p /tmp/began /tmp/branch /tmp/usr/inferno/audit
 echo note > /tmp/branch/note.txt
+echo note > /tmp/began/note.txt
 mkdir '/tmp/branch/x%20y'
 bind -c /tmp/usr /usr
 mount -A {mntgen} /n
 mount -A {mntgen} /mnt
 bind /tmp/branch /n/branch
+bind /tmp/began /n/began
 
 fn call { sh -c 'echo '^${quote $3}^' > /tool/'^$2^'/ctl' >[2] /tmp/err.$1; cat /tool/$2/ctl > /tmp/r.$1 >[2=1] }
 
-tools9p read list &
+# a path granted as the server starts, with no permission named
+tools9p -p /n/began read list &
 sleep 2
 
 # no audit sink: a change is made as ever, and nothing said
@@ -37,6 +40,12 @@ sh -c 'echo add write > /mnt/toolctl/ctl' >[2] /tmp/e.requiredtool
 cat /tool/paths /tool/tools > /tmp/r.required
 
 mount {auditfs} /mnt/audit
+cat /tool/paths > /tmp/r.began
+call first read /n/began/note.txt
+echo setperm /n/began rw > /mnt/toolctl/ctl
+echo unbindpath /n/began > /mnt/toolctl/ctl
+cat /tool/paths > /tmp/r.beganend
+call ended read /n/began/note.txt
 echo bindpath /n/branch ro > /mnt/toolctl/ctl
 call granted read /n/branch/note.txt
 echo setperm /n/branch rw > /mnt/toolctl/ctl

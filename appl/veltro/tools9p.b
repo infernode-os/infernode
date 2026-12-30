@@ -145,11 +145,13 @@ stderr: ref Sys->FD;
 user: string;
 tools: list of ref ToolInfo;     # active (exposed) tools; mutated by serveloop, read by asyncexec (snapshot-safe)
 alltools: list of ref ToolInfo;  # pre-loaded inactive tools (available for ctl-add)
-extpaths: list of string;  # Legacy untyped path grants (kept for callers)
 
 # Bound namespace paths with per-path permissions.
 # Each entry is "path perm" where perm is "ro" or "rw".
-# Default perm is "rw" for backward compatibility.
+# bindpath's default perm is "rw"; a -p path that names none is "ro".
+# This is the only list of path grants, so that a change made through ctl
+# reaches every one: -p paths with no perm were in a list of their own,
+# and unbindpath of one was reported done with the grant left in force.
 BoundPath: adt {
 	path: string;
 	perm: string;  # "ro" or "rw"
@@ -442,6 +444,7 @@ init(nil: ref Draw->Context, args: list of string)
 	arg->init(args);
 
 	mountpt := "/tool";
+	bare: list of string;	# -p paths that name no permission
 
 	while((o := arg->opt()) != 0)
 		case o {
@@ -475,7 +478,7 @@ init(nil: ref Draw->Context, args: list of string)
 			# back through generic path staging recursively overlays the mount.
 			if(ppath != "/tmp/veltro/scratch") {
 				if(explicitperm == "")
-					extpaths = ppath :: extpaths;
+					bare = ppath :: bare;
 				else if(findboundpath(ppath) == nil)
 					boundpaths = ref BoundPath(ppath, pperm) :: boundpaths;
 			}
@@ -494,6 +497,10 @@ init(nil: ref Draw->Context, args: list of string)
 	args = arg->argv();
 	arg = nil;
 	mountpt_g = mountpt;
+	# read-only, unless another -p of the same path says otherwise
+	for(; bare != nil; bare = tl bare)
+		if(findboundpath(hd bare) == nil)
+			boundpaths = ref BoundPath(hd bare, "ro") :: boundpaths;
 	agl = chan[1] of int;
 	treel = chan[1] of int;
 	if(up == nil) {
@@ -922,11 +929,6 @@ validtooltoken(name: string): int
 genpathlist(): string
 {
 	result := "/tmp/veltro/scratch cow";
-	for(ep := extpaths; ep != nil; ep = tl ep) {
-		if(hd ep == "/tmp/veltro/scratch")
-			continue;
-		result += "\n" + hd ep + " " + effectiveperm(hd ep, "ro");
-	}
 	for(p := boundpaths; p != nil; p = tl p) {
 		bp := hd p;
 		if(bp.path != "/tmp/veltro/scratch")
@@ -1017,17 +1019,11 @@ childpathallowed(path: string): int
 	# status surface. It must not act as a lexical parent capability for hidden
 	# proposal/control endpoints when an agent provisions a child task.
 	if(path == "/mnt/msg/draft" || path == "/mnt/msg/flag") {
-		for(ep0 := extpaths; ep0 != nil; ep0 = tl ep0)
-			if(hd ep0 == path)
-				return 1;
 		for(bp0 := boundpaths; bp0 != nil; bp0 = tl bp0)
 			if((hd bp0).path == path)
 				return 1;
 		return 0;
 	}
-	for(ep := extpaths; ep != nil; ep = tl ep)
-		if(grantcovers(hd ep, path))
-			return 1;
 	for(bp := boundpaths; bp != nil; bp = tl bp)
 		if(grantcovers((hd bp).path, path))
 			return 1;
@@ -1146,9 +1142,6 @@ execpaths(): list of string
 	for(bp := boundpaths; bp != nil; bp = tl bp)
 		if((hd bp).perm == "rw" || iscommand((hd bp).path))
 			paths = (hd bp).path :: paths;
-	for(ep := extpaths; ep != nil; ep = tl ep)
-		if(iscommand(hd ep))
-			paths = addpath(paths, hd ep);
 	return paths;
 }
 
@@ -2113,9 +2106,8 @@ childargs(mpt: string, id: int, toollist: list of string, pathcaps: list of ref 
 			rargs = "-p" :: rargs;
 		}
 	}
-	# Do not inherit parent extpaths wholesale. They are capabilities just like
-	# runtime bindpath grants, and a child should receive only paths named in the
-	# provision request. Tool-required support paths are added by addtoolpaths().
+	# Do not inherit the parent's path grants wholesale: a child should
+	# receive only paths named in the provision request. Tool-required support paths are added by addtoolpaths().
 	# Mount point, activity id, verbose, and program name go first
 	rargs = mpt :: rargs;
 	rargs = "-m" :: rargs;
@@ -3386,7 +3378,7 @@ emitmanifestnow(mpath: string, ready: chan of int)
 	toolnames: list of string = nil;
 	for(t := tools; t != nil; t = tl t)
 		toolnames = (hd t).name :: toolnames;
-	allpaths := extpaths;
+	allpaths: list of string;
 	for(bp := boundpaths; bp != nil; bp = tl bp)
 		if(!strlist_contains(allpaths, (hd bp).path))
 			allpaths = (hd bp).path :: allpaths;
@@ -3459,13 +3451,13 @@ restrictwith(invokedtool: string, bound: list of ref BoundPath): string
 		for(cb := childbudget(); cb != nil; cb = tl cb)
 			if(!strlist_contains(toolnames, hd cb))
 				toolnames = hd cb :: toolnames;
-	# Merge extpaths (from -p flags) and boundpaths (from runtime bindpath ctl).
+	# The path grants, from -p and from ctl.
 	# Called per-invocation from asyncexec(), so boundpaths always reflects
 	# the current state — paths bound via the GUI after startup are captured.
 	# Exec is special: it is raw shell authority, so read-only path grants are
 	# not exposed to it. Otherwise shell redirection can mutate a supposedly
 	# read-only tree. Explicit rw grants remain visible and are staged by cowfs.
-	allpaths := extpaths;
+	allpaths: list of string;
 	if(invokedtool == "exec")
 		allpaths = execpaths();
 	else
@@ -4300,8 +4292,6 @@ grantedas(path: string, bound: list of ref BoundPath): string
 	for(; bound != nil; bound = tl bound)
 		if((hd bound).path == path)
 			return effectiveperm(path, (hd bound).perm);
-	if(strlist_contains(extpaths, path))
-		return effectiveperm(path, "ro");
 	return "none";
 }
 

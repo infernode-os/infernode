@@ -8,6 +8,9 @@
 #    before and after, who, and for a path whether a tool call now has it
 #    (a grant of what is not there says no); there was none, and a read
 #    under a grant since revoked was of a path no record named;
+#  - a path granted as the server starts with no permission named (tools9p
+#    -p /path) is read-only, and setperm and unbindpath change it as any
+#    other (unbindpath was reported done and the agent kept it);
 #  - the record is before the call made under the grant;
 #  - a path is written as one word (its % encoded);
 #  - a change refused is not recorded; where auditing is required one that
@@ -101,6 +104,8 @@ done
 
 grants a/chain.grants | sed 's/^tools=\/tool activity=0 //; s/ by=[^ ]*.*$//' > "$D/got"
 cat > "$D/want" <<'EOF'
+op=setperm path=/n/began was=ro now=rw reachable=yes
+op=unbindpath path=/n/began was=rw now=none reachable=no
 op=bindpath path=/n/branch was=none now=ro reachable=yes
 op=setperm path=/n/branch was=ro now=rw reachable=yes
 op=unbindpath path=/n/branch was=rw now=none reachable=no
@@ -128,6 +133,12 @@ if awk '/ op=bindpath path=\/n\/branch /{b=NR} / nsrestrict /&&b&&!c{c=NR} / op=
 	pass "the grant is recorded before the call it lets read, the revocation after"
 else
 	fail "granted: $(one a/r.granted); revoked: $(one a/r.revoked)"
+fi
+if has a/r.began '^/n/began ro$' && has a/r.first 'note$' &&
+   hasnt a/r.beganend '/n/began' && hasnt a/r.ended 'note$'; then
+	pass "a path granted at the start is taken back by unbindpath"
+else
+	fail "began: $(one a/r.began) $(one a/r.first); end: $(one a/r.beganend) $(one a/r.ended)"
 fi
 if has a/e.privileged 'not bindable' && has a/e.nosuch 'unknown tool' && has a/e.notbound 'not bound' &&
    hasnt a/r.end '/n/|^write$'; then

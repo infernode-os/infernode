@@ -68,7 +68,8 @@ def boot(lines, secs=1200, then=None):
 	finally:
 		p.kill()
 		p.wait()
-	return buf.decode(errors="replace").replace("\r", "")
+	# the prompt can come after the echo of what was typed, and so before its output
+	return re.sub(r"^(; )+", "", buf.decode(errors="replace").replace("\r", ""), flags=re.M)
 
 shutil.rmtree(rel, ignore_errors=True)
 # the tests are most of a tree's files after the programs, and a card is slow

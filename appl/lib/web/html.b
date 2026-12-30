@@ -165,6 +165,7 @@ parse(data: array of byte, cs, url: string): ref Doc
 		data = data[3:];
 	d := parsestring(decode(data, cs), url);
 	d.charset = cs;
+	d.enc = enctable(cs);
 	d.lang = metalang(d);
 	return d;
 }
@@ -218,6 +219,7 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 	d := Doc.new(url);
 	d.xml = 1;
 	d.charset = cs;
+	d.enc = enctable(cs);
 	stack := array[64] of int;
 	nss := array[64] of list of (string, string);	# prefix bindings in scope
 	stack[0] = 1;
@@ -225,12 +227,26 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 	sp := 0;
 	i := 0;
 	n := len s;
+	n0 := n;
+	nents := 0;
+	ents: list of (string, string);	# the document's own
 	while(i < n) {
 		if(s[i] != '<') {
 			j := i;
 			while(j < n && s[j] != '<')
 				j++;
-			xmltext(d, stack[sp], xmlunescape(s[i:j]));
+			seg := s[i:j];
+			if(ents != nil) {	# (what an entity stands for is read in its place, markup and all)
+				(a, b, v) := xmlentin(seg, ents);
+				if(a >= 0 && nents++ < 10000 && n + len v < 4*n0 + 1024*1024) {
+					xmltext(d, stack[sp], xmlunescape(seg[0:a]));
+					s = v + s[i+b:];
+					i = 0;
+					n = len s;
+					continue;
+				}
+			}
+			xmltext(d, stack[sp], xmlunescape(seg));
 			i = j;
 			continue;
 		}
@@ -242,7 +258,11 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 			i = e + 3;
 		} else if(hasat(s, i, "<![CDATA[")) {
 			e := find(s, i + 9, "]]>");
-			xmltext(d, stack[sp], s[i+9:e]);
+			if(stack[sp] != 1) {
+				c := d.create(Dom->Text, "#cdata-section", Dom->HTML);
+				d.settext(c, s[i+9:e]);
+				d.append(stack[sp], c);
+			}
 			i = e + 3;
 		} else if(hasat(s, i, "<!")) {	# DOCTYPE, with any internal subset
 			depth := 0;
@@ -255,8 +275,10 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 				else if(s[i] == '>' && depth <= 0)
 					break;
 			}
-			if(sp == 0 && hasat(s, st, "DOCTYPE"))
+			if(sp == 0 && hasat(s, st, "DOCTYPE")) {
 				xmldoctype(d, s[st+7:i]);
+				ents = xmlents(s[st+7:i]);
+			}
 			i++;
 		} else if(hasat(s, i, "<?")) {
 			e := find(s, i + 2, "?>");
@@ -319,7 +341,7 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 						e := j + 1;
 						while(e < n && s[e] != q)
 							e++;
-						av = xmlunescape(s[j+1:e]);
+						av = xmlunescape(xmlexpand(s[j+1:e], ents));
 						j = e + 1;
 					}
 				}
@@ -355,6 +377,8 @@ parsexml(data: array of byte, cs, url: string): ref Doc
 				(an, av) := hd r;
 				d.setattr(el, an, av);
 			}
+			if(prefix != nil && ns >= 0 && ns < 16)
+				d.setattr(el, "\u0000prefix", prefix);	# (for scripts: dom.js's PREFIXES)
 			d.append(stack[sp], el);
 			if(!empty) {
 				if(sp + 1 >= len stack) {
@@ -433,13 +457,95 @@ xmltext(d: ref Doc, parent: int, t: string)
 	if(t == "" || parent == 1)
 		return;	# outside the root element there is no text, only white space
 	last := d.nodes[parent].last;
-	if(last != 0 && d.nodes[last].kind == Dom->Text) {
+	if(last != 0 && d.nodes[last].kind == Dom->Text && d.nodes[last].name == nil) {
 		d.settext(last, d.nodes[last].text + t);
 		return;
 	}
 	c := d.create(Dom->Text, nil, Dom->HTML);
 	d.settext(c, t);
 	d.append(parent, c);
+}
+
+# The general entities an internal subset declares, the first of a name:
+# each with what it stands for, its character references read.
+xmlents(s: string): list of (string, string)
+{
+	l: list of (string, string);
+	for(i := find(s, 0, "<!ENTITY"); i < len s; i = find(s, i, "<!ENTITY")) {
+		for(i += 8; i < len s && xmlspace(s[i]); i++)
+			;
+		j := i;
+		while(j < len s && !xmlspace(s[j]) && s[j] != '>')
+			j++;
+		name := s[i:j];
+		while(j < len s && xmlspace(s[j]))
+			j++;
+		i = j;
+		if(j >= len s || s[j] != '"' && s[j] != '\'' || name == "%")
+			continue;
+		(v, k, nil) := quoted(s, j);
+		i = k;
+		(old, nil) := assoc(l, name);
+		if(!old)
+			l = (name, xmlcharrefs(v)) :: l;
+	}
+	return l;
+}
+
+assoc(l: list of (string, string), k: string): (int, string)
+{
+	for(; l != nil; l = tl l)
+		if((hd l).t0 == k)
+			return (1, (hd l).t1);
+	return (0, nil);
+}
+
+# the character references of s alone read
+xmlcharrefs(s: string): string
+{
+	r := "";
+	for(;;) {
+		i := find(s, 0, "&#");
+		if(i >= len s)
+			return r + s;
+		j := find(s, i, ";");
+		if(j >= len s)
+			return r + s;
+		r += s[0:i] + xmlunescape(s[i:j+1]);
+		s = s[j+1:];
+	}
+}
+
+# the first reference in s to one of ents: where it begins and ends, and
+# what it stands for; -1 with none
+xmlentin(s: string, ents: list of (string, string)): (int, int, string)
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '&') {
+			j := i + 1;
+			while(j < len s && s[j] != ';' && s[j] != '&' && j - i < 256)
+				j++;
+			if(j < len s && s[j] == ';') {
+				(ok, v) := assoc(ents, s[i+1:j]);
+				if(ok)
+					return (i, j+1, v);
+			}
+		}
+	return (-1, 0, nil);
+}
+
+# s with its references to ents read, and those in what they stand for
+xmlexpand(s: string, ents: list of (string, string)): string
+{
+	if(ents == nil)
+		return s;
+	for(k := 0; k < 1000 && len s < 1024*1024; k++) {
+		(a, b, v) := xmlentin(s, ents);
+		if(a < 0)
+			break;
+		s = s[0:a] + v + s[b:];
+	}
+	return s;
 }
 
 xmlunescape(s: string): string
@@ -661,6 +767,14 @@ canoncs(cs: string): string
 		return "cp932";
 	"iso-8859-11" or "iso8859-11" or "iso885911" or "tis-620" or "dos-874" =>
 		return "windows-874";	# as the Encoding standard maps them
+	"cp1250" or "x-cp1250" =>
+		return "windows-1250";
+	"cp1251" or "x-cp1251" =>
+		return "windows-1251";
+	"cp866" or "866" or "csibm866" =>
+		return "ibm866";
+	"koi" or "koi8" or "koi8_r" or "cskoi8r" =>
+		return "koi8-r";
 	"utf-16" or "unicodefffe" or "unicodefeff" or "ucs-2" =>
 		return "utf-16";	# the byte-order mark or a guess decides the order
 	}
@@ -850,6 +964,77 @@ decode(data: array of byte, cs: string): string
 		return string data;
 	(nil, s, nil) := btos->btos(Convcs->Startstate, data, -1);
 	return s;
+}
+
+# The codes of an encoding's characters: its decoder asked for every
+# byte past ASCII, and for every pair where some are two bytes.  Kept:
+# a site's pages are of one encoding.
+enctabs: list of (string, array of int);
+
+enctable(cs: string): array of int
+{
+	if(cs == nil || len cs > 3 && cs[0:3] == "utf")
+		return nil;
+	for(l := enctabs; l != nil; l = tl l)
+		if((hd l).t0 == cs)
+			return (hd l).t1;
+	probe := decode(array[] of {byte 16rE9}, cs);	# (loads convcs)
+	if(convcs == nil || probe == nil && sys == nil)
+		return nil;
+	(btos, err) := convcs->getbtos(cs);
+	if(err != nil)
+		return nil;
+	t := array[16r10000] of {* => 0};
+	pairs := 0;
+	case cs {
+	"gb2312" or "cp932" or "euc-jp" or "big5" or "euc-kr" =>
+		pairs = 1;
+	}
+	for(i := 16r80; i < 256; i++) {
+		(nil, s, nil) := btos->btos(Convcs->Startstate, array[] of {byte i}, -1);
+		if(len s == 1 && s[0] >= 16r80 && s[0] < 16rFFFD && t[s[0]] == 0)
+			t[s[0]] = i;
+	}
+	if(pairs)
+		for(i = 16r81; i < 16rFF; i++) {
+			b := array[2] of byte;
+			for(j := 16r40; j < 16rFF; j++) {
+				b[0] = byte i;
+				b[1] = byte j;
+				(nil, s, nil) := btos->btos(Convcs->Startstate, b, -1);
+				if(len s == 1 && s[0] >= 16r80 && s[0] < 16rFFFD && t[s[0]] == 0)
+					t[s[0]] = i << 8 | j;
+			}
+		}
+	enctabs = (cs, t) :: enctabs;
+	return t;
+}
+
+encode(s, cs: string): array of byte
+{
+	if(sys == nil)
+		init();
+	t := enctable(canoncs(cs));
+	if(t == nil)
+		return array of byte s;
+	r := "";
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c < 16r80)
+			r[len r] = c;
+		else if(c >= len t || t[c] == 0)
+			r += "&#" + string c + ";";
+		else if(t[c] < 256)
+			r[len r] = t[c];
+		else {
+			r[len r] = t[c] >> 8;
+			r[len r] = t[c] & 16rFF;
+		}
+	}
+	b := array[len r] of byte;
+	for(i = 0; i < len r; i++)
+		b[i] = byte r[i];
+	return b;
 }
 
 # UTF-16 in either byte order; a byte order mark decides and is
@@ -1628,6 +1813,17 @@ insertat(p: ref P, i, n: int)
 	push(p, 0);
 	p.stack[i+1:] = p.stack[i:p.sp-1];
 	p.stack[i] = n;
+}
+
+# a template open, but for the one innerHTML's markup is parsed in as its
+# context (dom.js's fragparsed), which is not on the stack (13.4);
+# a form in a table asks this, one in a body the other, as browsers have it
+intemplates(p: ref P): int
+{
+	for(i := 0; i < p.sp; i++)
+		if(htag(p, p.stack[i]) == Ttemplate && !p.d.hasattr(p.stack[i], "\u0001context"))
+			return 1;
+	return 0;
 }
 
 stackhas(p: ref P, tag: int): int
@@ -3128,7 +3324,7 @@ intable(p: ref P, t: ref Tok)
 				return;
 			}
 		Tform =>
-			if(stackhas(p, Ttemplate) || p.form != 0)
+			if(intemplates(p) || p.form != 0)
 				return;
 			p.form = insertelem(p, t);
 			pop(p);

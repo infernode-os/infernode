@@ -76,6 +76,22 @@ Dom: module
 		mgen:	int;		# the Doc.gen of its last change (attributes, text, children): what layout's box reuse goes by
 	};
 
+	Policy: adt {	# (csp.m)
+		report:	int;	# only told of, not kept to
+		from:	int;	# the <meta> it is of; 0 its server's
+		own:	string;	# the address 'self' is
+		text:	string;
+		dirs:	list of (string, list of string);	# directives, their sources
+	};
+	Told: adt {	# something a policy refused
+		p:	ref Policy;
+		what:	string;	# the directive
+		blocked:	string;	# the address, or inline
+		sample:	string;
+		node:	int;	# the element, 0 not known
+		said:	int;	# the page's scripts have been told
+	};
+
 	Doc: adt {
 		nodes:	array of ref Node;
 		n:	int;		# nodes[1:n] are allocated
@@ -111,6 +127,11 @@ Dom: module
 		secret:	list of int;
 		seed:	int;	# what CSS's random() is drawn from: each document's own
 		sheets:	int;	# bumped by every change that may be one of its style sheets' (a style or link element, or what holds one)
+		scripted:	int;	# its scripts run: a custom element is not :defined until they define it
+		policies:	list of ref Policy;	# its Content Security Policy (Csp)
+		csptold:	list of ref Told;	# what they have refused, the last first
+		enc:	array of int;	# by character, its code in charset (0 none); nil, UTF-8
+		encquery:	fn(d: self ref Doc, url: string): string;	# url, its query in charset, as an address the document gives is sent (URL 4.4)
 		new:	fn(url: string): ref Doc;
 		create:	fn(d: self ref Doc, kind: int, name: string, ns: int): int;
 		append:	fn(d: self ref Doc, parent, child: int);

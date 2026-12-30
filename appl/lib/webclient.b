@@ -22,6 +22,8 @@ include "string.m";
 	str: String;
 
 include "webclient.m";
+include "idna.m";
+	idna: Idna;
 include "publicnet.m";
 	publicnet: Publicnet;
 include "brotli.m";
@@ -407,6 +409,11 @@ Req: adt {
 	mark:	int;	# when cur last changed
 	over:	int;	# the deadline passed: nothing more is read or dialled
 	done:	int;	# answered: the watch ends
+	once:	int;	# a redirect is the response
+	site:	string;	# the jar is for this site's addresses alone (requestsite)
+	live:	ref Live;	# whoever wants the answer as it comes (requestlive)
+	jar:	ref Jar;	# (for the answer's cookies, told so early)
+	url:	string;
 
 	attach:	fn(r: self ref Req, l: ref Link): int;
 	detach:	fn(r: self ref Req);
@@ -419,7 +426,7 @@ newreq(ms, stall, maxbody: int): ref Req
 	if(maxbody <= 0 || maxbody > MAXBODY)
 		maxbody = MAXBODY;
 	t := sys->millisec();
-	return ref Req(ms, stall, t, maxbody, chan[1] of int, nil, t, 0, 0);
+	return ref Req(ms, stall, t, maxbody, chan[1] of int, nil, t, 0, 0, 0, nil, nil, nil, nil);
 }
 
 # l is the connection in use, unless the time is up (0)
@@ -517,7 +524,7 @@ watch(rq: ref Req, late: chan of int)
 		sys->sleep(POLLMS);
 		if(rq.done)
 			return;
-		if(rq.late(sys->millisec())) {
+		if(rq.live != nil && rq.live.stop || rq.late(sys->millisec())) {
 			rq.expire();
 			late <-= 1;
 			return;
@@ -532,7 +539,65 @@ requestjar(method, requrl: string, hdrs: list of Header, body: array of byte, ja
 
 requesttypes(method, requrl: string, hdrs: list of Header, body: array of byte, jar: ref Jar, types: list of string): (ref Response, string)
 {
-	(resp, err) := runreq(newreq(totalms, stallms, 0), method, requrl, hdrs, body, 0, jar, types);
+	return requestdecoded(newreq(totalms, stallms, 0), method, requrl, hdrs, body, jar, types);
+}
+
+requestonce(method, requrl: string, hdrs: list of Header, body: array of byte, jar: ref Jar, types: list of string): (ref Response, string)
+{
+	rq := newreq(totalms, stallms, 0);
+	rq.once = 1;
+	return requestdecoded(rq, method, requrl, hdrs, body, jar, types);
+}
+
+requestsite(method, requrl: string, hdrs: list of Header, body: array of byte, jar: ref Jar, types: list of string, once: int, site: string): (ref Response, string)
+{
+	rq := newreq(totalms, stallms, 0);
+	rq.once = once;
+	rq.site = site;
+	return requestdecoded(rq, method, requrl, hdrs, body, jar, types);
+}
+
+requestlive(method, requrl: string, hdrs: list of Header, body: array of byte, jar: ref Jar, types: list of string, once: int, site: string, l: ref Live): (ref Response, string)
+{
+	rq := newreq(totalms, stallms, 0);
+	if(rq.ms <= 0 && rq.stall <= 0)
+		rq.ms = DEADLINE;	# (one is watched, or could not be stopped)
+	rq.once = once;
+	rq.site = site;
+	rq.live = l;
+	return requestdecoded(rq, method, requrl, hdrs, body, jar, types);
+}
+
+# whether two addresses are one site's: of one scheme, and hosts of one
+# registered domain
+samesite(a, b: string): int
+{
+	(as, ah, nil) := urlparts(a);
+	(bs, bh, nil) := urlparts(b);
+	if(as != bs || ah == nil || bh == nil)
+		return 0;
+	if(ah == bh)
+		return 1;
+	if(isip(ah) || isip(bh))
+		return 0;
+	return registered(ah) == registered(bh);
+}
+
+# the domain a host is of that someone registered: one name more than a
+# public suffix
+registered(h: string): string
+{
+	for(i := 0; i < len h; i++)
+		if(h[i] == '.' && publicsuffix(h[i+1:]))
+			return h;
+		else if(h[i] == '.')
+			return registered(h[i+1:]);
+	return h;
+}
+
+requestdecoded(rq: ref Req, method, requrl: string, hdrs: list of Header, body: array of byte, jar: ref Jar, types: list of string): (ref Response, string)
+{
+	(resp, err) := runreq(rq, method, requrl, hdrs, body, 0, jar, types);
 	if(resp != nil && resp.body != nil) {
 		# A body that does not decode is an error.  It was handed on
 		# as it came, compressed, with nothing to say so; and one that
@@ -631,26 +696,73 @@ decompress(data: array of byte, param: string): (array of byte, string)
 
 # Revalidates every redirect target. Public mode resolves first and dials the
 # exact validated address, preventing redirect and DNS-rebinding SSRF.
+# the cookies a response sets
+fill(jar: ref Jar, resp: ref Response)
+{
+	for(h := resp.headers; h != nil; h = tl h)
+		if(str->tolower((hd h).name) == "set-cookie")
+			jar.set(resp.url, (hd h).value);
+}
+
+# resp's header has come: told to whoever wants it so (requestlive)
+begun(rq: ref Req, resp: ref Response)
+{
+	case resp.statuscode {
+	301 or 302 or 303 or 307 or 308 =>
+		return;	# (it is followed, or its Location is to be made whole)
+	}
+	resp.url = rq.url;
+	if(rq.jar != nil)
+		fill(rq.jar, resp);
+	rq.lk <-= 1;
+	(rq.ms, rq.stall) = (0, 0);
+	<-rq.lk;
+	came(rq, resp, nil);
+}
+
+# and more of its body, if that is as it was sent
+came(rq: ref Req, resp: ref Response, g: ref Grow)
+{
+	if(g != nil) {
+		if(resp.hdrval("Content-Encoding") != nil)
+			return;
+		resp.body = g.bytes();
+	}
+	alt {
+	rq.live.got <-= resp =>
+		;
+	* =>
+		;	# (one is there already: whoever takes it sees this too)
+	}
+}
+
 request0(rq: ref Req, method, requrl: string, hdrs: list of Header, body: array of byte, public: int, jar: ref Jar, types: list of string): (ref Response, string)
 {
 	for(redir := 0; redir < maxredirects || redir == 0; redir++) {
 		if(rq.over)
 			return (nil, Etimeout);
+		herr: string;
+		(requrl, herr) = asciiurl(requrl);
+		if(herr != nil)
+			return (nil, herr);
 		requrl = encodeurl(requrl);
 		rh := hdrs;
-		if(jar != nil && (c := jar.header(requrl)) != nil)
+		cjar := jar;
+		if(rq.site != nil && !samesite(rq.site, requrl))
+			cjar = nil;
+		if(cjar != nil && (c := cjar.header(requrl)) != nil)
 			rh = Header("Cookie", c) :: rh;
 		verr := validrequesttext(method, requrl, rh);
 		if(verr != nil)
 			return (nil, verr);
+		(rq.jar, rq.url) = (cjar, requrl);
 		(resp, err) := dorequest(rq, method, requrl, rh, body, public, types);
 		if(err != nil)
 			return (nil, err);
+		told := resp.url != nil;
 		resp.url = requrl;
-		if(jar != nil)
-			for(h := resp.headers; h != nil; h = tl h)
-				if(str->tolower((hd h).name) == "set-cookie")
-					jar.set(requrl, (hd h).value);
+		if(cjar != nil && !told)
+			fill(cjar, resp);
 
 		# Handle redirects
 		case resp.statuscode {
@@ -658,6 +770,18 @@ request0(rq: ref Req, method, requrl: string, hdrs: list of Header, body: array 
 			loc := resp.hdrval("Location");
 			if(loc == nil || maxredirects == 0)
 				return (resp, nil);
+			if(rq.once) {
+				hl: list of Header;
+				for(h := resp.headers; h != nil; h = tl h)
+					if(str->tolower((hd h).name) == "location")
+						hl = Header((hd h).name, resolve(requrl, (hd h).value)) :: hl;
+					else
+						hl = hd h :: hl;
+				resp.headers = nil;
+				for(; hl != nil; hl = tl hl)
+					resp.headers = hd hl :: resp.headers;
+				return (resp, nil);
+			}
 			oldorigin := schemehost(requrl);
 			requrl = resolve(requrl, loc);
 			# Credentials are scoped to the origin selected by the caller. Never
@@ -681,8 +805,14 @@ resolve(base, rel: string): string
 {
 	for(i := 0; i < len rel; i++) {
 		c := rel[i];
-		if(c == ':')
+		if(c == ':') {
+			s := str->tolower(rel[0:i]);
+			if((s == "http" || s == "https") && len rel > i + 3 && rel[i+1:i+3] == "//") {
+				sh := schemehost(rel);
+				return sh + nodots(rel[len sh:]);
+			}
 			return rel;
+		}
 		if(!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'))
 			break;
 	}
@@ -696,7 +826,7 @@ resolve(base, rel: string): string
 	if(len rel >= 2 && rel[0:2] == "//")
 		return scheme + ":" + rel;
 	if(len rel > 0 && rel[0] == '/')
-		return sh + rel;
+		return sh + nodots(rel);
 	# relative to the base's directory
 	path := base[len sh:];
 	for(i = 0; i < len path; i++)
@@ -709,7 +839,44 @@ resolve(base, rel: string): string
 	for(i = len path - 1; i >= 0; i--)
 		if(path[i] == '/')
 			break;
-	return sh + path[0:i+1] + rel;
+	return sh + nodots(path[0:i+1] + rel);
+}
+
+# a path (and its query, left as it is) without "." and ".." (RFC 3986,
+# 5.2.4): what is above the root is the root.
+nodots(s: string): string
+{
+	q := "";
+	for(i := 0; i < len s; i++)
+		if(s[i] == '?' || s[i] == '#') {
+			q = s[i:];
+			s = s[0:i];
+			break;
+		}
+	r: list of string;	# what is kept, the last first
+	for(i = 1; i <= len s; ) {
+		for(j := i; j < len s && s[j] != '/'; j++)
+			;
+		seg := s[i:j];
+		last := j >= len s;
+		case str->tolower(seg) {
+		"." or "%2e" =>
+			if(last)
+				r = "" :: r;
+		".." or ".%2e" or "%2e." or "%2e%2e" =>
+			if(r != nil)
+				r = tl r;
+			if(last)
+				r = "" :: r;
+		* =>
+			r = seg :: r;
+		}
+		i = j + 1;
+	}
+	p := "";
+	for(; r != nil; r = tl r)
+		p = "/" + hd r + p;
+	return p + q;
 }
 
 # A URL as a browser sends it: a space, a character outside ASCII (as
@@ -811,7 +978,7 @@ validheadervalue(s: string): int
 		return 1;
 	for(i := 0; i < len s; i++) {
 		c := s[i];
-		if(c < ' ' || c == 16r7F)
+		if(c == 0 || c == '\r' || c == '\n')	# (all that end or cut a line: Fetch 2.2.2)
 			return 0;
 	}
 	return 1;
@@ -926,7 +1093,7 @@ buildrequest(method: string, u: ref ParsedUrl, host: string,
 	if(ua != nil)
 		req += "User-Agent: " + ua + "\r\n";
 
-	if(body != nil && len body > 0)
+	if(len body > 0 || method == "POST" || method == "PUT" || method == "PATCH")	# (0 too: RFC 9110, 8.6)
 		req += "Content-Length: " + string len body + "\r\n";
 
 	# Add user headers
@@ -1262,6 +1429,7 @@ Grow: adt {
 	a:	array of byte;
 	n:	int;	# bytes held
 	max:	int;	# never more than this
+	whose:	ref Response;	# whose body it is, where that is told as it comes
 
 	room:	fn(g: self ref Grow, want: int): int;
 	bytes:	fn(g: self ref Grow): array of byte;
@@ -1315,6 +1483,8 @@ readinto(rq: ref Req, l: ref Link, g: ref Grow, want: int): int
 			break;
 		g.n += n;
 		got += n;
+		if(g.whose != nil)
+			came(rq, g.whose, g);
 	}
 	return got;
 }
@@ -1330,7 +1500,7 @@ readresponse(rq: ref Req, l: ref Link, method: string, types: list of string): (
 		if(herr != nil)
 			return (nil, 0, herr);
 		err: string;
-		(resp, nil, err) = parseresponse(hdr);
+		(resp, err) = parseresponse(hdr);
 		if(err != nil)
 			return (nil, 0, err);
 		if(resp.statuscode < 100 || resp.statuscode >= 200 || resp.statuscode == 101)
@@ -1359,7 +1529,12 @@ readresponse(rq: ref Req, l: ref Link, method: string, types: list of string): (
 		return (resp, keep, nil);
 	if(code < 300 && types != nil && !typeok(resp.hdrval("Content-Type"), types))
 		return (resp, 0, nil);	# not wanted: not read, and the connection with it not kept
-	g := ref Grow(nil, 0, rq.maxbody);
+	g := ref Grow(nil, 0, rq.maxbody, nil);
+	if(rq.live != nil) {
+		begun(rq, resp);
+		if(resp.url != nil)
+			g.whose = resp;
+	}
 	if(te != nil && contains(te, "chunked")) {
 		(ok, trunc, cerr) := readchunked(rq, l, g);
 		if(cerr != nil) {
@@ -1460,7 +1635,8 @@ typeok(ctype: string, types: list of string): int
 }
 
 # [private]
-# Up to and including the blank line that ends a header.
+# Up to and including the blank line that ends a header.  (A line may
+# end with a newline alone: RFC 9112, 2.2.)
 readheader(l: ref Link): (string, string)
 {
 	hbuf := array[65536] of byte;
@@ -1470,7 +1646,8 @@ readheader(l: ref Link): (string, string)
 		if(c < 0)
 			break;
 		hbuf[hlen++] = byte c;
-		if(hlen >= 4 && c == '\n' && hbuf[hlen-2] == byte '\r' && hbuf[hlen-3] == byte '\n' && hbuf[hlen-4] == byte '\r')
+		if(hlen >= 2 && c == '\n' && (hbuf[hlen-2] == byte '\n' ||
+		   hlen >= 3 && hbuf[hlen-2] == byte '\r' && hbuf[hlen-3] == byte '\n'))
 			return (string hbuf[:hlen], nil);
 	}
 	if(hlen == 0)
@@ -1491,44 +1668,45 @@ contains(s, t: string): int
 }
 
 # [private]
-parseresponse(hdrstr: string): (ref Response, int, string)
+parseresponse(hdrstr: string): (ref Response, string)
 {
 	# Find end of status line
 	(statusline, rest) := splitline(hdrstr);
 	if(statusline == nil)
-		return (nil, 0, "no status line");
+		return (nil, "no status line");
 
 	# Parse "HTTP/1.1 200 OK".  Anything else is not an answer (an
 	# SMTP server's greeting was status 0 and no error).
 	if(len statusline < 5 || statusline[0:5] != "HTTP/")
-		return (nil, 0, "not an HTTP response: " + printable(statusline));
+		return (nil, "not an HTTP response: " + printable(statusline));
 	(nf, fields) := sys->tokenize(statusline, " ");
 	if(nf < 2)
-		return (nil, 0, "bad status line: " + printable(statusline));
+		return (nil, "bad status line: " + printable(statusline));
 	sc := hd tl fields;
 	if(len sc != 3 || sc[0] < '1' || sc[0] > '9' || sc[1] < '0' || sc[1] > '9' || sc[2] < '0' || sc[2] > '9')
-		return (nil, 0, "bad status line: " + printable(statusline));
+		return (nil, "bad status line: " + printable(statusline));
 	code := int sc;
 	status := statusline;
 
 	# Parse headers
 	headers: list of Header;
-	bodystart := len statusline + 2;	# past \r\n
 
 	for(;;) {
 		(line, nrest) := splitline(rest);
 		if(line == nil || line == "")
 			break;
-		bodystart += len line + 2;
 		rest = nrest;
 		(hname, hval) := splitheader(line);
 		if(hname != nil)
 			headers = Header(hname, hval) :: headers;
 	}
-	bodystart += 2;	# past final \r\n
 
-	resp := ref Response(code, status, headers, nil, nil, 0);
-	return (resp, bodystart, nil);
+	inorder: list of Header;	# as they came: a field given twice is its values in that order
+	for(; headers != nil; headers = tl headers)
+		inorder = hd headers :: inorder;
+
+	resp := ref Response(code, status, inorder, nil, nil, 0);
+	return (resp, nil);
 }
 
 # [private]
@@ -1549,10 +1727,13 @@ printable(s: string): string
 # [private]
 splitline(s: string): (string, string)
 {
-	for(i := 0; i < len s - 1; i++) {
-		if(s[i] == '\r' && s[i+1] == '\n')
-			return (s[:i], s[i+2:]);
-	}
+	for(i := 0; i < len s; i++)
+		if(s[i] == '\n') {
+			e := i;
+			if(e > 0 && s[e-1] == '\r')
+				e--;
+			return (s[:e], s[i+1:]);
+		}
 	return (s, "");
 }
 
@@ -1728,6 +1909,65 @@ now(): int
 	return daytime->now();
 }
 
+# a host's name as the DNS has it (idna(2)); nil if it has none such.
+# One written in other characters to come out a plain ASCII name (the
+# full-width digits of 127.0.0.1) is refused: whoever looked at the
+# address to say if it may be asked for saw no such name in it.
+asciihost(h: string): string
+{
+	for(i := 0; i < len h && h[i] < 16r80; i++)
+		;
+	if(i == len h)
+		return h;
+	if(idna == nil) {
+		m := load Idna Idna->PATH;
+		if(m == nil || m->init() != nil)
+			return nil;
+		idna = m;
+	}
+	(a, nil) := idna->toascii(h);
+	(nil, was) := sys->tokenize(h, ".");
+	(nil, now) := sys->tokenize(a, ".");
+	xn := 0;
+	for(; now != nil; now = tl now) {
+		if(len hd now > 4 && (hd now)[0:4] == "xn--") {
+			xn = 1;
+			continue;
+		}
+		for(l := was; l != nil && str->tolower(hd l) != hd now; l = tl l)
+			;
+		if(l == nil)
+			return nil;
+	}
+	if(!xn)
+		return nil;
+	return a;
+}
+
+# url with its host's name as the DNS has it, or why it has none
+asciiurl(u: string): (string, string)
+{
+	for(i := 0; i < len u && u[i] < 16r80; i++)
+		;
+	if(i == len u)
+		return (u, nil);
+	for(s := 0; s+2 < len u && u[s:s+3] != "://"; s++)
+		;
+	for(e := s += 3; e < len u && u[e] != '/' && u[e] != '?' && u[e] != '#' && u[e] != '\\'; e++)
+		if(u[e] == '@')
+			s = e+1;
+	p := e;
+	for(i = s; i < e; i++)
+		if(u[i] == ':')
+			p = i;
+	if(s >= p)
+		return (u, nil);
+	h := asciihost(u[s:p]);
+	if(h == nil)
+		return (nil, "no such host name: " + u[s:p]);
+	return (u[0:s] + h + u[p:], nil);
+}
+
 # (scheme, host, path) of a URL, host lower case
 urlparts(u: string): (string, string, string)
 {
@@ -1884,7 +2124,7 @@ jarheader(j: ref Jar, u: string): string
 		return nil;
 	t := now();
 	r := "";
-	keep: list of ref Cookie;
+	keep, sent: list of ref Cookie;
 	for(l := j.cookies; l != nil; l = tl l) {
 		c := hd l;
 		if(c.expires != 0 && c.expires <= t) {
@@ -1898,9 +2138,12 @@ jarheader(j: ref Jar, u: string): string
 			continue;
 		if(c.secure && scheme != "https")
 			continue;	# never in clear
+		sent = bypath(sent, c);
+	}
+	for(; sent != nil; sent = tl sent) {
 		if(r != "")
 			r += "; ";
-		r += c.name + "=" + c.value;
+		r += (hd sent).name + "=" + (hd sent).value;
 	}
 	j.cookies = nil;
 	for(; keep != nil; keep = tl keep)
@@ -1908,6 +2151,15 @@ jarheader(j: ref Jar, u: string): string
 	if(r == "")
 		return nil;
 	return r;
+}
+
+# c put in l: the longest path first, and of those alike the one set
+# first (RFC 6265, 5.4)
+bypath(l: list of ref Cookie, c: ref Cookie): list of ref Cookie
+{
+	if(l == nil || len c.path > len (hd l).path)
+		return c :: l;
+	return hd l :: bypath(tl l, c);
 }
 
 Jar.set(j: self ref Jar, u, sc: string)

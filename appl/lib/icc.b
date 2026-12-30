@@ -329,6 +329,176 @@ tosrgb(p: array of byte): ref Xform
 	return x;
 }
 
+inks(p: array of byte): ref Ink
+{
+	init();
+	if(len p < 132 || tag(p, 36) != "acsp" || tag(p, 16) != "CMYK" || tag(p, 20) != "Lab ")
+		return nil;
+	n := be32(p, 128);
+	if(n < 0 || n > (len p - 132) / 12)
+		return nil;
+	t: array of byte;
+	for(i := 0; i < n && t == nil; i++) {
+		e := 132 + 12*i;
+		(o, l) := (be32(p, e+4), be32(p, e+8));
+		if(o < 0 || l < 52 || o > len p || l > len p - o)
+			continue;
+		if(tag(p, e) == "A2B0")
+			t = p[o:o+l];
+	}
+	if(t == nil || int t[8] != 4 || int t[9] != 3)
+		return nil;
+	g := int t[10];
+	if(g < 2 || g > 33)
+		return nil;
+	(w, ni, no, at) := (1, 256, 256, 48);	# a number's bytes, the tables' lengths, where they are
+	case tag(t, 0) {
+	"mft1" =>
+		;
+	"mft2" =>
+		(w, ni, no, at) = (2, be16(t, 48), be16(t, 50), 52);
+		if(ni < 2 || ni > 4096 || no < 2 || no > 4096)
+			return nil;
+	* =>
+		return nil;
+	}
+	nodes := g*g*g*g;
+	(clut, outs) := (at + 4*ni*w, at + 4*ni*w + 3*nodes*w);
+	if(len t < outs + 3*no*w)
+		return nil;
+	top := 255.0;
+	if(w == 2)
+		top = 65535.0;
+	x := ref Ink(array[4] of array of int, array[4] of array of int, array[4] of int, array[3] of array of int, g);
+	s := nodes;
+	for(k := 0; k < 4; k++) {
+		s /= g;
+		x.step[k] = s;
+		x.at[k] = array[256] of int;
+		x.frac[k] = array[256] of int;
+		for(i = 0; i < 256; i++) {
+			v := tabled(t, at + k*ni*w, ni, w, real i / 255.0) / top * real (g - 1);
+			f := int math->floor(v * 256.0 + 0.5);
+			if(f > (g - 1) * 256)
+				f = (g - 1) * 256;
+			if(f == (g - 1) * 256)
+				(x.at[k][i], x.frac[k][i]) = ((g - 2) * s, 256);
+			else
+				(x.at[k][i], x.frac[k][i]) = ((f >> 8) * s, f & 255);
+		}
+	}
+	for(k = 0; k < 3; k++)
+		x.lut[k] = array[nodes] of int;
+	lab := array[3] of real;
+	for(i = 0; i < nodes; i++) {
+		for(k = 0; k < 3; k++)
+			lab[k] = tabled(t, outs + k*no*w, no, w, real number(t, clut + (3*i + k)*w, w) / top);
+		if(w == 2)	# (its Lab is that of ICC version 2)
+			(lab[0], lab[1], lab[2]) = (lab[0] * 100.0 / 65280.0, lab[1] / 256.0 - 128.0, lab[2] / 256.0 - 128.0);
+		else
+			(lab[0], lab[1], lab[2]) = (lab[0] * 100.0 / 255.0, lab[1] - 128.0, lab[2] - 128.0);
+		fy := (lab[0] + 16.0) / 116.0;
+		X := 0.9642 * uncubed(fy + lab[1] / 500.0);
+		Y := uncubed(fy);
+		Z := 0.8249 * uncubed(fy - lab[2] / 200.0);
+		for(k = 0; k < 3; k++)
+			x.lut[k][i] = int (gamma(FROMXYZ[3*k] * X + FROMXYZ[3*k + 1] * Y + FROMXYZ[3*k + 2] * Z) * 4080.0);
+	}
+	return x;
+}
+
+number(t: array of byte, i, w: int): int
+{
+	if(w == 1)
+		return int t[i];
+	return be16(t, i);
+}
+
+# what a table of n numbers w bytes each has for v, 0 to 1
+tabled(t: array of byte, o, n, w: int, v: real): real
+{
+	at := v * real (n - 1);
+	k := int math->floor(at);
+	if(k >= n - 1)
+		return real number(t, o + (n - 1)*w, w);
+	f := at - real k;
+	return real number(t, o + k*w, w) * (1.0 - f) + real number(t, o + (k + 1)*w, w) * f;
+}
+
+uncubed(f: real): real
+{
+	if(f > 6.0/29.0)
+		return f * f * f;
+	return (f - 4.0/29.0) * 108.0/841.0;
+}
+
+# sRGB's curve, of what is below nothing too
+gamma(v: real): real
+{
+	if(v < 0.0)
+		return -gamma(-v);
+	if(v <= 0.0031308)
+		return v * 12.92;
+	return 1.055 * math->pow(v, 1.0/2.4) - 0.055;
+}
+
+inkrgb(x: ref Ink, c, m, y, k: array of byte)
+{
+	n := len c;
+	if(x == nil || len m < n || len y < n || len k < n)
+		return;
+	(a0, a1, a2, a3) := (x.at[0], x.at[1], x.at[2], x.at[3]);
+	(f0, f1, f2, f3) := (x.frac[0], x.frac[1], x.frac[2], x.frac[3]);
+	(lr, lg, lb) := (x.lut[0], x.lut[1], x.lut[2]);
+	f := array[4] of int;
+	s := array[4] of int;
+	last := 0;
+	(r, g, b) := (byte 0, byte 0, byte 0);
+	for(i := 0; i < n; i++) {
+		(ci, mi, yi, ki) := (255 - int c[i], 255 - int m[i], 255 - int y[i], 255 - int k[i]);
+		# neighbours are often alike
+		if((v := ci << 24 | mi << 16 | yi << 8 | ki) != last || i == 0) {
+			last = v;
+			at := a0[ci] + a1[mi] + a2[yi] + a3[ki];
+			(f[0], f[1], f[2], f[3]) = (f0[ci], f1[mi], f2[yi], f3[ki]);
+			s[0:] = x.step;
+			# from the cell's first corner to its last, by the ink there
+			# is most of first
+			for(j := 1; j < 4; j++)
+				for(h := j; h > 0 && f[h] > f[h-1]; h--) {
+					(f[h], f[h-1]) = (f[h-1], f[h]);
+					(s[h], s[h-1]) = (s[h-1], s[h]);
+				}
+			w := 256 - f[0];
+			(vr, vg, vb) := (w * lr[at], w * lg[at], w * lb[at]);
+			for(j = 0; j < 4 && f[j] > 0; j++) {
+				at += s[j];
+				w = f[j];
+				if(j < 3)
+					w -= f[j+1];
+				vr += w * lr[at];
+				vg += w * lg[at];
+				vb += w * lb[at];
+			}
+			(r, g, b) = (sample(vr), sample(vg), sample(vb));
+		}
+		c[i] = r;
+		m[i] = g;
+		y[i] = b;
+	}
+}
+
+# 12 bits of fraction
+sample(v: int): byte
+{
+	v = (v + 2048) >> 12;
+	if(v < 0)
+		v = 0;
+	if(v > 255)
+		v = 255;
+	return byte v;
+}
+
 # linear sRGB to linear Display P3
 TOP3 := array[] of {
 	0.8224619687, 0.1775380313, 0.0,

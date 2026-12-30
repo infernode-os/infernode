@@ -296,3 +296,6 @@ html/canvas/offscreen/text/canvas.2d.fontStretch.semi-expanded.html
 html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.fillRect.w.html
 # 2026-12-28: failed under the full run's load, passed alone 3x on the gated build
 css/css-conditional/container-queries/container-for-cue.html
+# 2026-12-30: failed under the full run's load, passed alone 3x on the gated build
+html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.pattern.w.html
+webvtt/rendering/cues-with-video/processing-model/embedded_style_selectors.html

@@ -630,7 +630,7 @@ sharesimple(s: ref Simple): ref Simple
 	sh := shared;
 	if(sh == nil || s.sub != nil || s.kind == Spseudo && s.name == "&")
 		return s;
-	k := sys->sprint("%d %d %d %d %d %s\u0001%s", s.kind, s.op, s.icase, s.a, s.b, s.name, s.val);
+	k := sys->sprint("%d %d %d %d %d %s\u0001%s\u0001%s", s.kind, s.op, s.icase, s.a, s.b, s.name, s.asis, s.val);
 	if(s.val == nil)
 		k += "\u0002";	# nil is not ""
 	h := strhash(k);
@@ -1341,7 +1341,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			if(b == nil || bp != nil || j < len args)
 				return nil;
 			if(cp == nil)
-				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil)};
+				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil, nil)};
 			cps = b :: cp :: cps;
 			cbs = 'S' :: comb :: cbs;
 			untyped = 0 :: 0 :: untyped;
@@ -1378,7 +1378,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			# the video A, and what B selects in them.  They are a
 			# shadow tree of the video's (lib/js/media.js), those its
 			# parts, by names no page can write.
-			np := ref Simple(Spseudo, "-part", 0, "\u0001cue", 0, 0, 0, nil) :: nil;
+			np := ref Simple(Spseudo, "-part", 0, "\u0001cue", 0, 0, 0, nil, nil) :: nil;
 			if(pseudoargs != nil) {
 				args := trim(pseudoargs);
 				if(len args == 0)
@@ -1388,15 +1388,15 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 				nsdepth--;
 				if(sub == nil)
 					return nil;
-				np = ref Simple(Spseudo, "-part", 0, "\u0001cuenode", 0, 0, 0, nil) ::
-					ref Simple(Spseudo, "-cuein", 0, tostring(args), 0, 0, 0, sub) :: nil;
+				np = ref Simple(Spseudo, "-part", 0, "\u0001cuenode", 0, 0, 0, nil, nil) ::
+					ref Simple(Spseudo, "-cuein", 0, tostring(args), 0, 0, 0, sub, nil) :: nil;
 			}
 			while(i < len v && v[i].kind == Kws)
 				i++;
 			if(i < len v)
 				return nil;
 			if(cp == nil)
-				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil)};
+				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil, nil)};
 			pseudo = nil;
 			cps = rev(np) :: cp :: cps;
 			cbs = 'P' :: comb :: cbs;
@@ -1411,7 +1411,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			np: list of ref Simple;
 			for(k = 0; k < len args; k++)
 				if(args[k].kind == Kident)
-					np = ref Simple(Spseudo, "-part", 0, args[k].s, 0, 0, 0, nil) :: np;
+					np = ref Simple(Spseudo, "-part", 0, args[k].s, 0, 0, 0, nil, nil) :: np;
 				else if(args[k].kind != Kws)
 					return nil;
 			if(np == nil)
@@ -1426,7 +1426,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 					np = tail[k] :: np;
 			}
 			if(cp == nil)
-				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil)};
+				cp = array[] of {ref Simple(Suniversal, "*", 0, nil, 0, 0, 0, nil, nil)};
 			cps = rev(np) :: cp :: cps;
 			cbs = 'P' :: comb :: cbs;
 			untyped = 0 :: 0 :: untyped;
@@ -1472,7 +1472,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		if(hd untyped && defns != NSany && (nsdepth == 0 || k != n-1)) {
 			a := array[len s.parts[k] + 1] of ref Simple;
 			a[0:] = s.parts[k];
-			a[len a - 1] = ref Simple(Spseudo, "-ns", 0, nil, 0, defns, 0, nil);
+			a[len a - 1] = ref Simple(Spseudo, "-ns", 0, nil, 0, defns, 0, nil, nil);
 			s.parts[k] = a;
 		}
 		cps = tl cps;
@@ -1481,7 +1481,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 	}
 	if(parent != nil) {
 		# resolve '&'
-		isp := ref Simple(Spseudo, "is", 0, nil, 0, 0, 0, parent);
+		isp := ref Simple(Spseudo, "is", 0, nil, 0, 0, 0, parent, nil);
 		if(hasnest || deepamp(v)) {	# one in :is(&) is one too (implicit-nesting)
 			s.combs[0] = 0;	# '&' says where the parent goes; no implied descendant
 			hostp := hostcompound(parent);
@@ -1537,8 +1537,8 @@ noimply := 0;	# parsing an @scope's (<root>)
 scopeparent(): array of ref Sel
 {
 	if(scopar == nil) {
-		sc := ref Sel(array[] of {array[] of {ref Simple(Spseudo, "scope", 0, nil, 0, 0, 0, nil)}}, array[] of {0}, 1<<10, nil, nil);
-		scopar = array[] of {ref Sel(array[] of {array[] of {ref Simple(Spseudo, "where", 0, nil, 0, 0, 0, array[] of {sc})}}, array[] of {0}, 0, nil, nil)};
+		sc := ref Sel(array[] of {array[] of {ref Simple(Spseudo, "scope", 0, nil, 0, 0, 0, nil, nil)}}, array[] of {0}, 1<<10, nil, nil);
+		scopar = array[] of {ref Sel(array[] of {array[] of {ref Simple(Spseudo, "where", 0, nil, 0, 0, 0, array[] of {sc}, nil)}}, array[] of {0}, 0, nil, nil)};
 	}
 	return scopar;
 }
@@ -1568,7 +1568,7 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				i += 2;
 				t = v[i];
 				if(t.kind == Kdelim && t.s == "*") {
-					r = nssimple(nsv, ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil) :: r);
+					r = nssimple(nsv, ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil, nil) :: r);
 					cptyped = 1;
 					i++;
 					continue;
@@ -1583,12 +1583,12 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 			tv: string;
 			if(lower(t.s) != t.s)
 				tv = t.s;
-			s = ref Simple(Stype, lower(t.s), 0, tv, 0, 0, 0, nil);
+			s = ref Simple(Stype, lower(t.s), 0, tv, 0, 0, 0, nil, nil);
 			i++;
 		Khash =>
 			if(!t.flag)
 				return (nil, i, nil);
-			s = ref Simple(Sid, t.s, 0, nil, 0, 0, 0, nil);
+			s = ref Simple(Sid, t.s, 0, nil, 0, 0, 0, nil, nil);
 			i++;
 		Kblock =>
 			if(t.s != "[")
@@ -1609,7 +1609,7 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				if(pseudo == "details-content") {
 					# ::details-content::before: the details
 					# element's content, before or after it there
-					r = sharesimple(ref Simple(Stype, "details", 0, nil, 0, 0, 0, nil)) :: r;
+					r = sharesimple(ref Simple(Stype, "details", 0, nil, 0, 0, 0, nil, nil)) :: r;
 				}
 				pe := lower(pt.s);
 				if(pe == "-webkit-file-upload-button")
@@ -1632,7 +1632,7 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					pe = pseudo + "::scroll-marker";
 				else if(pseudo == "column" || pseudo == "before::column" || pseudo == "after::column")
 					return (nil, i, nil);	# (nothing else is of a column)
-				else if(!pefollows(pseudo))
+				else if(!pefollows(pseudo) || pe == "part" && pseudo != nil)
 					return (nil, i, nil);
 				pseudo = pe;
 				if(pt.kind == Kfunction)
@@ -1667,7 +1667,7 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				}
 				if(nm == "host" && pseudo != nil || pseudo == "column" || ishighlight(pseudo) && !(pseudo == "search-text" && nm == "current"))
 					return (nil, i, nil);
-				s = ref Simple(Spseudo, nm, 0, nil, 0, 0, 0, nil);
+				s = ref Simple(Spseudo, nm, 0, nil, 0, 0, 0, nil, nil);
 			Kfunction =>
 				if((ps := pestatefn(pt)) != nil && (pseudo == "scroll-button" || pseudo == "scroll-marker" || pseudo == "scroll-marker-group" || pseudo == "column::scroll-marker")) {
 					pestates += "|" + ps;
@@ -1678,6 +1678,11 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					return (nil, i, nil);
 				if(s == nil)
 					return (nil, i, nil);
+				if(pseudo != nil)	# (it has no place in a tree, and no states of its own)
+					case lower(pt.s) {
+					"has" or "state" or "host" or "host-context" or "nth-child" or "nth-last-child" or "nth-of-type" or "nth-last-of-type" =>
+						return (nil, i, nil);
+					}
 			* =>
 				return (nil, i, nil);
 			}
@@ -1697,17 +1702,17 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 					tv: string;
 					if(lower(v[i].s) != v[i].s)
 						tv = v[i].s;
-					s = ref Simple(Stype, lower(v[i].s), 0, tv, 0, 0, 0, nil);
+					s = ref Simple(Stype, lower(v[i].s), 0, tv, 0, 0, 0, nil, nil);
 				} else
-					s = ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil);
+					s = ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil, nil);
 				i++;
 			"." =>
 				if(i+1 >= len v || v[i+1].kind != Kident)
 					return (nil, i, nil);
-				s = ref Simple(Sclass, v[i+1].s, 0, nil, 0, 0, 0, nil);
+				s = ref Simple(Sclass, v[i+1].s, 0, nil, 0, 0, 0, nil, nil);
 				i += 2;
 			"&" =>
-				s = ref Simple(Spseudo, "&", 0, nil, 0, 0, 0, nil);
+				s = ref Simple(Spseudo, "&", 0, nil, 0, 0, 0, nil, nil);
 				i++;
 			"|" =>
 				# "|tag", "|*": no namespace, which no element here has
@@ -1717,9 +1722,9 @@ compound(v: array of ref Tok, i: int, parent: array of ref Sel): (array of ref S
 				r = nssimple(NSnone, r);
 				i++;
 				if(v[i].kind == Kdelim && v[i].s == "*")
-					s = ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil);
+					s = ref Simple(Suniversal, nil, 0, nil, 0, 0, 0, nil, nil);
 				else if(v[i].kind == Kident)
-					s = ref Simple(Stype, lower(v[i].s), 0, nil, 0, 0, 0, nil);
+					s = ref Simple(Stype, lower(v[i].s), 0, nil, 0, 0, 0, nil, nil);
 				else
 					return (nil, i, nil);
 				i++;
@@ -1905,7 +1910,9 @@ attrsel(v: array of ref Tok): ref Simple
 		i = 1;
 	if(v[i].kind != Kident)
 		return nil;
-	s := ref Simple(Sattr, lower(v[i].s), Aexists, nil, 0, ns, 0, nil);
+	s := ref Simple(Sattr, lower(v[i].s), Aexists, nil, 0, ns, 0, nil, nil);
+	if(s.name != v[i].s)
+		s.asis = v[i].s;
 	i++;
 	while(i < len v && v[i].kind == Kws)
 		i++;
@@ -1941,7 +1948,7 @@ attrsel(v: array of ref Tok): ref Simple
 	if(i < len v && v[i].kind == Kident) {
 		case lower(v[i].s) {
 		"i" => s.icase = 1;
-		"s" => ;
+		"s" => s.icase = 2;	# (as written, HTML's own attributes too)
 		* => return nil;
 		}
 		i++;
@@ -1955,6 +1962,8 @@ attrsel(v: array of ref Tok): ref Simple
 
 # (the selectors inside are parsed with compound too: what it has
 # said of the compound around them is kept)
+hasdepth := 0;	# in a :has()'s argument
+
 pseudofn(t: ref Tok, parent: array of ref Sel): ref Simple
 {
 	ct := cptyped;
@@ -1967,7 +1976,7 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 {
 	nm := t.s;
 	args := trim(t.kids);
-	s := ref Simple(Spseudo, nm, 0, tostring(args), 0, 0, 0, nil);
+	s := ref Simple(Spseudo, nm, 0, tostring(args), 0, 0, 0, nil, nil);
 	case nm {
 	"is" or "matches" or "-webkit-any" or "where" =>
 		s.name = nm;
@@ -1983,10 +1992,14 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 		if(s.sub == nil)
 			return nil;
 		for(k := 0; k < len s.sub; k++)
-			if(ishighlight(s.sub[k].pseudo))
+			if(s.sub[k].pseudo != nil)
 				return nil;	# (no pseudo-element is taken there)
 	"has" =>
+		if(hasdepth)
+			return nil;	# (none in another: Selectors 4 4.5)
+		hasdepth++;
 		s.sub = relatives(args, parent);
+		hasdepth--;
 		if(len s.sub == 0)
 			return nil;
 	"nth-child" or "nth-last-child" or "nth-of-type" or "nth-last-of-type" =>
@@ -2015,6 +2028,11 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 		nsdepth = deep;
 		if(len s.sub != 1 || len s.sub[0].parts != 1 || s.sub[0].pseudo != nil)
 			return nil;
+		for(k := 0; k < len s.sub[0].parts[0]; k++)
+			if((x := s.sub[0].parts[0][k]).kind == Spseudo && x.name == "not")
+				for(j := 0; j < len x.sub; j++)
+					if(len x.sub[j].parts != 1)
+						return nil;	# (compound selectors alone)
 	"active-view-transition-type" =>
 		l := splitcommas(args);
 		if(l == nil)
@@ -2122,7 +2140,7 @@ nohas1(s: ref Sel): ref Sel
 					continue;
 				}
 			}
-			none := ref Simple(Spseudo, "is", 0, nil, 0, 0, 0, array[0] of ref Sel);
+			none := ref Simple(Spseudo, "is", 0, nil, 0, 0, 0, array[0] of ref Sel, nil);
 			return ref Sel(array[] of {array[] of {none}}, array[] of {0}, 0, nil, nil);
 		}
 	return s;
@@ -2282,7 +2300,7 @@ nssimple(nsv: int, r: list of ref Simple): list of ref Simple
 {
 	if(nsv == NSany)
 		return r;
-	return ref Simple(Spseudo, "-ns", 0, nil, 0, nsv, 0, nil) :: r;
+	return ref Simple(Spseudo, "-ns", 0, nil, 0, nsv, 0, nil, nil) :: r;
 }
 
 hasamp(v: array of ref Tok): int
@@ -2594,9 +2612,20 @@ identstr(s: string): string
 		if(c <= ' ' || c < 16r80 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'))
 			break;
 	}
-	if(i == len s)
+	d := 0;	# a digit it begins with, after a '-' or not
+	if(len s > 1 && s[0] == '-')
+		d = 1;
+	if(d >= len s || s[d] < '0' || s[d] > '9')
+		d = -1;
+	if(i == len s && d < 0)
 		return s;
+	if(d >= 0)
+		i = d;
 	r := s[0:i];
+	if(d >= 0) {
+		r += sys->sprint("\\%x ", s[d]);
+		i++;
+	}
 	for(; i < len s; i++) {
 		c := s[i];
 		if(c < ' ' || c == 16r7f)
@@ -2703,11 +2732,16 @@ seltostring(s: ref Sel): string
 			Sid => r += "#" + x.name;
 			Sclass => r += "." + x.name;
 			Sattr =>
-				r += "[" + x.name;
+				if(x.asis != nil)
+					r += "[" + x.asis;
+				else
+					r += "[" + x.name;
 				if(x.op != Aexists)
 					r += attrops[x.op] + "\"" + x.val + "\"";
-				if(x.icase)
+				if(x.icase == 1)
 					r += " i";
+				else if(x.icase == 2)
+					r += " s";
 				r += "]";
 			Spseudo =>
 				r += ":" + x.name;

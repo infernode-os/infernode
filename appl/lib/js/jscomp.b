@@ -37,6 +37,7 @@ CScope: adt {
 	nbinds:	int;
 	tab:	array of list of ref Bind;	# binds by name's hash, once there are many
 	fnscope:	ref CScope;	# a function's: the nearest non-arrow function scope (its own, if not an arrow)
+	framed:	int;	# a script's (or eval's) of a second global (jsglobal.b): what is not found in it is looked for by name
 };
 
 CFunc: adt {
@@ -149,7 +150,7 @@ sget(k: int): ref CScope
 
 newscope(kind: int, parent: ref CScope, fid: int, strict: int): ref CScope
 {
-	return ref CScope(kind, parent, fid, nil, 0, 0, 0, strict, -1, 0, 0, nil, nil);
+	return ref CScope(kind, parent, fid, nil, 0, 0, 0, strict, -1, 0, 0, nil, nil, 0);
 }
 
 # a scope of a minified bundle can have thousands of names, each looked
@@ -1326,7 +1327,9 @@ Lreg, Lenv, Lglobal, Ldyn: con iota;
 lookup(name: string): (int, int, int, ref Bind)
 {
 	depth := 0;
+	top: ref CScope;
 	for(s := cscope; s != nil; s = s.parent) {
+		top = s;
 		if(s.kind == Swith)
 			return (Ldyn, 0, 0, nil);
 		b := findlocal(s, name);
@@ -1342,6 +1345,8 @@ lookup(name: string): (int, int, int, ref Bind)
 		if(s.kind == Seval)
 			return (Ldyn, 0, 0, nil);
 	}
+	if(top != nil && top.framed)
+		return (Ldyn, 0, 0, nil);
 	return (Lglobal, 0, 0, nil);
 }
 
@@ -1501,6 +1506,10 @@ compilebody(f: ref Node.Func, fs: ref CScope, parent: ref CFunc, src: string, pf
 	if(pflags & Jsparse->Fmethod)
 		flags |= Cmethod;
 	flags |= extra;
+	for(tops := fs; tops.parent != nil; tops = tops.parent)
+		;
+	if(tops.framed)
+		flags |= Cframed;
 	cs.flags = flags;
 	nformal := 0;
 	flen := -1;
@@ -2271,6 +2280,7 @@ compilescript(prog: ref Node.Program, src: string, iseval, evalstrict: int): ref
 	if(iseval)
 		kind = Seval;
 	top := newscope(kind, nil, 0, strict);
+	top.framed = framedin;
 	if(iseval && strict)
 		top.kind = Seval;
 	r := ref R1(top, 0, nil, 0, strict);
@@ -2287,6 +2297,8 @@ compilescript(prog: ref Node.Program, src: string, iseval, evalstrict: int): ref
 	saved := cs;
 	cs = newcfunc(nil, f, top, src);
 	cs.flags = Cscript;
+	if(framedin)
+		cs.flags |= Cframed;
 	if(strict)
 		cs.flags |= Cstrict;
 	if(iseval) {
@@ -2340,6 +2352,7 @@ completion := -1;
 
 # the context the eval code being compiled inherits
 evalctxin := 0;
+framedin := 0;	# (and a script: that it is a second global's)
 evalprivsin: list of string;
 
 hoistlexonly(s: ref CScope, body: array of ref Node)

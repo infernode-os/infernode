@@ -241,7 +241,10 @@ setupframe(h: int, d: ref Data.Func, c: ref Code, nb: int, this: V, a, n: int, n
 		;
 	if((c.flags & (Cstrict|Carrow)) == 0 && this.t != Tempty) {
 		if(this.t == Tundef || this.t == Tnull)
-			this = objv(iglobal);
+			if(c.flags & Cframed)
+				this = globalof(d.env);
+			else
+				this = objv(iglobal);
 		else if(this.t != Tobj)
 			this = objv(toobject(this));
 	}
@@ -1199,7 +1202,7 @@ loop(entry: int): V
 			frames[nframe-1].pc = pc;
 			o := toobject(vs[base+ops[pc+1]]);
 			e := newobj(Kenv, envreg());
-			odata[e] = ref Data.Env(nil, o);
+			odata[e] = ref Data.Env(nil, o, -1);
 			vs[base+Renv] = objv(e);
 			pc += 2;
 		Oimportmeta =>
@@ -1376,7 +1379,7 @@ newenv(s: ref Scope, parent: int): int
 				sl[i] = undef;
 		oslots[e] = sl;
 	}
-	odata[e] = ref Data.Env(s, -1);
+	odata[e] = ref Data.Env(s, -1, -1);
 	if(s.evalvars)
 		pick d := odata[e] {
 		Env =>
@@ -2197,6 +2200,10 @@ globalinit(g: ref Gdecl, c: ref Code)
 		evalvarinit(g, c);
 		return;
 	}
+	if(c.flags & Cframed) {
+		framedinit(g);
+		return;
+	}
 	lexnames := catint(g.lets, g.consts);
 	for(i := 0; i < len lexnames; i++) {
 		a := lexnames[i];
@@ -2279,11 +2286,22 @@ catint(a, b: array of int): array of int
 
 # the environment chain from the current one: find a; (found, env, slot)
 #   slot >= 0: a binding; -1: a with or eval-var object holds it (in obj)
+# or, in a second global's code (jsglobal.b), found is Fglobal, its
+# property, or Flex, one of its let, const and class names, in obj, or
+# Fnone: it has none, and that is where one would be
+Fglobal, Flex, Fnone: con 2 + iota;
 dynfind(a: int): (int, int, int, int)
 {
 	for(e := envreg(); e >= 0; e = oproto[e]) {
 		pick d := odata[e] {
 		Env =>
+			if(d.lex >= 0) {
+				if(hasown(d.lex, a))
+					return (Flex, e, -1, d.lex);
+				if(hasprop(d.withobj, a))
+					return (Fglobal, e, -1, d.withobj);
+				return (Fnone, e, -1, d.withobj);
+			}
 			if(d.withobj >= 0) {
 				o := d.withobj;
 				if(hasprop(o, a) && !unscopable(o, a))
@@ -2317,6 +2335,8 @@ unscopable(o, a: int): int
 getdyn(a: int, typeofop: int): V
 {
 	(found, e, slot, o) := dynfind(a);
+	if(found >= Fglobal)
+		return getframed(found, o, a, typeofop);
 	if(found) {
 		if(slot >= 0) {
 			v := oslots[e][slot];
@@ -2339,6 +2359,10 @@ getdyn(a: int, typeofop: int): V
 setdyn(a: int, v: V, strict: int, init: int)
 {
 	(found, e, slot, o) := dynfind(a);
+	if(found >= Fglobal) {
+		setframed(found, o, a, v, strict, init);
+		return;
+	}
 	if(found) {
 		if(slot >= 0) {
 			pick d := odata[e] {
@@ -2374,8 +2398,10 @@ setdyn(a: int, v: V, strict: int, init: int)
 deldyn(a: int): int
 {
 	(found, nil, slot, o) := dynfind(a);
+	if(found == Fnone)
+		return 1;
 	if(found) {
-		if(slot >= 0)
+		if(slot >= 0 || found == Flex)
 			return 0;
 		return delete(o, a);
 	}
@@ -2385,6 +2411,8 @@ deldyn(a: int): int
 calldyn(a: int): (V, V)
 {
 	(found, e, slot, o) := dynfind(a);
+	if(found >= Fglobal)
+		return (getframed(found, o, a, 0), undef);
 	if(found) {
 		if(slot >= 0) {
 			v := oslots[e][slot];

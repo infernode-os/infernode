@@ -202,9 +202,44 @@ seedof(): int
 
 Doc.new(url: string): ref Doc
 {
-	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil, 0, nil, nil, seedof(), 0);
+	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil, 0, nil, nil, seedof(), 0, 0, nil, nil, nil);
 	d.create(Document, "#document", HTML);
 	return d;
+}
+
+Doc.encquery(d: self ref Doc, url: string): string
+{
+	if(d.enc == nil)
+		return url;
+	for(q := 0; q < len url && url[q] != '?'; q++)
+		if(url[q] == '#')
+			return url;
+	for(e := q; e < len url && url[e] != '#' && url[e] < 16r80; e++)
+		;
+	if(e >= len url || url[e] == '#')
+		return url;
+	for(c := 0; c < len url && url[c] != ':'; c++)
+		;
+	case url[0:c] {
+	"http" or "https" or "ftp" or "file" => ;
+	* =>
+		return url;
+	}
+	if(sys == nil)	# (each program's own copy of this module)
+		sys = load Sys Sys->PATH;
+	s := url[0:e];
+	for(; e < len url && url[e] != '#'; e++) {
+		c = url[e];
+		if(c < 16r80)
+			s[len s] = c;
+		else if(c >= len d.enc || d.enc[c] == 0)
+			s += "%26%23" + string c + "%3B";
+		else if(d.enc[c] < 256)
+			s += sys->sprint("%%%.2X", d.enc[c]);
+		else
+			s += sys->sprint("%%%.2X%%%.2X", d.enc[c] >> 8, d.enc[c] & 16rFF);
+	}
+	return s + url[e:];
 }
 
 Doc.create(d: self ref Doc, kind: int, name: string, ns: int): int
@@ -588,6 +623,8 @@ assigned(d: ref Doc, f: ref Flat, s: int): list of int
 			host = (hd l).t0;
 	if(host == 0)
 		return nil;
+	if(d.hasattr(root, "\u0000manual"))	# (what slot.assign() gave it: lib/js/dom.js)
+		return given(d, host, s);
 	name := d.attr(s, "name");
 	# s takes a name only if it is the first slot with it
 	for(c := d.nodes[root].first; c != 0; c = within(d, c, root))
@@ -605,6 +642,18 @@ assigned(d: ref Doc, f: ref Flat, s: int): list of int
 		else if(k != Text)
 			continue;
 		if(want == name)
+			r = c :: r;
+	}
+	return rev(r);
+}
+
+given(d: ref Doc, host, s: int): list of int
+{
+	r: list of int;
+	(nil, l) := sys->tokenize(d.attr(s, "\u0000assigned"), " ");
+	for(; l != nil; l = tl l) {
+		c := int hd l;
+		if(c > 1 && c < d.n && d.nodes[c].parent == host)
 			r = c :: r;
 	}
 	return rev(r);

@@ -163,8 +163,8 @@ await test('the document', () => {
 	d.lastChild.before('s');
 	check('replaceWith', d.innerHTML, 'ts<u></u>');
 	const p = document.createElement('div');
-	p.setHTMLUnsafe('<template shadowrootmode="open"><slot></slot></template>k');
-	check('declared shadow tree', [!!p.shadowRoot || !!(p.firstChild && p.firstChild.shadowRoot), p.textContent], [true, 'k']);
+	p.setHTMLUnsafe('<span><template shadowrootmode="open"><slot></slot></template></span>k');	// (one at the top is a template: HTML 13.2.6.4.4)
+	check('declared shadow tree', [!!p.firstChild.shadowRoot, p.textContent], [true, 'k']);
 });
 await test('controls', () => {
 	const t = document.createElement('textarea');

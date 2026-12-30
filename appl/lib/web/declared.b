@@ -1156,8 +1156,14 @@ declare1(q: ref Prop, v: array of ref Tok): (int, string, list of (string, strin
 		return (0, nil, nil);
 	if((suffix(q.name, "rule-width") || suffix(q.name, "rule-style") || suffix(q.name, "rule-color")) && autos(v) > 1)
 		return (0, nil, nil);
+	if(q.name == "flex" && len v == 3 && v[0].kind == Css->Knumber && v[0].n == 0.0 && v[1].kind == Css->Knumber && v[2].kind == Css->Knumber && v[2].n != 0.0)
+		return (0, nil, nil);	# (a 0 no two factors are before is one: Flexbox 7.1.1)
 	if(q.name == "font" && len v == 1 && v[0].kind == Kident)
 		return (1, lower(v[0].s), each(q, ""));	# a system font: what its longhands are is not said (CSSOM: system-fonts-serialization)
+	if((q.name == "offset-path" || q.name == "offset") && ruledpath(v))
+		return (0, nil, nil);	# (a path to move along has no fill rule: Motion 1 2.1)
+	if(q.name == "line-clamp" && len v == 1 && v[0].kind == Css->Kident && lower(v[0].s) == "-webkit-legacy")
+		return (0, nil, nil);
 	if(q.long == nil) {
 		if(r.s == nil)
 			return (0, nil, nil);
@@ -1171,9 +1177,34 @@ declare1(q: ref Prop, v: array of ref Tok): (int, string, list of (string, strin
 		return (0, nil, nil);
 	if(s == nil && len v > 0)
 		return (0, nil, nil);
+	if(q.name == "offset")
+		s = lessturn(s);
+	if(q.name == "text-decoration" && (s == "auto" || s == "solid" || s == "currentcolor"))
+		s = "none";
 	if(q.name == "flex-flow" && s == "nowrap")
 		s = "row";	# (both initial: the first said)
 	return (1, s, l);
+}
+
+ruledpath(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Css->Kfunction && lower(v[i].s) == "path") {
+			k := nows(v[i].kids);
+			if(len k > 0 && k[0].kind == Css->Kident)
+				return 1;
+		}
+	return 0;
+}
+
+# offset's text without a turn of nothing: auto 0deg is auto, its default
+lessturn(s: string): string
+{
+	for(u := list of {" auto 0deg", " auto 0rad", " auto 0grad", " auto 0turn"}; u != nil; u = tl u)
+		for(i := 0; i + len hd u <= len s; i++)
+			if(s[i:i+len hd u] == hd u && (i + len hd u == len s || s[i+len hd u] == ' '))
+				return s[0:i] + s[i+len hd u:];
+	return s;
 }
 
 typed(kind, value: string): (int, string)
@@ -1527,8 +1558,8 @@ expand(q: ref Prop, r: ref R, v: array of ref Tok): (string, list of (string, st
 	"layers" or "transition" =>
 		n := layers(r);
 		for(l := q.long; l != nil; l = tl l) {
-			if(prefix(hd l, "animation-range"))
-				continue;
+			if(prefix(hd l, "animation-range") || hd l == "animation-timeline")
+				continue;	# (reset, one for all)
 			s1 := "";
 			for(i := 0; i < n; i++) {
 				if((t := part(r, hd l, i)) == nil)
@@ -1662,6 +1693,11 @@ ranges(q: ref Prop, r: ref R): (string, list of (string, string))
 			y += ", ";
 		}
 		(p, e) := rangepair(t, u, i0);
+		if(u == "100%" && a == "animation-range-start") {	# (normal, where the start has no name)
+			(nil, tw) := sys->tokenize(t, " ");
+			if(!rangename(hd tw) && t != "normal")
+				p = t;
+		}
 		x += t;
 		y += e;
 		s += p;
@@ -1854,6 +1890,8 @@ grids(q: ref Prop, r: ref R, v: array of ref Tok): (string, list of (string, str
 				if(a != "auto")
 					w += " " + a;
 			}
+			if(w == "auto-flow")
+				w = "none";	# (the shortest)
 			s = w + " / " + cols;
 		} else {
 			rows = dflt(part(r, "grid-template-rows", 0), "none");
@@ -2402,7 +2440,7 @@ assemble(p: string, vals: array of string): string
 			if(prefix(hd l, "mask-border-")) {	# (reset, never said: Masking 1 7.8)
 				if(vals[k] != init1(hd l))
 					return nil;
-			} else if(hd l != "background-color" && !(p == "animation" && prefix(hd l, "animation-range"))) {
+			} else if(hd l != "background-color" && !(p == "animation" && (prefix(hd l, "animation-range") || hd l == "animation-timeline" && vals[k] == "auto"))) {
 				if(n == 0)
 					n = len a[k];
 				else if(len a[k] != n)
@@ -2426,7 +2464,7 @@ assemble(p: string, vals: array of string): string
 						return nil;
 					continue;
 				}
-				if(prefix(hd l, "mask-border-"))
+				if(prefix(hd l, "mask-border-") || p == "animation" && hd l == "animation-timeline" && vals[j] == "auto")
 					continue;
 				x := a[j][i];
 				case hd l {
@@ -2460,7 +2498,7 @@ assemble(p: string, vals: array of string): string
 			t = trim(t);
 			if(t == "") {
 				t = a[0][i];
-				if(p == "background" || p == "mask")
+				if(p == "background" || p == "mask" || p == "animation")
 					t = "none";
 			}
 			if(i > 0)
@@ -4062,6 +4100,18 @@ typ(g: ref G, v: array of ref Tok, i: int): list of ref M
 	"string" =>
 		if(t.kind == Kstring)
 			s = quoted(t.s);
+	"language-tag" =>	# one to four characters of ASCII, the blanks that fill it out dropped (Fonts 4 6.13)
+		if(t.kind == Kstring && len t.s >= 1 && len t.s <= 4) {
+			s = t.s;
+			for(j := 0; j < len s; j++)
+				if(s[j] < ' ' || s[j] > '~')
+					return nil;
+			while(len s > 0 && s[len s - 1] == ' ')
+				s = s[0:len s - 1];
+			if(s == "")
+				return nil;
+			s = quoted(s);
+		}
 	"string-url" =>	# (an address, written as a string)
 		if(t.kind == Kstring)
 			s = "url(" + quoted(t.s) + ")";
@@ -4105,8 +4155,8 @@ typ(g: ref G, v: array of ref Tok, i: int): list of ref M
 			s = identtext(t.s);
 		else if(t.kind == Kstring && t.s != nil) {
 			s = quoted(t.s);
-			if(isname(t.s) && !iswide(t.s) && lower(t.s) != "none" && lower(t.s) != "default")
-				s = t.s;
+			if(!iswide(t.s) && lower(t.s) != "none" && lower(t.s) != "default")
+				s = identtext(t.s);
 		}
 	"grid-ident" or "grid-name" =>
 		if(customident(t) && lower(t.s) != "span" && lower(t.s) != "auto")
@@ -4220,10 +4270,8 @@ typ(g: ref G, v: array of ref Tok, i: int): list of ref M
 				break;
 			n++;
 		}
-		if(n == 0)
-			return nil;
-		if(n == 1)
-			a[1] = a[0];
+		if(n < 2)
+			return nil;	# (both or neither: ellipse-function-invalid)
 		r := ref R(a[0] + " " + a[1], 0, nil, nil, 0);
 		if(a[0] == a[1] && a[0] == "closest-side")
 			r.drop = 1;

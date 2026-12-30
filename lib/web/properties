@@ -49,6 +49,7 @@
 <self-position> = center | start | end | self-start | self-end | flex-start | flex-end | flow-start | flow-end
 <baseline-position> = [ first~ | last ]? baseline
 <self-align> = normal | <overflow-position> normal | stretch | <baseline-position> | anchor-center | <overflow-position>? <self-position>
+<item-align> = normal | <overflow-position> normal | stretch | <baseline-position> | <overflow-position>? <self-position>
 
 <image> = <url> | <gradient> | <image-set()> | <cross-fade()> | <image()> | <light-dark-image> | <paint> | element( <id-selector> )
 <image()> = image( [ ltr | rtl ]? [ [ <url> | <string> ]? , <color>? ]! ) | image( <color> )
@@ -114,13 +115,14 @@
 <names0> = <line-names>?
 <track-list> = [ <names0> [ <track-size> | <track-repeat> ] ]+ <names0>
 <auto-track-list> = [ <names0> [ <fixed-size> | <fixed-repeat> ] ]* <names0> <auto-repeat> [ <names0> [ <fixed-size> | <fixed-repeat> ] ]* <names0>
-<name-repeat> = repeat( [ <integer[1]> | auto-fill ] , [ <empty-names> | <line-names> ]+ )
-<tracks> = none | <track-list> | <auto-track-list> | subgrid [ <empty-names> | <line-names> | <name-repeat> ]* | masonry
+<name-repeat> = repeat( <integer[1]> , [ <empty-names> | <line-names> ]+ )
+<name-fill> = repeat( auto-fill , [ <empty-names> | <line-names> ]+ )
+<tracks> = none | <track-list> | <auto-track-list> | subgrid [ <empty-names> | <line-names> | <name-repeat> ]* [ <name-fill> [ <empty-names> | <line-names> | <name-repeat> ]* ]? | masonry
 <grid-line> = auto | <grid-ident> | <integer!0> && <grid-ident>? | span && [ [ <integer[1]>~1 && <grid-ident> ] | <integer[1]> | <grid-ident> ]
 
 <counter-name> = <custom-ident-not-none>
 <counter()> = counter( <counter-name> [ , <counter-style>~decimal ]? ) | counters( <counter-name> , <string> [ , <counter-style>~decimal ]? )
-<counter-style> = <counter-style-name> | symbols( [ cyclic | symbolic~ | fixed ]? [ <string> | <image> ]+ ) | symbols( [ numeric | alphabetic ] [ <string> | <image> ] [ <string> | <image> ]+ )
+<counter-style> = <counter-style-name> | symbols( [ cyclic | symbolic~ | fixed ]? <string>+ ) | symbols( [ numeric | alphabetic ] <string> <string>+ )
 <content-item> = <string> | <counter()> | <quote> | <image> | contents | leader( [ dotted | solid | space | <string> ] ) | attr( <any> ) | target-counter( <any> ) | target-text( <any> ) | target-counters( <any> )
 <quote> = open-quote | close-quote | no-open-quote | no-close-quote
 
@@ -206,7 +208,7 @@ overflow-clip-margin | 0px | <visual-box>~padding-box || <length>~0px
 overflow-anchor | auto | auto | none
 overlay | none | none | auto
 clip | auto | auto | rect( [ <length> | auto ]#{4} ) | rect( [ <length> | auto ]{4} )
-zoom | 1 | normal | reset | <npct[0]>
+zoom | 1 | normal | <npct[0]>
 isolation | auto | auto | isolate
 path-length | none | none | <length[0]>
 scroll-axis-lock | auto | auto | none
@@ -370,8 +372,8 @@ mask-image | none | [ none | <image> | <url> ]#
 mask-mode | match-source | [ match-source | alpha | luminance ]#
 mask-repeat | repeat | <repeat-style>#
 mask-position | 0% 0% | <position>#
-mask-clip | border-box | [ <geometry-box> | no-clip ]#
-mask-origin | border-box | <geometry-box>#
+mask-clip | border-box | [ <coord-box> | no-clip ]#
+mask-origin | border-box | <coord-box>#
 mask-size | auto | <bg-size2>#
 mask-composite | add | [ add | subtract | intersect | exclude ]#
 mask := mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode mask-border-source mask-border-slice mask-border-width mask-border-outset mask-border-repeat | mask | <mask-layer>#
@@ -423,7 +425,7 @@ font-kerning | i auto | auto | normal | none
 font-optical-sizing | i auto | auto | none
 font-feature-settings | i normal | normal | <feature-tag>#
 font-variation-settings | i normal | normal | [ <tag> <number> ]#
-font-language-override | i normal | normal | <string>
+font-language-override | i normal | normal | <language-tag>
 font-palette | i normal | normal | light | dark | <dashed-ident> | <palette-mix()>
 font-synthesis-weight | i auto | auto | none
 font-synthesis-style | i auto | auto | none | oblique-only
@@ -464,7 +466,7 @@ white-space := white-space-collapse text-wrap-mode white-space-trim | white-spac
 white-space-trim | none | none | discard-before || discard-after || discard-inner
 wrap-inside | auto | auto | avoid
 word-break | i normal | normal | manual | keep-all | break-all | break-word | auto-phrase
-line-break | i auto | auto | loose | normal | strict | anywhere | after-white-space
+line-break | i auto | auto | loose | normal | strict | anywhere
 overflow-wrap | i normal | normal | break-word | anywhere
 word-space-transform | i none | none | [ space | ideographic-space ] && auto-phrase?
 hyphens | i manual | none | manual | auto
@@ -489,7 +491,7 @@ text-emphasis := text-emphasis-style text-emphasis-color | each | <'text-emphasi
 text-emphasis-position | i over | auto | [ over | under ] && [ right~ | left ]?
 text-autospace | i no-autospace | normal | auto | no-autospace | [ ideograph-alpha || ideograph-numeric || punctuation || [ insert | replace ] ]
 text-spacing-trim | i normal | normal | space-all | space-first | trim-start | trim-both | trim-all | auto
-text-spacing := text-spacing-trim text-autospace | spacing | none | auto | <'text-spacing-trim'>~normal || <'text-autospace'>~normal
+text-spacing := text-spacing-trim text-autospace | spacing | none | auto | [ normal | space-all | space-first | trim-start | trim-both | trim-all ]:text-spacing-trim~normal || [ normal | no-autospace | ideograph-alpha || ideograph-numeric || punctuation || [ insert | replace ] ]:text-autospace~normal
 text-box-trim | none | none | trim-start | trim-end | trim-both
 text-box-edge | i auto | auto | <text-edge>
 <text-edge> = <text-edge2>
@@ -505,10 +507,10 @@ alignment-baseline | baseline | baseline | text-bottom | alphabetic | ideographi
 baseline-shift | 0px | <lp> | sub | super | top | center | bottom
 baseline-source | auto | auto | first | last
 dominant-baseline | i auto | auto | text-bottom | alphabetic | ideographic | middle | central | mathematical | hanging | text-top
-initial-letter | normal | normal | <number[1]> [ <integer[1]> | drop | raise ]? | [ drop | raise ] && <number[1]>
+initial-letter | normal | normal | <number[1]> [ <integer[1]> | drop | raise ]? | <number[1]> && [ drop | raise ]
 ruby-align | i space-around | start | center | space-between | space-around
 ruby-position | i over | over | under | inter-character
-ruby-overhang | i auto | auto | none | spaces
+ruby-overhang | i auto | auto | none>spaces | spaces
 ruby-merge | i separate | separate | merge | auto
 quotes | i auto | none | auto | match-parent | [ <string> <string> ]+
 content | normal | normal | none | [ <image> | <content-item>+ ] [ / [ <string> | <counter()> | attr( <any> ) ]+ ]?
@@ -520,9 +522,9 @@ list-style-position | i outside | inside | outside
 list-style-image | i none | none | <image>
 list-style := list-style-position list-style-image list-style-type | list-style | <'list-style-position'>~outside || <'list-style-image'>~none || <'list-style-type'>~disc
 line-clamp | none | none | ellipsis>auto | <integer[1]> || auto || [ ellipsis~ | no-ellipsis | <string> ] || -webkit-legacy
-max-lines | none | none | <integer[1]> || auto
-block-ellipsis | i no-ellipsis | none>no-ellipsis | no-ellipsis | auto | ellipsis | <string>
-continue | auto | auto | normal | discard | collapse | -webkit-legacy
+max-lines | auto | <integer[1]> || auto
+block-ellipsis | i no-ellipsis | no-ellipsis | ellipsis | <string>
+continue | normal | normal | discard | collapse | -webkit-legacy
 -webkit-line-clamp | none | none | <integer[1]>
 -webkit-box-orient | horizontal | horizontal | vertical | inline-axis | block-axis
 -webkit-box-align | stretch | start | end | center | baseline | stretch
@@ -574,14 +576,14 @@ flex := flex-grow flex-shrink flex-basis | flex | none | <'flex-grow'> <'flex-sh
 align-content | normal | normal | <baseline-position> | <content-distribution> | <overflow-position>? <content-position>
 justify-content | normal | normal | <content-distribution> | <overflow-position>? [ <content-position> | left | right ]
 place-content := align-content justify-content | place | <place-content>
-align-items | normal | <self-align>
+align-items | normal | <item-align>
 align-self | auto | auto | <self-align>
-justify-items | legacy | <self-align> | <overflow-position>? [ left | right ] | legacy | legacy && [ left | right | center ]
+justify-items | legacy | <item-align> | <overflow-position>? [ left | right ] | legacy | legacy && [ left | right | center ]
 justify-self | auto | auto | <self-align> | <overflow-position>? [ left | right ]
 place-items := align-items justify-items | place | <place-items>
 place-self := align-self justify-self | place | <place-self>
 <place-content> = [ normal | <baseline-position> | <content-distribution> | <overflow-position>? <content-position> ] [ normal | <content-distribution> | <overflow-position>? [ <content-position> | left | right ] ]?
-<place-items> = <self-align> [ <self-align> | <overflow-position>? [ left | right ] | legacy | legacy && [ left | right | center ] ]?
+<place-items> = <item-align> [ <item-align> | <overflow-position>? [ left | right ] | legacy | legacy && [ left | right | center ] ]?
 <place-self> = [ auto | <self-align> ] [ auto | <self-align> | <overflow-position>? [ left | right ] ]?
 row-gap | normal | normal | <lp0>
 column-gap | normal | normal | <lp0>
@@ -698,7 +700,7 @@ perspective | none | none | <length[0]>
 perspective-origin | 50% 50% | <position>
 backface-visibility | visible | visible | hidden
 offset-path | none | none | [ <basic-shape> | <url> | <ray()> ] || <coord-box>~border-box | <coord-box>
-<ray()> = ray( <angle0> && [ closest-side~ | closest-corner | farthest-side | farthest-corner | sides ]? && contain? && [ at <position> ]? )
+<ray()> = ray( <angle> && [ closest-side~ | closest-corner | farthest-side | farthest-corner | sides ]? && contain? && [ at <position> ]? )
 offset-distance | 0px | <lp>
 offset-rotate | auto | [ auto | reverse ] || <angle>
 offset-anchor | auto | auto | <position>
@@ -778,7 +780,7 @@ scroll-padding := scroll-padding-top scroll-padding-right scroll-padding-bottom 
 scroll-padding-block := scroll-padding-block-start scroll-padding-block-end | box | [ auto | <lp0> ]{1,2}=
 scroll-padding-inline := scroll-padding-inline-start scroll-padding-inline-end | box | [ auto | <lp0> ]{1,2}=
 scroll-initial-target | none | none | nearest
-scroll-marker-group | none | none | [ before | after ] || [ links | tabs ]
+scroll-marker-group | none | none | [ before | after ] [ links | tabs ]?
 scroll-target-group | none | none | auto
 overscroll-behavior-x | auto | auto | contain | none
 overscroll-behavior-y | auto | auto | contain | none

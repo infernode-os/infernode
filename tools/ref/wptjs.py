@@ -14,8 +14,10 @@ testdriver.js as wptrun.py's do.
 
 Run: every .html, .xhtml and .svg file that loads testharness.js, each
 of its variants, and the page wptserve makes of each .any.js and
-.window.js.  Not run, and counted: tests that need https (nothing here
-speaks TLS), a worker's own page (.worker.js), and a person (-manual).
+.window.js.  A test named .https. is run over http: this machine's own
+addresses are a secure context, as they are in every browser.  Not run,
+and counted: tests of a service worker, a worker's own page (.worker.js),
+and a person (-manual).
 
 Results: outdir/results.txt, a line for each test,
 
@@ -73,8 +75,10 @@ def wrapper(root, page):
 
 
 class Handler(wptrun.Quiet):
-    def reply(self, body, ctype):
+    def reply(self, body, ctype, hdrs=()):
         self.send_response(200)
+        for k, v in hdrs:
+            self.send_header(k.strip(), v.strip())
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -88,24 +92,46 @@ class Handler(wptrun.Quiet):
             self.path = '/resources/webidl2/lib/webidl2.js'
         if re.search(r'\.(any|window)\.html$', path) and not os.path.exists(self.translate_path(path)) and \
                 os.path.exists(self.translate_path(path[:-5] + '.js')):
-            return self.reply(wrapper(self.directory, urllib.parse.unquote(path)).encode('utf-8'), 'text/html;charset=utf-8')
+            return self.reply(wrapper(self.directory, urllib.parse.unquote(path)).encode('utf-8'), 'text/html;charset=utf-8',
+                              wptrun.sidecar(self.translate_path(path[:-5] + '.js'), self))
         return super().do_GET()
 
     def do_POST(self):
         if self.path != '/_harness/result':
             return super().do_POST()
-        r = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode('utf-8', 'surrogatepass'))
-        RESULTS.setdefault(urllib.parse.unquote(r['test']), r)
+        keep(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode('utf-8', 'surrogatepass'))
         self.reply(b'ok\n', 'text/plain')
 
 
 wptrun.Quiet = Handler	# (wptrun.serve makes its servers of it)
 
 
+def keep(text):
+    r = json.loads(text)
+    RESULTS.setdefault(urllib.parse.unquote(r['test']), r)
+
+
+def said(text):
+    """the results in a batch's log, of pages that may post nowhere"""
+    parts = None
+    for l in text.splitlines():
+        if l == 'WPTRESULT':
+            parts = []
+        elif parts is not None and l.startswith('WPTPART '):
+            parts.append(l[8:])
+        elif parts is not None and l == 'WPTEND':
+            try:
+                keep(''.join(parts))
+            except ValueError:
+                pass
+            parts = None
+
+
 def findtests(root, paths, left):
     """[(path with query, long)] of the tests under paths; left counts what is not run"""
     tests = []
     for p in paths:
+        only = p if '?' in p else None	# (one of a test's variants, as results.txt names it)
         p = os.path.join(root, urllib.parse.unquote(p.split('?')[0]))
         if re.search(r'\.(any|window)\.html$', p) and not os.path.exists(p):	# (as results.txt names it)
             p = p[:-5] + '.js'
@@ -131,15 +157,17 @@ def findtests(root, paths, left):
                     continue
                 long = any((wptrun.attr(wptrun.NAMERE, t) or '').lower() == 'timeout' for t in wptrun.METARE.findall(src))
                 vs = wptrun.variants(f)
-            if '.https.' in rel or '.serviceworker.' in rel:
-                left['https'] += 1
+            if '.serviceworker.' in rel:
+                left['a service worker'] += 1
                 continue
             if '-manual' in rel:
                 left['a person'] += 1
                 continue
-            tests += [(rel + v.replace(' ', '%20'), long) for v in vs]
+            tests += [t for t in ((rel + v.replace(' ', '%20'), long) for v in vs) if only in (None, t[0])]
     return tests
 
+
+FRAMES = ''
 
 def runbatch(jobs, port, out, shard):
     """each job's page in one emu; one that ends or stops the emu is
@@ -153,7 +181,7 @@ def runbatch(jobs, port, out, shard):
             for i, (t, long) in enumerate(todo):
                 f.write('http://127.0.0.1:%d/%s %d -%d\n' % (port, t, i, 90 if long else 30))
         cmd = ['setsid', '-w', wptrun.emu(), '-c1', '-pheap=1024m', '-pmain=1024m', '-pimage=1024m', '-r' + ROOT,
-               '/dis/tests/charonbatch.dis', '-j', str(wptrun.W), str(wptrun.H), '/' + os.path.relpath(lst, ROOT)]
+               '/dis/tests/charonbatch.dis', *([FRAMES] if FRAMES else []), '-j', str(wptrun.W), str(wptrun.H), '/' + os.path.relpath(lst, ROOT)]
         with open(log, 'w') as lf:
             p = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         last, seen, got = time.time(), 0, []
@@ -170,6 +198,7 @@ def runbatch(jobs, port, out, shard):
                 p.wait()
                 break
             time.sleep(0.1)
+        said(open(log, encoding='utf-8', errors='replace').read())
         n = len(got)
         for l in got:
             if l.startswith('fail '):
@@ -200,9 +229,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('-j', type=int, default=6)
     ap.add_argument('-o', default=os.path.join(ROOT, 'tmp/wptjs'))
+    ap.add_argument('--framescripts', choices=['off', 'same', 'on'], default='off', help="Charon's setting of that name (docs/CHARON-FRAMES.md)")
     ap.add_argument('root')
     ap.add_argument('paths', nargs='+')
     a = ap.parse_args()
+    global FRAMES
+    FRAMES = '' if a.framescripts == 'off' else '-f' + a.framescripts
     root, out = os.path.abspath(a.root), os.path.abspath(a.o)
     if not out.startswith(ROOT + '/'):
         sys.exit('outdir must be inside %s (emu reads there)' % ROOT)

@@ -1,0 +1,71 @@
+.TH IDNA 2
+.SH NAME
+idna, unorm \- host names in any script; Unicode normalization
+.SH SYNOPSIS
+.EX
+include "idna.m";
+idna := load Idna Idna->PATH;
+
+init:    fn(): string;
+toascii: fn(host: string): (string, string);
+
+include "unorm.m";
+unorm := load Unorm Unorm->PATH;
+
+NFC, NFD, NFKC, NFKD: con iota;
+
+init:      fn();
+normalize: fn(s: array of int, form: int): (array of int, string);
+ccc:       fn(c: int): int;
+.EE
+.SH DESCRIPTION
+The DNS holds names of ASCII characters.
+A name in another script is looked up under an encoding of it, each of
+its labels that has other characters written
+.B xn--
+and those characters in Punycode (RFC 3492).
+.PP
+.B Idna->toascii
+returns that form of
+.IR host ,
+by UTS #46 as web addresses use it (nontransitional, with its rules for
+joiners and for labels of mixed directions):
+the name is put in compatibility normal form with its case folded and
+what shows nothing left out, and each label checked.
+If no host has such a name the first member of the result is nil and
+the second says why.
+A name of ASCII characters alone comes back in lower case and is not
+otherwise looked at.
+The delimiters of an address, a blank among them, are for the caller to
+refuse in the result, as is an empty name.
+.PP
+.B Unorm->normalize
+returns the characters
+.I s
+in one of the normalization forms of UAX #15, or an error if its data
+cannot be read.
+.B Unorm->ccc
+is a character's canonical combining class, 0 for most.
+.SH EXAMPLES
+.EX
+idna->toascii("München.de")        # xn--mnchen-3ya.de
+idna->toascii("日本語。ＪＰ")        # xn--wgv71a119e.jp
+.EE
+.SH FILES
+.TF /lib/js/normalize
+.TP
+.B /lib/js/normalize
+.TP
+.B /lib/js/unicode
+.TP
+.B /lib/bidi
+Unicode's data, read at the first name or string that needs it
+.SH SOURCE
+.B /appl/lib/idna.b
+.br
+.B /appl/lib/unorm.b
+.SH SEE ALSO
+.IR ndb (6),
+.IR dns (8)
+.SH BUGS
+A character given to Unicode after the data in the tree is in no name.

@@ -1,0 +1,343 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>apis</title>
+<!-- The interfaces of the platform that are not the document's: URLs,
+     XPath, custom elements, streams, fetch and its bodies, the
+     Sanitizer, Trusted Types, performance's timeline, structured clone,
+     storage, XML's errors, editing by command.  Checked from inside, as
+     web.html is; the answers are Chromium's. -->
+<script>
+var loadedtwice = 0;
+function onload() { loadedtwice++; }
+document.write('<template><script>window.fromtemplate = 1;<\/script></template>');
+</script>
+</head><body onload="onload()">
+<div id=list><p class=a>one</p><p>two</p></div>
+<div id=ed contenteditable></div>
+<script>
+const results = [];
+let fails = 0;
+const $ = (id) => document.getElementById(id);
+function check(what, got, want) {
+	got = JSON.stringify(got), want = JSON.stringify(want);
+	const ok = got === want;
+	results.push(ok);
+	if (!ok)
+		(fails++, console.log('FAIL ' + what + ': ' + got + ', not ' + want));
+}
+async function test(what, f) {
+	try {
+		await f();
+	} catch (e) {
+		fails++;
+		results.push(false);
+		console.log('FAIL ' + what + ': ' + e + ' ' + (e && e.stack || ''));
+	}
+}
+const thrown = (f) => { try { f(); } catch (e) { return e.name; } return 'nothing'; };
+const refused = async (p) => { try { await p; } catch (e) { return e.name; } return 'nothing'; };
+(async () => {
+	await test('url', () => {
+		const h = (u, b) => new URL(u, b).href;
+		check('parsed', [h('HTTP://EX%41mple.com:80/a/./b/../c?q#f'), h('../x', 'http://h/a/b/c'), h('http://0x7f.1/'), h('http://[1:0::0:2]/'), h('file:///C|/x')],
+			['http://example.com/a/c?q#f', 'http://h/a/x', 'http://127.0.0.1/', 'http://[1::2]/', 'file:///C:/x']);
+		check('an international name', [h('http://faß.de/'), h('http://BÜCHER.example/')], ['http://xn--fa-hia.de/', 'http://xn--bcher-kva.example/']);
+		check('refused', ['http://a b/', 'http://h:99999/', 'http://[::1', 'x', 'http://1.2.3.256/'].map((u) => URL.canParse(u)), [false, false, false, false, false]);
+		const u = new URL('http://h/p');
+		u.searchParams.append('a b', 'c&d');
+		u.port = '8080x';
+		check('changed', u.href, 'http://h:8080/p?a+b=c%26d');
+	});
+	await test('xpath', () => {
+		const e = (x, t) => document.evaluate(x, document, null, t || 0, null);
+		check('counted', [e('count(//div[@id="list"]/p)').numberValue, e('string(//p[2])').stringValue, e('//p[@class]/following-sibling::*[1]', 9).singleNodeValue.textContent], [2, 'two', 'two']);
+		check('arithmetic', e('concat(1 div 0, " ", 7 mod -2, " ", substring("12345", 1.5, 2.6))').stringValue, 'Infinity 1 234');
+		check('no expression', thrown(() => e('//[')), 'SyntaxError');
+	});
+	await test('custom elements', () => {
+		const said = [];
+		class X extends HTMLElement {
+			static observedAttributes = ['k'];
+			constructor() { super(); said.push('made'); }
+			connectedCallback() { said.push('in'); }
+			disconnectedCallback() { said.push('out'); }
+			attributeChangedCallback(n, a, b) { said.push([n, a, b]); }
+		}
+		const e = document.createElement('x-api');
+		e.setAttribute('k', '1');
+		document.body.append(e);
+		customElements.define('x-api', X);
+		e.setAttribute('k', '2');
+		e.remove();
+		check('upgraded and told', said, ['made', ['k', null, '1'], 'in', ['k', '1', '2'], 'out']);
+		check('names', [thrown(() => customElements.define('xapi', class extends HTMLElement {})), thrown(() => customElements.define('x-api', class extends HTMLElement {})), thrown(() => new HTMLElement())], ['SyntaxError', 'NotSupportedError', 'TypeError']);
+	});
+	await test('streams', async () => {
+		const s = new ReadableStream({start(c) { c.enqueue('a'); c.enqueue('b'); c.close(); }});
+		const out = [];
+		for await (const x of s.pipeThrough(new TransformStream({transform(x, c) { c.enqueue(x + x); }})))
+			out.push(x);
+		check('piped', out, ['aa', 'bb']);
+		const [p, q] = new ReadableStream({start(c) { c.enqueue(1); c.close(); }}).tee();
+		check('two of one', [(await p.getReader().read()).value, (await q.getReader().read()).value], [1, 1]);
+	});
+	await test('fetch', async () => {
+		const h = new Headers([['B', '1'], ['a', '2'], ['b', '3']]);
+		check('headers', [[...h], thrown(() => h.append('a b', ''))], [[['a', '2'], ['b', '1, 3']], 'TypeError']);
+		const r = new Response('{"a":1}', {status: 201});
+		const c = r.clone();
+		check('bodies', [await r.json(), await c.text(), r.bodyUsed, c.status, await refused(r.text())], [{a: 1}, '{"a":1}', true, 201, 'TypeError']);
+		const f = new FormData();
+		f.append('n', new File(['xy'], 'f.txt', {type: 'text/plain'}));
+		const g = await new Response(f).formData();
+		check('a form there and back', [g.get('n').name, g.get('n').type, await g.get('n').text()], ['f.txt', 'text/plain', 'xy']);
+		check('data:', await (await fetch('data:text/plain;base64,aGk=')).text(), 'hi');
+		const a = new AbortController();
+		a.abort();
+		check('given up', await refused(fetch('data:,x', {signal: a.signal})), 'AbortError');
+	});
+	await test('sanitizer', () => {
+		const d = document.createElement('div');
+		d.setHTML('<b onclick=x()>a</b><script>1<\/script><a href="javascript:1">c</a>');
+		check('what runs is taken out', d.innerHTML, '<b>a</b><a>c</a>');
+	});
+	await test('trusted types', () => {
+		const p = trustedTypes.createPolicy('api', {createHTML: (s) => s.replace(/</g, '&lt;')});
+		const h = p.createHTML('<i>');
+		check('its policy\'s', [String(h), trustedTypes.isHTML(h), trustedTypes.isHTML('x')], ['&lt;i>', true, false]);
+	});
+	await test('performance', async () => {
+		performance.mark('one', {startTime: 5, detail: {k: 1}});
+		const m = performance.measure('m', {start: 'one', end: 25});
+		check('measured', [m.duration, performance.getEntriesByName('one')[0].detail.k, thrown(() => performance.measure('x', 'none'))], [20, 1, 'SyntaxError']);
+		const seen = await new Promise((ok) => {
+			new PerformanceObserver((l) => ok(l.getEntries().map((e) => e.name))).observe({type: 'mark', buffered: true});
+		});
+		check('observed', seen, ['one']);
+	});
+	await test('clone', async () => {
+		const o = {d: new Date(5), m: new Map([[1, new Set([2])]]), r: /x/g, e: new RangeError('no')};
+		o.self = o;
+		const c = structuredClone(o);
+		check('of everything', [c.self === c, c.d.getTime(), c.m.get(1).has(2), String(c.r), c.e instanceof RangeError, c.e.message], [true, 5, true, '/x/g', true, 'no']);
+		check('not of a function', thrown(() => structuredClone(() => 1)), 'DataCloneError');
+		const b = new ArrayBuffer(4), t = structuredClone(b, {transfer: [b]});
+		check('given over', [b.byteLength, b.detached, t.byteLength], [0, true, 4]);
+		const ch = new MessageChannel();
+		const got = new Promise((ok) => { ch.port2.onmessage = (e) => ok(e.data); });
+		ch.port1.postMessage({a: [1]});
+		check('sent', await got, {a: [1]});
+	});
+	await test('storage', () => {
+		sessionStorage.clear();
+		sessionStorage.k = 1;
+		sessionStorage.setItem('length', 'x');
+		check('kept', [sessionStorage.k, Object.keys(sessionStorage).sort(), sessionStorage.length, 'k' in sessionStorage, delete sessionStorage.k, sessionStorage.getItem('k')], ['1', ['k'], 2, true, true, null]);
+		check('not without end', thrown(() => sessionStorage.setItem('big', 'x'.repeat(6000000))), 'QuotaExceededError');
+		sessionStorage.clear();
+	});
+	await test('promises', async () => {
+		const said = [];
+		onunhandledrejection = (e) => { said.push(e.reason); e.preventDefault(); };
+		onrejectionhandled = (e) => said.push('late ' + e.reason);
+		const p = Promise.reject('lost');
+		await new Promise((ok) => setTimeout(ok, 60));
+		p.catch(() => 0);
+		await new Promise((ok) => setTimeout(ok, 60));
+		check('one nobody took, then someone', said, ['lost', 'late lost']);
+	});
+	await test('xml', () => {
+		const x = (s) => new DOMParser().parseFromString(s, 'text/xml');
+		check('its faults told', ['<a>', '<a b=1/>', '<a/><b/>', '<a>&x;</a>', '<p:a/>', '<a/>'].map((s) => x(s).querySelector('parsererror') !== null), [true, true, true, true, true, false]);
+		const d = x('<!DOCTYPE a [<!ENTITY e "v">]><a><![CDATA[<]]>&e;</a>');
+		check('its sections and entities', [d.documentElement.firstChild.nodeType, d.documentElement.textContent], [4, '<v']);
+	});
+	await test('indexeddb', async () => {
+		const ask = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = (e) => { e.preventDefault(); no(r.error); }; });
+		const o = indexedDB.open('api', 1);
+		o.onupgradeneeded = () => {
+			const s = o.result.createObjectStore('s', {keyPath: 'id', autoIncrement: true});
+			s.createIndex('n', 'n', {unique: true});
+		};
+		const db = await ask(o), t = db.transaction('s', 'readwrite'), s = t.objectStore('s');
+		const ids = [await ask(s.add({n: 'b'})), await ask(s.add({n: 'a'}))];	// (the transaction goes on through its promises)
+		check('numbered', ids, [1, 2]);
+		check('one of a name', await refused(ask(s.add({n: 'a'}))), 'ConstraintError');
+		const seen = [];
+		await new Promise((ok) => {
+			s.index('n').openCursor().onsuccess = (e) => {
+				const c = e.target.result;
+				if (!c)
+					return ok();
+				seen.push([c.key, c.primaryKey, c.value.id]);
+				c.continue();
+			};
+		});
+		check('in order', seen, [['a', 2, 2], ['b', 1, 1]]);
+		await new Promise((ok) => { t.oncomplete = ok; });
+		const u = db.transaction('s', 'readwrite');
+		u.objectStore('s').clear();
+		await new Promise((ok) => { u.onabort = ok; u.objectStore('s').count().onsuccess = () => u.abort(); });
+		check('taken back', await ask(db.transaction('s').objectStore('s').count()), 2);
+		db.close();
+	});
+	await test('crypto.subtle', async () => {
+		const c = crypto.subtle, hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''), un = (h) => Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16)), text = (s) => new TextEncoder().encode(s);
+		check('SHA-256 (FIPS 180-4)', hex(await c.digest('sha-256', text('abc'))), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+		check('SHA-1', hex(await c.digest({name: 'SHA-1'}, text('abc'))), 'a9993e364706816aba3e25717850c26c9cd0d89d');
+		const pw = await c.importKey('raw', text('password'), 'PBKDF2', false, ['deriveBits']);
+		check('PBKDF2 (RFC 6070)', hex(await c.deriveBits({name: 'PBKDF2', hash: 'SHA-1', salt: text('salt'), iterations: 2}, pw, 160)), 'ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957');
+		const mac = await c.importKey('raw', text('Jefe'), {name: 'HMAC', hash: 'SHA-256'}, true, ['sign', 'verify']);
+		check('HMAC (RFC 4231)', hex(await c.sign('HMAC', mac, text('what do ya want for nothing?'))), '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
+		check('its key as JSON', await c.exportKey('jwk', mac), {key_ops: ['sign', 'verify'], ext: true, kty: 'oct', k: 'SmVmZQ', alg: 'HS256'});
+		const ctr = await c.importKey('raw', un('2b7e151628aed2a6abf7158809cf4f3c'), 'AES-CTR', false, ['encrypt']);
+		check('AES-CTR (SP 800-38A)', hex(await c.encrypt({name: 'AES-CTR', counter: un('f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff'), length: 64}, ctr, un('6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51'))), '874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff');
+		const kek = await c.importKey('raw', un('000102030405060708090a0b0c0d0e0f'), 'AES-KW', false, ['wrapKey', 'unwrapKey']), inner = await c.importKey('raw', un('00112233445566778899aabbccddeeff'), 'AES-GCM', true, ['encrypt', 'decrypt']);
+		const wrapped = await c.wrapKey('raw', inner, kek, 'AES-KW');
+		check('AES-KW (RFC 3394)', hex(wrapped), '1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5');
+		check('unwrapped', hex(await c.exportKey('raw', await c.unwrapKey('raw', wrapped, kek, 'AES-KW', 'AES-GCM', true, ['encrypt']))), '00112233445566778899aabbccddeeff');
+		for (const tagLength of [128, 96]) {
+			const a = {name: 'AES-GCM', iv: new Uint8Array(12), additionalData: text('with it'), tagLength}, e = new Uint8Array(await c.encrypt(a, inner, text('hidden')));
+			check('AES-GCM ' + tagLength, [e.length, new TextDecoder().decode(await c.decrypt(a, inner, e))], [6 + tagLength / 8, 'hidden']);
+			e[2] ^= 1;
+			check('changed ' + tagLength, await refused(c.decrypt(a, inner, e)), 'OperationError');
+		}
+		for (const [alg, how] of [[{name: 'ECDSA', namedCurve: 'P-256'}, {name: 'ECDSA', hash: 'SHA-256'}], [{name: 'ECDSA', namedCurve: 'P-384'}, {name: 'ECDSA', hash: 'SHA-1'}], [{name: 'Ed25519'}, 'Ed25519'],
+			[{name: 'RSA-PSS', modulusLength: 1024, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256'}, {name: 'RSA-PSS', saltLength: 32}], [{name: 'RSASSA-PKCS1-v1_5', modulusLength: 1024, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256'}, 'RSASSA-PKCS1-v1_5']]) {
+			const k = await c.generateKey(alg, true, ['sign', 'verify']), s = await c.sign(how, k.privateKey, text('signed'));
+			const again = await c.importKey('spki', await c.exportKey('spki', k.publicKey), alg, true, ['verify']), priv = await c.importKey('pkcs8', await c.exportKey('pkcs8', k.privateKey), alg, false, ['sign']);
+			check(alg.name + (alg.namedCurve || ''), [await c.verify(how, again, s, text('signed')), await c.verify(how, again, s, text('Signed')), await c.verify(how, again, await c.sign(how, priv, text('other')), text('other'))], [true, false, true]);
+		}
+		for (const alg of [{name: 'ECDH', namedCurve: 'P-256'}, {name: 'ECDH', namedCurve: 'P-384'}, {name: 'X25519'}]) {
+			const a = await c.generateKey(alg, false, ['deriveBits']), b = await c.generateKey(alg, false, ['deriveBits']);
+			check(alg.name + (alg.namedCurve || ''), hex(await c.deriveBits({name: alg.name, public: b.publicKey}, a.privateKey, 256)) === hex(await c.deriveBits({name: alg.name, public: a.publicKey}, b.privateKey, 256)), true);
+			check('kept in', await refused(c.exportKey('jwk', a.privateKey)), 'InvalidAccessError');
+		}
+		const l = [];	// (a byte of each answer had its top bit always set)
+		for (let k = 0; k < 64; k++)
+			l.push(...crypto.getRandomValues(new Uint8Array(1)));
+		check('random bytes either side of 128', [l.some((x) => x < 128), l.some((x) => x > 127)], [true, true]);
+	});
+	await test('document.all', () => {
+		check('there and not', [typeof document.all, document.all == null, document.all.length > 5, document.all('list') === $('list')], ['undefined', true, true, true]);
+	});
+	await test('editing', () => {
+		const run = (html, cmd, v, from, to) => {
+			const e = $('ed');
+			e.innerHTML = html;
+			const w = document.createTreeWalker(e, 4), t = [];
+			while (w.nextNode())
+				t.push(w.currentNode);
+			getSelection().setBaseAndExtent(t[from[0]], from[1], t[to[0]], to[1]);
+			document.execCommand('styleWithCSS', false, 'false');
+			const done = document.execCommand(cmd, false, v);
+			return done && e.innerHTML;
+		};
+		check('bold', run('foobarbaz', 'bold', '', [0, 3], [0, 6]), 'foo<b>bar</b>baz');
+		check('and not', run('<b>foobarbaz</b>', 'bold', '', [0, 3], [0, 6]), '<b>foo</b>bar<b>baz</b>');
+		check('a link', run('<p>foobar</p>', 'createLink', 'http://h/', [0, 0], [0, 3]), '<p><a href="http://h/">foo</a>bar</p>');
+		check('a list', run('<p>foo</p><p>bar</p>', 'insertUnorderedList', '', [0, 1], [1, 1]), '<ul><li>foo</li><li>bar</li></ul>');
+		check('a heading', run('<p>foo</p>', 'formatBlock', 'h1', [0, 1], [0, 1]), '<h1>foo</h1>');
+		check('two paragraphs made one', run('<p>foo</p><p>bar</p>', 'delete', '', [0, 2], [1, 1]), '<p>foar</p>');
+		check('a paragraph', run('<p>foobar</p>', 'insertParagraph', '', [0, 3], [0, 3]), '<p>foo</p><p>bar</p>');
+		check('asked', [document.queryCommandSupported('bold'), document.queryCommandSupported('nothing'), document.queryCommandEnabled('bold')], [true, false, true]);
+		getSelection().removeAllRanges();
+	});
+	await test('getHTML', () => {
+		const d = document.createElement('div');
+		d.innerHTML = '<div>light</div>';
+		d.firstChild.attachShadow({mode: 'open', serializable: true}).innerHTML = '<slot></slot>';
+		check('with its shadows', [d.getHTML(), d.getHTML({serializableShadowRoots: true})], ['<div>light</div>', '<div><template shadowrootmode="open" shadowrootserializable=""><slot></slot></template>light</div>']);
+	});
+	await test('what is not run, and what is told', async () => {
+		check('a script in a template that is written', window.fromtemplate, undefined);
+		check('a handler that calls a function of its own name', window.loadedtwice, 1);
+		const t = document.createElement('template');
+		t.innerHTML = '<b>x</b>';
+		const was = t.content.ownerDocument === document;
+		check('a template\'s contents adopted', [was, document.adoptNode(t.content) === t.content, t.content.ownerDocument === document, t.content.firstChild.ownerDocument === document], [false, true, true, true]);
+		check('an attribute\'s baseURI', document.createAttribute('a').baseURI, document.URL);
+		const e = document.createElement('div'), w = e.streamAppendHTMLUnsafe().getWriter();
+		await w.write('<div><?start name="p"?>old</div><temp');
+		await w.write('late for="p">new</template>');
+		await w.close();
+		check('markup in two parts, a marker filled', e.innerHTML, '<div>new</div>');
+		check('an interface\'s members', [Object.keys(Node.prototype).includes('baseURI'), Object.keys(Node.prototype).includes('constructor'), Object.keys(SVGRectElement.prototype).includes('width')], [true, false, true]);
+		check('an attribute of none of its', (() => { try { Object.getOwnPropertyDescriptor(SVGRectElement.prototype, 'width').get.call(document.body); } catch (x) { return x.constructor === TypeError; } })(), true);
+	});
+	await test('selectors and names of another case', () => {
+		const d = document.createElement('div');
+		d.innerHTML = '<svg viewBox="0 0 1 1"><set attributeName="x"/></svg><p DATA-Odd=1></p>';
+		check('an SVG attribute by its own case', [d.querySelectorAll('[viewBox]').length, d.querySelectorAll('set[attributeName=x]').length, d.querySelectorAll('[data-ODD]').length], [1, 1, 1]);
+		check('a value by its case', [d.querySelectorAll('[data-odd="1" s]').length], [1]);
+		const t = document.createElement('template');
+		t.innerHTML = '<td>1</td><td>2</td>';
+		check('a template of cells', [t.innerHTML, t.content.childNodes.length], ['<td>1</td><td>2</td>', 2]);
+		const s = document.createElement('select');
+		s.innerHTML = '<option>a</option><optgroup><option>b</option></optgroup>';
+		check('a select\'s options', [...s.options].map((o) => o.text), ['a', 'b']);
+	});
+	await test('observables', async () => {
+		const o = new Observable((s) => { s.next(1); s.next(2); s.next(3); s.complete(); });
+		check('mapped', await o.map((x) => x * 2).filter((x) => x > 2).toArray(), [4, 6]);
+		const t = new EventTarget(), got = t.when('x').first();
+		t.dispatchEvent(new Event('x'));
+		check('an event', (await got).type, 'x');
+	});
+	await test('URLPattern', () => {
+		const p = new URLPattern({pathname: '/books/:id'}), m = p.exec('https://h/books/7');
+		check('groups', [m.pathname.groups.id, p.test('https://h/other')], ['7', false]);
+	});
+	await test('what is called of another object', async () => {
+		const threw = (f) => { try { f(); return 'nothing'; } catch (e) { return e.name; } };
+		check('Location\'s and History\'s', [threw(() => Object.getPrototypeOf(history).go.call({}, 0)), threw(() => location.assign.call({}, location.href)), threw(() => location.assign())], ['TypeError', 'TypeError', 'TypeError']);
+		check('a promise\'s refusal', await document.fonts.load.call({}, '1px x').catch((e) => e.name), 'TypeError');
+	});
+	await test('a form in a template\'s table', () => {
+		const t = document.createElement('template');
+		t.innerHTML = '<table><form></table>';
+		check('is kept', t.innerHTML, '<table><form></form></table>');
+	});
+	await test('a script put in before a frame', () => {
+		const d = document.createElement('div'), s = document.createElement('script'), f = document.createElement('iframe');
+		s.textContent = 'window.framethen = String(framenow.contentWindow);';
+		window.framenow = f;
+		d.append(s, f);
+		document.body.append(d);
+		check('runs before it is made', [window.framethen, f.contentWindow !== null], ['null', true]);
+		f.name = 'made';
+		d.remove();
+		const g = document.createElement('iframe');
+		g.name = 'named';
+		document.body.append(g);
+		check('open finds a frame by its name', [open('', 'named') === g.contentWindow, open('', 'nosuch')], [true, null]);
+		g.remove();
+	});
+	await test('a clone given up', async () => {
+		const r = new Response('some text'), c = r.clone();
+		await c.body.cancel();
+		check('leaves the other', await r.text(), 'some text');
+	});
+	await test('deleting forward beside other text', () => {
+		const d = document.createElement('div');
+		d.innerHTML = 'XYZ<span contenteditable>abc</span>';
+		document.body.append(d);
+		getSelection().collapse(d.lastChild.firstChild, 0);
+		for (let k = 0; k < 3; k++)
+			document.execCommand('forwarddelete');
+		check('goes on where it is', d.textContent, 'XYZ');
+		d.remove();
+	});
+	await test('live answers', async () => {
+		check('what cannot be one', [(() => { try { new EventSource('http://['); } catch (e) { return e.name; } })(), EventSource.CLOSED, EventSource.length], ['SyntaxError', 2, 1]);
+		const s = new EventSource('data:text/event-stream,data:%20one%0Adata:two%0A%0Aid:%207%0Aevent:%20odd%0Adata:x%0A%0A'), l = [];
+		await new Promise((done) => {
+			s.onmessage = (e) => l.push(e.data);
+			s.addEventListener('odd', (e) => { l.push(e.lastEventId); s.close(); done(); });
+			s.onerror = done;
+		});
+		check('its events', l, ['one\ntwo', '7']);
+	});
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+})();
+</script></body></html>

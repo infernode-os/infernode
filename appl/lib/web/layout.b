@@ -276,6 +276,7 @@ forgetdoc(d: ref Doc)
 	}
 	if(langdoc == d) {
 		langs = nil;
+		langset = nil;
 		langdoc = nil;
 	}
 	if(hroot != nil && hroot.doc == d)
@@ -1299,7 +1300,7 @@ videourl(d: ref Doc, n: int): string
 	if(d.hasattr(n, "src")) {
 		s := trimsp(d.attr(n, "src"));
 		if(webmtype("", s))
-			return style->resolveurl(d.url, s);
+			return d.encquery(style->resolveurl(d.url, s));
 		return nil;
 	}
 	for(c := d.nodes[n].first; c != 0; c = d.nodes[c].next) {
@@ -1307,7 +1308,7 @@ videourl(d: ref Doc, n: int): string
 		if(nd.kind == Dom->Element && nd.tag == Dom->Tsource && nd.ns == Dom->HTML) {
 			s := trimsp(d.attr(c, "src"));
 			if(webmtype(lower(trimsp(d.attr(c, "type"))), s))
-				return style->resolveurl(d.url, s);
+				return d.encquery(style->resolveurl(d.url, s));
 		}
 	}
 	return nil;
@@ -3421,7 +3422,7 @@ altshown(d: ref Dom->Doc, n: int, st: ref St): int
 	src := imgsrc(d, n);
 	if(src == nil)
 		return 1;
-	url := style->resolveurl(d.url, src);
+	url := d.encquery(style->resolveurl(d.url, src));
 	for(l := objects; l != nil; l = tl l) {
 		(nil, kind, u) := hd l;
 		if(kind == Obroken && u == url)
@@ -3485,7 +3486,7 @@ nopicture(d: ref Dom->Doc, src: string): int
 {
 	if(src == nil)
 		return 1;
-	url := style->resolveurl(d.url, src);
+	url := d.encquery(style->resolveurl(d.url, src));
 	for(l := objects; l != nil; l = tl l) {
 		(nil, kind, u) := hd l;
 		if(kind == Obroken && u == url)
@@ -4996,7 +4997,9 @@ generated(b: ref B, n: int, st: ref St): ref Box
 	if(li)
 		kids = insidemarker(marker(b, n, st, 1)) :: kids;
 	# its text, with each url() an image: a replaced inline box
-	v := st.content;
+	v := shownof(st.content);
+	if(g.pse == 1 || g.pse == 2)
+		sayof(b, n, st, g.pse);
 	s0 := 0;
 	for(i := 0; i <= len v; i++) {
 		if(i < len v && v[i].kind != Css->Kurl)
@@ -5345,7 +5348,38 @@ ctrset(b: ref B, n: int, nm: string, x: int)
 # The text of a content property.
 content(b: ref B, n: int, st: ref St): string
 {
-	return contentof(b, n, st, st.content);
+	return contentof(b, n, st, shownof(st.content));
+}
+
+# what of a content property is shown: not the text after its "/",
+# which is how it is said (Content 3 1.2)
+shownof(v: array of ref Css->Tok): array of ref Css->Tok
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Css->Kdelim && v[i].s == "/")
+			return v[0:i];
+	return v;
+}
+
+# how n's ::before (pse 1) or ::after (2) is said, kept for aria.b
+sayof(b: ref B, n: int, st: ref St, pse: int)
+{
+	v := st.content;
+	if(len (w := shownof(v)) < len v)
+		v = v[len w + 1:];
+	q := b.qdepth;
+	s := contentof(b, n, st, v);
+	b.qdepth = q;
+	c := b.c;
+	if(2*n + 1 >= len c.said) {
+		if(s == "")
+			return;
+		a := array[2 * len c.st] of string;
+		a[0:] = c.said;
+		c.said = a;
+	}
+	if(2*n + 1 < len c.said)
+		c.said[2*n + pse - 1] = s;
 }
 
 contentof(b: ref B, n: int, st: ref St, v: array of ref Css->Tok): string
@@ -5762,7 +5796,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		r := newbox(Kreplaced, inl, n, st);
 		src := imgsrc(b.d, n);
 		if(src != nil)
-			r.url = style->resolveurl(b.d.url, src);
+			r.url = b.d.encquery(style->resolveurl(b.d.url, src));
 		r.dens = srcdens;
 		r.text = b.d.attr(n, "alt");
 		return r;
@@ -5817,14 +5851,14 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		}
 		if(nd.tag == Dom->Tvideo) {
 			if((p := b.d.attr(n, "poster")) != nil && !b.d.hasattr(n, "autoplay"))
-				r.url = style->resolveurl(b.d.url, p);
+				r.url = b.d.encquery(style->resolveurl(b.d.url, p));
 			else if((r.url = videourl(b.d, n)) == nil && p != nil)
-				r.url = style->resolveurl(b.d.url, p);
+				r.url = b.d.encquery(style->resolveurl(b.d.url, p));
 		}
 		if(nd.tag == Dom->Tiframe || nd.tag == Dom->Tframe) {
 			# the document shown, fetched and rendered by page
 			if((src := b.d.attr(n, "src")) != nil)
-				r.url = style->resolveurl(b.d.url, src);
+				r.url = b.d.encquery(style->resolveurl(b.d.url, src));
 			else if(b.d.hasattr(n, "srcdoc"))
 				r.url = "about:srcdoc";
 			# frame-sizing: content-height, and its document agreed:
@@ -5862,7 +5896,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 			r.iw = r.ih = zdp(13, st);
 		"image" =>
 			if((src := b.d.attr(n, "src")) != nil)
-				r.url = style->resolveurl(b.d.url, src);
+				r.url = b.d.encquery(style->resolveurl(b.d.url, src));
 		"range" =>
 			r.iw = zdp(129, st);
 			r.ih = zdp(16, st);
@@ -7968,6 +8002,162 @@ pagematrix(b: ref Box): array of real
 		}
 	}
 	return array[] of {m[0], m[1], m[4], m[5], m[12], m[13]};
+}
+
+# r grown by margins, pixels and percent of its size, from the top round
+grownby(r: Rect, m: array of real): Rect
+{
+	(w, h) := (real r.dx(), real r.dy());
+	z := real dp(1);
+	r = Rect((r.min.x - ir(m[6]*z + m[7]*w/100.0), r.min.y - ir(m[0]*z + m[1]*h/100.0)),
+		(r.max.x + ir(m[2]*z + m[3]*w/100.0), r.max.y + ir(m[4]*z + m[5]*h/100.0)));
+	# (nothing left, and not less than that, by its rounding)
+	if(r.max.x == r.min.x - 1)
+		r.max.x++;
+	if(r.max.y == r.min.y - 1)
+		r.max.y++;
+	return r;
+}
+
+# where two rectangles meet, if only at an edge
+meetat(a, b: Rect): (int, Rect)
+{
+	r := Rect((max(a.min.x, b.min.x), max(a.min.y, b.min.y)), (min(a.max.x, b.max.x), min(a.max.y, b.max.y)));
+	if(r.max.x < r.min.x || r.max.y < r.min.y)
+		return (0, Rect(a.min, a.min));
+	return (1, r);
+}
+
+interrect(b: ref Box, given: ref Rect, root: ref Box, rm, sm: array of real): (int, Rect, Rect, Rect)
+{
+	(p, r) := borderof(b);
+	if(p == nil)
+		return (0, r, r, r);
+	if(given != nil)
+		r = Rect(r.min.add(given.min), r.min.add(given.max));
+	how := 1;
+	c := r;
+	if(given != nil && b.kind != Kinline)	# (an svg clips its drawing)
+		(how, c) = meetat(c, innerclip(b, Rect((0, 0), (b.w, b.h)), noclip));
+	q := Rect((0, 0), (0, 0));
+	if(given != nil && b == root) {
+		how |= 2;
+		q = innerclip(b, Rect((0, 0), (b.w, b.h)), noclip);
+		if(q.dx() >= NOCLIP || q.dy() >= NOCLIP)
+			q = Rect((0, 0), (b.w, b.h));
+		ok: int;
+		(ok, c) = meetat(c, grownby(q, rm));
+		if(!ok)
+			how &= ~1;
+	}
+	m: array of real;
+	held := b;	# what p is to be the containing block of
+	if(isabs(b) || b.st.position == Style->Pfixed)
+		held = cbabove(b, builtin(b));
+	else
+		held = nil;
+	free := isabs(b) || b.st.position == Style->Pfixed;	# (no box up to held clips it)
+	for(; p != nil; p = p.parent) {
+		if(p != b) {
+			if((mc := mcof(p)) != nil && mc.n > 1)
+				(r, c) = (colsrect(mc, r), colsrect(mc, c));
+			o := clampscroll(p);
+			(r, c) = (r.subpt(o), c.subpt(o));
+			if(free && p == held)
+				free = 0;
+			br := Rect((0, 0), (p.w, p.h));
+			ok := 1;
+			if(p == root || p.shell == root && root != nil && root.orth == p) {
+				if(free)
+					how = 0;
+				how |= 2;
+				q = innerclip(p, br, noclip);
+				if(q.dx() >= NOCLIP || q.dy() >= NOCLIP || tablebox(p))
+					q = br;
+				else if(isscroller(p))
+					q = grownby(q, sm);
+				q = grownby(q, rm);
+				(ok, c) = meetat(c, q);
+			} else if(!free && !(how & 2) && p.kind != Kinline && p.kind != Ktext) {
+				k := innerclip(p, br, noclip);
+				if(isscroller(p) && k.dx() < NOCLIP && k.dy() < NOCLIP)
+					k = grownby(k, sm);
+				(ok, c) = meetat(c, k);
+				if(ok && p.st.clip != nil && (cb := clippedto(p, br)).t1) {
+					if(isscroller(p))
+						cb.t0 = grownby(cb.t0, sm);
+					(ok, c) = meetat(c, cb.t0);
+					if(cb.t0.dx() <= 0 || cb.t0.dy() <= 0)
+						ok = 0;
+				}
+			}
+			if(!ok)
+				how &= ~1;
+			if(!free && (isabs(p) || p.st.position == Style->Pfixed)) {
+				held = cbabove(p, builtin(p));
+				free = 1;
+			}
+		}
+		if(p.st.translated && p.kind != Kinline && p.kind != Ktext) {
+			if(m == nil)
+				m = tfmatrix(p);
+			else
+				m = shape->mul(tfmatrix(p), m);
+		}
+		at := Point(p.x, p.y);
+		if(m != nil && (ep := elparent(p)) != nil && preserves(ep))
+			m = shape->mul(array[] of {1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, real p.x, real p.y, 0.0, 1.0}, m);
+		else {
+			if(m != nil)
+				(r, c, q) = (tfrect(m, r), tfrect(m, c), tfrect(m, q));
+			m = nil;
+			(r, c, q) = (r.addpt(at), c.addpt(at), q.addpt(at));
+		}
+		if(p.parent == nil && p.shell != nil || p.shell != nil && p.shell.orth == p) {
+			# out of a turned frame, into its shell's
+			sh := p.shell;
+			at = Point(sh.bl + sh.pl + sh.x, sh.bt + sh.pt + sh.y);
+			(r, c, q) = (outofturn(p, r).addpt(at), outofturn(p, c).addpt(at), outofturn(p, q).addpt(at));
+			if(free && sh == held)
+				free = 0;
+			p = sh;
+		}
+	}
+	return (how, r, c, q);
+}
+
+outofturn(p: ref Box, r: Rect): Rect
+{
+	r = r.subpt((p.x, p.y));
+	if(clockwise(p))
+		return Rect((p.h - r.max.y, r.min.x), (p.h - r.min.y, r.max.x));
+	return Rect((r.min.y, p.w - r.max.x), (r.max.y, p.w - r.min.x));
+}
+
+# b's border box, in the box returned: an inline one's round its lines'
+borderof(b: ref Box): (ref Box, Rect)
+{
+	r := Rect((0, 0), (b.w, b.h));
+	if(b.kind != Kinline)
+		return (b, r);
+	p := b.parent;
+	for(; p != nil && p.kind == Kinline; p = p.parent)
+		;
+	if(p == nil)
+		return (nil, r);
+	ok := 0;
+	for(i := 0; i < len p.lines; i++)
+		for(j := 0; j < len p.lines[i].frags; j++) {
+			f := p.lines[i].frags[j];
+			if(f.kind != Fspan || f.box != b)
+				continue;
+			fr := Rect((f.x, f.y), (f.x + f.w, f.y + f.h));
+			if(ok)
+				fr = fr.combine(r);
+			r = fr;
+			ok = 1;
+		}
+	return (p, r);
 }
 
 seenrect(b: ref Box): (int, Rect)
@@ -10196,7 +10386,10 @@ automargins(b: ref Box, cbw: int)
 	else if(rauto)
 		b.mr += free;
 	else if((bj := blockjustify(b)).t0 != Style->ALnormal) {
-		case bj.t0 {
+		if(free < 0 && bj.t1 == 1 && b.parent != nil && b.parent.st.dirrtl) {	# (safe: at the start, there the right)
+			b.ml += free;
+			free = 0;
+		} else case bj.t0 {
 		Style->ALcenter =>
 			if(free >= 0 || bj.t1 != 1) {
 				b.ml += half(free);
@@ -12860,7 +13053,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			sflip := al == Style->ALstretch && wrapr != (!row && st.dirrtl);
 			wmal := 0;	# start or end, the writing mode's, which wrap-reverse leaves (flexbox-align-self-baseline-horiz-008-ref)
 			if(ks.alignself == Style->ALauto)
-				wmal = st.safe & (4 << 4);
+				wmal = st.safe>>16 & (4 << 4);
 			else
 				wmal = ks.safe & (4 << 4);
 			if(wrapr && !wmal) {	# cross-start and cross-end change places too
@@ -12875,7 +13068,7 @@ layflex(l: ref L, b: ref Box, cbw, cbh: int)
 			sfrom := kst;
 			if(kst.alignself == Style->ALauto)
 				sfrom = st;
-			if(!wrapr && st.wmode == Style->WMhtb && sfrom.safe & (4 << 8) && (al == Style->ALstart || al == Style->ALend)) {
+			if(!wrapr && st.wmode == Style->WMhtb && safebits(sfrom, st) & (4 << 8) && (al == Style->ALstart || al == Style->ALend)) {
 				# self-start and self-end: the item's own start across
 				# the line, the bottom of an upward vertical item, the
 				# right of a right-to-left one or of vertical-rl's
@@ -14386,12 +14579,12 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		jfrom := ks;
 		if(ks.justifyself == Style->ALauto)
 			jfrom = st;
-		if(jfrom.safe & 8 << 8)
+		if(safebits(jfrom, st) & 8 << 8)
 			js = selfside(js, st, k, 1);
 		as := ks.alignself;
 		if(as == Style->ALauto)
 			as = st.alignitems;
-		if(ks.alignself != Style->ALauto && ks.safe & 4 << 8 || ks.alignself == Style->ALauto && st.safe & 4 << 8)
+		if(ks.alignself != Style->ALauto && ks.safe & 4 << 8 || ks.alignself == Style->ALauto && st.safe>>16 & 4 << 8)
 			as = selfside(as, st, k, 0);
 		if(isrange(k)) {
 			# a slider has no ratio: normal stretches it, as it does
@@ -14403,7 +14596,7 @@ laygrid(l: ref L, b: ref Box, cbw, cbh: int)
 		}
 		(jsafe, asafe) := (ks.safe & 8, itemsafe(b, k));
 		if(ks.justifyself == Style->ALauto)
-			jsafe = st.safe & 8;
+			jsafe = st.safe>>16 & 8;
 		if(issubgrid(k, 0)) {
 			# its height is its tracks', whatever its properties say (§9.3)
 			imposeh(l, k, ah - k.mt - k.mb, aw, ah);
@@ -17145,7 +17338,7 @@ laylanes(l: ref L, b: ref Box, cbw, cbh: int)
 			if(js == Style->ALauto)
 				js = st.justifyitems;
 			js = flowal(js, trackrev);
-			if(k.w + k.ml + k.mr > aw && (ks.justifyself == Style->ALauto && st.safe & 8 || ks.justifyself != Style->ALauto && ks.safe & 8))
+			if(k.w + k.ml + k.mr > aw && (ks.justifyself == Style->ALauto && st.safe>>16 & 8 || ks.justifyself != Style->ALauto && ks.safe & 8))
 				js = Style->ALstart;	# safe
 			x := ax + k.ml + crossoff(js, aw, k.w + k.ml + k.mr);
 			if(lbside != nil && lbside[i] == 1)
@@ -18409,6 +18602,19 @@ autofixed(t: array of ref Track, a0, a1: int): int
 	return 1;
 }
 
+# the most the tracks spanned may come to with their gaps, each having a
+# definite maximum; -1 if one has not (or a minimum of its content's)
+fixedmaxes(t: array of ref Track, a0, a1, gap: int): real
+{
+	s := 0.0;
+	for(j := a0; j < a1; j++) {
+		if(j >= len t || t[j].hi.kind != Tfixed && t[j].hi.kind != Tpct || t[j].limit < 0.0 || t[j].lo.kind == Tmin || t[j].lo.kind == Tmax)
+			return -1.0;
+		s += t[j].limit;
+	}
+	return s + real (gap * (a1 - a0 - 1));
+}
+
 # whether a grid's rows are all given, each of an auto minimum and a
 # fixed maximum
 rowsautofixed(b: ref Box): int
@@ -19000,11 +19206,14 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 					if(m + k.mt + k.mb < mn)
 						mn = m + k.mt + k.mb;
 				} else if(k.st.minheight.kind == Style->Lpx && k.st.minheight.pct == 0.0 && k.st.height.kind == Style->Lauto &&
-				   k.orth == nil && nspan == 1 && a0 < n && t[a0].lo.kind == Tauto && !issubgrid(k, cols)) {
+				   k.orth == nil && a0 < n && anyautolo(t, a0, a1) && !contentlo(t, a0, a1) && !issubgrid(k, cols)) {
 					# its min-height, where it has one, as columns have it above
 					m := saidmin(k, cols, mn);
-					if(m < mn)
+					if(m >= 0 && m < mn) {
+						if(nspan > 1)
+							mcd = mn - m;
 						mn = m;
+					}
 				}
 			}
 			mn += g.extra;
@@ -19030,8 +19239,8 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				mn -= tr;
 				mx -= tr;
 			}
-			if(nspan == 1 && a0 < n && t[a0].lo.kind == Tauto && (t[a0].hi.kind == Tfixed || t[a0].hi.kind == Tpct) &&
-			   t[a0].limit >= 0.0 && real mn > t[a0].limit && autosized(k, cols) && seethrough(k.st.overflowx) && !g.empty)
+			if(a0 < n && anyautolo(t, a0, a1) && (fm := fixedmaxes(t, a0, a1, gap)) >= 0.0 &&
+			   real mn > fm && autosized(k, cols) && seethrough(k.st.overflowx) && !g.empty && !(nspan > 1 && issubgrid(k, cols)))
 			{
 				# an automatic minimum is clamped by a definite max track
 				# size (§6.6): its content box, its own edges kept
@@ -19039,7 +19248,12 @@ sizetracks(t: array of ref Track, items: array of ref Gi, cols: int, avail, gap:
 				own := k.ml + k.mr + hextra(k);
 				if(!cols)
 					own = k.mt + k.mb + vextra(k);
-				mn = max(int t[a0].limit, own);
+				if((o := k.orth) != nil)	# (written across, they are on the box within, turned: grid-minimum-size-grid-items-025)
+					if(cols)
+						own += vextra(o);
+					else
+						own += hextra(o);
+				mn = max(int fm, own);
 			}
 			# what the spanned tracks already provide
 			have := 0.0;
@@ -19866,7 +20080,7 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 		if(w < 0) {
 			w = 0;
 			cw := colst(k).width;
-			if(cw.kind == Style->Lpx && cw.px == 0.0)
+			if(cw.kind == Style->Lpx && cw.px == 0.0 && cw.pct > 1.0e-9)	# (0% is no share of the table)
 				pc = cw.pct;
 		}
 		hid := k.st.visibility == Style->Vcollapse;
@@ -20431,11 +20645,11 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 			cellhalves(t, c);
 		(cmn, cmx) := contribution(k);
 		ks := k.st;
-		if(ks.width.kind == Style->Lpx && ks.width.pct != 0.0 && ks.width.px == 0.0) {
+		if(ks.width.kind == Style->Lpx && ks.width.pct > 1.0e-9 && ks.width.px == 0.0) {	# (0% is no share of the table)
 			if(one && ks.width.pct > pct[c.c]) {
 				pct[c.c] = ks.width.pct;
 			}
-		} else if(ks.width.kind == Style->Lpx && ks.width.pct == 0.0) {
+		} else if(ks.width.kind == Style->Lpx && ks.width.pct < 1.0e-9) {
 			w := ir(ks.width.px);
 			if(ks.maxwidth.kind == Style->Lpx && ks.maxwidth.pct == 0.0 && ks.maxwidth.px < ks.width.px)
 				w = ir(ks.maxwidth.px);	# a max-width under it limits it, as browsers have a cell's (max-width-applies-to-007)
@@ -21081,7 +21295,7 @@ tableintrinsic1(b: ref Box, widen: int): (int, int)
 		b.fmx = real smx + sumf;
 		b.fgen = laygen;
 	}
-	if(b.st.tablefixed && b.st.width.kind == Style->Lpx && b.st.width.pct > 0.0)
+	if(b.st.tablefixed && b.st.width.kind == Style->Lpx && b.st.width.pct > 1.0e-9)
 		return (smn + hextra(b), Tablemax);	# a fixed table of a percentage width: as wide as can be, as Blink has it (fixed-table-layout-with-percentage-width-in-flex-item)
 	return (smn + hextra(b), smx + hextra(b));
 }
@@ -22041,9 +22255,9 @@ flexspalign(a: ref Abs, k: ref Box, horiz: int): int
 		Style->ALcenter =>
 			return Style->ALcenter;
 		}
-		if(from.safe & 4<<8)
+		if(safebits(from, st) & 4<<8)
 			back = ownstart(k, st, horiz);
-		if(!(from.safe & (4<<4 | 4<<8)) && st.flexwrap == 2)
+		if(!(safebits(from, st) & (4<<4 | 4<<8)) && st.flexwrap == 2)
 			back = !back;
 	}
 	if(end != back)
@@ -22060,15 +22274,23 @@ flexspsafe(a: ref Abs, k: ref Box, horiz: int): int
 	if(main)
 		return fcb.st.safe & 2;
 	if(k.st.alignself == Style->ALauto)
-		return fcb.st.safe & 4;
+		return fcb.st.safe>>16 & 4;
 	return k.st.safe & 4;
+}
+
+# what st says of its own alignment, or, cst its container's, of its items' (Style's St.safe)
+safebits(st, cst: ref Style->St): int
+{
+	if(st == cst)
+		return st.safe >> 16;
+	return st.safe;
 }
 
 # an item's align-self (or its container's align-items) is safe
 itemsafe(b, k: ref Box): int
 {
 	if(k.st.alignself == Style->ALauto)
-		return b.st.safe & 4;
+		return b.st.safe>>16 & 4;
 	return k.st.safe & 4;
 }
 
@@ -22094,12 +22316,12 @@ gridspalign(a: ref Abs, k: ref Box, horiz: int): int
 			al = g.st.justifyitems;
 	}
 	rtl := horiz && g.st.dirrtl;
-	if(horiz && from.safe & (bit << 8) && k.st.dirrtl != g.st.dirrtl)
+	if(horiz && safebits(from, g.st) & (bit << 8) && k.st.dirrtl != g.st.dirrtl)
 		rtl = !rtl;	# self-start and self-end: the item's direction (grid-abspos-staticpos-justify-self-rtl-002)
 	ki := k;
 	if(k.orth != nil)
 		ki = k.orth;
-	if(!horiz && g.st.xposed && from.safe & (bit << 8) && !vert(ki.st.wmode) &&
+	if(!horiz && g.st.xposed && safebits(from, g.st) & (bit << 8) && !vert(ki.st.wmode) &&
 	   (g.st.wmode == Style->WMvrl || g.st.wmode == Style->WMsrl) != ki.st.dirrtl)
 		rtl = !rtl;	# a horizontal item's own start across a vertical grid: its left, the block end of vertical-rl (grid-abspos-staticpos-align-self-vertWM-002)
 	case al {
@@ -23801,21 +24023,23 @@ insetalign(k, c: ref Box, x: int, ap: ref Box): (int, int)
 	(al, bit) := (st.alignself, 4);
 	if(x)
 		(al, bit) = (st.justifyself, 8);
+	(sf, us) := (st.safe, st.unsafe);
 	if(al == Style->ALauto && ap != nil) {
 		st = ap.st;
+		(sf, us) = (st.safe >> 16, st.unsafe >> 16);
 		al = Style->ALnormal;	# (align-items is not for a block container's: align-items-static-position-001)
 		if(x)
 			al = st.justifyitems;
 	}
 	ov := 0;
-	if(st.safe & bit)
+	if(sf & bit)
 		ov = 1;
-	else if(st.unsafe & bit)
+	else if(us & bit)
 		ov = 2;
 	rev := x && c != nil && c.st.dirrtl;
-	if(st.safe & bit << 8) {	# self-start, self-end: its own
+	if(sf & bit << 8) {	# self-start, self-end: its own
 		if(x)
-			rev = k.st.dirrtl;
+			rev = selfin(k, c);
 		else
 			rev = selfover(k, c);
 	}
@@ -23839,6 +24063,17 @@ insetalign(k, c: ref Box, x: int, ap: ref Box): (int, int)
 		return (s, ov);
 	}
 	return (Style->ALnormal, 0);
+}
+
+# whether k's own start along c's lines is the far (right, bottom) end of them
+selfin(k, c: ref Box): int
+{
+	if(k.orth == nil || c == nil)
+		return k.st.dirrtl;
+	ks := k.orth.st;
+	if(vert(ks.wmode))
+		return !lrmode(ks.wmode) && ks.wmode != Style->WMslr;	# its lines' stack is along c's
+	return 0;	# from the top
 }
 
 # whether k's own block or inline start across c's lines is c's block end
@@ -24025,6 +24260,9 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		(aal, aoflow) = insetalign(k, cb, 0, nil);
 	else if(tauto && bauto && !spa && a.flexsp == 0 && a.icb == nil && a.sparent != nil && blockish(a.sparent))
 		(aal, aoflow) = insetalign(k, a.sparent, 0, a.sparent);
+	# stretch, said: whatever it is, a table, an image or a ratio too (Align 3 6.1)
+	jfill := !lauto && !rauto && st.justifyself == Style->ALstretch && st.width.kind == Style->Lauto;
+	afill := !tauto && !bauto && st.alignself == Style->ALstretch && st.height.kind == Style->Lauto;
 	if(mlauto)
 		k.ml = 0;
 	if(mrauto)
@@ -24055,9 +24293,26 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 			avail -= sx - pr.min.x;
 		w = avail - k.ml - k.mr;
 	}
+	if(jfill) {
+		w = max(cbw - left - right - k.ml - k.mr, 0);
+		if(tablebox(k)) {	# (no narrower than its content)
+			(mn, nil) := intrinsic(k);
+			w = max(w, mn - mgs(k));
+		}
+	}
+	if(w < 0 && afill && jal != Style->ALnormal) {	# from the height that gives it
+		edges(k, cbw);
+		fh := cbh - top - bottom - k.mt - k.mb;
+		if(truereplaced(k)) {
+			(rw, rh) := replacedsize(k, cbw, cbh);
+			if(rw > 0 && rh > 0)
+				w = ir(real max(fh - vextra(k), 0) * real rw / real rh) + hextra(k);
+		} else if(st.aspect > 0.0)
+			w = transferred(k, fh);
+	}
 	if(w < 0 && (lauto || rauto || st.aspect > 0.0 && !truereplaced(k)) && (sh := spech(k, st.height, cbh)) >= 0)
 		w = transferred(k, sh);	# (with an aspect ratio its definite height sets its width, whatever the insets: aspect-ratio/abspos-006)
-	else if(w < 0 && (lauto || rauto) && st.height.kind == Style->Lauto && st.aspect > 0.0 && !tauto && !bauto && !truereplaced(k)) {
+	else if(w < 0 && (lauto || rauto) && aal == Style->ALnormal && st.height.kind == Style->Lauto && st.aspect > 0.0 && !tauto && !bauto && !truereplaced(k)) {
 		# its height from the vertical insets, its width from that through the ratio (aspect-ratio/abspos-004)
 		edges(k, cbw);
 		w = transferred(k, cbh - top - bottom - k.mt - k.mb);
@@ -24083,7 +24338,7 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 				# percentage heights see it while it is measured
 				pcthbox = k;
 				pcthval = ih - vextra(k);
-			} else if(st.height.kind == Style->Lauto && !tauto && !bauto) {
+			} else if(st.height.kind == Style->Lauto && !tauto && !bauto && aal == Style->ALnormal) {
 				# as the insets settle it
 				pcthbox = k;
 				pcthval = cbh - top - bottom - k.mt - k.mb - vextra(k);
@@ -24248,13 +24503,28 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 	}
 	if(!lauto && !rauto && !mlauto && !mrauto && jal != Style->ALnormal)
 		x = insetplace(ancc.x, jal, joflow, pr.min.x + left, pr.max.x - right, k.w + k.ml + k.mr, ovr.min.x, ovr.max.x, cb.st.dirrtl) + k.ml;
+	tw := k.w;
 	layblock(l, k, cbw, cbh, nil, 0, 0);
+	if(jfill && tablebox(k) && k.w != tw) {	# a table is as wide as its content else
+		(th, oi, oih) := (k.h, imposed, imposedh);
+		(k.w, imposed, imposedh) = (tw, k, th);
+		layblock(l, k, cbw, th, nil, 0, 0);
+		(imposed, imposedh) = (oi, oih);
+		(k.w, k.h) = (tw, th);
+	}
 	if(bauto)
 		k.h += snapsize(st.top, st.height);
 	h := k.h;
+	if(jfill && !afill && st.height.kind == Style->Lauto && truereplaced(k)) {	# its height from the width it is given
+		(rw, rh) := replacedsize(k, cbw, cbh);
+		if(rw > 0 && rh > 0) {
+			h = clamph(k, ir(real max(k.w - hextra(k), 0) * real rh / real rw) + vextra(k), cbh);
+			imposeh(l, k, h, cbw, cbh);
+		}
+	}
 	# (a table is its content's height: auto margins centre it in what
 	# the insets leave; position-absolute-center-007)
-	if((st.height.kind == Style->Lauto && aal == Style->ALnormal && !truereplaced(k) && !(st.aspect > 0.0) && !tablebox(k) || stretchkw(st.height)) && !tauto && !bauto) {
+	if((st.height.kind == Style->Lauto && aal == Style->ALnormal && !truereplaced(k) && !(st.aspect > 0.0) && !tablebox(k) || afill || stretchkw(st.height)) && !tauto && !bauto) {
 		# (an auto height with a ratio comes from the width: aspect-ratio/abspos-003)
 		# the insets make it definite: laid out again at it, should its
 		# content care (a flex container's items stretch to it:
@@ -24264,7 +24534,7 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		# out at auto (position-absolute-fit-content)
 		if(kwsize(st.maxheight) && h > k.h)
 			h = k.h;
-		if(kwsize(st.minheight) && h < k.h)
+		if((kwsize(st.minheight) || tablebox(k)) && h < k.h)
 			h = k.h;
 		imposeh(l, k, h, cbw, cbh);
 		# a min- or max-height moved it from what the insets leave:
@@ -28689,13 +28959,18 @@ casemap(s: string, t: int, first: int, lang: string): string
 langs: array of string;
 langgen := 0;	# the layout langs is for
 langdoc: ref Doc;
+langset: list of int;	# the nodes langs has
 
 langof(n: int): string
 {
 	if(curdoc == nil)
 		return nil;
 	if(langgen != laygen || langdoc != curdoc || len langs < curdoc.n) {
-		langs = array[curdoc.n] of string;
+		if(len langs < curdoc.n)
+			langs = array[curdoc.n + curdoc.n/8 + 32] of string;
+		else for(; langset != nil; langset = tl langset)
+			langs[hd langset] = nil;
+		langset = nil;
 		langgen = laygen;
 		langdoc = curdoc;
 	}
@@ -28724,6 +28999,7 @@ langof1(n: int): string
 		langs[n] = Nolang;
 	else
 		langs[n] = l;
+	langset = n :: langset;
 	return l;
 }
 
@@ -35946,6 +36222,8 @@ vshift(st: ref St, va: int, a, d: real, parent: ref Typeface): real
 	Style->VAmiddle =>
 		# the middle of the box at half the parent's x-height
 		return (a - d)/2.0 - parent.xheight()/2.0;
+	Style->VAbasemid =>
+		return (a - d)/2.0;
 	Style->VAtexttop or Style->VAtextbottom =>
 		c := 0.0;
 		if(vlines && vert(st.wmode) && st.torient != 2 && st.wmode < Style->WMsrl)

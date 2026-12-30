@@ -431,3 +431,5 @@ tls tls
 legacy legacy
 nn nn
 popup popup
+idna idna
+unorm idna

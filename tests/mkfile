@@ -171,6 +171,7 @@ TARG=\
 	icon_test.dis\
 	animimage_test.dis\
 	icc_test.dis\
+	idna_test.dis\
 	touchgest_test.dis\
 	docengine_test.dis\
 	dossrv_test.dis\
@@ -426,9 +427,11 @@ TARG=\
 	tkrender.dis\
 	charonshot.dis\
 	charonbatch.dis\
+	charon_frames.dis\
 	cowrevert.dis\
 	web_html_test.dis\
 	web_css_test.dis\
+	web_csp_test.dis\
 	web_declared_test.dis\
 	web_style_test.dis\
 	web_page_test.dis\
@@ -782,6 +785,8 @@ SYSMODULES=\
 	mickey.m\
 	legacy.m\
 	icc.m\
+	idna.m\
+	unorm.m\
 	web/mathml.m\
 	animimage.m\
 	csv.m\
@@ -793,6 +798,7 @@ SYSMODULES=\
 	web/declared.m\
 	dialog.m\
 	tkclient.m\
+	web/csp.m\
 
 DISBIN=$ROOT/dis/tests
 

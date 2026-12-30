@@ -24,8 +24,8 @@ Results: outdir/results.txt (one "status path" line per test),
 outdir/summary.txt (per directory), and outdir/index.html, a page of the
 failures side by side.
 """
-import argparse, html, os, re, shutil, subprocess, sys, threading, time
-import functools, http.server, socketserver, urllib.parse, uuid
+import argparse, html, os, re, shutil, subprocess, sys, threading, time, types
+import functools, http.server, importlib.util, socketserver, urllib.parse, uuid
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -274,89 +274,65 @@ def substitute(body, handler):
             return OTHERHOST[0] if other else host
         if k == 'ports' and a1 in ('http', 'ws', 'https', 'wss') and a2 is not None and a2.isdigit() and int(a2) < len(PORTS):
             return str(PORTS[int(a2)])
-        if k == 'GET' and a1 in get:
-            return get[a1]
+        if k == 'GET' and a1 is not None:
+            return get.get(a1, '')
         if k == 'uuid()':
             return str(uuid.uuid4())
         return m.group(0)
     t = body.decode('utf-8', 'surrogateescape')
     t = t.replace('https://{{', 'http://{{')    # (nothing here speaks TLS)
     t = re.sub(r'\{\{\s*(uuid\(\)|\w+)(?:\[([^\]]*)\])?(?:\[([^\]]*)\])?\s*\}\}', one, t)
+    named = {}	# {{$name:what}}, and {{$name}} after it
+
+    def call(m):
+        if m.group(2):
+            named[m.group(1)] = re.sub(r'(\w+(?:\(\))?)(?:\[([^\]]*)\])?(?:\[([^\]]*)\])?', one, m.group(2), count=1)
+        return named.get(m.group(1), m.group(0))
+    t = re.sub(r'\{\{\s*\$(\w+)(?::([^}]*))?\s*\}\}', call, t)
     # (get-host-info.sub.js names the other host itself)
     t = t.replace("('www1.' + ORIGINAL_HOST)", "'" + OTHERHOST[0] + "'")
     return t.encode('utf-8', 'surrogateescape')
 
 
-# A wptserve Python handler (a .py file with main(request, response)),
-# run with as much of wptserve's interface as WPT's handlers use
-class PyHeaders:
-    def __init__(self, pairs=()):
-        self.l = [(bytes_(k).lower(), bytes_(v)) for k, v in pairs]
-
-    def get(self, k, d=None):
-        k = bytes_(k).lower()
-        for a, v in self.l:
-            if a == k:
-                return v
-        return d
-
-    def __getitem__(self, k):
-        v = self.get(k)
-        if v is None:
-            raise KeyError(k)
-        return v
-
-    def __contains__(self, k):
-        return self.get(k) is not None
-
-    def get_list(self, k, d=None):
-        k = bytes_(k).lower()
-        return [v for a, v in self.l if a == k] or d
-
-    def set(self, k, v):
-        k = bytes_(k)
-        self.l = [(a, x) for a, x in self.l if a != k.lower()] + [(k.lower(), bytes_(v))]
-
-    def append(self, k, v):
-        self.l.append((bytes_(k).lower(), bytes_(v)))
-
-    update = None
-
-    def items(self):
-        return list(self.l)
+NAMESOTHER = {}
 
 
-def bytes_(v):
-    if isinstance(v, bytes):
-        return v
-    return str(v).encode('latin-1')
+def namesother(path):
+    if path not in NAMESOTHER:
+        r = False
+        if path.endswith(('.html', '.htm', '.js')):
+            try:
+                with open(path, 'rb') as f:
+                    b = f.read()
+                r = otherhosts(b) != b
+            except OSError:
+                pass
+        NAMESOTHER[path] = r
+    return NAMESOTHER[path]
 
 
-class PyGet(dict):
-    def first(self, k, d=None):
-        v = dict.get(self, bytes_(k))
-        return v[0] if v else d
-
-    def get_list(self, k):
-        return dict.get(self, k, [])
-
-    def get(self, k, d=None):
-        v = dict.get(self, bytes_(k))
-        return v[0] if v else d
-
-    def __getitem__(self, k):
-        return dict.__getitem__(self, bytes_(k))[0]
-
-    def __contains__(self, k):
-        return dict.__contains__(self, bytes_(k))
+# Tests that make another host's name of their own page's by putting one
+# before it ('http://www2.' + location.host), which an address has none
+# of: the other address instead.
+def otherhosts(body):
+    if b'www' not in body:
+        return body
+    here = b'//' + OTHERHOST[0].encode() + b':'
+    body = re.sub(rb'''(["'](?:http:)?)//www\d?\.(["']\s*\+\s*)(?:document\.)?location\.host\b''',
+                  lambda m: m.group(1) + here + m.group(2) + b'location.port', body)
+    return re.sub(rb'''\.replace\((["'])((?:http)?:)//\1,\s*(["'])((?:http)?:)//www\d?\.\3\)''',
+                  b'.replace(/\\/\\/[^:/]+/, "//' + OTHERHOST[0].encode() + b'")', body)
 
 
-# wptserve's stash, where a handler leaves a value for a later request: by
-# a path (the request's own if none is given) and a UUID, taken once
-class PyStash:
+# What wptserve does itself, the server WPT's tests are written for: a .py
+# file run as a handler, ?pipe=, ranges, .asis files, and any method.  Its
+# code is the checkout's own (tools/wptserve), at the commit the tests are
+# of; only the stash, where a handler leaves a value for a later request,
+# is kept here and not in a process of its own.
+class Stash:
     kept, lock = {}, threading.RLock()
 
-    def __init__(self, path):
+    def __init__(self, path, address=None, authkey=None):
         self.path = path
 
     def key(self, k, path):
@@ -377,123 +353,98 @@ class PyStash:
             return self.kept.pop(self.key(key, path), None)
 
 
-class PyServer:
-    def __init__(self, path):
-        self.stash = PyStash(path)
+class Config(dict):
+    """as much of wptserve's configuration as handlers ask for"""
+    def __init__(self):
+        here = {'': '127.0.0.1', 'www': OTHERHOST[0], 'www1': OTHERHOST[0], 'www2': OTHERHOST[0]}
+        self.all_domains = {'': here, 'alt': {k: OTHERHOST[0] for k in here}}
+        super().__init__(browser_host='127.0.0.1', domains=self.all_domains, doc_root=WPTROOT,
+                         ports={k: list(PORTS) for k in ('http', 'https', 'ws', 'wss', 'h2')})
 
 
-class PyRequest:
-    def __init__(self, h, body):
-        path, _, query = h.path.partition('?')
-        self.GET = PyGet()
-        for k, v in urllib.parse.parse_qsl(query, keep_blank_values=True):
-            self.GET.setdefault(k.encode('latin-1', 'replace'), []).append(v.encode('utf-8'))
-        self.headers = PyHeaders(h.headers.items())
-        self.method = h.command
-        self.body = body
-        port = h.server.server_address[1]
-        self.url = 'http://127.0.0.1:%d%s' % (port, h.path)
-        self.url_parts = urllib.parse.urlsplit(self.url)
-        self.POST = PyGet()
-        self.cookies = {}
-        self.server = PyServer(path)
+WPTSERVE = []	# its modules, once loaded
 
 
-class PyWriter:
-    def __init__(self, h):
-        self.h = h
-        self.status = 200
-        self.hdrs = []
-        self.ended = False
-        self.body = []
-
-    def write_status(self, code, msg=None):
-        self.status = code
-
-    def write_header(self, k, v):
-        self.hdrs.append((bytes_(k).decode('latin-1'), bytes_(v).decode('latin-1')))
-
-    def end_headers(self):
-        self.ended = True
-
-    def write(self, b):
-        self.body.append(bytes_(b) if not isinstance(b, str) else b.encode('utf-8'))
-
-    write_content = write
-
-    def flush(self):
-        pass
+def loadsource(name, path):
+    spec = importlib.util.spec_from_file_location(name or 'handler', path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
 
 
-class PyResponse:
-    def __init__(self, h):
-        self.status = 200
-        self.headers = PyHeaders()
-        self.content = None
-        self.add_required_headers = True
-        self.writer = PyWriter(h)
+def wptserve():
+    with TDLOCK:
+        if not WPTSERVE:
+            # (its package without its own server, which wants more)
+            pkg = types.ModuleType('wptserve')
+            pkg.__path__ = [os.path.join(WPTROOT, 'tools/wptserve/wptserve')]
+            sys.modules['wptserve'] = pkg
+            for d in ('third_party/h2', 'third_party/h2/src', 'third_party/hpack', 'third_party/hpack/src',
+                      'third_party/hyperframe', 'third_party/hyperframe/src'):
+                sys.path.append(os.path.join(WPTROOT, 'tools', d))
+            sys.path.append(WPTROOT)  # (some take modules of the suite's own: common.security_features)
+            # (handlers take one function of the wpt command's)
+            for n in ('tools', 'tools.wpt', 'tools.wpt.utils'):
+                sys.modules.setdefault(n, types.ModuleType(n))
+            sys.modules['tools.wpt.utils'].load_source = loadsource
+            from wptserve import handlers, pipes, request, response, stash
+            stash.load_env_config = lambda: (None, None)
+            stash.Stash = Stash
+            request.Server.config = Config()
 
-    def set_error(self, code, msg=''):
-        self.status = code
-        self.content = msg
-
-    def set_cookie(self, *a, **k):
-        pass
-
-
-# wptserve.utils, as handlers import it
-def wptshim():
-    import types
-    if 'wptserve.utils' in sys.modules:
-        return
-    w, u = types.ModuleType('wptserve'), types.ModuleType('wptserve.utils')
-    u.isomorphic_decode = lambda s: s.decode('iso-8859-1') if isinstance(s, bytes) else s
-    u.isomorphic_encode = lambda s: s.encode('iso-8859-1') if isinstance(s, str) else s
-    w.utils = u
-    sys.modules['wptserve'], sys.modules['wptserve.utils'] = w, u
+            def sub(req, resp, escape_type='html'):
+                resp.content = substitute(b''.join(p if isinstance(p, bytes) else p.encode('utf-8')
+                                                   for p in resp.iter_content(read_file=True)), req.h)
+                return resp
+            pipes.Pipeline.pipes['sub'] = sub
+            WPTSERVE[:] = [handlers, request, response]
+    return WPTSERVE
 
 
-def runpy(h, path):
-    wptshim()
-    n = int(h.headers.get('Content-Length') or 0)
-    body = h.rfile.read(n) if n > 0 else b''
-    req, resp = PyRequest(h, body), PyResponse(h)
-    g = {'__file__': path, '__name__': 'wpthandler'}
-    exec(compile(open(path, 'rb').read(), path, 'exec'), g)
-    r = g['main'](req, resp)
-    w = resp.writer
-    if w.ended or w.hdrs:	# it wrote the response itself
-        out = b''.join(w.body)
-        h.send_response(w.status)
-        for k, v in w.hdrs:
-            h.send_header(k, v)
-        h.end_headers()
-        h.wfile.write(out)
-        return
-    status, hdrs, content = resp.status, list(resp.headers.items()), resp.content
-    if isinstance(r, tuple):
-        if len(r) == 3:
-            status, extra, content = r
-        else:
-            extra, content = r
-        hdrs += [(bytes_(k), bytes_(v)) for k, v in extra]
-    elif r is not None:
-        content = r
-    if isinstance(status, tuple):
-        status = status[0]
-    if content is None:
-        content = b''
-    if isinstance(content, str):
-        content = content.encode('utf-8')
-    if isinstance(content, list):
-        content = b''.join(bytes_(c) for c in content)
-    h.send_response(int(status))
-    for k, v in hdrs:
-        if bytes_(k).lower() != b'content-length':
-            h.send_header(bytes_(k).decode('latin-1'), bytes_(v).decode('latin-1'))
-    h.send_header('Content-Length', str(len(content)))
-    h.end_headers()
-    h.wfile.write(content)
+class Router:
+    doc_root = None
+
+
+def servedbywpt(h, path):
+    """the request in h answered as wptserve answers it"""
+    handlers, request, response = wptserve()
+    h.scheme = 'http'
+    h.server.router = Router
+    Router.doc_root = WPTROOT
+    if path.endswith('.py'):
+        how = handlers.PythonScriptHandler(WPTROOT)
+    elif h.command not in ('GET', 'HEAD'):
+        return h.send_error(405)
+    else:
+        how = handlers.as_is_handler if path.endswith('.asis') else handlers.FileHandler(WPTROOT)
+    with request.Request(h) as req:
+        req.h = h
+        resp = response.Response(h, req)
+        try:
+            how(req, resp)
+        except handlers.HTTPException as e:
+            resp.set_error(e.code, str(e))
+        except Exception as e:
+            resp.set_error(500, str(e))
+        if not resp.writer.content_written:
+            resp.write()
+
+
+def sidecar(path, handler):
+    """the headers files beside path say it is sent with: its directory's
+    and its own, one named .sub. with its templates filled in (as
+    wptserve's load_headers)"""
+    r = []
+    for p in (os.path.join(os.path.dirname(path), '__dir__'), path):
+        for e in ('.sub.headers', '.headers'):
+            if os.path.isfile(p + e):
+                with open(p + e, 'rb') as f:
+                    t = f.read()
+                if e == '.sub.headers':
+                    t = substitute(t, handler)
+                r += [l.split(':', 1) for l in t.decode('latin-1').splitlines() if ':' in l]
+                break
+    return r
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -505,11 +456,22 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             return 'application/xhtml+xml'
         return super().guess_type(path)
 
-    def do_POST(self):
+    def __getattr__(self, name):	# (any method a request has)
+        if name.startswith('do_'):
+            return self.do_any
+        raise AttributeError(name)
+
+    def do_any(self):
         path = self.translate_path(self.path.split('?')[0])
-        if path.endswith('.py') and os.path.isfile(path):
-            return runpy(self, path)
-        self.send_error(405)
+        if not os.path.isfile(path):
+            return self.send_error(404)
+        servedbywpt(self, path)
+
+    def do_POST(self):
+        self.do_any()
+
+    def do_HEAD(self):
+        self.do_any()
 
     def testdriver(self, what, key, said=None):
         """tools/ref/testdriver-vendor.js waits here for charonbatch to
@@ -541,33 +503,20 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         m = re.match(r'/_testdriver/(wait|done)/([\w-]+)(?:/([0-9a-f.]*))?$', self.path)
         if m:
             return self.testdriver(m.group(1), m.group(2), m.group(3))
-        # wptserve's ?pipe=status(N) and pipe=header(Name,Value): the
-        # file, with that status and those headers; its FILE.headers
-        # sidecars: the file, with those headers; a .sub. file with its
-        # templates filled in; a .py file run as a handler
+        # what asks for what only wptserve does; a file with a FILE.headers
+        # sidecar: the file, with those headers; a .sub. file with its
+        # templates filled in
         path = self.translate_path(self.path.split('?')[0])
-        if path.endswith('.py') and os.path.isfile(path):
-            try:
-                return runpy(self, path)
-            except Exception as e:
-                return self.send_error(500, str(e))
-        m = re.search(r'[?&]pipe=status\((\d+)\)', self.path)
-        hdrs = []
-        if os.path.isfile(path + '.headers'):
-            with open(path + '.headers') as f:
-                hdrs = [l.split(':', 1) for l in f.read().splitlines() if ':' in l]
-        pipe = re.search(r'[?&]pipe=([^&]*)', self.path)
-        if pipe:
-            for k, v in re.findall(r'header\(([^,()]*),([^()]*)\)', urllib.parse.unquote(pipe.group(1))):
-                hdrs.append((k, v))
-        slow = pipe and re.search(r'trickle\(([^()]*)\)', urllib.parse.unquote(pipe.group(1)))
+        if os.path.isfile(path) and (path.endswith(('.py', '.asis')) or re.search('[?&]pipe=', self.path) or 'Range' in self.headers):
+            return servedbywpt(self, path)
+        hdrs = sidecar(path, self) if os.path.isfile(path) else []
         sub = '.sub.' in os.path.basename(path)
         rendered = path.endswith(('.html', '.htm', '.xht', '.xhtml')) and os.path.isfile(path) and \
             b'TestRendered' in open(path, 'rb').read()
         vendor = self.path.split('?')[0] == '/resources/testdriver-vendor.js'
         if vendor:
             path = os.path.join(ROOT, 'tools/ref/testdriver-vendor.js')
-        elif not m and not hdrs and not rendered and not sub and not slow:
+        elif not hdrs and not rendered and not sub and not namesother(path):
             return super().do_GET()
         try:
             body = open(path, 'rb').read()
@@ -575,9 +524,11 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             return self.send_error(404)
         if sub:
             body = substitute(body, self)
+        if namesother(path):
+            body = otherhosts(body)
         if rendered:
             body = testrendered(body)
-        self.send_response(int(m.group(1)) if m else 200)
+        self.send_response(200)
         ctype = self.guess_type(path)
         for k, v in hdrs:
             if k.strip().lower() == 'content-type':
@@ -587,20 +538,6 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
-        if slow:    # (dN: wait N seconds; N: send so many bytes; rN: the last N of these again)
-            steps = slow.group(1).split(':')
-            again = steps[-1].startswith('r')
-            if again:
-                steps, last = steps[:-1], steps[-(int(steps[-1][1:] or 1) + 1):-1]
-            while body and steps:
-                for s in steps:
-                    if s.startswith('d'):
-                        self.wfile.flush()
-                        time.sleep(float(s[1:]))
-                    elif s:
-                        self.wfile.write(body[:int(s)])
-                        body = body[int(s):]
-                steps = last if again and any(s and s[0] != 'd' for s in last) else None
         self.wfile.write(body)
 
 

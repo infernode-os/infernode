@@ -55,6 +55,7 @@ Css: module
 		icase:	int;		# attribute: [... i]
 		a, b:	int;		# :nth-*(an+b)
 		sub:	cyclic array of ref Sel;	# :is :where :not :has, :nth-*(... of S)
+		asis:	string;		# attribute: its name as written, for what is not HTML; nil where name is that
 	};
 
 	# A complex selector: compounds left to right, with the combinator

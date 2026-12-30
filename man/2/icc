@@ -14,6 +14,11 @@ ofimage: fn(file: array of byte): ref Xform;
 profile: fn(file: array of byte): array of byte;
 tosrgb:  fn(profile: array of byte): ref Xform;
 apply:   fn(x: ref Xform, raw: ref RImagefile->Rawimage);
+
+Ink: adt { ... };
+
+inks:    fn(profile: array of byte): ref Ink;
+inkrgb:  fn(x: ref Ink, c, m, y, k: array of byte);
 .EE
 .SH DESCRIPTION
 A photograph is often in a wider colour space than sRGB, and says so in
@@ -41,6 +46,21 @@ converts the samples of a decoded image
 (see
 .IR imagefile (2)),
 or its colour map, in place.
+.PP
+.B Inks
+returns the way from the four inks of a printer's profile to sRGB, by
+the profile's perceptual table
+.RB ( A2B0 ,
+of 8 or 16 bits), or nil if it is of another kind.
+.B Inkrgb
+makes the samples
+.IR c ,
+.I m
+and
+.I y
+red, green and blue, in place, taking
+.I k
+with them; each is as a JPEG file has it, 255 for no ink.
 .SH EXAMPLE
 An image file's bytes,
 .BR data ,
@@ -56,5 +76,5 @@ if((x := icc->ofimage(data)) != nil)
 .SH SEE ALSO
 .IR imagefile (2)
 .SH BUGS
-Profiles made of lookup tables (printers', some cameras'), grey ones and
+Profiles of light made of lookup tables (some cameras'), grey ones and
 those in AVIF files are not read.

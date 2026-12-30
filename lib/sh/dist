@@ -20,7 +20,7 @@
 # a <{} here: a board has no /fd, which it needs.
 #
 load std
-if {~ $#* 0 1} {echo usage: sh /lib/sh/dist dir 'start | done | status | pause | resume | install tree release [time [list]] | list tree [part ...] | lock | hold | older [time] | passed time' >[1=2]; raise fail:usage}
+if {~ $#* 0 1} {echo usage: sh /lib/sh/dist dir 'start [alone] | done | keep | status | pause | resume | install tree release [time [list]] | list tree [part ...] | lock | hold | older [time] | passed time' >[1=2]; raise fail:usage}
 args=($*); distdir=$1; op=$2; tree=$3; release=$4; time=$5; signed=$6
 # What a machine keeps in the lib it was shipped with, speech models of gigabytes
 # among it: no part of its copies.  distboot leaves it in sight.
@@ -224,8 +224,6 @@ fn points {
 		if {! ftest -d $m && ! mkdir $m} {say mount point $m, which this release has, cannot be made}
 	}
 }
-# a release goes under running programs only where a bind is of a name: the
-# host's own files, and not Windows's, where an open file cannot be removed
 # Copy $1, which nothing runs from, could not be put: if the disk is full it goes, or
 # the machine is left with none for anything else.  After a store's failure it is kept,
 # for what it has not to be fetched again.
@@ -236,7 +234,29 @@ fn full {
 	if {! has want || ! ~ `{wc -c < want} `{echo `{wc -c < new} | awk '{print 8*$1}'}} {say the disk is full; rm -r $1}
 	drop want
 }
-fn replaces {~ $distdir '#U'* && ! ~ $#emuhost^$"emuhost 1Nt}
+# A release goes under running programs where a file put in another's place is
+# that one for whoever has the name bound, and whoever has the old one open keeps
+# it.  That is tried, on files made for it: the first gone leaves a place in the
+# directory for the last to be moved to, where a file is known by its place.
+fn replaces {
+	if {~ $#swaps 0} {
+		swaps=no
+		drop swapat swapgap swap swapnew
+		> swapat; > swapgap; echo old > swap; echo new > swapnew
+		if {has swapnew} {
+			{
+				pctl forkns
+				bind swap swapat
+				rm swapgap
+				mv swapnew swap >[2] /dev/null
+				a=`{cat swapat >[2] /dev/null}; b=`{cat}
+				~ $"a new && ~ $"b old
+			} < swap && {swaps=yes}
+		}
+		drop swapat swapgap swap swapnew
+	}
+	~ $swaps yes
+}
 fn other {if {~ $1 a} {echo b} {echo a}}
 
 # Whether copy $1 can be booted; one that is not its list is dropped.  With no room
@@ -288,15 +308,17 @@ fn start {
 			if {try $c} {r=$c}
 		}
 	}
-	if {~ $#r 0 && replaces && ~ $unchecked no} {
+	# not on a board, whose console waits for this: its first release is had at the
+	# next restart, and those after it as they come
+	if {~ $#r 0 && ! ~ $tree alone && replaces && ~ $unchecked no} {
 		if {put a / shipped ${built}} {> a/ok; r=a}
 	}
 	if {~ $#r 0} {r=none} {points $r}
 	echo $r > run
 }
 
-# Keep what runs in the other copy, to fall back to.  Done as a boot ends, not as a
-# release is installed: by then the file server has long written it to the disk, and
+# Keep what runs in the other copy, to fall back to.  Done after a boot, by a
+# machine that has a watcher before it watches, not as a release is installed: by then the file server has long written it to the disk, and
 # a power cut in an install spoils only what the install wrote.
 fn keep {	# running
 	r=$1; o=`{other $r}
@@ -318,7 +340,7 @@ fn done {
 	r=${read1 run}
 	if {~ $r a b} {covered $r}
 	if {has $r/try1 && has $r/list} {> $r/ok}
-	if {has $r/ok && replaces} {keep $r}
+	if {has $r/ok && ! has from && replaces} {keep $r}	# the watcher's shell does, where there is one
 	if {has $r/ok} {drop $r/try1 $r/try2 $r/try3}
 }
 
@@ -484,7 +506,7 @@ fn status_ {
 	}
 }
 
-if {~ $op start} {start} {~ $op done} {done} {~ $op status} {status_} {~ $op pause} {pause} {~ $op resume} {resume} {~ $op lock} {await} {~ $op hold} {hold} {~ $op install && ! ~ $#release 0} {
+if {~ $op start} {start} {~ $op done} {done} {~ $op status} {status_} {~ $op keep} {r=${read1 run}; if {has $r/ok && replaces} {keep $r}} {~ $op pause} {pause} {~ $op resume} {resume} {~ $op lock} {await} {~ $op hold} {hold} {~ $op install && ! ~ $#release 0} {
 	# by hand, it is the owner's word, as of now
 	if {~ $#time 0} {time=`{date -n}}
 	install $tree $release $time $signed

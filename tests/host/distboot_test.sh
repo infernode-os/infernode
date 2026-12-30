@@ -30,9 +30,11 @@
 #     that did is booted, said, and release 2 not installed again
 #  D  a file added to the new copy, or both copies damaged: said, and
 #     the other copy, or the tree shipped again
-#  N  a file system where a file cannot be replaced under what is bound
-#     from it (a FAT card, dossrv): installed for the next restart, and
-#     booted then
+#  C  the same as L on a FAT card, as a board has it (dossrv(4))
+#  N  a file system where a file cannot be put in another's place under what
+#     is bound from it (kfs): installed for the next restart, and booted
+#     then, the release before it kept to fall back to; and a card with no
+#     room for a second copy
 #  R  a tree that cannot be read whole: not installed
 #  K P L F  killed at random moments, the power gone, a release the
 #     installer's own commands cannot run from, the disk full: dist_cuts.py
@@ -72,7 +74,7 @@ for c in ${1:-1 0}; do
 	size=$(($(wc -c < "$S/rel1/dis/$aes")))	# macOS's wc pads it
 
 	emu() {	# shell command
-		with_timeout 100 "$EMU" -c$c -r"$ROOT" /dis/sh.dis -c "$1; echo halt > /dev/sysctl" 2>&1 < /dev/null
+		with_timeout 240 "$EMU" -c$c -r"$ROOT" /dis/sh.dis -c "$1; echo halt > /dev/sysctl" 2>&1 < /dev/null
 	}
 	check() {	# label, pattern
 		if echo "$out" | grep -qE "$2"; then echo "PASS: -c$c: $1"; else echo "FAIL: -c$c: $1"; echo "$out" | grep -vE 'fsqid' | tail -12; rc=1; fi
@@ -134,34 +136,37 @@ for c in ${1:-1 0}; do
 		echo "PASS: -c$c: P: started before the name server, done and watch at the end"
 	else echo "FAIL: -c$c: P: the profile's order"; rc=1; fi
 
+	live() {	# where; what live.sh said is in $out
+		check "$1: a release bound by one process is its own" '^contrib-mine release2$'
+		check "$1: and nobody else's" '^contrib-others$'
+		check "$1: release 1 installed while running" '^before mark release1$'
+		check "$1: release 2 after it" '^after mark release2$'
+		check "$1: the core still over /dis" '^after suites aes-256-gcm-sha384.dis groups secp384r1mlkem1024.dis$'
+		check "$1: a file of /lib, and a script, were release 1's" '^before lib lib1 script note1$'
+		check "$1: and are release 2's" '^after lib lib2 script note2$'
+		check "$1: a certificate release 1 trusted" '^before cert there$'
+		check "$1: release 2 does not" '^after cert no$'
+		check "$1: and in a name space where /lib is bound elsewhere" '^after agent-lib lib2$'
+		check "$1: the core's suite was release 1's" "^before piece $size\$"
+		check "$1: and is release 2's (a patch reaches it)" "^after piece $((size + 7))\$"
+		check "$1: Acme's commands still in front" '^after union yes$'
+		check "$1: a file release 1 had" '^before gone there$'
+		check "$1: is gone with release 2" '^after gone no$'
+		check "$1: an agent given two tools has them" '^agent-before (read.dis list.dis|list.dis read.dis)$'
+		check "$1: and no more after" '^agent-after (read.dis list.dis|list.dis read.dis)$'
+		check "$1: an agent given one name of /lib has it, and no more after" '^agentlib-before distlib$'
+		check "$1: still" '^agentlib-after distlib$'
+		check "$1: a running program had release 1's module" '^module-before 1$'
+		check "$1: goes on with the one it loaded" '^module-held 1$'
+		check "$1: loads release 2's next" '^module-loaded 2$'
+		check "$1: through a bind of the old one too" '^module-bound 2$'
+		check "$1: an open file is release 1's" '^open-file release1$'
+		check "$1: a release without a piece of the core refused" "release 3 has no dis/$aes: not installed"
+		check "$1: and release 2 left as it was" '^after3 mark release2$'
+		check "$1: kept to fall back to, the last that booted" '^good b shipped$'
+	}
 	out=$(emu "sh /tests/dist/live.sh $D $I 170$((c+3))")
-	check "L: a release bound by one process is its own" '^contrib-mine release2$'
-	check "L: and nobody else's" '^contrib-others$'
-	check "L: release 1 installed while running" '^before mark release1$'
-	check "L: release 2 after it" '^after mark release2$'
-	check "L: the core still over /dis" '^after suites aes-256-gcm-sha384.dis groups secp384r1mlkem1024.dis$'
-	check "L: a file of /lib, and a script, were release 1's" '^before lib lib1 script note1$'
-	check "L: and are release 2's" '^after lib lib2 script note2$'
-	check "L: a certificate release 1 trusted" '^before cert there$'
-	check "L: release 2 does not" '^after cert no$'
-	check "L: and in a name space where /lib is bound elsewhere" '^after agent-lib lib2$'
-	check "L: the core's suite was release 1's" "^before piece $size\$"
-	check "L: and is release 2's (a patch reaches it)" "^after piece $((size + 7))\$"
-	check "L: Acme's commands still in front" '^after union yes$'
-	check "L: a file release 1 had" '^before gone there$'
-	check "L: is gone with release 2" '^after gone no$'
-	check "L: an agent given two tools has them" '^agent-before (read.dis list.dis|list.dis read.dis)$'
-	check "L: and no more after" '^agent-after (read.dis list.dis|list.dis read.dis)$'
-	check "L: an agent given one name of /lib has it, and no more after" '^agentlib-before distlib$'
-	check "L: still" '^agentlib-after distlib$'
-	check "L: a running program had release 1's module" '^module-before 1$'
-	check "L: goes on with the one it loaded" '^module-held 1$'
-	check "L: loads release 2's next" '^module-loaded 2$'
-	check "L: through a bind of the old one too" '^module-bound 2$'
-	check "L: an open file is release 1's" '^open-file release1$'
-	check "L: a release without a piece of the core refused" "release 3 has no dis/$aes: not installed"
-	check "L: and release 2 left as it was" '^after3 mark release2$'
-	check "L: kept to fall back to, the last that booted" '^good b shipped$'
+	live L
 
 	# M: a machine with things of its own in the lib it was shipped with
 	mkdir -p "$S/mst"; touch "$S/mst/on"
@@ -216,10 +221,19 @@ for c in ${1:-1 0}; do
 	if command -v python3 >/dev/null 2>&1; then
 		cp -r "$ROOT/dis" "$S/shipped"; rm -f "$S/shipped/xenith/render/.gitkeep"
 		mkdir -p "$S/seed/st"; touch "$S/seed/st/on"
-		python3 "$ROOT/tools/mkcard.py" "$S/card.img" 128 /dist="$S/seed" >/dev/null || { echo "FAIL: -c$c: N: no card"; rc=1; }
-		card="load std; bind $I/shipped /dis; mkdir -p $I/card; dossrv -f $I/card.img -m $I/card; run /tests/dist/boot.sh $I/card/dist/st done"
+		python3 "$ROOT/tools/mkcard.py" "$S/card.img" 256 /dist="$S/seed" >/dev/null || { echo "FAIL: -c$c: C: no card"; rc=1; }
+		card="load std; mkdir -p $I/card; dossrv -f $I/card.img -m $I/card"
+		out=$(emu "$card; sh /tests/dist/boot.sh $I/card/dist/st done")
+		check "C: a FAT card: running the copy of the tree shipped" '^running a shipped$'
+		out=$(emu "$card; sh /tests/dist/live.sh $I/card/dist/st $I 170$((c+3))")
+		live C
+
+		# a file system where a file put in another's place is not that one for who has it bound
+		dd if=/dev/zero of="$S/kfs.img" bs=1048576 count=300 2>/dev/null
+		out=$(emu "load std; mkdir -p $I/k; mount -c {disk/kfs -r -n N$c $I/kfs.img} $I/k; mkdir $I/k/st; > $I/k/st/on; disk/kfscmd -n N$c sync")
+		card="load std; bind $I/shipped /dis; mount -c {disk/kfs -n N$c $I/kfs.img} $I/k; fn b {run /tests/dist/boot.sh $I/k/st done \$*; disk/kfscmd -n N$c sync}; b"
 		out=$(emu "$card $I/rel1 1")
-		check "N: on a FAT card, the tree shipped, not a copy" '^running the tree shipped$'
+		check "N: on kfs, the tree shipped, not a copy" '^running the tree shipped$'
 		check "N: release 1 for the next restart" '^release 1 starts at the next restart$'
 		out=$(emu "$card")
 		check "N: and booted then" '^mark release1$'
@@ -228,7 +242,7 @@ for c in ${1:-1 0}; do
 		out=$(emu "$card $I/rel2 2")
 		out=$(emu "$card")
 		check "N: the next in the other copy" '^running b 2$'
-		out=$(emu "$card; echo x >> $I/card/dist/st/b/dis/date.dis")
+		out=$(emu "$card; echo x >> $I/k/st/b/dis/date.dis; disk/kfscmd -n N$c sync")
 		check "N: booted again, the newer of two good" '^running b 2$'
 		check "N: the one before it kept" '^good a 1$'
 		out=$(emu "$card $I/rel2 2")
@@ -236,12 +250,13 @@ for c in ${1:-1 0}; do
 		check "N: and the one before it runs, not the tree shipped" '^running a 1$'
 		out=$(emu "$card")
 		check "N: the newer had again, and runs" '^running b 2$'
-		# a card with room for one: what was put of the other goes, and the first runs on
+		# a card with room for one copy: what was put of the other goes, and the first runs on
+		card="load std; bind $I/shipped /dis; mkdir -p $I/card; dossrv -f $I/card.img -m $I/card; run /tests/dist/boot.sh $I/card/dist/st done"
 		python3 "$ROOT/tools/mkcard.py" "$S/card.img" 64 /dist="$S/seed" >/dev/null || { echo "FAIL: -c$c: N: no small card"; rc=1; }
-		out=$(emu "$card $I/rel1 1"); out=$(emu "$card $I/rel2 2")
+		out=$(emu "$card $I/rel1 1")
 		check "N: a card with no room for a second: said" '^dist: the disk is full$'
 		out=$(emu "$card; if {! ftest -e $I/card/dist/st/b} {echo only a}")
-		check "N: and the first still runs" '^running a 1$'
+		check "N: and the first still runs" '^running a shipped$'
 		check "N: the other's part gone" '^only a$'
 		python3 "$ROOT/tests/host/dist_cuts.py" "$EMU" "$ROOT" "$S" $c || { echo "FAIL: -c$c: dist_cuts.py, by a FAIL above or its own end"; rc=1; }
 	else

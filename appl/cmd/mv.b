@@ -98,10 +98,15 @@ mv(from,todir,toelem : string): int
 			sys->fprint(stderr, "mv: can't rename a directory to an existing name\n");
 			return -1;
 		}
-		if(j == 0)
-			hardremove(toname);
+		# a server that puts one file in another's place at once is let: the
+		# name is never without one.  To most it is an error (stat(5))
+		over := j == 0 && (dirt.mode&Sys->DMDIR) == 0;
 		dirt = sys->nulldir;
 		dirt.name=toelem;
+		if(over && sys->wstat(fromname,dirt) >= 0)
+			return 0;
+		if(j == 0)
+			hardremove(toname);
 		if(sys->wstat(fromname,dirt) >= 0)
 			return 0;
 		if(dirb.mode&Sys->DMDIR){

@@ -5,7 +5,7 @@
 # board's osinit:
 #
 #	run /lib/sh/distboot start	# before anything is bound on /dis or /lib
-#	run /lib/sh/distboot start alone	# a board's osinit: no lock, as nothing else runs yet
+#	run /lib/sh/distboot start alone	# a board's osinit: no lock, as nothing else runs yet, and nothing copied
 #	run /lib/sh/distboot done	# at the end: the boot completed
 #	run /lib/sh/distboot watch	# after it: releases as they are published
 #	run /lib/sh/distboot install tree release [time [list]]	# a release, from its tree
@@ -37,7 +37,7 @@ if {ftest -f $distdir/on} {
 		if {! ftest -f /mnt/dist/dis/sh.dis} {
 			if {~ $2 alone} {_dist=''} {sh /lib/sh/dist $distdir lock; _dist=$status}
 			# one that waits runs what the other does, unless its own tree is newer
-			if {if {~ $_dist busy} {! sh /lib/sh/dist $distdir older} {sh /lib/sh/dist $distdir start}} {
+			if {if {~ $_dist busy} {! sh /lib/sh/dist $distdir older} {sh /lib/sh/dist $distdir start $2}} {
 				_dt=`{cat $distdir/run >[2] /dev/null}
 				if {! ~ $_dt a b} {status ''} {
 					_dp='#sdist'^${pid}
@@ -70,6 +70,7 @@ if {ftest -f $distdir/on} {
 			{
 				# this shell is not the one that booted, or found no loopback then
 				if {! ~ $#_dist 1 || ! ~ $_dist ''} {sh /lib/sh/dist $distdir hold}
+				sh /lib/sh/dist $distdir keep
 				sh /lib/sh/distwatch $distdir $_t
 			} >[2] /dev/cons &
 		}

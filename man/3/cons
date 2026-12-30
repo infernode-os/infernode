@@ -416,7 +416,11 @@ The module's exported functions must have the types they had; its data
 is carried over by the list; a call in progress in the old module
 finishes there, or goes on in the new one where the list says its
 function is the same in both.
-A module loaded from another file of the name is left alone.
+Every module loaded from the old file is replaced, by whatever name it was
+loaded; one loaded from another file of the name is left alone.
+A first line that ends in
+.BR loaded ,
+with nothing after it, only asks how many there are of each.
 Nothing is changed unless all of it can be; the error
 .B busy
 means a call into the module is half made, and the write can be made

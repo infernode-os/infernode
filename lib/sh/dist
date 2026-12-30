@@ -318,7 +318,7 @@ fn start {
 	}
 	# not on a board, whose console waits for this: its first release is had at the
 	# next restart, and those after it as they come
-	if {~ $#r 0 && ! ~ $tree alone && replaces && ~ $unchecked no} {
+	if {~ $#r 0 && ! ~ $tree alone && ! ~ $#emuhost 0 && replaces && ~ $unchecked no} {
 		if {put a / shipped ${built}} {> a/ok; r=a}
 	}
 	if {~ $#r 0} {r=none} {points $r}

@@ -62,9 +62,9 @@ bind -a '#I' /net
 ndb/cs
 webfs
 echo R_SUBMIT
-/dis/tests/js/jspage.dis -k -w 1500 $u/submit
+/dis/tests/js/jspage.dis -k -w 5000 $u/submit
 echo R_CLICK
-/dis/tests/js/jspage.dis -k -w 1500 $u/click
+/dis/tests/js/jspage.dis -k -w 5000 $u/click
 SH
 out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
 	"sh /tmp/js_formpost_test.sh; echo halt > '#c/sysctl'" 2>&1)

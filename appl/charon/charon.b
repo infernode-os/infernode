@@ -81,6 +81,8 @@ findtext := "";
 editing: ref Control;	# the text field being typed into, a Tk widget over it; nil when none
 scrx, scry: int;	# the canvas's origin on the screen, as of the last click
 selpending: ref Field;	# a select pressed on, whose menu the release posts
+selin: ref Session;	# the page it is in, the window's or a frame's, and where that is
+selat: Point;
 hoverurl := "";
 hoverc: chan of Point;	# where the pointer is, for the page's own use of it (hovering)
 
@@ -121,6 +123,7 @@ Control: adt {
 	f:	ref Field;
 	w:	string;	# widget path
 	x, y:	int;	# page coordinates
+	s:	ref Session;	# the page the field is in
 };
 
 init(ctxt: ref Draw->Context, argv: list of string)
@@ -919,7 +922,7 @@ action(a: string)
 		}
 		if((f := selpending) != nil) {
 			selpending = nil;
-			postselect(f);
+			postselect(selin, selat, f);
 		}
 	"wheel" =>
 		# two lines a notch, of the box under the pointer that scrolls
@@ -930,17 +933,18 @@ action(a: string)
 			scrollto(scroll + int ns * 2 * LINE);
 	"click" =>
 		(x, y) := xy(rest);
-		n := sess.nodeat(x + scrollx, y + scroll);
+		(in, o) := sess.within(x + scrollx, y + scroll);
+		n := in.nodeat(x + scrollx - o.x, y + scroll - o.y);
 		endedit(1);
 		if(n != 0) {
-			f := fieldat(n);
+			f := fieldat(in, n);
 			if(f != nil && f.disabled)
 				;	# takes no click
 			else if(f != nil && istext(f.kind)) {
 				if(!f.readonly)
-					startedit(f);
+					startedit(in, o, f);
 			} else if(f != nil && f.kind == "select")
-				selpending = f;	# posted when the button comes up: a menu posted on the press goes with the release
+				(selpending, selin, selat) = (f, in, o);	# posted when the button comes up: a menu posted on the press goes with the release
 			else {
 				sess.byperson();
 				sess.press(x + scrollx, y + scroll);
@@ -979,7 +983,7 @@ action(a: string)
 		endedit(1);
 		if(f != nil && f.f.form != 0) {
 			sess.byperson();
-			report(sess.submit(f.f.form, 0));
+			report(f.s.submit(f.f.form, 0));
 			sess.approve(nil);
 		}
 	"cancel" =>
@@ -988,12 +992,12 @@ action(a: string)
 		# an option of a select by its place, not its text: send keeps
 		# Tk's quoting, so a value came back as {Dark}
 		(sn, si) := split(rest);
-		if((f := fieldat(int sn)) != nil) {
+		if(selin != nil && (f := fieldat(selin, int sn)) != nil) {
 			i := int si;
 			for(o := f.options; o != nil && i > 0; o = tl o)
 				i--;
 			if(o != nil)
-				report(sess.set(f.node, (hd o).t0));
+				report(selin.set(f.node, (hd o).t0));
 		}
 	}
 }
@@ -1167,7 +1171,7 @@ nextfield()
 		f := fields[i];
 		if(!istext(f.kind) || f.disabled || f.readonly)
 			continue;
-		(ok, r, nil) := fieldbox(f.node);
+		(ok, r, nil) := fieldbox(sess, (0, 0), f.node);
 		if(!ok || r.dx() == 0 || r.dy() == 0)
 			continue;	# not shown
 		if(first == nil)
@@ -1187,11 +1191,11 @@ nextfield()
 	endedit(1);
 	if(inview == nil)
 		return;
-	(nil, r, nil) := fieldbox(inview.node);
+	(nil, r, nil) := fieldbox(sess, (0, 0), inview.node);
 	if(r.min.y < scroll || r.max.y > scroll + vh)
 		scrollto(r.min.y - vh/3);
 	intoview(r);
-	startedit(inview);
+	startedit(sess, (0, 0), inview);
 }
 
 findkey(k: int)
@@ -1416,9 +1420,9 @@ intoview(r: Rect)
 # borderless, in the field's own colours, laid over its padding box
 # until Enter, Escape or a click elsewhere.
 
-fieldat(n: int): ref Field
+fieldat(s: ref Session, n: int): ref Field
 {
-	fields := sess.fields();
+	fields := s.fields();
 	for(i := 0; i < len fields; i++)
 		if(fields[i].node == n)
 			return fields[i];
@@ -1435,9 +1439,9 @@ istext(kind: string): int
 }
 
 # the node's border box in page coordinates, and the box
-fieldbox(n: int): (int, Rect, ref Layout->Box)
+fieldbox(s: ref Session, o: Point, n: int): (int, Rect, ref Layout->Box)
 {
-	for(l := sess.boxes(n); l != nil; l = tl l) {
+	for(l := s.boxes(n); l != nil; l = tl l) {
 		b := hd l;
 		x := 0;
 		y := 0;
@@ -1445,14 +1449,14 @@ fieldbox(n: int): (int, Rect, ref Layout->Box)
 			x += a.x;
 			y += a.y;
 		}
-		return (1, Rect((x, y), (x + b.w, y + b.h)), b);
+		return (1, Rect((x, y), (x + b.w, y + b.h)).addpt(o), b);
 	}
 	return (0, Rect((0, 0), (0, 0)), nil);
 }
 
-startedit(f: ref Field)
+startedit(s: ref Session, org: Point, f: ref Field)
 {
-	(ok, r, b) := fieldbox(f.node);
+	(ok, r, b) := fieldbox(s, org, f.node);
 	if(!ok)
 		return;
 	# inside the border and padding, as the text is drawn
@@ -1481,7 +1485,7 @@ startedit(f: ref Field)
 	tkc(sys->sprint(".view.c create window %d %d -anchor nw -window %s -width %d -height %d -tags edit",
 		cr.min.x - scrollx, cr.min.y - scroll, w, cr.dx(), cr.dy()));
 	tkc("focus " + w);
-	editing = ref Control(f, w, cr.min.x, cr.min.y);
+	editing = ref Control(f, w, cr.min.x, cr.min.y, s);
 	if(f.kind != "textarea") {
 		# the cursor at the end, the view from the start: set before
 		# the widget had its width, the view scrolled the text away
@@ -1509,7 +1513,7 @@ endedit(keep: int)
 		} else
 			v = tk->cmd(top, c.w + " get");
 		if(v != c.f.value)
-			report(sess.set(c.f.node, v));
+			report(c.s.set(c.f.node, v));
 	}
 	tk->cmd(top, ".view.c delete edit");
 	tk->cmd(top, "destroy " + c.w);
@@ -1518,9 +1522,9 @@ endedit(keep: int)
 }
 
 # a select's options as a menu, under it
-postselect(f: ref Field)
+postselect(s: ref Session, org: Point, f: ref Field)
 {
-	(ok, r, nil) := fieldbox(f.node);
+	(ok, r, nil) := fieldbox(s, org, f.node);
 	if(!ok)
 		return;
 	tk->cmd(top, "destroy .selm");

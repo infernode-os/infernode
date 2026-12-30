@@ -33,6 +33,8 @@ Html: module
 
 	charset:	fn(data: array of byte, transport: string): string;	# the sniffing used by parse
 	declared:	fn(data: array of byte, transport: string): string;	# the same, nil when nothing says
+	enctable:	fn(cs: string): array of int;	# Doc.enc for an encoding
+	encode:	fn(s, cs: string): array of byte;	# s in it, what it has not as &#n; (HTML's form submission)
 	xmlcharset:	fn(data: array of byte, transport: string): string;	# and by parsexml
 	decode:	fn(data: array of byte, cs: string): string;	# from one of those (its byte order mark dropped)
 

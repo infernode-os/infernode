@@ -113,9 +113,12 @@ fixture_paths() {
     "$ROOT/tests/nsaudit-fixtures/$1/paths"
 }
 
-# nsaudit's report less its caps line, which names the directory audited
+# nsaudit's report less its caps line, which names the directory audited,
+# and less what only a live one says: that a grant is not in the tools'
+# name space (no wallet is served here, so /mnt/wallet is not)
 report() {
-  grep -v '^nsaudit=caps' | grep -E '^(authority|reads_fs|writes_fs|violation)=' | sort -u
+  grep -v -e '^nsaudit=caps' -e '^authority=grant_not_effective' -e '^violation=GRANT_NOT_EFFECTIVE' |
+    sed 's/\teffective=no$//' | grep -E '^(authority|reads_fs|writes_fs|violation)=' | sort -u
 }
 
 # live_audit "tools9p args": nsaudit -m against a live /tool

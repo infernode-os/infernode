@@ -34,6 +34,20 @@ Icc: module
 	# the same way, on to Display P3's in place of sRGB's
 	top3:	fn(x: ref Xform): ref Xform;
 
+	# the way from a printer's four inks to sRGB's, by its profile's
+	# table (ICC.1 10.10, 10.11: lut16Type, lut8Type); nil if it is of
+	# another kind
+	Ink: adt {
+		at, frac:	array of array of int;	# an ink's amount: its step in the table, and how far to the next, 0 to 256
+		step:	array of int;	# from a step to the next, by ink; 0 for one that has no next
+		lut:	array of array of int;	# red, green and blue at each, 4 bits of fraction, unclamped
+		n:	int;	# steps an ink has
+	};
+	inks:	fn(profile: array of byte): ref Ink;
+
+	# c, m and y made r, g and b in place; each as a JPEG has it, 255 no ink
+	inkrgb:	fn(x: ref Ink, c, m, y, k: array of byte);
+
 	# an image's samples converted in place, or its colour map's
 	apply:	fn(x: ref Xform, raw: ref RImagefile->Rawimage);
 };

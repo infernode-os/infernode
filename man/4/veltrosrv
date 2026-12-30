@@ -20,10 +20,10 @@ veltrosrv \- the Veltro agent harness, served as files
 ] [
 .B -t
 .IR tool , ...
-] [
+] ... [
 .B -p
 .IR path [: ro | rw ], ...
-] [
+] ... [
 .B -M
 .I mountpoint
 ] [
@@ -155,14 +155,16 @@ prefixed to every provenance record, for example
 .BR activity=0 .
 .TP
 .BI -t " tool,..."
-make the tool server's active set exactly these tools.
+make the tool server's active set exactly these tools.  It may be given
+more than once: each adds to the tools before it.
 .TP
 .BI -p " path,..."
 register each path with the tool server and grant it to the agent.  A
 .B :ro
 or
 .B :rw
-suffix sets the permission.
+suffix sets the permission.  It may be given more than once: each adds
+to the paths before it.
 .TP
 .BI -M " mountpoint"
 mount the operator view at another name.

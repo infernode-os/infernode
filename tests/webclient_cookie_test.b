@@ -251,7 +251,7 @@ testText(t: ref T)
 	for(l := tolines(j.text()); l != nil; l = tl l)
 		t.assertnil(k.add(hd l), "add " + hd l);
 	t.assertseq(k.text(), j.text(), "text/add round trip");
-	t.assertseq(k.header("http://www.example.org/a/"), "x=y 0 0 0 0; said=hello there, world; p=1", "the restored jar's cookies");
+	t.assertseq(k.header("http://www.example.org/a/"), "said=hello there, world; x=y 0 0 0 0; p=1", "the restored jar's cookies");
 	t.assertnil(k.header("http://sub.www.example.org/"), "a host's cookie is still the host's alone");
 
 	# a line for a name sites are registered under is that host's alone

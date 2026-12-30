@@ -21,7 +21,8 @@
 # Then tests/js/pages/svg.html: SMIL's timing and values (smil.js,
 # smil.b), where an svg's shapes and characters are, what is on a stroke;
 # and values.html: images loaded and chosen, computed values and
-# animations part way, dataset, events made; and page.html: a page's
+# animations part way, dataset, events made, what observes sizes and what
+# shows (observers.js) told of each change; and page.html: a page's
 # history (entries made by a script, back, forty addresses in one task),
 # modules that wait, a script whose integrity is not its own refused,
 # clicks on what is turned, round or inert, a form a table is in the way
@@ -46,7 +47,7 @@ store() { find usr/*/lib/charon/store -name local -path '*file*' 2>/dev/null; }
 for f in $(store); do rm -f "$f"; done
 
 out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
-	"jstime=0; /dis/tests/js/jspage.dis -w 2000 file:///tests/js/pages/dom.html file:///tests/js/pages/dom.html; echo halt > '#c/sysctl'" 2>&1)
+	"jstime=0; /dis/tests/js/jspage.dis -w 4000 file:///tests/js/pages/dom.html file:///tests/js/pages/dom.html; echo halt > '#c/sysctl'" 2>&1)
 title=$(echo "$out" | sed -n 's/^title: //p' | sed -n 1p)
 title2=$(echo "$out" | sed -n 's/^title: //p' | sed -n 2p)
 made=$(echo "$out" | grep -c "and making the session's image")
@@ -72,7 +73,7 @@ case "$title/$title2" in
 	fi
 	echo "PASS: dom.html, $title, in a session's first realm and from its image"
 	out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
-		"/dis/tests/js/jspage.dis -w 2500 file:///tests/js/pages/web.html; echo halt > '#c/sysctl'" 2>&1)
+		"/dis/tests/js/jspage.dis -w 6000 file:///tests/js/pages/web.html; echo halt > '#c/sysctl'" 2>&1)
 	title=$(echo "$out" | sed -n 's/^title: //p' | sed -n 1p)
 	case "$title" in
 	"PASS "*)
@@ -83,9 +84,9 @@ case "$title/$title2" in
 		case "$title" in
 		"PASS "*)
 			echo "PASS: ui.html, $title"
-			for page in svg.html values.html page.html; do
+			for page in svg.html values.html page.html apis.html; do
 				out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
-					"/dis/tests/js/jspage.dis -w 4000 file:///tests/js/pages/$page; echo halt > '#c/sysctl'" 2>&1)
+					"/dis/tests/js/jspage.dis -w 15000 file:///tests/js/pages/$page; echo halt > '#c/sysctl'" 2>&1)
 				title=$(echo "$out" | sed -n 's/^title: //p' | sed -n 1p)
 				case "$title" in
 				"PASS "*)

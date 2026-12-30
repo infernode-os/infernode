@@ -75,9 +75,20 @@ tests/charon/grind/jsgaps.py            # beside Chrome's and Edge's
 ```
 
 `results.txt` has a line for each subtest, `messages.txt` what each
-failure said. The gate is the reftests', by subtest. Not run, and
-counted in `summary.txt`: pages that need https, a worker's own page,
-and a person's hand.
+failure said. The gate is the reftests', by subtest. The tests that WPT
+serves over https (`.https.`) are served over http on the loopback,
+which is as trustworthy to a page. Not run, and counted in
+`summary.txt`: pages that need a worker's own page, or a person's hand.
+
+Left as they are, by decision:
+
+- no `Referer` header is sent (the tests that look for one, some 200 of
+  `fetch/api` and most of `referrer-policy`): a site is not told which
+  page a person came from;
+- no touch events or touch input: Charon says it is a desktop browser;
+- characters are placed on whole pixels.
+
+A frame's document and scripts are [CHARON-FRAMES.md](../../docs/CHARON-FRAMES.md)'s.
 
 **The language: test262.** `test262-fetch.sh tmp/test262` checks out the
 commit `test262-commit` pins; `test262.py run tmp/test262` runs it on

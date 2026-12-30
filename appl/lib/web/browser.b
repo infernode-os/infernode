@@ -8,9 +8,11 @@ include "sys.m";
 	sys: Sys;
 include "draw.m";
 	draw: Draw;
-	Point, Rect: import draw;
+	Point, Rect, Display: import draw;
 include "web/dom.m";
 	dom: Dom;
+include "web/csp.m";
+	csp: Csp;
 	Doc: import dom;
 include "web/css.m";
 	css: Css;
@@ -47,6 +49,8 @@ include "keyring.m";
 include "security.m";
 	random: Random;
 include "factotum.m";
+
+include "idna.m";
 	Event: import js;
 
 # how a navigation changes history
@@ -65,6 +69,9 @@ init(d: ref Draw->Display): string
 	sys = load Sys Sys->PATH;
 	draw = load Draw Draw->PATH;
 	dom = load Dom Dom->PATH;
+	csp = load Csp Csp->PATH;
+	if(dom != nil && csp != nil)
+		csp->init(dom);
 	style = load Style Style->PATH;
 	decl = load Declared Declared->PATH;
 	innertext = load Innertext Innertext->PATH;
@@ -88,6 +95,8 @@ init(d: ref Draw->Display): string
 	if(locktick == nil) {
 		locktick = chan of int;
 		spawn lockticker();
+		idnac = chan of Idna;
+		spawn idnaready();
 	}
 	if(jsshared == nil) {
 		jsshared = ref Js->Shared(nil, nil, 0, big 0);
@@ -115,13 +124,13 @@ init(d: ref Draw->Display): string
 	# put things (sticky boxes as last painted, for a click)
 	layout = page->layoutmod();
 	innertext->init(dom, layout->transform);
-	aria->init(dom);
+	aria->init(dom, ariashown);
 	return nil;
 }
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, nil, chan[1] of int, nil, 0, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0), 0, nil, nil, 0, "", 0, 0);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, nil, chan[1] of int, nil, 0, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0), 0, nil, nil, 0, "", 0, 0, nil, nil, 0, nil, nil, nil, nil, 0, nil);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -266,6 +275,8 @@ tellall(s: ref Session, e: string)
 		* =>
 			;	# a listener that does not keep up misses events
 		}
+	if(s.parent != nil)
+		up(s, e);
 }
 
 Session.listen(s: self ref Session): chan of string
@@ -363,6 +374,12 @@ Session.gohistory(s: self ref Session, n: int): string
 		hist = Hback;
 		n = -n;
 	}
+	if(n == 1 && s.frames != nil && (c := lastmoved(s, hist == Hback)) != nil) {
+		unlock(s);
+		if(hist == Hback)
+			return c.gohistory(-1);
+		return c.gohistory(1);
+	}
 	if(n <= 0 || len h < n) {	# (the most negative int is its own negation)
 		unlock(s);
 		if(hist == Hback)
@@ -380,7 +397,9 @@ Session.gohistory(s: self ref Session, n: int): string
 
 Session.reload(s: self ref Session)
 {
-	if(s.url != "")
+	if(s.parent != nil && s.url == s.parent.url)
+		navto(s, "about:srcdoc", "GET", nil, nil, Hreload);
+	else if(s.url != "")
 		navto(s, s.url, "GET", nil, nil, Hreload);
 }
 
@@ -391,7 +410,13 @@ supersede(s: ref Session)
 	s.gen++;
 	if(s.want != nil)
 		s.want.on = 0;
-	s.want = ref Page->Want(1);
+	s.want = ref Page->Want(1, nil, 0, nil, nil);
+	if(s.parent != nil && s.parent.pg != nil) {
+		(s.want.fp, s.want.fe, s.want.over) = (s.parent.pg, s.pnode, overs(s));
+		s.want.from = s.parent.url;
+		if(s.pg != nil)
+			s.want.from = s.url;
+	}
 }
 
 Session.stop(s: self ref Session)
@@ -409,6 +434,8 @@ Session.stop(s: self ref Session)
 # key k typed at what has the page's focus: 1 if the page or its editing took it
 Session.key(s: self ref Session, k, how: int): int
 {
+	if(s.keyf != nil && s.keyf.parent == s)
+		return s.keyf.key(k, how);
 	reply := chan[1] of int;
 	if(s.pg == nil || realmof(s) == nil)
 		return 0;
@@ -445,7 +472,10 @@ Session.close(s: self ref Session)
 	lock(s);
 	old := s.pg;
 	s.pg = nil;
+	fl := s.frames;
+	s.frames = nil;
 	unlock(s);
+	endframes(fl);
 	left(old, nil);
 }
 
@@ -506,6 +536,8 @@ Session.zoom(s: self ref Session, r: real): real
 		}
 	}
 	unlock(s);
+	for(l := s.frames; l != nil; l = tl l)
+		(hd l).s.zoom(r);
 	return r;
 }
 
@@ -555,7 +587,7 @@ nobreaks(u: string): string
 navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int)
 {
 	url = nobreaks(url);
-	if(url == "about:blank")
+	if(url == "about:blank" && s.parent == nil)
 		url = "data:text/html,";
 	# (the page's realm may be stuck holding the lock: it goes first,
 	# unless only the view moves within the page, which keeps it)
@@ -642,11 +674,17 @@ tellhist(r: ref Realm, e: ref Event)
 }
 
 docids := 0;
+navats := 0;
 
 # the history as going from prev, by hist, leaves it; same: to another
 # place in the same document
 history(s: ref Session, prev: string, hist, same: int)
 {
+	if(s.parent != nil && prev != "" && prev == s.parent.url) {	# (a frame's own words have its page's address)
+		prev = "about:blank";
+		if(s.srcdoc != nil)
+			prev = "about:srcdoc";
+	}
 	was := (prev, s.at, s.docid, s.state);
 	(d, st) := (s.docid, "");
 	case hist {
@@ -665,6 +703,7 @@ history(s: ref Session, prev: string, hist, same: int)
 	(s.docid, s.state) = (d, st);
 	case hist {
 	Hnew =>
+		s.navat = ++navats;
 		if(prev != "")
 			s.back = was :: s.back;
 		s.fwd = nil;
@@ -703,7 +742,15 @@ wasat(s: ref Session, hist: int): Point
 
 loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string, body: array of byte, hist: int)
 {
+	if(s.parent != nil && prefix(url, "about:")) {
+		# a page whose words and address are its page's (HTML 7.4.3)
+		(url, method, ctype, body) = ("about:blank", "about", nil, array of byte s.srcdoc);
+	}
 	(pg, err) := gorestricted(url, method, ctype, body, s.width, s.height, 0, want);
+	made: ref Pg;
+	if(method == "about")
+		made = pg;
+	fl: list of ref Frame;
 	ep: ref Pg;
 	if(pg == nil && want.on)	# a page saying so, where the page would have been
 		(ep, nil) = gorestricted(errorpage(url, err), "GET", nil, nil, s.width, s.height, 1, nil);
@@ -724,6 +771,8 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 		old := s.pg;
 		if(ep != nil) {
 			history(s, s.url, hist, 0);
+			fl = s.frames;
+			s.frames = nil;
 			s.pg = ep;
 			s.url = url;	# so that reload tries it again
 			s.title = ep.title;
@@ -732,6 +781,7 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 		}
 		s.status = "error " + err;
 		unlock(s);
+		endframes(fl);
 		left(old, s.pg);
 		event(s, "error " + err);
 		return;
@@ -739,7 +789,11 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 	at := wasat(s, hist);
 	history(s, s.url, hist, 0);
 	old := s.pg;
+	fl = s.frames;
+	s.frames = nil;
+	s.hoverf = s.pressf = s.keyf = nil;
 	s.pg = pg;
+	s.made = made;
 	s.url = pg.url;
 	if((frag := fragment(url)) != nil && fragment(s.url) == nil)
 		s.url += "#" + frag;
@@ -751,16 +805,23 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 	s.at = at;
 	(s.scrollx, s.scroll) = (at.x, at.y);
 	pg.lazy = 1;	# its lazy images as the view comes near them
+	pg.live = 1;
+	if(s.parent != nil && (sf := frameof(s.parent, s.pnode)) != nil)
+		sf.blank = 0;
 	pg.view = at.y;
 	u := s.url;
 	s.status = "loading images " + u;
 	unlock(s);
+	endframes(fl);
 	left(old, pg);
 	event(s, "shown " + u);
 	startrealm(s, g, pg);
 	# the page is up; what it shows comes in behind it
 	{
+		syncframes(s);
 		images(s, g, pg);
+		syncframes(s);	# (as many as the pictures' sizes make room for)
+		awaitframes(s, g);
 		reply := chan[1] of string;
 		spawn laymarked(pg, Lframes, 0, 0, reply);
 		if((e := <-reply) != nil) {
@@ -895,7 +956,7 @@ fetchpics0(s: ref Session, g: int, pg: ref Pg, urls: list of string, n: int)
 	nw := NFETCH;
 	if(nw > n)
 		nw = n;
-	spawn picmarked(s, g, work, res, sizes, nw);
+	spawn picmarked(s, g, pg, work, res, sizes, nw);
 	tick := chan of int;
 	stop := chan[1] of int;
 	spawn ticker(tick, stop);
@@ -924,7 +985,7 @@ picsome(s: ref Session, g: int, pg: ref Pg, urls: list of string)
 		u := hd urls;
 		pic: ref Page->Pic;
 		{
-			(data, ctype, err, final) := page->fetchimage(u);
+			(data, ctype, err, final) := page->fetchimage(pg, u);
 			pic = page->picture(u, data, ctype, err);
 			pic.final = final;
 		} exception e {
@@ -1029,7 +1090,7 @@ installone(pg: ref Pg, batch: list of ref Page->Pic, reply: chan of string)
 	reply <-= err;
 }
 
-picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->Pic, sizes: list of (string, int, int))
+picfetcher(s: ref Session, g: int, pg: ref Pg, work: chan of string, res: chan of ref Page->Pic, sizes: list of (string, int, int))
 {
 	for(;;) alt {
 	u := <-work =>
@@ -1041,7 +1102,7 @@ picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->
 		perr: string;
 		{
 			t0 := sys->millisec();
-			(data, ctype, err, final) := page->fetchimage(u);
+			(data, ctype, err, final) := page->fetchimage(pg, u);
 			t1 := sys->millisec();
 			(mw, mh) := (0, 0);
 			for(sl := sizes; sl != nil; sl = tl sl)
@@ -1081,13 +1142,13 @@ picfetcher(s: ref Session, g: int, work: chan of string, res: chan of ref Page->
 # pictures decoded at once take what they take of the heap, and a
 # refusal is the picture's error, not the browser's or a window's.  If
 # none can be spawned, each picture is counted as not had.
-picmarked(s: ref Session, g: int, work: chan of string, res: chan of ref Page->Pic, sizes: list of (string, int, int), nw: int)
+picmarked(s: ref Session, g: int, pg: ref Pg, work: chan of string, res: chan of ref Page->Pic, sizes: list of (string, int, int), nw: int)
 {
 	markrestricted();
 	n := 0;
 	for(i := 0; i < nw; i++) {
 		{
-			spawn picfetcher(s, g, work, res, sizes);
+			spawn picfetcher(s, g, pg, work, res, sizes);
 			n++;
 		} exception {
 		"*" =>
@@ -1196,7 +1257,7 @@ refresh(s: ref Session, g: int, pg: ref Pg)
 		if(u == "")
 			u = unfrag(pg.url);
 		else
-			u = resolve(d.url, u);
+			u = d.encquery(resolve(d.url, u));
 		spawn refresher(s, g, u, secs);
 		return;
 	}
@@ -1808,7 +1869,7 @@ linksof(d: ref Doc): list of ref Link
 					r = ref Link(n, "-", linktext(d, n)) :: r;
 				continue;
 			}
-			u := resolve(d.url, d.attr(n, "href"));
+			u := d.encquery(resolve(d.url, d.attr(n, "href")));
 			if(lower(scheme(u)) == "javascript") {
 				# a link a script acts on: follow clicks it
 				r = ref Link(n, "-", linktext(d, n)) :: r;
@@ -1821,7 +1882,7 @@ linksof(d: ref Doc): list of ref Link
 			src := d.attr(n, "src");
 			if(src == "")
 				continue;
-			u := resolve(d.url, src);
+			u := d.encquery(resolve(d.url, src));
 			case lower(scheme(u)) {
 			"http" or "https" or "file" =>
 				t := d.attr(n, "title");
@@ -2751,6 +2812,11 @@ Session.submit(s: self ref Session, form, submitter: int): string
 	unlock(s);
 	if(err != nil)
 		return err;
+	tgt := targetname(d, fe, "target");
+	if(submitter > 0 && submitter < d.n && d.hasattr(submitter, "formtarget"))
+		tgt = d.attr(submitter, "formtarget");
+	if(!sandboxlets(s, "allow-forms"))
+		return "form not sent: the frame's sandbox lets it send none";
 	if(r.method == "POST") {
 		if((err = gatecheck(s, r)) != nil)
 			return err;
@@ -2758,11 +2824,11 @@ Session.submit(s: self ref Session, form, submitter: int): string
 			(ctype, body, merr) := multipart(r.fields);
 			if(merr != nil)
 				return "form not sent: " + merr;
-			return navigate(s, r.url, "POST", ctype, body, Hnew);
+			return navigatein(s, tgt, r.url, "POST", ctype, body);
 		}
-		return navigate(s, r.url, "POST", r.enctype, array of byte urlencoded(r.fields), Hnew);
+		return navigatein(s, tgt, r.url, "POST", r.enctype, array of byte urlencoded(r.fields));
 	}
-	return navigate(s, r.url, "GET", nil, nil, Hnew);
+	return navigatein(s, tgt, r.url, "GET", nil, nil);
 }
 
 Session.signin(s: self ref Session, form: int, user: string): string
@@ -3028,7 +3094,7 @@ formreq(d: ref Doc, form, submitter: int, chosen: list of (int, string)): (ref F
 	# §4.10.21.3); resolve leaves an empty reference empty
 	url := d.url;
 	if(action != "")
-		url = resolve(d.url, action);
+		url = d.encquery(resolve(d.url, action));
 	enctype := lower(d.attr(fe, "enctype"));
 	if(submitter > 0 && submitter < d.n && d.hasattr(submitter, "formenctype"))
 		enctype = lower(d.attr(submitter, "formenctype"));
@@ -3251,7 +3317,7 @@ setapproval(s: ref Session, a: string, person: int)
 # carries, issued by request for this request exactly; it is used up.
 gatecheck(s: ref Session, r: ref Formreq): string
 {
-	if(!s.gate)
+	if(!(s = topof(s)).gate)	# (a frame's are the window's)
 		return nil;
 	pid := sys->pctl(0, nil);
 	a := "";
@@ -3629,8 +3695,26 @@ Session.nodeat(s: self ref Session, x, y: int): int
 	return n;
 }
 
+# a press on frame fr of s: what had the focus on s's page has it no more
+unfocus(s: ref Session, fr: ref Frame)
+{
+	if(realmof(s) == nil)
+		return;
+	reply := chan[1] of int;
+	ask(s, ref Event.Press(-fr.node, 0, 0, reply), reply);
+}
+
 Session.hover(s: self ref Session, x, y: int)
 {
+	(fr, fx, fy) := inframe(s, x, y);
+	if((was := s.hoverf) != nil && (fr == nil || fr.s != was)) {
+		s.hoverf = nil;
+		was.hover(-1, -1);
+	}
+	if(fr != nil) {
+		s.hoverf = fr.s;
+		fr.s.hover(fx, fy);
+	}
 	n := 0;
 	if(x >= 0 && y >= 0)
 		n = s.nodeat(x, y);
@@ -3696,6 +3780,18 @@ Session.hover(s: self ref Session, x, y: int)
 
 Session.press(s: self ref Session, x, y: int)
 {
+	if((was := s.pressf) != nil && (x < 0 || y < 0)) {
+		s.pressf = nil;
+		was.press(-1, -1);
+		return;
+	}
+	(fr, fx, fy) := inframe(s, x, y);
+	if(fr != nil) {
+		s.pressf = fr.s;
+		unfocus(s, fr);
+		fr.s.press(fx, fy);
+		return;
+	}
 	n := 0;
 	if(x >= 0 && y >= 0)
 		n = s.nodeat(x, y);
@@ -3786,6 +3882,9 @@ pxof(n: int): int
 
 Session.oncorner(s: self ref Session, x, y: int): int
 {
+	(fr, fx, fy) := inframe(s, x, y);
+	if(fr != nil)
+		return fr.s.oncorner(fx, fy);
 	n := s.nodeat(x, y);
 	if(n <= 0 || !trylock(s, 500))
 		return 0;
@@ -3798,6 +3897,10 @@ Session.oncorner(s: self ref Session, x, y: int): int
 
 Session.drag(s: self ref Session, x, y: int): int
 {
+	if(s.pressf != nil)
+		for(l := s.frames; l != nil; l = tl l)
+			if((hd l).s == s.pressf)
+				return s.pressf.drag(x - (hd l).x + s.pressf.scrollx, y - (hd l).y + s.pressf.scroll);
 	g := s.held;
 	if(g == nil || g.pg != s.pg)
 		return 0;
@@ -3876,10 +3979,20 @@ Session.paint(s: self ref Session, dst: ref Draw->Image, scroll: Point): int
 	# laid out as the page's scripts left the document: here, as a
 	# browser does it for a frame, not after each task that changed it
 	was := s.scroll;
+	if(r == nil && s.parent != nil)
+		r = standin(s);
 	if(r != nil && r.pg == s.pg)
 		laidout(r);
 	holdview(s);
 	scroll.y += s.scroll - was;	# (the window is told: drawn there already)
+	if(s.pg != nil && s.frames != nil) {
+		{
+			paintframes(s, Rect(scroll, scroll.add(dst.r.size())));
+		} exception e {
+		"*" =>
+			fault(s, "painting the frames of", e);
+		}
+	}
 	if(s.pg != nil) {
 		# restricted, as the page is read (Rd): what is turned or
 		# filtered is painted through arrays of its own size, and the
@@ -3893,6 +4006,14 @@ Session.paint(s: self ref Session, dst: ref Draw->Image, scroll: Point): int
 }
 
 Session.advance(s: self ref Session, view: Rect): (Rect, int)
+{
+	(r, wait) := advance0(s, view);
+	if(s.frames != nil)
+		return advanceframes(s, view, r, wait);
+	return (r, wait);
+}
+
+advance0(s: ref Session, view: Rect): (Rect, int)
 {
 	none := Rect((0, 0), (0, 0));
 	if(s.pg == nil || !s.pg.moves() && (s.pg.asks == nil || s.pg.vx == view.min.x && s.pg.vy == view.min.y))
@@ -4094,6 +4215,9 @@ inlinerects(b: ref Box): list of Draw->Rect
 
 Session.linkat(s: self ref Session, x, y: int): string
 {
+	(fr, fx, fy) := inframe(s, x, y);
+	if(fr != nil)
+		return fr.s.linkat(fx, fy);
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
@@ -4104,7 +4228,7 @@ Session.linkat(s: self ref Session, x, y: int): string
 	for(m := n; m > 1; m = d.nodes[m].parent) {
 		nd := d.nodes[m];
 		if(nd.kind == Dom->Element && nd.ns == Dom->HTML && (nd.tag == Dom->Ta || nd.tag == Dom->Tarea) && d.hasattr(m, "href"))
-			return resolve(d.url, d.attr(m, "href"));
+			return d.encquery(resolve(d.url, d.attr(m, "href")));
 	}
 	return nil;
 }
@@ -4433,6 +4557,13 @@ Session.pinned(s: self ref Session): int
 
 Session.clickat(s: self ref Session, x, y: int): string
 {
+	(fr, fx, fy) := inframe(s, x, y);
+	if(fr != nil) {
+		s.keyf = fr.s;
+		unfocus(s, fr);
+		return fr.s.clickat(fx, fy);
+	}
+	s.keyf = nil;
 	return clickon(s, x, y, 0);
 }
 
@@ -4592,7 +4723,7 @@ click0(s: ref Session, n, only: int): string
 	CLlink =>
 		if(lower(scheme(u)) == "javascript")
 			return "javascript: links need a script engine";
-		return navigate(s, u, "GET", nil, nil, Hnew);
+		return navigatein(s, targetname(d, m, "target"), u, "GET", nil, nil);
 	CLcontrol =>
 		return click0(s, m, 1);	# a label's
 	CLset =>
@@ -4641,7 +4772,7 @@ clickdoes(d: ref Doc, n: int): (int, int, string)
 		case nd.tag {
 		Dom->Ta or Dom->Tarea =>
 			if(d.hasattr(m, "href"))
-				return (CLlink, m, resolve(d.url, d.attr(m, "href")));
+				return (CLlink, m, d.encquery(resolve(d.url, d.attr(m, "href"))));
 		Dom->Tlabel =>
 			# for names an id in the label's own tree: a web
 			# component's shadow root has its own ids (JSTOR's
@@ -4805,6 +4936,16 @@ flatparent(d: ref Doc, n: int): int
 	else if(k != Dom->Text)
 		return p;
 	j := 0;	# (bounded: a tree a script is changing)
+	if(d.hasattr(root, "\u0000manual")) {	# (slot.assign()'s)
+		for(e := d.nodes[root].first; e > 0 && e < d.n && j++ < d.n; e = dom->within(d, e, root))
+			if(d.nodes[e].kind == Dom->Element && d.nodes[e].name == "slot") {
+				(nil, gl) := sys->tokenize(d.attr(e, "\u0000assigned"), " ");
+				for(; gl != nil; gl = tl gl)
+					if(int hd gl == n)
+						return e;
+			}
+		return p;
+	}
 	for(c := d.nodes[root].first; c > 0 && c < d.n && j++ < d.n; c = dom->within(d, c, root))
 		if(d.nodes[c].kind == Dom->Element && d.nodes[c].name == "slot" && d.attr(c, "name") == want)
 			return c;
@@ -4944,6 +5085,14 @@ domfile(s: ref Session, pg: ref Pg, n: int, what: string): (string, string)
 resolve(base, rel: string): string
 {
 	return style->resolveurl(base, rel);
+}
+
+# text of element n's, as its styles show it
+ariashown(d: ref Doc, st: ref Style->St, n: int, s: string): string
+{
+	if(st.transform == 0)
+		return s;
+	return layout->transform(s, st.transform, 1, innertext->lang(d, n));
 }
 
 scheme(u: string): string
@@ -5156,6 +5305,7 @@ Canvasreq: adt {
 # What the realm's layouter is asked to do to its page
 Lay: adt {
 	op:	int;
+	pg:	ref Pg;
 	w, h:	int;
 	reply:	chan of string;	# nil, or the exception it raised
 };
@@ -5176,6 +5326,10 @@ Req: adt {
 		op, url, state:	string;
 		n:	int;
 	Loaded =>
+	Frame =>	# frame node sent to url
+		node:	int;
+		url, ctype:	string;
+		body:	array of byte;
 	Pics =>	# images to fetch (askpics)
 		urls:	list of string;
 	Quit =>
@@ -5430,7 +5584,7 @@ workerwait(w: ref Realm)
 
 startrealm(s: ref Session, g: int, pg: ref Pg)
 {
-	if(page->setting("scripts") != "on")
+	if(page->setting("scripts") != "on" || s.parent != nil && (page->setting("framescripts") != "on" || !sandboxlets(s, "allow-scripts")))
 		return;
 	if(!hasscripts(pg.doc)) {
 		event(s, "loaded " + pg.url);	# (nothing is to say so later)
@@ -5522,11 +5676,11 @@ layouter(r: ref Realm)
 		{
 			case q.op {
 			Lupdate =>
-				r.pg.update();
+				q.pg.update();
 			Lrestyle =>
-				r.pg.restyle();
+				q.pg.restyle();
 			Lrelayout =>
-				r.pg.relayout(q.w, q.h);
+				q.pg.relayout(q.w, q.h);
 			}
 		} exception e {
 		"*" =>
@@ -5544,12 +5698,16 @@ layouter(r: ref Realm)
 dolay(s: ref Session, pg: ref Pg, op, w, h: int)
 {
 	r := realmof(s);
-	if(r != nil && r.pg == pg && !r.laygone) {
+	if(r == nil && s.parent != nil && (r = realmof(topof(s))) != nil && r.s.pg == r.pg && !r.laygone)
+		;	# (a frame's: its page's layouter, in the browser's name space)
+	else if(r != nil && r.pg != pg)
+		r = nil;
+	if(r != nil && !r.laygone) {
 		# the answer is kept for its asker: one killed asking (its
 		# realm ended) is answered all the same, and the layouter goes
 		# on (it waited for good to answer no one, and the realm's end
 		# waited for it holding the session's lock)
-		q := ref Lay(op, w, h, chan[1] of string);
+		q := ref Lay(op, pg, w, h, chan[1] of string);
 		r.lay <-= q;
 		layerr(s, pg, <-q.reply);
 		return;
@@ -5646,8 +5804,11 @@ watchdog(r: ref Realm)
 			dropealm(r);
 			return;
 		}
-		if(r.locked && sys->millisec() - r.since > Maxtask) {
-			toconsole(r.pg, sys->sprint("a script ran for %d seconds and was stopped", Maxtask / 1000));
+		most := Maxtask;
+		if(maxtask > 0)
+			most = maxtask;
+		if(r.locked && sys->millisec() - r.since > most) {
+			toconsole(r.pg, sys->sprint("a script ran for %d seconds and was stopped", most / 1000));
 			endrealm(r.s);
 			return;
 		}
@@ -5794,7 +5955,7 @@ runjs(r: ref Realm): string
 	h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url), realmtree(r.pid),
 		hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
 		hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, hbbox, hcanvas,
-		hworker, r.parent != nil, jsshared, hmaysend, hhistory);
+		hworker, r.parent != nil, jsshared, hmaysend, hhistory, hidna, hframe);
 	return pjs->page(h);
 }
 
@@ -5963,7 +6124,7 @@ grants(url: string): list of (string, string, int)
 	# to read: the scripts' own library, and what a layout reads, which
 	# a script asking for a width has made in its name space (a face
 	# that cannot be read there is stood in for from then on)
-	for(l := "/lib/js" :: "/fonts" :: "/lib/web" :: nil; l != nil; l = tl l) {
+	for(l := "/lib/js" :: "/fonts" :: "/lib/web" :: "/lib/bidi" :: nil; l != nil; l = tl l) {
 		(ok, nil) = sys->stat(hd l);
 		if(ok >= 0)
 			g = (hd l, hd l, 0) :: g;
@@ -6028,6 +6189,9 @@ realmof(s: ref Session): ref Realm
 realmbyid(id: int): ref Realm
 {
 	for(l := realms; l != nil; l = tl l)
+		if((hd l).id == id)
+			return hd l;
+	for(l = standins; l != nil; l = tl l)
 		if((hd l).id == id)
 			return hd l;
 	return nil;
@@ -6266,6 +6430,25 @@ realmhelper(r: ref Realm)
 				unlock(s);
 			}
 			event(s, "update");
+			if(r.pg == s.pg) {
+				syncframes(s);
+				if(r.pg.stills != nil && s.status == "done")
+					spawn laymarked(r.pg, Lframes, 0, 0, chan[1] of string);
+			}
+		Frame =>
+			# sent where its page's scripts say, by that page
+			if(r.pg == s.pg && (f := frameof(s, rq.node)) != nil && page->mayload(s.url, rq.url)) {
+				f.lazy = 0;
+				if(rq.ctype == nil) {
+					f.blank = 0;
+					navto(f.s, rq.url, "GET", nil, nil, Hnew);
+				} else if(topof(s).gate)
+					toconsole(r.pg, "a script's post is not sent: a gated session posts only a form the user approved");
+				else {
+					f.blank = 0;
+					navto(f.s, rq.url, "POST", rq.ctype, rq.body, Hnew);
+				}
+			}
 		Pics =>
 			spawn latepics(s, r.g, r.pg, rq.urls);
 		Loaded =>
@@ -6287,7 +6470,7 @@ realmhelper(r: ref Realm)
 				if(sch == "")
 					sch = "file";
 				e = "a page from the network may not open a " + sch + ": address";
-			} else if(rq.method == "POST" && s.gate)
+			} else if(rq.method == "POST" && topof(s).gate)
 				e = "a script's post is not sent: a gated session posts only a form the user approved";
 			else if(rq.method == "POST")
 				e = navigate(s, rq.url, "POST", rq.ctype, rq.body, hist);
@@ -6418,6 +6601,8 @@ resnap(r: ref Realm)
 		}
 	if(!init && root.st.snaptype == 0 && layout->snaptargets(r.pg.doc) == nil)
 		return;
+	if(!init && s.wheelbox.t0 == -1)
+		return;	# (being scrolled: settle has it, once it is still, and a change to the page took it back to where it was)
 	was := r.pg.touched;
 	r.pg.take();
 	{
@@ -6867,6 +7052,7 @@ hfocus(id, n: int)
 	r := realmbyid(id);
 	if(r == nil || n >= r.pg.doc.n)
 		return;
+	d := r.pg.doc;
 	if(n < 0) {	# what is pressed, not what has the focus
 		n = -1 - n;
 		if(n >= r.pg.doc.n || r.pg.env.active == n)
@@ -6878,11 +7064,20 @@ hfocus(id, n: int)
 			restyled(r.pg.doc, ps.owner);
 			(ps.focusn, ps.focus, ps.owner, ps.ring) = (0, "", 0, 0);
 		}
-		if(r.pg.env.focus == n)
+		if((old := r.pg.env.focus) == n)
 			return;
 		r.pg.env.focus = n;
+		# only what the rules say of the two and what they are in:
+		# a page that moves the focus about as it changes was
+		# styled whole each time (an editing test: half its time)
+		(all, l) := style->refocused(d, r.pg.styles, r.pg.env, old, n);
+		if(!all) {
+			d.gen++;
+			for(; l != nil; l = tl l)
+				dom->statechanged(d, hd l);
+			return;
+		}
 	}
-	d := r.pg.doc;
 	d.changed = nil;
 	d.kids = nil;
 	d.nchanged = -1;
@@ -7096,6 +7291,109 @@ hseen1(r: ref Realm, n: int): string
 	return s;
 }
 
+# element n's border and content boxes' widths and heights, where the
+# content is in its padding box, whether its lines run down, its zoom;
+# nothing if it has no box of its own (an inline one's are its lines')
+hsizes(id: int, r: ref Realm, n: int): string
+{
+	laidout(r);
+	s := "";
+	turned := 0;
+	if((cs := r.pg.computed) != nil && n < len cs.st && cs.st[n] != nil)
+		turned = cs.st[n].wmode != Style->WMhtb;
+	r.pg.take();
+	{
+		seenbox = nil;
+		(how, nil, nil, w, h) := hbox1(r, n, 0, 0);
+		if((b := seenbox) != nil && how && b.orth != nil)
+			s = sys->sprint("%d %d %g", w, h, b.st.zoom);	# (its edges are in a turned frame: below)
+		else if(b != nil && how && b.kind != Layout->Kinline) {
+			(cw, ch) := (w - cssn(b.bl + b.br + b.pl + b.pr), h - cssn(b.bt + b.bb + b.pt + b.pb));
+			s = sys->sprint("%d %d %d %d %d %d %d %g", w, h, cw, ch, cssn(b.pl), cssn(b.pt), turned, b.st.zoom);
+		}
+		seenbox = nil;
+	} exception e {
+	"*" =>
+		r.pg.give();
+		raise e;
+	}
+	r.pg.give();
+	(nw, wl) := sys->tokenize(s, " ");
+	if(nw == 3) {
+		e := array[4] of {* => 0.0};
+		p := array[4] of {* => 0.0};
+		side := array[] of {"left", "right", "top", "bottom"};
+		for(i := 0; i < 4; i++) {
+			e[i] = real hcomputed(id, n, "border-" + side[i] + "-width");
+			p[i] = real hcomputed(id, n, "padding-" + side[i]);
+		}
+		z := real hd tl tl wl;
+		(w, h) := (int hd wl, int hd tl wl);
+		s = sys->sprint("%d %d %d %d %d %d %d %g", w, h, w - int ((e[0]+e[1]+p[0]+p[1])*z), h - int ((e[2]+e[3]+p[2]+p[3])*z),
+			int (p[0]*z), int (p[2]*z), turned, z);
+	}
+	return s;
+}
+
+# what an intersection observer sees of element n (observers.js's
+# meeting): w its root, or 0, the root's margins and its scrollers', and
+# a rectangle in n's border box if it is that and not n
+hinter(r: ref Realm, n: int, w: string): string
+{
+	(nf, l) := sys->tokenize(w, " ");
+	if(nf < 17)
+		return "";
+	rn := int hd l;
+	l = tl l;
+	m := array[nf - 1] of real;
+	for(i := 0; i < len m; i++) {
+		m[i] = real hd l;
+		l = tl l;
+	}
+	laidout(r);
+	s := "";
+	r.pg.take();
+	{
+		(sx, sy) := (r.s.scrollx, r.s.scroll);
+		layout->stickscroll(sx, sy);
+		root: ref Layout->Box;
+		seenbox = nil;
+		if(rn > 0) {
+			hbox1(r, rn, 0, 0);
+			root = seenbox;
+			seenbox = nil;
+		}
+		if(rn == 0 || root != nil)
+			hbox1(r, n, 0, 0);
+		if((b := seenbox) != nil) {
+			given: ref Rect;
+			if(len m >= 20) {
+				z := page->dpr();
+				(x, y) := (int (m[16] * z), int (m[17] * z));
+				given = ref Rect((x, y), (x + int (m[18] * z), y + int (m[19] * z)));
+			}
+			(how, a, c, q) := layout->interrect(b, given, root, m[0:8], m[8:16]);
+			if(fixedbox(r.pg.root, b))
+				sx = sy = 0;
+			o := Point(sx, sy);
+			s = string how + rectwords(a.subpt(o)) + rectwords(c.subpt(o)) + rectwords(q.subpt(o));
+		}
+		seenbox = nil;
+		layout->unstick();
+	} exception e {
+	"*" =>
+		r.pg.give();
+		raise e;
+	}
+	r.pg.give();
+	return s;
+}
+
+rectwords(r: Rect): string
+{
+	return sys->sprint(" %d %d %d %d", cssn(r.min.x), cssn(r.min.y), cssn(r.dx()), cssn(r.dy()));
+}
+
 # from n's border box to the window: "a b c d e f", in its px
 hctm(r: ref Realm, n: int): string
 {
@@ -7268,6 +7566,16 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 			cs = html->charset(b8, cs);
 		}
 		return (1, nil, array[] of {html->decode(b8, cs), cs}, nil);
+	"encode" =>	# s: a charset, a newline, text: its bytes in that, a character each
+		for(i := 0; i < len q.s && q.s[i] != '\n'; i++)
+			;
+		if(i == len q.s)
+			return (1, none, nil, nil);
+		e8 := html->encode(q.s[i+1:], q.s[0:i]);
+		es := "";
+		for(j := 0; j < len e8; j++)
+			es[j] = int e8[j];
+		return (1, nil, array[] of {es}, nil);
 	"anchframe" =>
 		# what a box placed by a fallback keeps to, as resize observers are told (Anchor Position 1 6.5)
 		if(layout->anchtries()) {
@@ -7290,7 +7598,7 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 		if(b == nil)
 			return (1, array[] of {0.0}, nil, nil);
 		return (1, array[] of {real b.id}, nil, nil);
-	"draw" or "show" or "free" or "get" or "set" or "png" or "tainted" =>
+	"draw" or "show" or "free" or "get" or "set" or "png" or "jpeg" or "tainted" =>
 		if(len a > 0)
 			b = can->find(int a[0]);
 		if(b == nil)
@@ -7347,6 +7655,10 @@ canvasop(r: ref Realm, can: Canvas, q: ref Canvasreq): (int, array of real, arra
 		if(b.taint)
 			return (0, nil, nil, nil);
 		return (1, none, nil, can->png(b));
+	"jpeg" =>	# id, the quality from 1 to 100
+		if(b.taint)
+			return (0, nil, nil, nil);
+		return (1, none, nil, can->jpeg(b, int a[1]));
 	"pic" =>	# img or svg image node (0: s is an address), w, h an SVG is wanted at, as stored
 		return (1, canvaspic(mine, can, node, int a[1], int a[2], int a[3], q.s), nil, nil);
 	"text" =>	# node, right to left; s: declarations, NUL, the text
@@ -7694,6 +8006,7 @@ hcomputed(id, n: int, prop: string): string
 	d := r.pg.doc;
 	if(n <= 0 || n >= d.n)
 		return "";
+	if(len prop > 1 && prop[0] == 0 && prop[1] >= 'a' && prop[1] <= 's')
 	for(q := list of {"declare ", "property ", "shorthands ", "assemble ", "selector ", "media "}; q != nil; q = tl q)
 		if(prefix(prop, "\u0000" + hd q))
 			return hdeclared((hd q)[0:len hd q - 1], prop[len hd q + 1:]);
@@ -7951,6 +8264,20 @@ hcomputed(id, n: int, prop: string): string
 	asis := prefix(prop, "\u0000asis ");	# as computed, whatever a layout makes of it (typedom.js)
 	if(asis)
 		prop = prop[len "\u0000asis ":];
+	if(asis && prop == "animation-duration") {	# (otherwise() says 0s for auto)
+		styled(r);
+		(nm, t) := r.pg.declared(n, "", prop :: decl->shorthands(prop), 0);
+		v := "auto";
+		if(nm != nil && (nm = decl->name(nm)) != nil) {
+			v = "";
+			(ok, nil, l) := decl->declare(nm, t);
+			for(; ok && l != nil; l = tl l)
+				if((hd l).t0 == prop)
+					v = (hd l).t1;
+		}
+		if(v == "auto")
+			return v;
+	}
 	if(prop == "\u0000transform") {	# its functions (typedom.js)
 		styled(r);
 		return r.pg.transformof(n);
@@ -8068,6 +8395,10 @@ hcomputed(id, n: int, prop: string): string
 		return r.pg.pathabs(d.attr(n, "d"));
 	if(prop == "\u0000seen")	# (dom.js's seenbox)
 		return hseen(id, n);
+	if(prop == "\u0000sizes")	# (observers.js)
+		return hsizes(id, r, n);
+	if(prefix(prop, "\u0000inter "))
+		return hinter(r, n, prop[7:]);
 	if(r.pg.asks != nil)
 		laidout(r);	# (what a scroll timeline drives, by where things are)
 	if(prefix(prop, "\u0000tl ")) {	# a timeline, and a range of it (animate.js's Tline)
@@ -8283,6 +8614,8 @@ hcomputed(id, n: int, prop: string): string
 	(w, h) := (0, 0);
 	if(!ps && prefix(prop, "margin") && (ms := anchored(r, n, st, ps)) != nil)
 		st = ms;	# (a fallback's own, position-try-004)
+	if(!asis && !ps && st != nil && (prefix(prop, "padding-") || prefix(prop, "margin-") || prefix(prop, "inset-")))
+		prop = cssom->physical(st, prop);
 	if((!asis || st != nil && st.anch != 0) && (!ps || st != nil && st.position != Style->Pstatic || prop == "width" || prop == "height") && haslayout(prop) && (u := used(r, n, st, prop, ps)) != nil)
 		return u;
 	case prop {
@@ -8314,7 +8647,12 @@ hcomputed(id, n: int, prop: string): string
 		if((u := cssom->value(st, prop, 0, 0, ps)) != "auto")
 			return u;
 		c := r.pg.computed;
-		if(!ps && c != nil && (q := d.nodes[n].parent) > 0 && q < len c.st && c.st[q] != nil)
+		if(st.display == Style->Dnone)
+			return "0px";
+		q := d.nodes[n].parent;
+		while(!ps && c != nil && q > 0 && q < len c.st && c.st[q] != nil && c.st[q].display == Style->Dcontents)
+			q = d.nodes[q].parent;
+		if(!ps && c != nil && q > 0 && q < len c.st && c.st[q] != nil)
 			case c.st[q].display {
 			Style->Dflex or Style->Dinlineflex or Style->Dgrid or Style->Dinlinegrid or Style->Dgridlanes or Style->Dinlinegridlanes =>
 				return u;
@@ -8390,6 +8728,23 @@ svgport(d: ref Doc, n: int): (real, real)
 	return (w, h);
 }
 
+# a list with commas, each item that is a made b
+swapped(v, a, b: string): string
+{
+	s := "";
+	for((nil, l) := sys->tokenize(v, ","); l != nil; l = tl l) {
+		t := hd l;
+		while(len t > 0 && t[0] == ' ')
+			t = t[1:];
+		if(t == a)
+			t = b;
+		s += ", " + t;
+	}
+	if(s == "")
+		return s;
+	return s[2:];
+}
+
 otherwise(r: ref Realm, id, n: int, st: ref Style->St, pre, prop: string): string
 {
 	which := "";	# (a pseudo-element's name, pre being ::it and a blank)
@@ -8404,6 +8759,23 @@ otherwise(r: ref Realm, id, n: int, st: ref Style->St, pre, prop: string): strin
 		for(i := 0; ll != nil; (i, ll) = (i+1, tl ll))
 			if((a[i] = hcomputed(id, n, pre + hd ll)) == "")
 				return "";
+		if(p == "animation") {
+			# its durations of nothing go unsaid but where there is a delay
+			a[0] = swapped(a[0], "0s", "auto");
+			(nil, tl1) := sys->tokenize(decl->assemble(p, a), ",");
+			s := "";
+			for(; tl1 != nil; tl1 = tl tl1) {
+				t := hd tl1;
+				while(len t > 0 && t[0] == ' ')
+					t = t[1:];
+				if(prefix(t, "auto "))
+					t = "0s " + t[5:];
+				s += ", " + t;
+			}
+			if(s != "")
+				s = s[2:];
+			return s;
+		}
 		return decl->assemble(p, a);
 	}
 	(v, inh) := decl->initial(p);
@@ -8458,6 +8830,8 @@ otherwise(r: ref Realm, id, n: int, st: ref Style->St, pre, prop: string): strin
 		if(len tk == 1 && tk[0].kind == Css->Knumber)
 			return cssom->length(tk[0].n);
 	}
+	if(p == "animation-duration" && hcomputed(id, n, pre + "animation-timeline") == "auto")
+		return swapped(v, "auto", "0s");	# (Animations 2 4.2: as it was before there were timelines)
 	if(p == "stroke-dasharray" && v != "none") {	# (its numbers are px)
 		s := "";
 		tk := css->tokenize(v);
@@ -9141,6 +9515,9 @@ userscrolls(st: ref Style->St): int
 
 Session.wheel(s: self ref Session, x, y, dx, dy: int): int
 {
+	(fr, fx, fy) := inframe(s, x, y);
+	if(fr != nil && wheelframe(s, fr, fx, fy, dx, dy))
+		return 1;
 	n := s.nodeat(x, y);
 	if(n == 0)
 		return 0;
@@ -9242,8 +9619,12 @@ wheel1(s: ref Session, pg: ref Pg, n, px, py, dx, dy: int): int
 settle(s: ref Session, pg: ref Pg, turn: int)
 {
 	sys->sleep(200);
-	if(s.wheeled != turn || s.pg != pg || !trylock(s, 1000))
+	if(s.wheeled != turn)
 		return;
+	if(s.pg != pg || !trylock(s, 1000)) {
+		s.wheelbox = (0, 0, 0);
+		return;
+	}
 	moved := 0;
 	(key, x0, y0) := s.wheelbox;
 	s.wheelbox = (0, 0, 0);
@@ -9372,6 +9753,28 @@ hnavigate(id: int, url: string, replace: int, method, ctype: string, body: array
 	r := realmbyid(id);
 	if(r != nil)
 		request(r, ref Req.Navigate(url, replace, method, ctype, body));
+}
+
+# A host's name in a script's URL, as the DNS has it.  The tables are
+# read as the browser starts (idnaready), not in a realm: its name space
+# has not the modules that read them.
+idnac: chan of Idna;
+
+idnaready()
+{
+	m := load Idna Idna->PATH;
+	if(m != nil && (m->init() != nil || (m->toascii("\u00e9")).t0 == nil))
+		m = nil;
+	for(;;)
+		idnac <-= m;
+}
+
+hidna(host: string): string
+{
+	m := <-idnac;
+	if(m == nil)
+		return nil;
+	return (m->toascii(host)).t0;
 }
 
 # A script's request that is not a GET or HEAD (fetch, XMLHttpRequest,
@@ -9523,3 +9926,5 @@ toconsole(pg: ref Pg, s: string)
 	}
 	pg.console = l;
 }
+
+include "frames.b";

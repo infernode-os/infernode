@@ -296,6 +296,7 @@ Session: adt {
 	approval:	ref Approval;
 	ptext, plog, papprove: list of (int, ref Tmsg.Read);	# parked reads (fid, tm)
 	toolsraw, pathsraw: string;
+	caps:	string;			# what the last nscaps record holds
 	failtool:	string;
 	failcount:	int;
 	failseen:	list of (string, int);	# this turn: a call and its failure, how often
@@ -492,6 +493,21 @@ prov(event, msg: string, payload: array of byte)
 	rc := auditprov->log("veltro", event, msg, payload);
 	if(provrequired && rc != 0)
 		fatal("required provenance write failed");
+}
+
+# The tools and paths the session has now, if they are not those its last
+# nscaps record holds: asked before each turn and before each step's
+# calls, as a grant can be changed while the agent works (tools9p's ctl,
+# whose own record says who changed what).
+newcaps(s: ref Session)
+{
+	if(auditprov == nil && !provrequired)
+		return;
+	ns := s.al->discovernamespace();
+	if(ns == s.caps)
+		return;
+	s.caps = ns;
+	prov("nscaps", sys->sprint("agent=%s", s.llmid), array of byte ns);
 }
 
 # ---- The agent turn (lucibridge's agentturn, as it was) ----
@@ -1537,6 +1553,7 @@ refuse(s: ref Session, step: int, nm, args, why, status: string): string
 
 exectools(s: ref Session, calls: list of (string, string, string), step: int): list of (string, string)
 {
+	newcaps(s);
 	# Pass 1, in order: the call read, say, the gate, a repeat in the batch.
 	results: list of (string, string);	# reversed
 	torun: list of ref Tcall;	# reversed
@@ -1809,6 +1826,7 @@ turn1(s: ref Session, input: string)
 	s.al->dedupreset();	# fresh read-cache per turn
 	s.failseen = nil;
 	s.said = 0;
+	newcaps(s);
 	prov("prompt", sys->sprint("agent=%s", s.llmid), array of byte input);
 
 	# If the tool set changed (via /tool/ctl), reinstall the session's
@@ -2134,7 +2152,9 @@ rolesuffix(s: ref Session): string
 	return suffix;
 }
 
-setsystemprompt(s: ref Session): string
+# Returns what the prompt says of the name space (the tools and paths,
+# several lines) and the prompt.
+setsystemprompt(s: ref Session): (string, string)
 {
 	ns := s.al->discovernamespace();
 	persona := "";
@@ -2168,7 +2188,7 @@ setsystemprompt(s: ref Session): string
 	}
 	sysprompt += suffix;
 	s.al->setsystemprompt("/mnt/llm/" + s.llmid + "/system", sysprompt);
-	return ns + "\n" + sysprompt;
+	return (ns, sysprompt);
 }
 
 # A change to what the model was told at the start.  Before the session's
@@ -2260,7 +2280,7 @@ llmstart(s: ref Session): string
 	if(s.llmfd == nil)
 		return sys->sprint("cannot open %s: %r", askpath);
 
-	nsandprompt := setsystemprompt(s);
+	(ns, sysprompt) := setsystemprompt(s);
 
 	# Anchor every response in the agent's identity: the model's turn is
 	# prefilled with "[Name] ", which agentlib strips on display.
@@ -2277,10 +2297,8 @@ llmstart(s: ref Session): string
 		atype = s.persona;
 	if(atype == "")
 		atype = "default";
-	(ns, sysprompt) := str->splitstrl(nsandprompt, "\n");
-	if(sysprompt != nil)
-		sysprompt = sysprompt[1:];
 	prov("agentstart", sys->sprint("agent=%s agenttype=%s", s.llmid, atype), nil);
+	s.caps = ns;
 	prov("nscaps", sys->sprint("agent=%s", s.llmid), array of byte ns);
 	prov("sysprompt", sys->sprint("agent=%s", s.llmid), array of byte sysprompt);
 	# Straight to the log, not by an event: this is the serving process,
@@ -2309,7 +2327,7 @@ newsession(owner: int): ref Session
 	al->setverbose(verbose);
 	al->settoolmount(toolmount);
 	s := ref Session(nextsid++, al, "", nil, "", "", "", 0, maxsteps, 1,
-		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
+		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
 		-1, 0, chan[1] of int, -1, Hop(0, ""), Hop(0, ""), owner);
 	s.persona = defpersona;
 	# A session keeps a todo list, plans and memory of its own (#1403):
@@ -3111,30 +3129,37 @@ beginturn(s: ref Session, q: list of (int, string))
 }
 
 # What of a response's text the page still lacks, given what streamed.
-# text is the parsed reply (stripped; it may carry the prefill marker the
-# stream never did); streamed is on the page already and cannot be taken
-# back, so the reply is never shown twice: when the two disagree beyond a
-# lost tail, what streamed stands.
+# text is the parsed reply (it may carry the prefill marker, "[Veltro]",
+# that the stream never did); streamed is on the page already and cannot
+# be taken back, so the reply is never shown twice: when the two disagree
+# beyond a lost tail, what streamed stands.  Both are compared without
+# their surrounding blanks and the reply without the marker: compared as
+# they came, a chat-only reply ("ping", then "[Veltro] ping") was shown
+# again whole.
 unstreamed(streamed, text: string): string
 {
 	st := strip(streamed);
 	if(st == "")
 		return text;
-	if(text == st)
+	t := strip(text);
+	marker := "[" + agentname + "]";
+	if(hasprefix(t, marker) && !hasprefix(st, marker))
+		t = strip(t[len marker:]);
+	if(t == st)
 		return "";
-	if(hasprefix(text, st))
-		return text[len st:];
-	if(len text > len st && text[len text - len st:] == st)
+	if(hasprefix(t, st))
+		return t[len st:];
+	if(len t > len st && t[len t - len st:] == st)
 		return "";
 	# They part somewhere: if most of the reply is on the page, it stands
 	# (the rest differs only in what was parsed out of it); otherwise the
 	# stream was not the reply, and the reply follows it.
 	i := 0;
-	while(i < len st && i < len text && st[i] == text[i])
+	while(i < len st && i < len t && st[i] == t[i])
 		i++;
 	if(i >= len st / 2)
 		return "";
-	return "\n" + text;
+	return "\n" + t;
 }
 
 # Where the namespace manifest of the agent on a tool mount goes:
@@ -3756,7 +3781,7 @@ Serve:
 
 usage()
 {
-	sys->fprint(stderr, "usage: veltrosrv [-Av] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-P persona] [-t tools] [-p paths] [-M mountpoint] [-c clientmount]...\n");
+	sys->fprint(stderr, "usage: veltrosrv [-Av] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-P persona] [-t tools]... [-p paths]... [-M mountpoint] [-c clientmount]...\n");
 	raise "fail:usage";
 }
 
@@ -3798,8 +3823,9 @@ init(nil: ref Draw->Context, args: list of string)
 			defpersona = arg->earg();
 			if(!safename(defpersona) || readfile("/lib/veltro/agents/" + defpersona + ".txt") == "")
 				fatal("no such persona: " + defpersona);
-		't' =>	(nil, toolargs) = sys->tokenize(arg->earg(), ",");
-		'p' =>	(nil, pathargs) = sys->tokenize(arg->earg(), ",");
+		# Each -t and -p adds to the ones before it.
+		't' =>	toolargs = addwords(toolargs, arg->earg());
+		'p' =>	pathargs = addwords(pathargs, arg->earg());
 		'M' =>	mountpt = arg->earg();
 		'A' =>	activitystores = 1;
 		'c' =>	clientpts = arg->earg() :: clientpts;
@@ -3943,6 +3969,18 @@ init(nil: ref Draw->Context, args: list of string)
 	fds[1] = nil;
 	if(verbose)
 		sys->fprint(stderr, "veltrosrv: serving %s (tools at %s)\n", mountpt, toolmount);
+}
+
+# l and then the words of s, which commas separate.
+addwords(l: list of string, s: string): list of string
+{
+	(nil, w) := sys->tokenize(s, ",");
+	r: list of string;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	for(; r != nil; r = tl r)
+		w = hd r :: w;
+	return w;
 }
 
 member(l: list of string, s: string): int

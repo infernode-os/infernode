@@ -151,5 +151,26 @@ else
 	fail "wljoin1's failures do not all tell the supplicant, or a successful join does"
 fi
 
+# ifstats asks the firmware its link's channel, rate and signal at most
+# every Linkasked, however many read it, and asks afresh when the link
+# changes: os/init's watch reads ifstats twice every ten seconds and
+# ip/wpa in its loops, for status and essid alone, and each read was
+# three firmware commands on the bus the frames share, each waiting up
+# to five seconds; a Zero 2 W logged "no answer to cmd 12/29/127" with
+# its link stalled for 31 s beside one (#1778)
+awk '/^etherbcmifstat\(/,/^}/' "$SRCFILE" > "$BUILD/ifstat.c"
+nq=$(grep -c 'linkint(ctl, Get' "$BUILD/ifstat.c")
+ns=$(grep -c 'ctl->status = ' "$SRCFILE")
+ni=$(grep -c 'ctl->status = .*;' "$SRCFILE")
+nz=$(grep -c 'ctl->linkms = 0;' "$SRCFILE")
+if [ "$nq" -eq 3 ] && grep -q 'qlock(&ctl->linklock);' "$BUILD/ifstat.c" &&
+   grep -qE 'if\(ctl->linkms == 0 \|\| TK2MS\(MACHP\(0\)->ticks\) - ctl->linkms >= Linkasked\)\{' "$BUILD/ifstat.c" &&
+   [ "$(awk '/ctl->linkms >= Linkasked/{f=1} f&&/linkint\(ctl, Get/{n++} f&&/^\t\t}/{print n; exit}' "$BUILD/ifstat.c")" = 3 ] &&
+   grep -qE 'Linkasked[[:space:]]*=[[:space:]]*[0-9]+' "$SRCFILE" && [ "$ns" -eq "$nz" ]; then
+	pass "ifstats asks the firmware for the link's figures at most every Linkasked, and afresh after each change of link ($nz)"
+else
+	fail "ifstats asks the firmware on every read, or keeps a link's figures across a change ($nq queries; $ns status changes, $nz resets)"
+fi
+
 echo "Passed: $PASSED  Failed: $FAILED"
 [ "$FAILED" -eq 0 ]

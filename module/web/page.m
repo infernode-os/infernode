@@ -81,6 +81,9 @@ Page: module
 		touched:	list of int;	# its scrollers a person or a script has scrolled (Layout->settouched)
 		autos:	list of (int, int, int);	# Layout->autoscrolls, or where scrolled since
 		automoved:	list of int;	# those a layout has scrolled, for its scripts to be told
+		live:	int;	# its frames are pages of their own (Browser's), but for those in stills, which are pictures made here
+		stills:	list of int;
+		ctype:	string;	# what its server, or what made it, said it is
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
@@ -199,8 +202,15 @@ Page: module
 	# Whether a page being loaded is still wanted: its loader's, who
 	# clears on when another takes its place.  Loads have the layout in
 	# turn, and one no longer wanted gives its up (nil: always wanted).
+	# A frame's says who frames it: whose element it is (nil: no frame's),
+	# the addresses of the pages it is in, its own first, and the one that
+	# asks for this page.
 	Want: adt {
 		on:	int;
+		fp:	ref Pg;
+		fe:	int;
+		over:	list of string;
+		from:	string;
 	};
 
 	open:	fn(url: string, width, height: int): (ref Pg, string);
@@ -223,7 +233,7 @@ Page: module
 	picturefor:	fn(url: string, data: array of byte, ctype, err: string, minw, minh: int): ref Pic;
 	fetch:	fn(url: string): (array of byte, string, string);	# (data, content type, error)
 	# fetch, saying an image will do: image/webp first, as browsers do
-	fetchimage:	fn(url: string): (array of byte, string, string, string);	# data, content type, error, and where it came from in the end
+	fetchimage:	fn(p: ref Pg, url: string): (array of byte, string, string, string);	# data, content type, error, and where it came from in the end
 	# the picture img or svg image n shows, or (n 0) the one at u, for a
 	# canvas: its pixels, all of them (an SVG's drawn at w by h, if they
 	# are not 0); as stored, where its EXIF orientation turned it; whether
@@ -237,6 +247,8 @@ Page: module
 	drawnboxes:	fn(p: ref Pg, root: ref Layout->Box, n: int): list of ref Layout->Box;	# and node n's boxes in it
 	drawnroot:	fn(p: ref Pg, n: int): ref Layout->Box;	# the layout of what is in a canvas that draws elements, if n is
 	drawnelement:	fn(p: ref Pg, canvas, n: int, src: array of real): (ref Draw->Image, array of real);	# n, a drawable element in a canvas, painted: what of it src covers (x, y, w, h in its CSS pixels from its border box's corner; nil: its border box, one empty: all it paints near); with its width and height in CSS pixels, how many of the picture's pixels one is, the picture's corner in those, the size the canvas's bitmap is shown at in them, and its mix-blend-mode
+	nearview:	fn(p: ref Pg, y, h: int): int;	# whether what is at y, h tall, is near enough the view to be fetched (loading=lazy)
+	sizeframe:	fn(p: ref Pg, n: int, sub: ref Pg): int;	# p laid out with its frame n as tall as sub, which it shows, if both ask it; whether it was
 	canvasfilter:	fn(p: ref Pg, n: int, decls: string): (string, string);	# the filter as Svgdrawn takes it, and the <filter>s it names
 	canvascolour:	fn(p: ref Pg, n: int, s: string): (int, int, string);	# ok, RGBA, and as it is written if it is of no old kind
 	decodeimage:	fn(data: array of byte, ctype, url: string): ref Draw->Image;

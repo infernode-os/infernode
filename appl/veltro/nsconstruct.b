@@ -563,13 +563,16 @@ staged(path: string, caps: ref Capabilities): int
 	return 0;
 }
 
-# The path grants outside the system's trees (/n/local, and the roots
-# a grant adds), each lent to be read unless its writes are staged.
+# The path grants outside the system's trees (/n/local, what is mounted
+# in /n, and the roots a grant adds), each lent to be read unless its
+# writes are staged.  A tree mounted from another machine is lent too:
+# its server answers as the user of the owner's attach, and would take a
+# write to what was granted to be read.
 lendgrants(caps: ref Capabilities, roots: list of string): string
 {
 	for(p := caps.paths; p != nil; p = tl p) {
 		path := hd p;
-		if(!prefix(path, "/n/local/")) {
+		if(!prefix(path, "/n/local/") && importpath(path) == nil) {
 			(first, nil) := splitfirst(path[1:]);
 			if(!inlist(first, roots))
 				continue;
@@ -773,6 +776,8 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 	# All /n/ entries are capability-driven — never auto-exposed by existence:
 	#   /n/pres-* — caps.xenith != 0
 	#   /n/local  — /n/local/ subpaths in caps.paths
+	#   /n/<name> — a tree mounted there, by a path grant of it or of
+	#               something in it (importpath)
 	# NB: speech9p moved to /mnt/speech (INFR-403); it is a fixed-function
 	# grant of the say and hear tools, narrowed in step 5b.
 	# NB: wallet9p moved to /mnt/wallet (INFR-400); its filtered view is built
@@ -823,9 +828,42 @@ restrictnsx0(caps: ref Capabilities, kind: int, auditreq: int, owner: int): stri
 		for(ns := nallow; ns != nil; ns = tl ns)
 			if(hd ns != "local" && notmount("/n/" + hd ns))
 				services = "/n/" + hd ns :: services;
+
+		# Trees granted by path: another machine's files, a card.  They
+		# are lent with the other path grants (lendgrants), so they are
+		# not services, which are given to be written.
+		imports, inames: list of string;
+		for(ip := caps.paths; ip != nil; ip = tl ip) {
+			sub := importpath(hd ip);
+			# One that is not there now (its connection gone, say) is
+			# left out: a view cannot be made of it, and every call of
+			# every tool failed for it.
+			if(sub == nil || sys->stat(hd ip).t0 < 0)
+				continue;
+			imports = sub :: imports;
+			(first, nil) := splitfirst(sub);
+			if(!inlist(first, inames))
+				inames = first :: inames;
+		}
+		for(il := inames; il != nil; il = tl il)
+			nallow = hd il :: nallow;
 		err = restrictdir("/n", nallow, 0);
 		if(err != nil)
 			return sys->sprint("restrict /n: %s", err);
+
+		# Each cut down to what was granted of it.  One that is an
+		# Inferno root (a board's card, another machine's /) has homes
+		# in it, whose credentials are hidden as this machine's are.
+		for(il = inames; il != nil; il = tl il) {
+			top := "/n/" + hd il;
+			subs := filterpaths(imports, hd il + "/");
+			if(subs != nil)
+				err = restrictpath(top, subs);
+			if(err == nil)
+				err = hideusercredentials(top + "/usr");
+			if(err != nil)
+				return sys->sprint("restrict %s: %s", top, err);
+		}
 
 		# Drill down /n/local to only the granted paths
 		if(localpaths != nil) {
@@ -1781,6 +1819,22 @@ filterpaths(paths: list of string, prefix: string): list of string
 			result = p[plen:] :: result;
 	}
 	return result;
+}
+
+# A path grant of a tree mounted in /n, or of something in one, as a
+# name relative to /n; nil if path is not one.  /n/local (the host's
+# files) has rules of its own, and the task board and Xenith's pres-*
+# files come with a tool or with Xenith, never by a path.  In any case of
+# the name: on a host whose file names fold case /n/Local is /n/local.
+importpath(path: string): string
+{
+	if(len path <= 3 || path[0:3] != "/n/")
+		return nil;
+	(first, nil) := splitfirst(path[3:]);
+	first = asciilower(first);
+	if(first == "" || first == "local" || first == "dashboard" || prefix(first, "pres-"))
+		return nil;
+	return path[3:];
 }
 
 # Restrict /n/local to only the granted host paths.

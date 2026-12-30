@@ -291,6 +291,26 @@ alignments := array[] of {
 };
 
 # an alignment; bit: its place in St.safe
+# font settings, given last first, in the order of their tags, the last
+# said of each (Fonts 4 6.12, 8.2)
+bytag(l: list of (string, real)): list of (string, real)
+{
+	r: list of (string, real);
+	for(; l != nil; l = tl l) {
+		(t, v) := hd l;
+		a, b: list of (string, real);
+		for(b = r; b != nil && (hd b).t0 < t; b = tl b)
+			a = hd b :: a;
+		if(b != nil && (hd b).t0 == t)
+			continue;
+		b = (t, v) :: b;
+		for(; a != nil; a = tl a)
+			b = hd a :: b;
+		r = b;
+	}
+	return r;
+}
+
 alignment(st: ref St, a, bit: int): string
 {
 	s := pick1(alignments, a);
@@ -319,8 +339,21 @@ toks(v: array of ref Css->Tok, none: string): string
 	s := "";
 	for(i := 0; i < len v; i++)
 		if(v[i].kind != Css->Kws)
-			s += " " + css->tostring(v[i:i+1]);	# (a name and its number apart, whether the blank was kept or not)
+			s += " " + tight(css->tostring(v[i:i+1]));	# (a name and its number apart, whether the blank was kept or not)
 	return s[1:];
+}
+
+# with no blank before a comma, unless there are strings in it
+tight(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++) {
+		if(s[i] == '"')
+			return s;
+		if(s[i] != ' ' || i+1 >= len s || s[i+1] != ',')
+			r[len r] = s[i];
+	}
+	return r;
 }
 
 small(s: string): string
@@ -748,6 +781,11 @@ turn(t: ref Style->Tf): string
 		return "x " + d;
 	if(x == 0.0 && z == 0.0 && y > 0.0)
 		return "y " + d;
+	m := num(-t.v[len t.v - 1] * 180.0 / Math->Pi) + "deg";
+	if(y == 0.0 && z == 0.0 && x < 0.0)
+		return "x " + m;
+	if(x == 0.0 && z == 0.0 && y < 0.0)
+		return "y " + m;
 	return num(x) + " " + num(y) + " " + num(z) + " " + d;
 }
 
@@ -983,7 +1021,7 @@ gridline(g: Style->Gline): string
 	if(g.name != nil) {
 		if(s != "")
 			s += " ";
-		s += g.name;
+		s += css->tostring(array[] of {ref Css->Tok(Css->Kident, g.name, 0.0, 0, nil)});
 	}
 	if(s == "")
 		return "auto";
@@ -1021,6 +1059,10 @@ decoline(d: int): string
 
 contains(c: int): string
 {
+	case c {
+	Style->CTsize|Style->CTlayout|Style->CTstyle|Style->CTpaint =>	return "strict";
+	Style->CTlayout|Style->CTstyle|Style->CTpaint =>	return "content";
+	}
 	s := "";
 	if(c & Style->CTsize)
 		s += " size";
@@ -1443,8 +1485,20 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		}
 		return pick1(displays, st.display);
 	"position" =>	return pick1(positions, st.position);
-	"float" =>	return pick1(floats, st.float);
-	"clear" =>	return pick1(clears, st.clear);
+	"float" =>
+		if(st.flog & 16 && st.float != Style->Fnone) {
+			if((st.float == Style->Fright) ^ (st.flog & 4) != 0)
+				return "inline-end";
+			return "inline-start";
+		}
+		return pick1(floats, st.float);
+	"clear" =>
+		if(st.flog & 32 && (st.clear == Style->Cleft || st.clear == Style->Cright)) {
+			if((st.clear == Style->Cright) ^ (st.flog & 4) != 0)
+				return "inline-end";
+			return "inline-start";
+		}
+		return pick1(clears, st.clear);
 	"box-sizing" =>
 		if(st.borderbox)
 			return "border-box";
@@ -1563,6 +1617,8 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"font-size" =>	return length(st.fontsize);
 	"font-weight" =>	return num(real st.weight + st.wfrac);
 	"font-style" =>
+		if(st.fontstyle == Style->FSoblique && st.slant == 0.0)
+			return "normal";	# (Fonts 4 2.4)
 		if(st.fontstyle == Style->FSoblique && st.slant != 14.0)
 			return "oblique " + num(st.slant) + "deg";
 		return pick1(fontstyles, st.fontstyle);
@@ -1598,8 +1654,11 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.ffs == nil)
 			return "normal";
 		s := "";
-		for(l := st.ffs; l != nil; l = tl l) {
-			(t, v) := hd l;
+		fl: list of (string, real);
+		for(l := st.ffs; l != nil; l = tl l)
+			fl = ((hd l).t0, real (hd l).t1) :: fl;
+		for(fl = bytag(fl); fl != nil; fl = tl fl) {
+			(t, v) := ((hd fl).t0, int (hd fl).t1);
 			s += ", \"" + t + "\"";
 			if(v != 1)
 				s += " " + string v;
@@ -1609,8 +1668,11 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.fontvars == nil)
 			return "normal";
 		s := "";
-		for(l := st.fontvars; l != nil; l = tl l) {
-			(t, v) := hd l;
+		vl: list of (string, real);
+		for(l := st.fontvars; l != nil; l = tl l)
+			vl = hd l :: vl;
+		for(vl = bytag(vl); vl != nil; vl = tl vl) {
+			(t, v) := hd vl;
 			s += ", \"" + t + "\" " + num(v);
 		}
 		return s[2:];
@@ -1677,13 +1739,15 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"line-break" =>
 		if(st.breakall == 2)
 			return "anywhere";
-		return pick1(array[] of {"auto", "loose", "strict"}, st.lbmode);
+		return pick1(array[] of {"auto", "loose", "strict", "normal"}, st.lbmode);
 	"hyphens" =>	return pick1(array[] of {"none", "manual", "auto"}, st.hyphens);
 	"hyphenate-character" =>
 		if(st.hyphenchar == "\u2010")
 			return "auto";
 		return "\"" + st.hyphenchar + "\"";
 	"text-overflow" =>
+		if(st.ellipsis == 2)
+			return "\"\"";
 		if(st.ellipsistext != nil && st.ellipsistext != "\u2026")
 			return "\"" + st.ellipsistext + "\"";
 		if(st.ellipsis)
@@ -1771,6 +1835,8 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		if(st.tu.shape == 0)
 			return "\"" + st.tu.mark + "\"";
 		r := pick1(array[] of {"", "dot", "circle", "double-circle", "triangle", "sesame", "circle"}, st.tu.shape & ~Style->EMopen);
+		if((st.tu.shape & ~Style->EMopen) == 6 && st.wmode != Style->WMhtb)
+			r = "sesame";	# (its shape not said)
 		if(st.tu.shape & Style->EMopen)
 			r = "open " + r;
 		return r;
@@ -1793,17 +1859,21 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return "ltr";
 	"unicode-bidi" =>	return pick1(bidis, st.unicodebidi);
 	"tab-size" =>
-		if(st.tabsize < 0.0)
+		if(math->copysign(1.0, st.tabsize) < 0.0)	# (a length, 0px too)
 			return length(-st.tabsize);
 		return num(st.tabsize);
 	"vertical-align" =>
 		if(st.valign == Style->VAlen)
 			return lenstr(st.vasaid);
+		if(st.valign == Style->VAbasemid)
+			return "-webkit-baseline-middle";
 		return pick1(valigns, st.valign);
 	"list-style-type" =>
 		for(i := 0; i < len st.liststyle; i++)
 			if(st.liststyle[i] == 1)
 				return st.liststyle[0:i];	# (less the scope it is used in)
+		if(st.liststyle != nil && st.liststyle[0] == '"')
+			return css->tostring(array[] of {ref Css->Tok(Css->Kstring, st.liststyle[1:], 0.0, 0, nil)});
 		return st.liststyle;
 	"list-style-position" =>
 		if(st.listinside)
@@ -1930,9 +2000,13 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return lenstr(st.spadding[sideof(p)]);
 	"justify-content" =>	return alignment(st, st.justifycontent, 2);
 	"align-content" =>	return alignment(st, st.aligncontent, 1);
-	"align-items" =>	return alignment(st, st.alignitems, 4);
+	"align-items" =>	return alignment(st, st.alignitems, 4 << 16);
 	"align-self" =>	return alignment(st, st.alignself, 4);
-	"justify-items" =>	return alignment(st, st.justifyitems, 8);
+	"justify-items" =>
+		s := alignment(st, st.justifyitems, 8 << 16);
+		if(st.safe & 16r2000)
+			s = "legacy " + s;
+		return s;
 	"justify-self" =>	return alignment(st, st.justifyself, 8);
 	"row-gap" =>	return lenstr(st.rowgap);
 	"column-gap" =>	return lenstr(st.colgap);
@@ -2220,7 +2294,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "auto";
 		return lenstr(st.motion.px) + " " + lenstr(st.motion.py);
 	"shape-image-threshold" =>	return num(st.shapethresh);
-	"contain" =>	return contains(st.contain);
+	"contain" =>	return contains(style->saidcontain(st));
 	"contain-intrinsic-width" =>	return autolen(st.cisauto & 1, lenstr(st.cisw));
 	"border-shape" =>
 		if(st.bshape == nil)
@@ -2330,7 +2404,7 @@ cornershape(st: ref St, i: int): string
 		return "superellipse(infinity)";
 	if(k <= -Style->Square)
 		return "superellipse(-infinity)";
-	return sys->sprint("superellipse(%g)", k);
+	return "superellipse(" + num(k) + ")";
 }
 
 cornerstr(st: ref St, i: int): string
@@ -2395,7 +2469,10 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 	"gap" =>	return two(value(st, "row-gap", w, h, ps), value(st, "column-gap", w, h, ps));
 	"grid-column" or "grid-row" =>
 		(a, b) := (value(st, p + "-start", w, h, ps), value(st, p + "-end", w, h, ps));
-		if(b == "auto")
+		g := st.colstart;
+		if(p == "grid-row")
+			g = st.rowstart;
+		if(b == "auto" || a == b && g.name != nil && g.n == 0 && g.span == 0)
 			return a;
 		return a + " / " + b;
 	"grid-area" =>
@@ -2408,14 +2485,18 @@ shorthand(st: ref St, p: string, w, h, ps: int): string
 	"list-style" =>
 		return value(st, "list-style-position", w, h, ps) + " " + value(st, "list-style-image", w, h, ps) + " " + value(st, "list-style-type", w, h, ps);
 	"text-decoration" =>
-		s := decoline(st.decoration);
+		s := "";
+		if((dl := decoline(st.decoration)) != "none")
+			s = " " + dl;
+		if(st.td != nil && st.td.thick.kind != Style->Lauto)
+			s += " " + decolen(st.td.thick);
 		if(st.decorationstyle != Style->Bsolid && st.decorationstyle != 0)
 			s += " " + decostyle(st.decorationstyle);
 		if(st.decorationcolor != Style->Ccurrent && st.decorationcolor != st.color)
 			s += " " + colour(st, st.decorationcolor);
-		if(st.td != nil && st.td.thick.kind != Style->Lauto)
-			s += " " + decolen(st.td.thick);
-		return s;
+		if(s == "")
+			return "none";
+		return s[1:];
 	"text-emphasis" =>
 		return value(st, "text-emphasis-style", w, h, ps) + " " + value(st, "text-emphasis-color", w, h, ps);
 	"text-wrap" =>

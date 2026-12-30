@@ -246,7 +246,11 @@ spawns) dropped in **without reworking the spine**, exactly as designed:
 1. **Same chain, same files, same record format.** Agent events are just more `source=veltro`
    records: `agentstart`/`nscaps`/`sysprompt`/`task`/`plan`, per-step `prompt`/`llm`/
    `toolcall`/`toolres`, `spawn`/`subcaps` plus the child-side `substart`/`subtask`/`subllm`/
-   `subtool`/`subtoolres`/`subdone`, `nsrestrict`, `agentdone`.
+   `subtool`/`subtoolres`/`subdone`, `nsrestrict`, `agentdone`. `nscaps` is written when the
+   session begins and again whenever the capabilities have changed, before the turn or the
+   step's calls made under them. The change itself is the tool server's record, `source=tools9p
+   event=grant` (tools9p(8)): what, the permission before and after, whether a call now has
+   it, and who, sealed before the change is in force.
 2. **Bulk content by reference.** A payload is stored in a local `ventisrv(8)` (salvaged from
    mjl's public-domain GSoC 2007 ventivac work — the server the in-tree vac stack always
    referenced) as a vac hash tree, and the record carries

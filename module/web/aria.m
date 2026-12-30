@@ -7,7 +7,8 @@ Aria: module
 {
 	PATH:	con "/dis/lib/web/aria.dis";
 
-	init:	fn(dom: Dom);
+	# as: text n holds, as its styles show it (text-transform)
+	init:	fn(dom: Dom, as: ref fn(d: ref Dom->Doc, st: ref Style->St, n: int, s: string): string);
 
 	# of element n, in the styles cs; "none" for one that is not shown
 	role:	fn(d: ref Dom->Doc, cs: ref Style->Computed, n: int): string;

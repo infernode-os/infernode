@@ -136,7 +136,7 @@ Onop: con iota;
 
 # Code flags
 Cstrict, Carrow, Cgen, Casync, Cmethod, Cctor, Cderived, Cargs, Cmapped, Cextra,
-Cclassfields, Cscript, Ceval, Cmodule, Cstatic, Cgetter, Csetter, Cnoctor, Cindirect: con 1 << iota;
+Cclassfields, Cscript, Ceval, Cmodule, Cstatic, Cgetter, Csetter, Cnoctor, Cindirect, Cframed: con 1 << iota;
 
 # ---- instruction lengths (for scans of code) ----
 

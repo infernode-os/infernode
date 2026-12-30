@@ -32,9 +32,11 @@ classnames := array[] of {
 	"LRE", "LRO", "RLE", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI",
 };
 
+ready := 0;
+
 init(): string
 {
-	if(sys != nil)
+	if(ready)
 		return nil;
 	sys = load Sys Sys->PATH;
 	bufio = load Bufio Bufio->PATH;
@@ -109,6 +111,7 @@ init(): string
 		bcopen[i] = bopen[ix[i]];
 		bcclose[i] = bclose[ix[i]];
 	}
+	ready = 1;
 	return nil;
 }
 

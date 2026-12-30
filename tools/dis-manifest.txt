@@ -501,6 +501,7 @@ dis/lib/html.dis
 dis/lib/icc.dis
 dis/lib/icon.dis
 dis/lib/ics.dis
+dis/lib/idna.dis
 dis/lib/ida/ida.dis
 dis/lib/ida/idatab.dis
 dis/lib/imageremap.dis
@@ -621,6 +622,7 @@ dis/lib/translate.dis
 dis/lib/twofa.dis
 dis/lib/twofaslot.dis
 dis/lib/ubfa.dis
+dis/lib/unorm.dis
 dis/lib/url.dis
 dis/lib/vac.dis
 dis/lib/venti.dis
@@ -639,6 +641,7 @@ dis/lib/web/browser.dis
 dis/lib/web/canvas.dis
 dis/lib/web/charonfs.dis
 dis/lib/web/counter.dis
+dis/lib/web/csp.dis
 dis/lib/web/css.dis
 dis/lib/web/cssom.dis
 dis/lib/web/declared.dis
@@ -899,6 +902,7 @@ dis/tests/bthci_test.dis
 dis/tests/bufio_test.dis
 dis/tests/camsrv_test.dis
 dis/tests/casel_test.dis
+dis/tests/charon_frames.dis
 dis/tests/charon_fuzz.dis
 dis/tests/charon_heaplock.dis
 dis/tests/charon_imgmem.dis
@@ -1036,6 +1040,7 @@ dis/tests/ics_test.dis
 dis/tests/idle_kill_test.dis
 dis/tests/idle_killed_test.dis
 dis/tests/idlepoll.dis
+dis/tests/idna_test.dis
 dis/tests/imagpool_compact_test.dis
 dis/tests/imap_hostile_test.dis
 dis/tests/imap_test.dis
@@ -1391,6 +1396,7 @@ dis/tests/wallet9p_test.dis
 dis/tests/wallet_capability_test.dis
 dis/tests/wallet_policy_test.dis
 dis/tests/web_browser_test.dis
+dis/tests/web_csp_test.dis
 dis/tests/web_css_test.dis
 dis/tests/web_declared_test.dis
 dis/tests/web_fonts_test.dis

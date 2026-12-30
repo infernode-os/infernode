@@ -25,6 +25,7 @@ Browser: module
 	PATH:	con "/dis/lib/web/browser.dis";
 
 	init:	fn(d: ref Draw->Display): string;
+	maxtask:	int;	# how long a task of a page's scripts may run, in ms (0: half a minute)
 	pagemod:	fn(): Page;	# the Page its sessions' pages are of, for Print
 	# what this process spawns from here on is refused memory past seven
 	# eighths of a pool (prog(3))
@@ -59,6 +60,21 @@ Browser: module
 		ways:	int;	# 1 across, 2 down
 		style:	string;	# its style attribute then
 		moved:	int;
+	};
+
+	# One of a page's frames, a session of its own within the page's
+	Frame: adt {
+		node:	int;	# its element
+		s:	ref Session;
+		src:	string;	# what the element said it shows when it was last sent there
+		img:	ref Draw->Image;	# what it shows
+		dirty:	int;	# it has changed since
+		x, y:	int;	# where on the page, as last painted
+		blank:	int;	# its page is its parent's scripts': made with nothing in it
+		id:	int;	# its number for them (hframe), and whether they hold it for this task
+		held:	int;
+		gen:	int;	# its document's then
+		lazy:	int;	# loading=lazy, and not come near the view: not sent there yet
 	};
 
 	Session: adt {
@@ -97,6 +113,15 @@ Browser: module
 		state:	string;
 		hseq:	int;
 		manual:	int;	# scrollRestoration
+		frames:	list of ref Frame;	# its page's
+		parent:	ref Session;	# a frame's: the session of the page it is in, and its element there
+		pnode:	int;
+		srcdoc:	string;	# what about:srcdoc is
+		hoverf:	ref Session;	# the frame the pointer is in, the one the button went down in, and the one keys go to
+		pressf:	ref Session;
+		keyf:	ref Session;
+		navat:	int;	# when it last went somewhere, among the window's
+		made:	ref Page->Pg;	# a frame's, that one of its page's own words (srcdoc, about:blank)
 	# what each process's command carries while it runs: pid, approval, the person's own act
 
 		new:	fn(width, height: int): ref Session;
@@ -167,6 +192,9 @@ Browser: module
 		hover:	fn(s: self ref Session, x, y: int);	# the pointer is there on the page (x below 0: off it): its :hover rules and its scripts' mouse events; "update" if it is to be drawn again
 		wheel:	fn(s: self ref Session, x, y, dx, dy: int): int;	# scroll by dx, dy what scrolls at a point of the page (a box with overflow: auto or scroll, and room that way): 1, or 0 if it is for the page
 		nodeat:	fn(s: self ref Session, x, y: int): int;	# page coordinates
+		# the page at a point of the page, a frame's within it or its
+		# own, and where that page's 0, 0 is on this one
+		within:	fn(s: self ref Session, x, y: int): (ref Session, Draw->Point);
 		clickat:	fn(s: self ref Session, x, y: int): string;	# click what is there: a ::scroll-marker or ::scroll-button, or as click does the node
 		key:	fn(s: self ref Session, k, how: int): int;	# key k (a character, or a rune of keyboard.h's) typed at what has the page's focus, where its scripts are on: it types, edits, moves the caret and the focus (js(2)'s Key has how); 1 if it was taken
 		escape:	fn(s: self ref Session): int;	# an element of the page's that has the whole view gives it back: 1, or 0 if there is none

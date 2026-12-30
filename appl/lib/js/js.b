@@ -31,7 +31,11 @@ include "daytime.m";
 
 include "keyring.m";
 	keyring: Keyring;
-	IPint: import keyring;
+	IPint, RSAsk: import keyring;
+
+include "unorm.m";
+	unorm: Unorm;
+
 
 include "jslex.m";
 	jslex: Jslex;
@@ -48,12 +52,17 @@ include "js.m";
 include "web/dom.m";
 	dom: Dom;
 	Doc: import dom;
+include "web/csp.m";
+	csp: Csp;
 
 include "web/originfs.m";
 	originfs: Originfs;
 
 
 include "jsjit.m";
+
+include "filter.m";
+	inflate, deflate: Filter;
 
 include "jsval.b";
 include "jsobj.b";
@@ -62,6 +71,7 @@ include "jsops.b";
 include "jscomp.b";
 include "jsvm.b";
 include "jsrt.b";
+include "jsglobal.b";
 include "jsbuiltin.b";
 include "jsarray.b";
 include "jsstring.b";
@@ -71,6 +81,8 @@ include "jsregexp.b";
 include "jsdate.b";
 include "jsproxy.b";
 include "jsbigint.b";
+include "jscrypt.b";
+include "jsflate.b";
 include "jstyped.b";
 include "jsiter.b";
 include "jsdispose.b";
@@ -89,8 +101,10 @@ init(): string
 	jslex = load Jslex Jslex->PATH;
 	jsparse = load Jsparse Jsparse->PATH;
 	jsre = load Jsre Jsre->PATH;
-	if(math == nil || jslex == nil || jsparse == nil || jsre == nil)
+	unorm = load Unorm Unorm->PATH;
+	if(math == nil || unorm == nil || jslex == nil || jsparse == nil || jsre == nil)
 		return sys->sprint("cannot load the engine's modules: %r");
+	unorm->init();
 	jslex->init();
 	jsparse->init();
 	jsre->init();
@@ -605,6 +619,7 @@ shutdown()
 	jobstail = nil;
 	njobs = 0;
 	unhandled = nil;
+	latehandled = nil;
 	gens = nil;
 	globalcodes = nil;
 	glex = nil;

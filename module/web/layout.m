@@ -344,6 +344,7 @@ Layout: module
 	widthfrac:	fn(b: ref Box): real;	# the fraction of a pixel b's width was rounded by
 	areaof:	fn(b: ref Box): (int, int, int, int);	# any box's client size (its padding box) and scroll size (that and what overflows it)
 	pagematrix:	fn(b: ref Box): array of real;	# from b's border box to the page as the transforms on it and around it have it: a b c d e f, or nil
+	interrect:	fn(b: ref Box, given: ref Draw->Rect, root: ref Box, m, sm: array of real): (int, Draw->Rect, Draw->Rect, Draw->Rect);	# what an intersection observer sees of b's border box (or of given, in it) from root's (nil: the page): 1, it is not clipped away, and 2, root is round it; the box; what is not clipped; root's rectangle.  m and sm: root's margins and its scrollers' inside, pixels and percent of each side, from the top round
 	seenrect:	fn(b: ref Box): (int, Draw->Rect);	# b's border box on the page as the transforms on it and around it show it; 0: there are none
 	clockwise:	fn(b: ref Box): int;	# whether b, a vertical flow's own box (orth), is painted turned clockwise (all but sideways-lr's)
 	toframe:	fn(b: ref Box, x, y, back: int): (int, int);	# a scroll offset on the page as b's frame has it (a vertical flow's is turned); back: the other way

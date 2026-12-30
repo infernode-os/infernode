@@ -177,6 +177,24 @@ Js: module
 		# page again); "manual" and "auto": whether the view stays where
 		# it is as entries of the document are gone between
 		history:	ref fn(id: int, op, url, state: string, n: int): (int, int, string);
+		# a host's name as the DNS has it (idna(2)), nil if none has it:
+		# the host's, whose tables are read once and not by each realm,
+		# which cannot load what reads them
+		idna:	ref fn(host: string): string;
+		# A frame of the page's, element n, and its document: of the
+		# page's own origin alone, and whether it is is the host's to
+		# say, each time it is asked.  "load": the page it has loaded,
+		# (1, its document, its address, type, charset and mode a
+		# line each), or (0, nil, why not).  "open": the frame's
+		# number, which the functions above then take in the page's
+		# place, held as the page is until "done", and its document as
+		# it is; arg "blank", made with nothing in it if the frame
+		# shows no page yet ("new" as the string).  "go": sent to arg,
+		# or by POST to its first line, with its second as type and
+		# the rest as body.
+		# "blank": given such a page in the place of the one it has.
+		# "done": all of them let go, n nothing.
+		frame:	ref fn(id, n: int, op, arg: string): (int, ref Dom->Doc, string);
 	};
 
 	Shared: adt {
@@ -243,6 +261,7 @@ Js: module
 		ints:	array of int;
 		strs:	array of string;
 		reals:	array of real;
+		hash:	array of int;	# of its atoms, the first of strs
 	};
 
 	Event: adt {
@@ -286,6 +305,8 @@ Js: module
 		Message =>		# from a worker of this realm's, or (0) what made this one
 			from:	int;
 			data:	string;
+		Frame =>		# the frame that is element node has loaded, or failed to
+			node:	int;
 		Quit =>
 		}
 	};

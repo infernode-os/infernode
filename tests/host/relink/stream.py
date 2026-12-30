@@ -19,7 +19,7 @@ D=T+'/cur'; os.makedirs(R+D,exist_ok=True); live or os.system('cp %s%s/old/styx.
 sh=f'''load std
 bind {D}/styx.dis /dis/lib/styx.dis
 ndb/cs
-listen -A tcp!127.0.0.1!{port} {{vid9p -r {T}/clip.y4m}}
+listen -A tcp!127.0.0.1!{port} {{vid9p -w 5 -r {T}/clip.y4m}}
 {{
 	while {{! ftest -e {D}/go}} {{sleep 1}}
 	cp {T}/new/styx.dis {D}/styx.dis

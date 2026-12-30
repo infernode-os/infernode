@@ -542,7 +542,8 @@ H() {
 	server a,b
 	machine st "a b"
 	: > "$D/st/audit"
-	start one /tests/dist/watch.sh "#U*$D/st" 2 '' "load std; ndb/cs; listen -A tcp!127.0.0.1!$((port+5)) {vid9p -r $I/clip.y4m}"
+	# -w 5: a vid9p for each client, each keeping a minute of frames, filled the heap when the machine was slow
+	start one /tests/dist/watch.sh "#U*$D/st" 2 '' "load std; ndb/cs; listen -A tcp!127.0.0.1!$((port+5)) {vid9p -w 5 -r $I/clip.y4m}"
 	tell publish 1
 	installed one 1 "a release with a flaw in it"
 	python3 -I "$ROOT/tests/host/relink/stream.py" "$ROOT" ${m#-c} "$I" $((port+5)) "$D/one.out" > "$D/stream.log" 2>&1 & stream=$!

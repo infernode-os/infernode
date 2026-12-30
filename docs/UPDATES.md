@@ -132,7 +132,8 @@ a tree, `comm` compares two lists, `cp` and `mv` change the files.
 
 **Where a file cannot be replaced under its users**, the release goes into
 the copy that is not running, and starts at the next restart. That is
-Windows (`MoveFile` refuses). The script tries it, on files made for it: a
+Windows where the file system has no POSIX rename (`emu/Nt/devfs.c` asks for
+one, on NTFS from Windows 10; not yet run on a Windows machine). The script tries it, on files made for it: a
 file moved over one that is bound and open has to be what the bind then
 shows, and the open one what it was. A Linux or macOS host's files do that,
 and so do kfs, gefs and, since dossrv was made to, a board's FAT card.
@@ -383,10 +384,11 @@ certificate the servers know it by, and the public keys it is to trust.
   2,100 files add under a second on a PC. The list says a copy is whole; it
   is not signed (section 10).
 - **Two copies.** As a boot ends, the release it ran is put in the other
-  copy; an install then changes the running one alone. On a board or
-  Windows nothing is put under running programs: a release goes in the copy
-  that is not running, and the one before it stays, to fall back to. A new release becomes the one to fall back to when a
-  boot of it completes. It has three boots to do that, so a power cut in
+  copy; an install then changes the running one alone. Where files cannot be
+  replaced under their users (section 3) a release goes in the copy that is
+  not running, nothing is put under running programs, and the one before it
+  stays, to fall back to. A new release becomes the one to fall back to when
+  a boot of it completes. It has three boots to do that, so a power cut in
   one does not condemn it; then it is given up. With neither copy whole,
   the tree shipped is used.
 - **A power cut anywhere** leaves one whole release to boot
@@ -569,7 +571,7 @@ checks at each boot, rather than venti at each read.
 | Live crypto modules replaced under running TLS | **Shown** in one name space: `tests/hotpatch_test.b` |
 | SHA-384 venti; old stores set aside at login | **Done**: `module/venti.m`, `appl/lib/venti.b`, `appl/cmd/ventisrv.b`, `lib/sh/profile`, `tests/host/venti_roundtrip_test.sh` |
 | vacfs: errors not empty listings (styxservers), whole listings, whole reads | **Done**: `appl/lib/styxservers.b`, `appl/cmd/vacfs.b`, `appl/lib/vac.b`; `tests/host/vacfs_gone_test.sh`. Not fuzzed yet |
-| Releases put into a running machine, and boot with a copy to fall back to | **Done**: `lib/sh/dist` and `lib/sh/distboot`, dist(8) (nothing unless asked for); `tests/host/distboot_test.sh`, and `dist_board.py` for a board (QEMU). At the next restart only, on Windows |
+| Releases put into a running machine, and boot with a copy to fall back to | **Done**: `lib/sh/dist` and `lib/sh/distboot`, dist(8) (nothing unless asked for); `tests/host/distboot_test.sh`, and `dist_board.py` for a board (QEMU). Not yet tried on Windows |
 | A release's modules put under the programs that run | **Done**: relink(1), `libinterp/relink.c`, `lib/sh/distwatch`; `relink_test.sh`, `distwatch_test.sh` (H, G), `relink_board.py` and `dist_board.py` for a board (QEMU) |
 | `/lib` in a release, with the machine's own files kept | **Done**: `lib/sh/dist`, `lib/sh/distboot`; `distboot_test.sh` (L, M, P), `dist_board.py`; section 6a |
 | The list signed with the release, and what is installed held to it | **Done**: `lib/sh/dist`, `distwatch_test.sh` (A). Boot holds a copy to its list, and not the list to a signature |

@@ -379,7 +379,9 @@ certificate the servers know it by, and the public keys it is to trust.
   2,100 files add under a second on a PC. The list says a copy is whole; it
   is not signed (section 10).
 - **Two copies.** As a boot ends, the release it ran is put in the other
-  copy; an install then changes the running one alone. A new release becomes the one to fall back to when a
+  copy; an install then changes the running one alone. On a board or
+  Windows nothing is put under running programs: a release goes in the copy
+  that is not running, and the one before it stays, to fall back to. A new release becomes the one to fall back to when a
   boot of it completes. It has three boots to do that, so a power cut in
   one does not condemn it; then it is given up. With neither copy whole,
   the tree shipped is used.

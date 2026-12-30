@@ -280,8 +280,9 @@ fn start {
 			}
 		}
 	}
-	# both ok: a power cut in done; the one that was tried is the newer
-	l=(a b); if {has b/try1} {l=(b a)}
+	# both ok: the newer, which is the one tried if the power was cut in done
+	l=(a b)
+	if {has b/try1 || {! has a/try1 && ~ `{echo ${dateof a} ${dateof b} | awk '{print ($2 > $1)}'} 1}} {l=(b a)}
 	for c in $l {
 		if {~ $#r 0 && has $c/list && has $c/ok} {
 			if {try $c} {r=$c}
@@ -316,10 +317,7 @@ fn covered {
 fn done {
 	r=${read1 run}
 	if {~ $r a b} {covered $r}
-	if {has $r/try1 && has $r/list} {
-		> $r/ok
-		if {! replaces} {drop `{other $r}^/list `{other $r}^/ok}
-	}
+	if {has $r/try1 && has $r/list} {> $r/ok}
 	if {has $r/ok && replaces} {keep $r}
 	if {has $r/ok} {drop $r/try1 $r/try2 $r/try3}
 }

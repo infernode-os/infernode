@@ -228,6 +228,14 @@ for c in ${1:-1 0}; do
 		out=$(emu "$card $I/rel2 2")
 		out=$(emu "$card")
 		check "N: the next in the other copy" '^running b 2$'
+		out=$(emu "$card; echo x >> $I/card/dist/st/b/dis/date.dis")
+		check "N: booted again, the newer of two good" '^running b 2$'
+		check "N: the one before it kept" '^good a 1$'
+		out=$(emu "$card $I/rel2 2")
+		check "N: the newer damaged, said" 'release 2: dis/date.dis is not as in the release: not booted'
+		check "N: and the one before it runs, not the tree shipped" '^running a 1$'
+		out=$(emu "$card")
+		check "N: the newer had again, and runs" '^running b 2$'
 		# a card with room for one: what was put of the other goes, and the first runs on
 		python3 "$ROOT/tools/mkcard.py" "$S/card.img" 64 /dist="$S/seed" >/dev/null || { echo "FAIL: -c$c: N: no small card"; rc=1; }
 		out=$(emu "$card $I/rel1 1"); out=$(emu "$card $I/rel2 2")

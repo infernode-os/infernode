@@ -55,11 +55,12 @@ Fetched: adt {
 	ctype:	string;
 	body:	array of byte;
 	err:	string;
+	part:	int;	# of a live one: 1 its header, 2 more of its body, 3 its end
 };
 
 Prelude: con "/lib/js/dom.js";
 # parts of it, each put where it has a line that is "// " and its name
-Preludeparts := array[] of {"custom.js", "url.js", "streams.js", "fetch.js", "xpath.js", "cssrules.js", "canvas.js", "svg.js", "smil.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "observers.js", "typedom.js", "animate.js", "worker.js", "keys.js", "edit.js", "drag.js", "internals.js", "partial.js", "sanitizer.js", "csp.js", "trusted.js", "perf.js", "clone.js", "idb.js", "subtle.js", "xml.js", "modules.js"};
+Preludeparts := array[] of {"custom.js", "url.js", "urlpattern.js", "streams.js", "fetch.js", "events.js", "observable.js", "xpath.js", "cssrules.js", "canvas.js", "svg.js", "smil.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "observers.js", "typedom.js", "animate.js", "worker.js", "keys.js", "edit.js", "drag.js", "internals.js", "partial.js", "sanitizer.js", "csp.js", "trusted.js", "frames.js", "framerun.js", "perf.js", "clone.js", "idb.js", "subtle.js", "xml.js", "modules.js"};
 
 Intlsrc: con "/lib/js/intl.js";
 
@@ -87,6 +88,9 @@ page1(h: ref Js->Host): string
 	dom = load Dom Dom->PATH;
 	if(dom == nil)
 		return sys->sprint("cannot load %s: %r", Dom->PATH);
+	csp = load Csp Csp->PATH;
+	if(csp != nil)
+		csp->init(dom);
 	# what the realm would otherwise load when first used, which the
 	# confined namespace will not have
 	if(daytime == nil)
@@ -282,6 +286,8 @@ page1(h: ref Js->Host): string
 			hook("traversed", array[] of {strv(ev.url), strv(ev.state), num(real ev.pos), num(real ev.length), num(real ev.seq)});
 		Message =>
 			hook("message", array[] of {num(real ev.from), strv(ev.data)});
+		Frame =>
+			hook("framed", array[] of {num(real ev.node)});
 		}
 	b := <-tickc =>
 		busy[b] = 0;
@@ -289,6 +295,21 @@ page1(h: ref Js->Host): string
 		dueq = 0;
 		hook("timer", array[] of {num(real nexttimer())});
 	f := <-fetchc =>
+		case f.part {
+		1 =>
+			hook("fetchhead", array[] of {inum(f.id), inum(f.status), strv(f.statustext), strv(tojs(f.url)), strv(f.header)});
+			continue;
+		2 =>
+			hook("fetchpart", array[] of {inum(f.id), strv(bytestr(f.body))});
+			continue;
+		3 =>
+			unlive(f.id);
+			nfetching--;
+			startfetches();
+			hook("fetchend", array[] of {inum(f.id), strnil(f.err)});
+			continue;
+		}
+		unlive(f.id);
 		nfetching--;
 		startfetches();
 		body := undef;
@@ -305,6 +326,542 @@ page1(h: ref Js->Host): string
 			strv(tojs(f.url)), strv(f.header), body, strnil(f.err), raw});
 	}
 	}
+}
+
+# ---- frames ----
+#
+# A frame of the page's own origin has a document its scripts may have
+# (contentDocument).  Theirs is a copy: nodes of the page's own Doc
+# under a Document of their own, as any document a script makes is, so
+# nothing here ever holds a frame's page, and one that has gone to
+# another site cannot be reached by a handle kept.  What scripts change
+# in the copy is done to the frame's page before anything is asked of
+# it and as each task ends (mirrored); what the user typed in the frame
+# comes back the same way.
+#
+# docs/CHARON-FRAMES.md, stage 2.
+
+Mirror: adt {
+	el:	int;	# the frame's element
+	root:	int;	# its document here
+	id:	int;	# the frame's number, for the host's functions
+	blank:	int;	# its page is this one's scripts' alone: made if there is none
+	quirks:	int;	# and in which mode (-1: as it came)
+	child:	ref Dom->Doc;	# the frame's
+	there:	array of int;	# this Doc's nodes in it
+	here:	array of int;	# and its in this Doc
+	gen:	int;	# this Doc's gen when they agreed, and the frame's
+	cgen:	int;
+
+	ours:	fn(m: self ref Mirror, y: int): int;
+	theirs:	fn(m: self ref Mirror, x: int): int;
+	pair:	fn(m: self ref Mirror, x, y: int);
+};
+mirrors: list of ref Mirror;
+
+Mirror.ours(m: self ref Mirror, y: int): int
+{
+	if(y <= 0 || y >= len m.here)
+		return 0;
+	return m.here[y];
+}
+
+Mirror.theirs(m: self ref Mirror, x: int): int
+{
+	if(x <= 0 || x >= len m.there)
+		return 0;
+	return m.there[x];
+}
+
+Mirror.pair(m: self ref Mirror, x, y: int)
+{
+	m.there = room(m.there, x);
+	m.here = room(m.here, y);
+	m.there[x] = y;
+	m.here[y] = x;
+}
+
+room(a: array of int, i: int): array of int
+{
+	if(i < len a)
+		return a;
+	b := array[i + i/2 + 64] of {* => 0};
+	b[0:] = a;
+	return b;
+}
+
+# the frame whose document x is in, nil if none
+mirrorof(x: int): ref Mirror
+{
+	if(mirrors == nil)
+		return nil;
+	for(k := 0; k < 1000; k++) {
+		while((p := pgd.nodes[x].parent) != 0)
+			x = p;
+		if(x == 1)
+			return nil;
+		for(l := mirrors; l != nil; l = tl l)
+			if((hd l).root == x)
+				return hd l;
+		for(s := pgd.shadows; s != nil; s = tl s)
+			if((hd s).t1 == x)
+				break;
+		if(s == nil)
+			return nil;
+		x = (hd s).t0;
+	}
+	return nil;
+}
+
+# node x to the host: whose page's, and which there.  (0, 0) in a frame
+# there is no page of now: the host knows no page 0.
+hostnode(x: int): (int, int)
+{
+	m := mirrorof(x);
+	if(m == nil)
+		return (pgh.id, x);
+	if(!agree(m))
+		return (0, 0);
+	return (m.id, m.theirs(x));
+}
+
+hostof(x: int): int
+{
+	if(x == 0)
+		return pgh.id;
+	(id, nil) := hostnode(x);
+	return id;
+}
+
+# "node from to ..." of one page's nodes, or a query ("\0at x y") of at's
+hosttext(sel: string, at: int): (int, string)
+{
+	if(mirrors == nil)
+		return (pgh.id, sel);
+	if(at != 0)
+		return (hostof(at), sel);
+	if(sel == nil || sel[0] < '0' || sel[0] > '9')
+		return (pgh.id, sel);
+	(nil, l) := sys->tokenize(sel, " ");
+	x := int hd l;
+	if(x < 1 || x >= pgd.n || (m := mirrorof(x)) == nil)
+		return (pgh.id, sel);
+	if(!agree(m))
+		return (0, sel);
+	r := "";
+	for(; len l >= 3; l = tl tl tl l) {
+		x = int hd l;
+		if(x < 1 || x >= pgd.n || (y := m.theirs(x)) == 0)
+			continue;
+		if(r != nil)
+			r += " ";
+		r += string y + " " + hd tl l + " " + hd tl tl l;
+	}
+	return (m.id, r);
+}
+
+# the host asked of the page's frame el: it holds the frame until the
+# task has ended (runtask), whatever it said
+framesheld := 0;
+askframe(el: int, op, a: string): (int, ref Dom->Doc, string)
+{
+	framesheld = 1;
+	return pgh.frame(pgh.id, el, op, a);
+}
+
+# m's two documents made to agree, and its page held; 0 if there is no
+# page to agree with
+agree(m: ref Mirror): int
+{
+	arg := "";
+	if(m.blank)
+		arg = "blank";
+	(id, d, how) := askframe(m.el, "open", arg);
+	if(d == nil)
+		return 0;
+	m.id = id;
+	if(d != m.child) {
+		if(!m.blank || how != "new")
+			return 0;	# (it has another page now, which this is not of)
+		m.child = d;
+		m.there = m.here = nil;
+		while((c := d.nodes[1].first) != 0)
+			d.remove(c);
+		m.pair(m.root, 1);
+		m.gen = -1;
+		m.cgen = d.gen;
+	}
+	if(m.quirks >= 0 && d.quirks != m.quirks) {
+		d.quirks = m.quirks;
+		dom->restyle(d, 1);
+		d.nchanged = -1;
+	}
+	if(d.gen != m.cgen)
+		typedback(m);
+	if(pgd.gen != m.gen) {
+		tothere(m, m.root);
+		shadowsthere(m);
+		m.gen = pgd.gen;
+		m.cgen = d.gen;
+	}
+	return 1;
+}
+
+# a task has changed the document: the frames shown are to follow
+mirrored()
+{
+	keep: list of ref Mirror;
+	for(l := mirrors; l != nil; l = tl l) {
+		m := hd l;
+		if(m.el < pgd.n && inpage(m.el)) {
+			keep = m :: keep;
+			if(m.gen != pgd.gen)
+				agree(m);
+		}
+	}
+	mirrors = keep;	# (one taken out of the page has none)
+}
+
+inpage(x: int): int
+{
+	for(k := 0; k < 1000; k++) {
+		while((p := pgd.nodes[x].parent) != 0)
+			x = p;
+		if(x == 1)
+			return 1;
+		for(s := pgd.shadows; s != nil; s = tl s)
+			if((hd s).t1 == x)
+				break;
+		if(s == nil)
+			return 0;
+		x = (hd s).t0;
+	}
+	return 0;
+}
+
+# an attribute's value there: those of the engine's own that name a node
+# by its number are of this Doc's
+attrthere(m: ref Mirror, k, v: string): (int, string)
+{
+	if(k == "\u0000content")
+		return (0, nil);
+	if(k == "\u0000form") {
+		y := m.theirs(int v);
+		return (y != 0, string y);
+	}
+	return (1, v);
+}
+
+# what has changed in x and under it since they agreed, changed there
+tothere(m: ref Mirror, x: int)
+{
+	(s, d) := (pgd, m.child);
+	y := m.there[x];
+	(nx, ny) := (s.nodes[x], d.nodes[y]);
+	if(nx.mgen > m.gen) {
+		case nx.kind {
+		Dom->Element =>
+			if(nx.attrs != ny.attrs) {
+				gone: list of string;
+				for(l := ny.attrs; l != nil; l = tl l)
+					if(!s.hasattr(x, (hd l).t0))
+						gone = (hd l).t0 :: gone;
+				for(; gone != nil; gone = tl gone)
+					d.delattr(y, hd gone);
+				for(l = nx.attrs; l != nil; l = tl l) {
+					(ok, v) := attrthere(m, (hd l).t0, (hd l).t1);
+					if(ok)
+						d.setattr(y, (hd l).t0, v);
+				}
+			}
+		Dom->Text or Dom->Comment =>
+			if(nx.text != ny.text)
+				d.settext(y, nx.text);
+		}
+		cur := ny.first;
+		for(c := nx.first; c != 0; c = s.nodes[c].next) {
+			z := m.theirs(c);
+			if(z == 0)
+				z = maked(m, c);
+			if(z == cur) {
+				cur = d.nodes[cur].next;
+				continue;
+			}
+			if(d.nodes[z].parent != 0)
+				d.remove(z);
+			d.insert(y, z, cur);
+		}
+		while(cur != 0) {
+			nc := d.nodes[cur].next;
+			if((o := m.ours(cur)) == 0 || s.nodes[o].parent != x) {
+				d.remove(cur);
+				forget(m, cur);
+			}
+			cur = nc;
+		}
+	}
+	for(c := nx.first; c != 0; c = s.nodes[c].next)
+		if(s.nodes[c].kind == Dom->Element || s.nodes[c].mgen > m.gen)
+			tothere(m, c);
+}
+
+# x made there, with all it holds
+maked(m: ref Mirror, x: int): int
+{
+	(s, d) := (pgd, m.child);
+	nx := s.nodes[x];
+	y := d.create(nx.kind, nx.name, nx.ns);
+	m.pair(x, y);
+	r: list of (string, string);
+	for(l := nx.attrs; l != nil; l = tl l) {
+		(ok, v) := attrthere(m, (hd l).t0, (hd l).t1);
+		if(ok)
+			r = ((hd l).t0, v) :: r;
+	}
+	at: list of (string, string);
+	for(; r != nil; r = tl r)
+		at = hd r :: at;
+	d.nodes[y].attrs = at;
+	d.nodes[y].text = nx.text;
+	for(c := nx.first; c != 0; c = s.nodes[c].next) {
+		z := m.theirs(c);
+		if(z != 0 && d.nodes[z].parent != 0)
+			d.remove(z);	# (it was moved in here)
+		else if(z == 0)
+			z = maked(m, c);
+		d.append(y, z);
+	}
+	return y;
+}
+
+# what was y there, and in it, taken out: put in again it is made anew
+forget(m: ref Mirror, y: int)
+{
+	if((x := m.ours(y)) != 0)
+		m.there[x] = 0;
+	if(y < len m.here)
+		m.here[y] = 0;
+	for(c := m.child.nodes[y].first; c != 0; c = m.child.nodes[c].next)
+		forget(m, c);
+}
+
+# the shadow trees of what is there, and the sheets its trees adopted
+shadowsthere(m: ref Mirror)
+{
+	(s, d) := (pgd, m.child);
+	if(s.shadows != nil) {
+		done: list of int;
+		for(more := 1; more; ) {
+			more = 0;
+			for(l := s.shadows; l != nil; l = tl l) {
+				(h, r) := hd l;
+				if(m.theirs(h) == 0 || member(r, done))
+					continue;
+				done = r :: done;
+				more = 1;
+				if(m.theirs(r) != 0)
+					tothere(m, r);
+				else
+					d.attachshadow(m.theirs(h), maked(m, r));
+			}
+		}
+	}
+	for(al := s.adopted; al != nil; al = tl al) {
+		(r, sheets) := hd al;
+		if((y := m.theirs(r)) != 0 && d.adoptedof(y) != sheets)
+			d.adopt(y, sheets);
+	}
+}
+
+member(x: int, l: list of int): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == x)
+			return 1;
+	return 0;
+}
+
+# what its user did there, to its controls: their attributes, a textarea's text
+typedback(m: ref Mirror)
+{
+	(s, d) := (pgd, m.child);
+	for(y := 1; y < d.n; y++) {
+		if(d.nodes[y].mgen <= m.cgen || (x := m.ours(y)) == 0 || s.nodes[x].mgen > m.gen)
+			continue;
+		(nx, ny) := (s.nodes[x], d.nodes[y]);
+		if(ny.kind == Dom->Text) {
+			if(nx.text != ny.text)
+				s.settext(x, ny.text);
+			continue;
+		}
+		if(ny.kind != Dom->Element)
+			continue;
+		for(l := ny.attrs; l != nil; l = tl l)
+			if((hd l).t0 != "\u0000form")
+				s.setattr(x, (hd l).t0, (hd l).t1);
+		gone: list of string;
+		for(l = nx.attrs; l != nil; l = tl l)
+			if(!d.hasattr(y, (hd l).t0) && (hd l).t0 != "\u0000content" && (hd l).t0 != "\u0000form")
+				gone = (hd l).t0 :: gone;
+		for(; gone != nil; gone = tl gone)
+			s.delattr(x, hd gone);
+	}
+	m.cgen = d.gen;
+}
+
+unbind(el: int)
+{
+	keep: list of ref Mirror;
+	for(l := mirrors; l != nil; l = tl l)
+		if((hd l).el != el)
+			keep = hd l :: keep;
+	mirrors = keep;
+}
+
+# framebind(el, root, quirks): the document at root, a script's own, is what
+# frame el shows until it loads another; root 0: el has none
+dn_framebind(nil: V, a, n: int, nil: V, nil: int): V
+{
+	el := nodearg(a, n, 0);
+	root := nodearg0(a, n, 1);
+	q := toint32(arg(a, n, 2));
+	for(l := mirrors; l != nil; l = tl l)
+		if((hd l).el == el && (hd l).root == root) {
+			(hd l).quirks = q;	# (written again)
+			return undef;
+		}
+	unbind(el);
+	if(root != 0 && pgh.frame != nil && pgd.nodes[root].kind == Dom->Document)
+		mirrors = ref Mirror(el, root, 0, 1, q, nil, nil, nil, -1, 0) :: mirrors;
+	return undef;
+}
+
+# frameload(el): the page frame el has loaded: [its document here, or 0
+# if it is not the page's to have; and what the host says of it]
+dn_frameload(nil: V, a, n: int, nil: V, nil: int): V
+{
+	el := nodearg(a, n, 0);
+	if(pgh.frame == nil)
+		return null;
+	(ok, d, what) := askframe(el, "load", nil);
+	unbind(el);
+	if(!ok || d == nil)
+		return objv(arrayof(array[] of {inum(0), strv(tojs(what))}));
+	m := ref Mirror(el, 0, 0, 0, -1, d, nil, nil, 0, 0);
+	m.root = fromthere(m, 1);
+	for(done := 0; done < len d.shadows; ) {
+		was := done;
+		for(l := d.shadows; l != nil; l = tl l) {
+			(h, r) := hd l;
+			if(m.ours(h) != 0 && m.ours(r) == 0) {
+				pgd.attachshadow(m.ours(h), fromthere(m, r));
+				done++;
+			}
+		}
+		if(done == was)
+			break;
+	}
+	(m.gen, m.cgen) = (pgd.gen, d.gen);
+	mirrors = m :: mirrors;
+	return objv(arrayof(array[] of {inum(m.root), strv(tojs(what))}));
+}
+
+# frameruns(el): whether the scripts of the page frame el has may be run
+# here, as this page's scripts run (framerun.js): the host's to say
+dn_frameruns(nil: V, a, n: int, nil: V, nil: int): V
+{
+	el := nodearg(a, n, 0);
+	if(pgh.frame == nil)
+		return bool(0);
+	for(l := mirrors; l != nil; l = tl l)
+		if((hd l).el == el && (hd l).blank)
+			agree(hd l);	# (a page of the scripts' own making is there once it is asked for)
+	(ok, nil, nil) := askframe(el, "runs", nil);
+	return bool(ok);
+}
+
+# frameglobal(o, w): the environment of scripts whose global object is o,
+# and whose this is w (jsglobal.b): for evalin alone
+dn_frameglobal(nil: V, a, n: int, nil: V, nil: int): V
+{
+	o := arg(a, n, 0);
+	if(o.t != Tobj)
+		return undef;
+	return objv(framedenv(o.x, arg(a, n, 1)));
+}
+
+# evalin(env, source, name): eval's, for a script of that global's
+dn_evalin(nil: V, a, n: int, nil: V, nil: int): V
+{
+	e := arg(a, n, 0);
+	if(e.t != Tobj || okind[e.x] != Kenv)
+		return undef;
+	sp0 := sp;
+	nf := nframe;
+	{
+		v := runframed(e.x, tostring(arg(a, n, 1)), fromjs(tostring(arg(a, n, 2))));
+		sp = sp0;
+		return objv(arrayof(array[] of {inum(0), v}));
+	} exception {
+	"js:throw" =>
+		framedin = 0;
+		sp = sp0;
+		nframe = nf;
+		return objv(arrayof(array[] of {inum(1), thrown}));
+	}
+	return undef;
+}
+
+# incumbent(): this of the second global whose script it is that is
+# running, past our own functions; undefined, the page's
+dn_incumbent(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	for(i := nframe - 1; i >= 0; i--) {
+		c := frames[i].code;
+		if(c.flags & Cframed) {
+			e := vs[frames[i].base+Renv];
+			if(e.t == Tobj)
+				return globalof(e.x);
+			return undef;
+		}
+		if(c.file != nil && c.file != Prelude)	# (our own have no name)
+			return undef;
+	}
+	return undef;
+}
+
+fromthere(m: ref Mirror, y: int): int
+{
+	ny := m.child.nodes[y];
+	x := pgd.create(ny.kind, ny.name, ny.ns);
+	m.pair(x, y);
+	nx := pgd.nodes[x];
+	nx.attrs = ny.attrs;
+	nx.text = ny.text;
+	if(m.child.hasattr(y, "\u0000form"))
+		if((f := m.ours(int m.child.attr(y, "\u0000form"))) != 0)
+			pgd.setattr(x, "\u0000form", string f);
+		else
+			pgd.delattr(x, "\u0000form");
+	for(c := ny.first; c != 0; c = m.child.nodes[c].next)
+		pgd.append(x, fromthere(m, c));
+	return x;
+}
+
+# framego(el, url): the frame sent there, once this task is done; "", given an empty page now
+dn_framego(nil: V, a, n: int, nil: V, nil: int): V
+{
+	if(pgh.frame == nil)
+		return undef;
+	if((u := jsarg(a, n, 1)) == "")
+		askframe(nodearg(a, n, 0), "blank", nil);
+	else
+	{
+		if(n > 2)	# by POST: its type and body
+			u += "\n" + jsarg(a, n, 2) + "\n" + jsarg(a, n, 3);
+		askframe(nodearg(a, n, 0), "go", u);
+	}
+	return undef;
 }
 
 # what the realm holds, roughly (for /env/jstime): objects and their
@@ -463,6 +1020,8 @@ hook(name: string, args: array of V): int
 			if(f.t == Tobj)
 				call(f, objv(pghooks), nil);
 		}
+		if(mirrors != nil && pgd.gen != gen)
+			mirrored();
 	} exception e {
 	"js:throw" =>
 		sp = sp0;
@@ -487,6 +1046,10 @@ hook(name: string, args: array of V): int
 			pgfatal = "out of memory";
 		} else
 			pageconsole("internal error: " + e + where);
+	}
+	if(framesheld && h.frame != nil) {	# (the frames it held for this task are let go)
+		framesheld = 0;
+		h.frame(h.id, 0, "done", nil);
 	}
 	jarflush();
 	ntasks++;
@@ -636,15 +1199,37 @@ readprelude(): (string, string, string)
 	(src, err) := readsrc(Prelude);
 	if(err != nil)
 		return (nil, nil, err);
+	n := len src;
+	parts := array[len Preludeparts] of string;
 	for(i := 0; i < len Preludeparts; i++) {
 		(psrc, perr) := readsrc("/lib/js/" + Preludeparts[i]);
 		if(perr != nil)
 			return (nil, nil, perr);
-		mark := "\n// " + Preludeparts[i] + "\n";
-		for(c := len src - len mark; c > 0 && (src[c+4] != mark[4] || src[c:c+len mark] != mark); c--)
-			;
-		src = src[0:c+1] + psrc + src[c+1:];
+		parts[i] = psrc;
+		n += len psrc;
 	}
+	# (in one pass: a part spliced in at a time copied it all each time)
+	whole := "";
+	from := 0;
+	for(c := 0; c + 5 < len src; c++)
+		if(src[c] == '\n' && src[c+1] == '/' && src[c+2] == '/' && src[c+3] == ' ') {
+			for(e := c + 4; e < len src && src[e] >= 'a' && src[e] <= 'z'; e++)
+				;
+			if(e + 3 >= len src || src[e:e+4] != ".js\n")
+				continue;
+			for(i = 0; i < len parts && (parts[i] == nil || Preludeparts[i] != src[c+4:e+3]); i++)
+				;
+			if(i == len parts)
+				continue;
+			whole += src[from:c+1];
+			whole += parts[i];
+			parts[i] = nil;
+			from = c + 1;
+		}
+	whole += src[from:];
+	if(len whole != n)
+		return (nil, nil, Prelude + " does not say where each of its parts goes");
+	src = whole;
 	(isrc, ierr) := readsrc(Intlsrc);
 	return (isrc, src, ierr);
 }
@@ -820,6 +1405,9 @@ domnatives(): int
 	method(o, "attr", 2, dn_attr);
 	method(o, "setattr", 3, dn_setattr);
 	method(o, "delattr", 2, dn_delattr);
+	method(o, "cspmeta", 2, dn_cspmeta);
+	method(o, "cspinline", 3, dn_cspinline);
+	method(o, "csptold", 0, dn_csptold);
 	method(o, "attrs", 1, dn_attrs);
 	method(o, "data", 1, dn_data);
 	method(o, "setdata", 2, dn_setdata);
@@ -838,6 +1426,7 @@ domnatives(): int
 	method(o, "parse", 3, dn_parse);
 	method(o, "parsedoc", 2, dn_parsedoc);
 	method(o, "charset", 0, dn_charset);
+	method(o, "encquery", 1, dn_encquery);
 	method(o, "markup", 3, dn_markup);
 	method(o, "box", 1, dn_box);
 	method(o, "image", 1, dn_image);
@@ -850,7 +1439,8 @@ domnatives(): int
 	method(o, "elscroll", 5, dn_elscroll);
 	method(o, "now", 0, dn_now);
 	method(o, "timer", 2, dn_timer);
-	method(o, "fetch", 6, dn_fetch);
+	method(o, "fetch", 7, dn_fetch);
+	method(o, "fetchstop", 1, dn_fetchstop);
 	method(o, "fetchsync", 1, dn_fetchsync);
 	method(o, "fetchwait", 5, dn_fetchwait);
 	method(o, "navigate", 2, dn_navigate);
@@ -890,6 +1480,13 @@ domnatives(): int
 	method(o, "rects", 1, dn_rects);
 	method(o, "bbox", 1, dn_bbox);
 	method(o, "canvas", 3, dn_canvas);
+	method(o, "frameload", 1, dn_frameload);
+	method(o, "framebind", 3, dn_framebind);
+	method(o, "frameruns", 1, dn_frameruns);
+	method(o, "frameglobal", 2, dn_frameglobal);
+	method(o, "evalin", 3, dn_evalin);
+	method(o, "incumbent", 0, dn_incumbent);
+	method(o, "framego", 2, dn_framego);
 	method(o, "worker", 3, dn_worker);
 	value(o, "inworker", bool(pgh.inworker));
 	value(o, "url", strv(tojs(pgh.url)));
@@ -921,6 +1518,41 @@ nodearg0(a, n, i: int): int
 inum(i: int): V
 {
 	return V(Tnum, 0, real i);
+}
+
+# Content Security Policy, what of it is the host's (csp.m): a <meta>
+# that says one, of a page at the address given
+dn_cspmeta(nil: V, a, n: int, nil: V, nil: int): V
+{
+	if(csp != nil)
+		csp->meta(pgd, nodearg(a, n, 0), jsarg(a, n, 1));
+	return undef;
+}
+
+# whether text counts, inline in a node: the directive, node, text
+dn_cspinline(nil: V, a, n: int, nil: V, nil: int): V
+{
+	if(csp == nil || pgd.policies == nil)
+		return bool(1);
+	return bool(csp->inline(pgd, jsarg(a, n, 0), nodearg(a, n, 1), jsarg(a, n, 2)));
+}
+
+# what the host has refused since last asked, in order: of each the
+# directive, what was not had, how it began, the element or 0, the
+# policy and whether it only reports
+dn_csptold(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	r: list of ref Dom->Told;
+	for(l := pgd.csptold; l != nil && !(hd l).said; l = tl l) {
+		(hd l).said = 1;
+		r = hd l :: r;
+	}
+	v := array[len r] of V;
+	for(i := 0; r != nil; r = tl r) {
+		t := hd r;
+		v[i++] = objv(arrayof(array[] of {strv(t.what), strv(t.blocked), strv(t.sample), inum(t.node), strv(t.p.text), bool(t.p.report)}));
+	}
+	return objv(arrayof(v));
 }
 
 dn_kind(nil: V, a, n: int, nil: V, nil: int): V
@@ -961,7 +1593,31 @@ dn_shown(nil: V, a, n: int, nil: V, nil: int): V
 			continue;
 		sh.attrs[i] |= Aenum;
 	}
+	if(!truthy(arg(a, n, 2)))
+		return undef;
+	# (and a getter called get, as a defineProperty's is, by its attribute's name)
+	keys := array[sh.n] of int;
+	keys[0:] = sh.keys[0:sh.n];
+	for(i = 0; i < len keys; i++) {
+		if(int atomsym[keys[i]])
+			continue;
+		(ok, v, at) := getownprop(o.x, keys[i]);
+		if(!ok || (at & Aacc) == 0)
+			continue;
+		k := strv(atomstr[keys[i]]);
+		if(v.x >= 0)
+			named(v.x, "get", k, 1);
+		if(v.n >= 0.0)
+			named(int v.n, "set", k, 2);
+	}
 	return undef;
+}
+
+named(f: int, was: string, k: V, how: int)
+{
+	(ok, v, at) := getownprop(f, aname);
+	if(ok && (at & Aacc) == 0 && v.t == Tstr && tostring(v) == was)
+		setfnname(objv(f), k, how);
 }
 
 dn_first(nil: V, a, n: int, nil: V, nil: int): V
@@ -1356,6 +2012,23 @@ dn_charset(nil: V, nil, nil: int, nil: V, nil: int): V
 	return strv(tojs(pgd.charset));
 }
 
+# a query as the page's encoding has it
+dn_encquery(nil: V, a, n: int, nil: V, nil: int): V
+{
+	u := pgd.encquery("http:" + jsarg(a, n, 0));
+	return strv(u[5:]);
+}
+
+# a form's body: its bytes, a character each
+bodyarg(a, n, i: int): array of byte
+{
+	s := jsarg(a, n, i);
+	b := array[len s] of byte;
+	for(i = 0; i < len s; i++)
+		b[i] = byte s[i];
+	return b;
+}
+
 dn_parsedoc(nil: V, a, n: int, nil: V, nil: int): V
 {
 	s := jsarg(a, n, 0);
@@ -1371,12 +2044,12 @@ dn_parsedoc(nil: V, a, n: int, nil: V, nil: int): V
 # whether HTML has an entity of the name s
 entityis(s: string): int
 {
-	src := pgh.parse(pgh.id, "&" + s + ";", 1);
+	src := pgh.parse(pgh.id, "x&" + s + ";", 1);	# (one that is a blank alone is no text of a page)
 	if(src == nil)
 		return 0;
 	for(x := 1; x < len src.nodes; x++)
 		if(src.nodes[x] != nil && src.nodes[x].kind == Dom->Text)
-			return src.nodes[x].text != "&" + s + ";";
+			return src.nodes[x].text != "x&" + s + ";";
 	return 0;
 }
 
@@ -1573,7 +2246,8 @@ dn_box(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
 	bt0 := sys->millisec();
-	(shown, bx, by, bw, bh) := pgh.box(pgh.id, x);
+	(id, hx) := hostnode(x);
+	(shown, bx, by, bw, bh) := pgh.box(id, hx);
 	nbox++;
 	tbox += sys->millisec() - bt0;
 	return objv(arrayof(array[] of {inum(shown), inum(bx), inum(by), inum(bw), inum(bh)}));
@@ -1585,7 +2259,10 @@ dn_image(nil: V, a, n: int, nil: V, nil: int): V
 	x := nodearg0(a, n, 0);
 	if(pgh.image == nil)
 		return objv(arrayof(array[] of {inum(x == 0), inum(0), inum(0)}));
-	(st, w, h) := pgh.image(pgh.id, x);
+	(id, hx) := (pgh.id, x);
+	if(x != 0)
+		(id, hx) = hostnode(x);
+	(st, w, h) := pgh.image(id, hx);
 	return objv(arrayof(array[] of {inum(st), inum(w), inum(h)}));
 }
 
@@ -1593,7 +2270,8 @@ dn_textrects(nil: V, a, n: int, nil: V, nil: int): V
 {
 	if(pgh.textrects == nil)
 		return objv(arrayof(array[0] of V));
-	r := pgh.textrects(pgh.id, jsarg(a, n, 0), truthy(arg(a, n, 1)));
+	(id, sel) := hosttext(jsarg(a, n, 0), nodearg0(a, n, 2));
+	r := pgh.textrects(id, sel, truthy(arg(a, n, 1)));
 	v := array[len r] of V;
 	for(i := 0; i < len r; i++)
 		v[i] = inum(r[i]);
@@ -1604,7 +2282,8 @@ dn_computed(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
 	ct0 := sys->millisec();
-	cv := pgh.computed(pgh.id, x, jsarg(a, n, 1));
+	(id, hx) := hostnode(x);
+	cv := pgh.computed(id, hx, jsarg(a, n, 1));
 	ncomputed++;
 	tcomputed += sys->millisec() - ct0;
 	return strv(tojs(cv));
@@ -1631,12 +2310,13 @@ dn_still(nil: V, nil, nil: int, nil: V, nil: int): V
 
 dn_media(nil: V, a, n: int, nil: V, nil: int): V
 {
-	return bool(pgh.media(pgh.id, jsarg(a, n, 0)) > 0);
+	return bool(pgh.media(hostof(nodearg0(a, n, 1)), jsarg(a, n, 0)) > 0);
 }
 
-dn_viewport(nil: V, nil, nil: int, nil: V, nil: int): V
+# viewport(node): of the page node is in, a frame's or (none given) this one
+dn_viewport(nil: V, a, n: int, nil: V, nil: int): V
 {
-	(w, h, sx, sy) := pgh.viewport(pgh.id);
+	(w, h, sx, sy) := pgh.viewport(hostof(nodearg0(a, n, 0)));
 	return objv(arrayof(array[] of {inum(w), inum(h), inum(sx), inum(sy)}));
 }
 
@@ -1651,7 +2331,8 @@ dn_elscroll(nil: V, a, n: int, nil: V, nil: int): V
 	set := truthy(arg(a, n, 3));
 	if(set && n > 4)
 		set |= toint32(arg(a, n, 4)) << 1;
-	(sx, sy, cw, ch, sw, sh) := pgh.elscroll(pgh.id, x, toint32(arg(a, n, 1)), toint32(arg(a, n, 2)), set);
+	(id, hx) := hostnode(x);
+	(sx, sy, cw, ch, sw, sh) := pgh.elscroll(id, hx, toint32(arg(a, n, 1)), toint32(arg(a, n, 2)), set);
 	if(cw < 0)
 		return null;	# (sx is negative scrolled from a right-hand origin: rtl)
 	return objv(arrayof(array[] of {inum(sx), inum(sy), inum(cw), inum(ch), inum(sw), inum(sh)}));
@@ -1662,7 +2343,11 @@ dn_nodeat(nil: V, a, n: int, nil: V, nil: int): V
 {
 	if(pgh.nodeat == nil)
 		return inum(0);
-	return inum(pgh.nodeat(pgh.id, toint32(arg(a, n, 0)), toint32(arg(a, n, 1))));
+	r := nodearg0(a, n, 2);
+	at := pgh.nodeat(hostof(r), toint32(arg(a, n, 0)), toint32(arg(a, n, 1)));
+	if(r != 0 && (m := mirrorof(r)) != nil)
+		at = m.ours(at);
+	return inum(at);
 }
 
 # rects(n): the element's boxes, four numbers each
@@ -1670,8 +2355,10 @@ dn_rects(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
 	v: array of int;
-	if(pgh.rects != nil)
-		v = pgh.rects(pgh.id, x);
+	if(pgh.rects != nil) {
+		(id, hx) := hostnode(x);
+		v = pgh.rects(id, hx);
+	}
 	r := array[len v] of V;
 	for(i := 0; i < len v; i++)
 		r[i] = inum(v[i]);
@@ -1682,8 +2369,10 @@ dn_bbox(nil: V, a, n: int, nil: V, nil: int): V
 {
 	x := nodearg(a, n, 0);
 	v: array of real;
-	if(pgh.bbox != nil)
-		v = pgh.bbox(pgh.id, x);
+	if(pgh.bbox != nil) {
+		(id, hx) := hostnode(x);
+		v = pgh.bbox(id, hx);
+	}
 	r := array[len v] of V;
 	for(i := 0; i < len v; i++)
 		r[i] = num(v[i]);
@@ -1877,7 +2566,7 @@ dn_navigate(nil: V, a, n: int, nil: V, nil: int): V
 	if(n > 2) {	# a form posted: navigate(url, replace, method, type, body)
 		method = jsarg(a, n, 2);
 		ctype = jsarg(a, n, 3);
-		body = array of byte jsarg(a, n, 4);
+		body = bodyarg(a, n, 4);
 	}
 	pgpending = ref Pending.Navigate(jsarg(a, n, 0), truthy(arg(a, n, 1)), method, ctype, body) :: pgpending;
 	return undef;
@@ -1899,7 +2588,7 @@ dn_history(nil: V, a, n: int, nil: V, nil: int): V
 
 dn_scroll(nil: V, a, n: int, nil: V, nil: int): V
 {
-	pgh.scroll(pgh.id, toint32(arg(a, n, 0)), toint32(arg(a, n, 1)));
+	pgh.scroll(hostof(nodearg0(a, n, 2)), toint32(arg(a, n, 0)), toint32(arg(a, n, 1)));
 	return undef;
 }
 
@@ -2651,8 +3340,9 @@ dn_random(nil: V, a, n: int, nil: V, nil: int): V
 
 # ---- fetching ----
 
-# fetch(id, method, url, header lines, body, binary): the result comes to the
-# fetched hook
+# fetch(id, method, url, header lines, body, binary, live): the result comes
+# to the fetched hook, or that of a live one, unless it fails before there
+# is a header, to fetchhead, fetchpart and fetchend
 dn_fetch(nil: V, a, n: int, nil: V, nil: int): V
 {
 	id := toint32(arg(a, n, 0));
@@ -2667,7 +3357,7 @@ dn_fetch(nil: V, a, n: int, nil: V, nil: int): V
 			body = utf8bytes(jsarg(a, n, 4));
 	}
 	jarflush();
-	q := ref Tofetch(id, method, url, hdr, body) :: nil;
+	q := ref Tofetch(id, method, url, hdr, body, truthy(arg(a, n, 6))) :: nil;
 	if(fetchq == nil)
 		fetchq = q;
 	else
@@ -2683,8 +3373,16 @@ Tofetch: adt {
 	id:	int;
 	method, url, hdr:	string;
 	body:	array of byte;
+	live:	int;
 };
 nfetching := 0;
+# the live ones running: what each is stopped by, once there is that
+Livefetch: adt {
+	id:	int;
+	stop:	int;
+	ctl:	ref Sys->FD;
+};
+lives: list of ref Livefetch;
 fetchq, fetchqt: list of ref Tofetch;	# the first ones in order, then the last ones backwards
 
 startfetches()
@@ -2696,11 +3394,49 @@ startfetches()
 			for(; fetchqt != nil; fetchqt = tl fetchqt)
 				fetchq = hd fetchqt :: fetchq;
 		nfetching++;
-		spawn fetcher(fetchc, q.id, q.method, q.url, q.hdr, q.body);
+		l: ref Livefetch;
+		if(q.live)
+			lives = (l = ref Livefetch(q.id, 0, nil)) :: lives;
+		spawn fetcher(fetchc, q.id, q.method, q.url, q.hdr, q.body, l);
 	}
 }
 
-fetcher(c: chan of ref Fetched, id: int, method, url, hdr: string, body: array of byte)
+unlive(id: int)
+{
+	k: list of ref Livefetch;
+	for(l := lives; l != nil; l = tl l)
+		if((hd l).id != id)
+			k = hd l :: k;
+	lives = k;
+}
+
+# fetchstop(id): nobody wants the rest of it
+dn_fetchstop(nil: V, a, n: int, nil: V, nil: int): V
+{
+	id := toint32(arg(a, n, 0));
+	for(l := lives; l != nil; l = tl l)
+		if((hd l).id == id) {
+			(hd l).stop = 1;
+			if((c := (hd l).ctl) != nil)
+				sys->fprint(c, "stop");
+			return undef;
+		}
+	# or it is waiting its turn
+	q: list of ref Tofetch;
+	for(; fetchqt != nil; fetchqt = tl fetchqt)
+		if((hd fetchqt).id != id)
+			q = hd fetchqt :: q;
+	r: list of ref Tofetch;
+	for(; fetchq != nil; fetchq = tl fetchq)
+		if((hd fetchq).id != id)
+			r = hd fetchq :: r;
+	for(; r != nil; r = tl r)
+		q = hd r :: q;
+	fetchq = q;
+	return undef;
+}
+
+fetcher(c: chan of ref Fetched, id: int, method, url, hdr: string, body: array of byte, l: ref Livefetch)
 {
 	f: ref Fetched;
 	{
@@ -2708,14 +3444,44 @@ fetcher(c: chan of ref Fetched, id: int, method, url, hdr: string, body: array o
 		if(!reads(method) && pgh != nil && pgh.maysend != nil)
 			why = pgh.maysend(pgh.id, method, url);
 		if(why != nil)
-			f = ref Fetched(id, 0, "", url, "", "", nil, why);
-		else
+			f = ref Fetched(id, 0, "", url, "", "", nil, why, 0);
+		else if(l != nil) {
+			f = ref Fetched(id, 0, "", url, "", "", nil, nil, 0);
+			fd := webfsget(f, method, hdr, body, l);
+			if(f.err == nil) {
+				f.part = 1;
+				c <-= f;
+				f = follow(c, id, fd);
+			}
+		} else
 			f = webget(id, method, url, hdr, body);
 	} exception e {
 	"*" =>
-		f = ref Fetched(id, 0, "", url, "", "", nil, "internal error: " + e);
+		part := 0;
+		if(f != nil && f.part != 0)
+			part = 3;
+		f = ref Fetched(id, 0, "", url, "", "", nil, "internal error: " + e, part);
 	}
+	if(l != nil)
+		l.ctl = nil;
 	c <-= f;
+}
+
+# a live one's body as it comes, and its end
+follow(c: chan of ref Fetched, id: int, fd: ref Sys->FD): ref Fetched
+{
+	end := ref Fetched(id, 0, "", "", "", "", nil, nil, 3);
+	if(fd == nil)
+		return end;
+	for(;;) {
+		b := array[32768] of byte;
+		n := sys->read(fd, b, len b);
+		if(n < 0)
+			end.err = sys->sprint("%r");
+		if(n <= 0)
+			return end;
+		c <-= ref Fetched(id, 0, "", "", "", "", b[0:n], nil, 2);
+	}
 }
 
 # a request that only reads: GET or HEAD (none given is GET)
@@ -2745,7 +3511,7 @@ dn_fetchwait(nil: V, a, n: int, nil: V, nil: int): V
 		else
 			body = utf8bytes(jsarg(a, n, 3));
 	}
-	fetcher(c, 0, jsarg(a, n, 0), jsarg(a, n, 1), jsarg(a, n, 2), body);
+	fetcher(c, 0, jsarg(a, n, 0), jsarg(a, n, 1), jsarg(a, n, 2), body, nil);
 	f := <-c;
 	raw := undef;
 	t := jslex->utf16(f.body);
@@ -2770,7 +3536,7 @@ dn_fetchsync(nil: V, a, n: int, nil: V, nil: int): V
 
 webget(id: int, method, url, hdr: string, body: array of byte): ref Fetched
 {
-	f := ref Fetched(id, 0, "", url, "", "", nil, nil);
+	f := ref Fetched(id, 0, "", url, "", "", nil, nil, 0);
 	(scheme, rest) := urlscheme(url);
 	case scheme {
 	"data" =>
@@ -2800,7 +3566,7 @@ webget(id: int, method, url, hdr: string, body: array of byte): ref Fetched
 			f.statustext = "OK";
 		}
 	"http" or "https" =>
-		webfsget(f, method, hdr, body);
+		webfsget(f, method, hdr, body, nil);
 	* =>
 		f.err = "cannot fetch " + scheme + ": URLs";
 	}
@@ -2894,25 +3660,26 @@ base64dec(b: array of byte): array of byte
 
 Webfs: con "/mnt/web";
 
-webfsget(f: ref Fetched, method, hdr: string, body: array of byte)
+# the answer in f; a live one's (l) body is left to be read, from what is given
+webfsget(f: ref Fetched, method, hdr: string, body: array of byte, l: ref Livefetch): ref Sys->FD
 {
 	cfd := sys->open(Webfs + "/clone", Sys->OREAD);
 	if(cfd == nil) {
 		f.err = sys->sprint("no network: %r");
-		return;
+		return nil;
 	}
 	buf := array[32] of byte;
 	n := sys->read(cfd, buf, len buf);
 	if(n <= 0) {
 		f.err = sys->sprint("webfs clone: %r");
-		return;
+		return nil;
 	}
 	id := trimsp(string buf[0:n]);
 	dir := Webfs + "/" + id;
 	ctl := sys->open(dir + "/ctl", Sys->OWRITE);
 	if(ctl == nil || sys->fprint(ctl, "url %s", f.url) < 0) {
 		f.err = sys->sprint("webfs: %r");
-		return;
+		return nil;
 	}
 	# the header lines, and "cookies off" for a request that must not carry
 	# the jar's (a script's cross-origin request without credentials)
@@ -2920,20 +3687,21 @@ webfsget(f: ref Fetched, method, hdr: string, body: array of byte)
 	(nil, hl) := sys->tokenize(hdr, "\n");
 	for(; hl != nil; hl = tl hl)
 		if(hd hl == "cookies off" || len hd hl > 5 && (hd hl)[0:5] == "mode " ||
+		   len hd hl > 4 && (hd hl)[0:4] == "own " ||
 		   len hd hl > 9 && (hd hl)[0:9] == "redirect " ||
 		   len hd hl > 12 && (hd hl)[0:12] == "credentials ") {
 			if(sys->fprint(ctl, "%s", hd hl) < 0) {
 				f.err = sys->sprint("webfs: %s: %r", hd hl);
-				return;
+				return nil;
 			}
 		} else if(sys->fprint(ctl, "header %s", hd hl) < 0) {
 			f.err = sys->sprint("webfs: header: %r");
-			return;
+			return nil;
 		}
 	if(method != "GET" && method != "") {
 		if(sys->fprint(ctl, "method %s", method) < 0) {
 			f.err = sys->sprint("webfs: method %s: %r", method);
-			return;
+			return nil;
 		}
 		# a body goes only with a request maysend was asked about: one
 		# that reads (a HEAD, or a GET in another case) carries none
@@ -2941,17 +3709,28 @@ webfsget(f: ref Fetched, method, hdr: string, body: array of byte)
 			pfd := sys->open(dir + "/postbody", Sys->OWRITE);
 			if(pfd == nil || sys->write(pfd, body, len body) != len body) {
 				f.err = sys->sprint("webfs postbody: %r");
-				return;
+				return nil;
 			}
 		}
 	}
+	if(l != nil) {
+		if(sys->fprint(ctl, "live on") < 0) {
+			f.err = sys->sprint("webfs: live on: %r");
+			return nil;
+		}
+		l.ctl = ctl;
+		if(l.stop) {
+			f.err = "given up";
+			return nil;
+		}
+	}
 	bfd := sys->open(dir + "/body", Sys->OREAD);
-	if(bfd != nil)
+	if(bfd != nil && l == nil)
 		f.body = readfd(bfd);
 	status := readline(dir + "/status");
 	if(len status > 6 && status[0:6] == "error:") {
 		f.err = trimsp(status[6:]);
-		return;
+		return nil;
 	}
 	# "200 HTTP/1.1 200 OK"
 	(nil, sl) := sys->tokenize(status, " ");
@@ -2973,6 +3752,9 @@ webfsget(f: ref Fetched, method, hdr: string, body: array of byte)
 	hfd := sys->open(dir + "/header", Sys->OREAD);
 	if(hfd != nil)
 		f.header = string readfd(hfd);
+	if(l != nil)
+		return bfd;
+	return nil;
 }
 
 readline(path: string): string

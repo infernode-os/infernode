@@ -13,10 +13,13 @@ include "web/css.m";
 include "web/style.m";
 include "web/aria.m";
 
-init(d: Dom)
+as: ref fn(d: ref Doc, st: ref Style->St, n: int, s: string): string;
+
+init(d: Dom, asshown: ref fn(d: ref Doc, st: ref Style->St, n: int, s: string): string)
 {
 	sys = load Sys Sys->PATH;
 	dom = d;
+	as = asshown;
 }
 
 ROLES: con " alert alertdialog application article banner blockquote button caption cell checkbox code columnheader " +
@@ -642,9 +645,28 @@ content(nm: ref Naming, n, refd, depth: int): string
 			first = d.nodes[(hd l).t1].first;
 	if(ishtml(d, n, "slot"))
 		return slotted(nm, n, depth);
+	r += generated(nm, n, 0);
 	for(c := first; c != 0; c = d.nodes[c].next)
 		r += piece(nm, c, refd, depth);
-	return r;
+	return r + generated(nm, n, 1);
+}
+
+# what n's ::before (0) or ::after (1) is said as
+generated(nm: ref Naming, n, k: int): string
+{
+	cs := nm.cs;
+	if(cs == nil || 2*n + k >= len cs.said || (s := cs.said[2*n + k]) == nil || n >= len cs.before)
+		return "";
+	st := cs.before[n];
+	if(k)
+		st = cs.after[n];
+	if(st == nil || st.content == nil || st.display == Style->Dnone || st.visibility != Style->Vvisible)
+		return "";
+	if(as != nil)
+		s = as(nm.d, st, n, s);
+	if(st.display != Style->Dinline && st.display != Style->Dcontents)
+		return " " + s + " ";
+	return s;
 }
 
 piece(nm: ref Naming, c, refd, depth: int): string
@@ -652,6 +674,8 @@ piece(nm: ref Naming, c, refd, depth: int): string
 	d := nm.d;
 	case d.nodes[c].kind {
 	Dom->Text =>
+		if(as != nil && (st := styled(nm.cs, d.nodes[c].parent)) != nil && (st.transform & ~Style->TTkana) != 0)	# (small kana made large are other words)
+			return as(d, st, d.nodes[c].parent, d.nodes[c].text);
 		return d.nodes[c].text;
 	Dom->Element =>
 		# (what a hidden element that is referred to holds is said, but not what is hidden in one that shows)

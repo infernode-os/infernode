@@ -1433,7 +1433,9 @@ directeval(a, n: int, flags: int): V
 					throwerr(SyntaxError, "eval in parameters cannot declare 'arguments'");
 		evalctxin = ctx & 31;
 		evalprivsin = privs;
+		framedin = (code.flags & Cframed) != 0;
 		c := compilescript(p, src, 1, strictcaller);
+		framedin = 0;
 		evalctxin = 0;
 		evalprivsin = nil;
 		setfile(c, code.file);
@@ -1531,8 +1533,11 @@ evalvarinit(g: ref Gdecl, c: ref Code)
 	for(e := envreg(); e >= 0; e = oproto[e]) {
 		pick d := odata[e] {
 		Env =>
-			if(d.withobj <= -2) {
-				target = -2 - d.withobj;
+			if(d.lex >= 0)
+				framedvars(d, g);
+			if(d.lex >= 0 || d.withobj <= -2) {
+				if((target = d.withobj) < 0)
+					target = -2 - target;
 				break;
 			}
 			if(d.scope != nil && d.scope.isfunc)
@@ -1552,7 +1557,7 @@ evalvarinit(g: ref Gdecl, c: ref Code)
 					if(d.scope.kinds[j] == Blet || d.scope.kinds[j] == Bconst || d.scope.kinds[j] == Bclass)
 						if(inlist(names, d.scope.names[j]) && !inlist(g.annexb, d.scope.names[j]))
 							throwerr(SyntaxError, "identifier '" + atomstr[d.scope.names[j]] + "' has already been declared");
-			if(d.withobj <= -2 || d.scope != nil && d.scope.isfunc)
+			if(d.lex >= 0 || d.withobj <= -2 || d.scope != nil && d.scope.isfunc)
 				stop = 1;
 		}
 		if(stop)
@@ -1582,7 +1587,7 @@ evalvarinit(g: ref Gdecl, c: ref Code)
 		a := names[i];
 		# a binding of the function's that already has the name keeps it
 		(found, nil, slot, nil) := dynfind(a);
-		if(found && slot >= 0)
+		if(found == 1 && slot >= 0)
 			continue;
 		if(!hasown(target, a))
 			addprop(target, a, Adefault, undef);

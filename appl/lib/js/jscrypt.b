@@ -60,6 +60,14 @@ cryptop(kr: Keyring, op, name: string, b: array of array of byte): array of byte
 		if(m < 0)
 			return nil;
 		return kr->aesgcmdecrypt(kr->aesgcmsetup(b[0], b[1]), b[3][0:m], b[2], b[3][m:]);
+	"ccp+" =>
+		(ct, tag) := kr->ccpolyencrypt(b[3], b[2], b[0], b[1]);
+		return joined(ct, tag);
+	"ccp-" =>
+		m := len b[3] - 16;
+		if(m < 0)
+			return nil;
+		return kr->ccpolydecrypt(b[3][0:m], b[2], b[3][m:], b[0], b[1]);
 	"kw+" =>
 		return keywrap(kr, b[0], b[1]);
 	"kw-" =>

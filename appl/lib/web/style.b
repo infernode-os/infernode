@@ -23,6 +23,8 @@ include "math.m";
 	math: Math;
 include "web/dom.m";
 	dom: Dom;
+include "web/csp.m";
+	csp: Csp;
 	Doc, Node: import dom;
 include "web/css.m";
 	css: Css;
@@ -54,6 +56,9 @@ init(): string
 	bufio = load Bufio Bufio->PATH;
 	math = load Math Math->PATH;
 	dom = load Dom Dom->PATH;
+	csp = load Csp Csp->PATH;
+	if(dom != nil && csp != nil)
+		csp->init(dom);
 	css = load Css Css->PATH;
 	cstyles = load Counter Counter->PATH;
 	# (what moves is told in cssom's words.  Not when first wanted: that
@@ -492,7 +497,7 @@ buildindex(s: ref Styles, env: ref Env): ref Index
 {
 	nsuris = nil;
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
-		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil), 0, nil, 0, env, nil);
+		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil), 0, nil, 0, env, nil);
 	# layer names first, in order of first appearance, so tiers are known
 	sheets: list of (ref Sheet, int, string, int);
 	for(l := s.sheets; l != nil; l = tl l)
@@ -2649,6 +2654,14 @@ transdecls(mds: array of ref Md, st: ref St, d: ref Doc, n: int): list of ref Md
 
 timed := 0;
 wasstyled: ref Computed;	# the styles before the ones being made: what changes begin from
+# where wasstyled's own arrays are changed into the new styles
+# (nextstyles), what each node had in them before
+Olds: adt {
+	st, before, after, marker:	ref St;
+};
+olds: array of ref Olds;
+oldset: list of int;	# the nodes olds has
+oldkept := 0;	# they are being changed so
 moves: list of (ref Doc, string);
 ownstyle := 0;	# (what is styled now moves by its rules: shared with none)
 playingseen := 0;	# animdecls had an animation with keyframes
@@ -2685,8 +2698,47 @@ norun: list of string;	# those changes began that the scripts refused, the last 
 begunat: list of (string, list of string);	# the transitions begun that the scripts have not been told of
 movacc: list of ref Md;	# what motioned last gave: the values that move
 
+forgetolds()
+{
+	for(; oldset != nil; oldset = tl oldset)
+		olds[hd oldset] = nil;
+	oldkept = 0;
+}
+
+# n's styles in c about to be changed
+keepold(c: ref Computed, n: int)
+{
+	if(oldkept && olds[n] == nil) {
+		olds[n] = ref Olds(c.st[n], c.before[n], c.after[n], c.marker[n]);
+		oldset = n :: oldset;
+	}
+}
+
+# n's style, or its pseudo-element's, before the ones being made
+wasof(n: int, pse: string): ref St
+{
+	if(wasstyled == nil || n >= len wasstyled.st)
+		return nil;
+	if(oldkept && olds[n] != nil) {
+		o := olds[n];
+		case pse {
+		"::before" =>	return o.before;
+		"::after" =>	return o.after;
+		"::marker" =>	return o.marker;
+		}
+		return o.st;
+	}
+	case pse {
+	"::before" =>	return wasstyled.before[n];
+	"::after" =>	return wasstyled.after[n];
+	"::marker" =>	return wasstyled.marker[n];
+	}
+	return wasstyled.st[n];
+}
+
 settimed(d: ref Doc, prev: ref Computed, asked: list of (int, ref St))
 {
+	forgetolds();
 	wasasked = asked;
 	timed = d != nil;
 	timeddoc = d;
@@ -3037,7 +3089,7 @@ motioned(mds: array of ref Md, st: ref St, parent: ref St, ctx: ref Ctx, idx: re
 		if(ml != nil)
 			continue;
 		from := nthof(f, 1);
-		if(alone != 0 && parent != nil && wasstyled != nil && (q := parentel(d, n)) > 0 && q < len wasstyled.st && wasstyled.st[q] != nil && textof(wasstyled.st[q], pn) == from)
+		if(alone != 0 && parent != nil && wasstyled != nil && (q := parentel(d, n)) > 0 && (qs := wasof(q, "")) != nil && textof(qs, pn) == from)
 			from = textof(parent, pn);	# (what it inherited, there)
 		v := mixed(pn, from, nthof(f, 2), real nthof(f, 3));
 		if(v != nil)
@@ -3941,23 +3993,14 @@ changes(mds: array of ref Md, after, st: ref St, d: ref Doc, n: int, pse: string
 	if(!some && trs == nil || wasstyled == nil && wasasked == nil)
 		return begun;
 	was: ref St;
-	a: array of ref St;
-	if(wasstyled != nil)
-		a = wasstyled.st;
 	case pse {
 	"::before" or "::after" or "::marker" =>
 		if(wasstyled == nil)
 			return begun;
-		case pse {
-		"::before" =>	a = wasstyled.before;
-		"::after" =>	a = wasstyled.after;
-		* =>	a = wasstyled.marker;
-		}
 	"" =>	;
 	* =>	return begun;
 	}
-	if(n < len a)
-		was = a[n];
+	was = wasof(n, pse);
 	if(pse == "")
 		for(ql := wasasked; ql != nil; ql = tl ql)
 			if((hd ql).t0 == n) {
@@ -8751,8 +8794,16 @@ hasonsubject(x: ref Simple): int
 
 # Where a rule's :hover is: the compounds with one, less what asks it.
 # An element entered or left that matches none of them has the styles it
-# had, and so has everything else (hovered).
+# had, and so has everything else (hovered).  And its :focus and
+# :focus-within (refocused).
 hoverrules(idx: ref Index, s: ref Sel)
+{
+	idx.hovers = staterules(idx.hovers, s, "hover", "active");
+	idx.focuses = staterules(idx.focuses, s, "focus", "focus-visible");
+	idx.withins = staterules(idx.withins, s, "focus-within", "focus-within");
+}
+
+staterules(r: list of array of ref Simple, s: ref Sel, a, b: string): list of array of ref Simple
 {
 	for(k := 0; k < len s.parts; k++) {
 		c := s.parts[k];
@@ -8760,7 +8811,7 @@ hoverrules(idx: ref Index, s: ref Sel)
 		found := 0;
 		for(i := 0; i < len c; i++) {
 			x := c[i];
-			if(!simplehover(x)) {
+			if(!simplestate(x, a, b)) {
 				rest = x :: rest;
 				continue;
 			}
@@ -8768,26 +8819,27 @@ hoverrules(idx: ref Index, s: ref Sel)
 			# elements than the compound's
 			for(j := 0; j < len x.sub; j++)
 				if(x.name == "has" || len x.sub[j].parts > 1)
-					hoverrules(idx, x.sub[j]);
+					r = staterules(r, x.sub[j], a, b);
 			if(x.name != "has")
 				found = 1;
 		}
 		if(found)
-			idx.hovers = listsimple(rest) :: idx.hovers;
+			r = listsimple(rest) :: r;
 	}
+	return r;
 }
 
-simplehover(x: ref Simple): int
+simplestate(x: ref Simple, a, b: string): int
 {
 	if(x.kind != Css->Spseudo)
 		return 0;
-	if(x.name == "hover" || x.name == "active")
+	if(x.name == a || x.name == b)
 		return 1;
 	for(j := 0; j < len x.sub; j++)
 		for(k := 0; k < len x.sub[j].parts; k++) {
 			c := x.sub[j].parts[k];
 			for(i := 0; i < len c; i++)
-				if(simplehover(c[i]))
+				if(simplestate(c[i], a, b))
 					return 1;
 		}
 	return 0;
@@ -8831,6 +8883,41 @@ hovered(d: ref Doc, s: ref Styles, env: ref Env, old, new: int): list of int
 		}
 	}
 	return r;
+}
+
+refocused(d: ref Doc, s: ref Styles, env: ref Env, old, new: int): (int, list of int)
+{
+	if(d.shadows != nil || s == nil || s.idx == nil || old >= d.n || new >= d.n)
+		return (1, nil);
+	r: list of int;	# (the two themselves, whatever the rules: a control with the focus is drawn otherwise)
+	for(k := 0; k < 2; k++) {
+		(from, other) := (new, old);
+		if(k)
+			(from, other) = (old, new);
+		if(from == 0)
+			continue;
+		r = from :: r;
+		if(s.idx.withins == nil)
+			continue;
+		for(top := from; d.nodes[top].parent != 0; top = d.nodes[top].parent)
+			;
+		if(top != 1)	# (what has the focus was taken out: of what, there is no telling)
+			return (1, nil);
+		m := matcher(d, env);
+		for(n := d.nodes[from].parent; n != 0; n = d.nodes[n].parent) {
+			if(d.nodes[n].kind != Dom->Element)
+				continue;
+			if(other != 0 && composedcontains(d, n, other))
+				break;
+			for(l := s.idx.withins; l != nil; l = tl l)
+				if(len hd l == 0 || compound(m, hd l, n)) {
+					r = n :: r;
+					break;
+				}
+		}
+		mdone(m);
+	}
+	return (0, r);
 }
 
 # n's parent; a shadow root's, its host
@@ -9221,13 +9308,83 @@ M: adt {
 	flat:	ref Dom->Flat;	# the flat tree, if there are shadow roots (for ::slotted)
 	langs:	array of string;	# per node, lazily: its language for :lang(), lower case (Nolang none)
 	later:	list of (ref Sel, int, int, array of byte);	# :has(~ x): per selector, host and scope, per node: 1 no, 2 yes
+	filt:	array of array of int;	# per node: the filter for its children, as a pass comes to them
+	used:	list of int;	# the nodes any of these is of (mdone)
 };
 
 Nolang: con "\u0000";
 
 matcher(d: ref Doc, env: ref Env): ref M
 {
-	return ref M(d, env, array[d.n] of list of string, array[d.n] of array of int, array[d.n] of big, 0, array[d.n] of {* => 0}, array[d.n] of {* => 0}, 0, 0, 0, nil, nil, nil);
+	m := mfree;
+	mfree = nil;
+	if(m != nil && len m.index >= d.n) {
+		(m.d, m.env) = (d, env);
+		return m;
+	}
+	n := room(d.n);
+	return ref M(d, env, array[n] of list of string, array[n] of array of int, array[n] of big, 0, array[n] of {* => 0}, array[n] of {* => 0}, 0, 0, 0, nil, nil, nil, array[n] of array of int, nil);
+}
+
+# A pass over a few elements is asked for at each change a page's script
+# asks about, and each made anew what has a place for every node there
+# ever was (sixteen arrays, for one element's style: most of an editing
+# page's time).  What it used is emptied and kept for the next.
+mfree: ref M;
+spare: ref Computed;	# elementin's
+
+mdone(m: ref M)
+{
+	for(l := m.used; l != nil; l = tl l) {
+		n := hd l;
+		(m.classes[n], m.cls[n], m.filt[n]) = (nil, nil, nil);
+		m.sig[n] = big 0;
+		(m.index[n], m.count[n]) = (0, 0);
+	}
+	m.used = nil;
+	(m.cuetop, m.scope, m.host, m.sroot) = (0, 0, 0, 0);
+	(m.flat, m.langs, m.later) = (nil, nil, nil);
+	(m.d, m.env) = (nil, nil);
+	mfree = m;
+}
+
+# as many places as n nodes want, with some for those to come
+room(n: int): int
+{
+	return n + n/8 + 32;
+}
+
+# prev, to be changed into the styles d has now: a copy, if what moves
+# is to begin from prev or it has not the room
+nextstyles(d: ref Doc, prev: ref Computed, counters: ref Counters): ref Computed
+{
+	if((!timed && wasstyled == nil || wasstyled == prev) && len prev.st >= d.n && len prev.before >= d.n && len prev.after >= d.n && len prev.marker >= d.n &&
+	   len prev.firstletter >= d.n && len prev.firstline >= d.n && len prev.placeholder >= d.n && len prev.scrollmarker >= d.n &&
+	   len prev.smgroup >= d.n && len prev.dcontent >= d.n && len prev.dbefore >= d.n && len prev.dafter >= d.n && len prev.sbutton >= d.n &&
+	   len prev.dfline >= d.n && len prev.dfletter >= d.n && len prev.colmarker >= d.n) {
+		c := ref *prev;
+		c.counters = counters;
+		if(wasstyled != nil) {
+			forgetolds();
+			if(len olds < d.n)
+				olds = array[room(d.n)] of ref Olds;
+			oldkept = 1;
+		}
+		return c;
+	}
+	n := room(d.n);
+	return ref Computed(grow(prev.st, n), grow(prev.before, n), grow(prev.after, n), grow(prev.marker, n),
+		grow(prev.firstletter, n), grow(prev.firstline, n), grow(prev.placeholder, n),
+		grow(prev.scrollmarker, n), grow(prev.smgroup, n), grow(prev.dcontent, n), grow(prev.dbefore, n), grow(prev.dafter, n),
+		growsb(prev.sbutton, n), grow(prev.dfline, n), grow(prev.dfletter, n), growsb(prev.colmarker, n), counters, prev.said);
+}
+
+wipestyles(c: ref Computed, n: int)
+{
+	(c.st[n], c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n]) = (nil, nil, nil, nil, nil, nil);
+	(c.placeholder[n], c.scrollmarker[n], c.smgroup[n], c.dcontent[n], c.dbefore[n], c.dafter[n]) = (nil, nil, nil, nil, nil, nil);
+	(c.dfline[n], c.dfletter[n]) = (nil, nil);
+	(c.sbutton[n], c.colmarker[n]) = (nil, nil);
 }
 
 # n's language: its lang (or xml:lang) or its parent's, else the
@@ -9432,8 +9589,10 @@ elindex(m: ref M, n: int): int
 	p := prevel(m.d, n);
 	if(p != 0)
 		i = elindex(m, p) + 1;
-	if(n < len m.index)
+	if(n < len m.index) {
 		m.index[n] = i;
+		m.used = n :: m.used;
+	}
 	return i;
 }
 
@@ -9447,8 +9606,10 @@ elcount(m: ref M, parent: int): int
 	for(c := m.d.nodes[parent].first; c != 0; c = m.d.nodes[c].next)
 		if(m.d.nodes[c].kind == Dom->Element)
 			k++;
-	if(parent < len m.count)
+	if(parent < len m.count) {
 		m.count[parent] = k + 1;
+		m.used = parent :: m.used;
+	}
 	return k;
 }
 
@@ -9514,6 +9675,8 @@ match(d: ref Doc, n: int, sel: ref Sel, env: ref Env, scope: int): int
 	}
 	m := lastm;
 	if(m == nil || m.d != d || m.env != env || lastgen != d.gen || len m.index < d.n) {
+		if(m != nil)
+			mdone(m);
 		m = matcher(d, env);
 		lastm = m;
 		lastgen = d.gen;
@@ -9542,6 +9705,7 @@ classesof(m: ref M, n: int): list of string
 				c = "" :: nil;
 		}
 		m.classes[n] = c;
+		m.used = n :: m.used;
 	}
 	return c;
 }
@@ -9666,7 +9830,7 @@ clsof(m: ref M, n: int): array of int
 		k = 0;
 		for(l = classesof(m, n); l != nil; l = tl l)
 			c[k++] = intern(hd l);
-		m.cls[n] = c;
+		m.cls[n] = c;	# (used: classesof has said)
 	}
 	return c;
 }
@@ -9784,7 +9948,7 @@ nodesig(m: ref M, n: int): big
 		sg |= featbit("#" + id);
 	for(cl := classesof(m, n); cl != nil; cl = tl cl)
 		sg |= featbit("." + hd cl);
-	m.sig[n] = sg;
+	m.sig[n] = sg;	# (so here)
 	return sg;
 }
 
@@ -9906,7 +10070,10 @@ compound(m: ref M, c: array of ref Simple, n: int): int
 				break;
 			}
 			# not d.attr() != nil: an empty value is nil in Limbo
-			if(!d.hasattr(n, x.name) || !matchattr(d.attr(n, x.name), x, !d.xml && d.nodes[n].ns == Dom->HTML && htmlcaseless(x.name)))
+			an := x.name;
+			if(x.asis != nil && (d.xml || d.nodes[n].ns != Dom->HTML))
+				an = x.asis;	# ([viewBox]: HTML 4.16.2)
+			if(!d.hasattr(n, an) || !matchattr(d.attr(n, an), x, !d.xml && d.nodes[n].ns == Dom->HTML && htmlcaseless(x.name)))
 				return 0;
 		Css->Spseudo =>
 			if(!pseudo(m, x, n))
@@ -9928,12 +10095,15 @@ localpart(nm: string): string
 # that n, or an ancestor, declares it for
 matchnsattr(d: ref Doc, n: int, x: ref Simple): int
 {
-	if(x.a == 1 && d.hasattr(n, x.name) && matchattr(d.attr(n, x.name), x, !d.xml && d.nodes[n].ns == Dom->HTML && htmlcaseless(x.name)))
+	nm := x.name;
+	if(x.asis != nil && (d.xml || d.nodes[n].ns != Dom->HTML))
+		nm = x.asis;
+	if(x.a == 1 && d.hasattr(n, nm) && matchattr(d.attr(n, nm), x, !d.xml && d.nodes[n].ns == Dom->HTML && htmlcaseless(x.name)))
 		return 1;
 	for(a := d.nodes[n].attrs; a != nil; a = tl a) {
 		(an, av) := hd a;
-		k := len an - len x.name - 1;
-		if(k <= 0 || an[k] != ':' || an[k+1:] != x.name || an[0:k] == "xmlns")
+		k := len an - len nm - 1;
+		if(k <= 0 || an[k] != ':' || an[k+1:] != nm || an[0:k] == "xmlns")
 			continue;
 		if((x.a == 1 || css->nsof(prefixns(d, n, an[0:k])) == x.a - Css->Attrns) && matchattr(av, x, 0))
 			return 1;
@@ -9972,7 +10142,7 @@ htmlcaseless(nm: string): int
 matchattr(v: string, x: ref Simple, caseless: int): int
 {
 	want := x.val;
-	if(x.icase || caseless) {
+	if(x.icase == 1 || caseless && x.icase != 2) {
 		v = lower(v);
 		want = lower(want);
 	}
@@ -12645,7 +12815,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 	}
 	lastenv = ref *env;	# for light-dark() in colours parsed without a context
 	setdpr(env);
-	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, s.idx.counters);
+	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, s.idx.counters, nil);
 	cqcomp = c;
 	(curprops, curfns) = (s.idx.props, s.idx.fns);
 	usecounters(s.idx.counters);
@@ -12715,6 +12885,7 @@ compute(d: ref Doc, s: ref Styles, env: ref Env): ref Computed
 		else
 			n = next(d, n, root);
 	}
+	mdone(m);
 	(docsib, sibnode) = (nil, 0);
 	schemedark = -1;
 	d.changed = nil;
@@ -12821,7 +12992,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 				scopes = scopeindexes(d, f, s, env);
 		}
 		scratch := ref Computed(grow(prev.st, d.n), array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St,
-			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, nil);
+			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, nil, nil);
 		ctx := ref Ctx(16.0*dpr, prev.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, prev.st[root]);
 		seen: list of int;
 		starts: list of int;
@@ -12874,15 +13045,13 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 	d.nchanged = 0;
 	lastenv = ref *env;
 	setdpr(env);
-	c := ref Computed(grow(prev.st, d.n), grow(prev.before, d.n), grow(prev.after, d.n), grow(prev.marker, d.n),
-		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
-		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n), growsb(prev.colmarker, d.n), s.idx.counters);
+	c := nextstyles(d, prev, s.idx.counters);
 	cqcomp = c;
 	(curprops, curfns) = (s.idx.props, s.idx.fns);
 	usecounters(s.idx.counters);
 	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, c.st[root]);
 	share := array[Nshare] of list of (string, ref Shared);
-	filters := array[d.n] of array of int;
+	filters := m.filt;
 	for(; outs != nil; outs = tl outs)
 		unstyle(d, c, hd outs, hd outs);
 	for(; roots != nil; roots = tl roots) {
@@ -12898,6 +13067,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 		for(; chain != nil; chain = tl chain)
 			f = childfilter(m, hd chain, f);
 		filters[p] = f;
+		m.used = p :: m.used;
 		if(c.st[p] == nil || c.st[p].display == Dnone) {
 			unstyle(d, c, r, r);	# inside display: none
 			continue;
@@ -12909,6 +13079,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 			if(nd.kind == Dom->Element) {
 				pp := parentel(d, n);
 				ps := kidparent(d, c, pp, n);
+				keepold(c, n);
 				(c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n]) = (nil, nil, nil, nil, nil, nil, nil, nil);
 				c.sbutton[n] = nil;
 				c.colmarker[n] = nil;
@@ -12918,8 +13089,10 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 				} else {
 					(docsib, sibnode) = (d, n);
 					st := styleof(m, s.idx, n, ps, ctx, c, share, filters[pp], nil);
-					if(nd.first != 0)
+					if(nd.first != 0) {
 						filters[n] = childfilter(m, n, filters[pp]);
+						m.used = n :: m.used;
+					}
 					c.st[n] = st;
 					if(st.display == Dnone) {
 						for(k := nd.first; k != 0; k = d.nodes[k].next)
@@ -12936,6 +13109,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 	}
 	(docsib, sibnode) = (nil, 0);
 	schemedark = -1;
+	mdone(m);
 	return c;
 }
 
@@ -13102,15 +13276,13 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 	d.nchanged = 0;
 	lastenv = ref *env;
 	setdpr(env);
-	c := ref Computed(grow(prev.st, d.n), grow(prev.before, d.n), grow(prev.after, d.n), grow(prev.marker, d.n),
-		grow(prev.firstletter, d.n), grow(prev.firstline, d.n), grow(prev.placeholder, d.n),
-		grow(prev.scrollmarker, d.n), grow(prev.smgroup, d.n), grow(prev.dcontent, d.n), grow(prev.dbefore, d.n), grow(prev.dafter, d.n), growsb(prev.sbutton, d.n), grow(prev.dfline, d.n), grow(prev.dfletter, d.n), growsb(prev.colmarker, d.n), s.idx.counters);
+	c := nextstyles(d, prev, s.idx.counters);
 	cqcomp = c;
 	(curprops, curfns) = (s.idx.props, s.idx.fns);
 	usecounters(s.idx.counters);
 	ctx := ref Ctx(16.0*dpr, c.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, c.st[root]);
 	share := array[Nshare] of list of (string, ref Shared);
-	filters := array[d.n] of array of int;
+	filters := m.filt;
 	for(; outs != nil; outs = tl outs)
 		clearall(d, f, c, hd outs);
 	for(; tops != nil; tops = tl tops) {
@@ -13154,6 +13326,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 				for(sl2 = partrules(m, f, scopes, s.idx, n); sl2 != nil; sl2 = tl sl2)
 					extra = hd sl2 :: extra;
 				animtrees = treesof(f, scopes, s.idx, n);
+				keepold(c, n);
 				(c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n]) = (nil, nil, nil, nil, nil, nil, nil, nil);
 				c.sbutton[n] = nil;
 				c.colmarker[n] = nil;
@@ -13165,16 +13338,20 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 				else {
 					pf: array of int;
 					if(p != 0) {
-						if(filters[p] == nil)
+						if(filters[p] == nil) {
 							filters[p] = filterchain(m, d, p);
+							m.used = p :: m.used;
+						}
 						pf = filters[p];
 					}
 					(docsib, sibnode) = (d, n);
 					if(extra != nil)
 						sh = array[Nshare] of list of (string, ref Shared);	# (not shared: it has its own)
 					st := styleof(m, idx, n, ps, ctx, c, sh, pf, extra);
-					if(nd.first != 0)
+					if(nd.first != 0) {
 						filters[n] = childfilter(m, n, pf);
+						m.used = n :: m.used;
+					}
 					c.st[n] = st;
 					if(st.display == Dnone)
 						skip = 1;
@@ -13188,6 +13365,7 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 	}
 	(docsib, sibnode) = (nil, 0);
 	schemedark = -1;
+	mdone(m);
 	return c;
 }
 
@@ -13413,6 +13591,8 @@ clearall(d: ref Doc, f: ref Dom->Flat, c: ref Computed, r: int)
 {
 	for(k := r; k != 0; k = next(d, k, r)) {
 		if(k < len c.st)
+			keepold(c, k);
+		if(k < len c.st)
 			(c.st[k], c.before[k], c.after[k], c.marker[k], c.firstletter[k], c.firstline[k], c.placeholder[k], c.scrollmarker[k], c.smgroup[k]) = (nil, nil, nil, nil, nil, nil, nil, nil, nil);
 			c.sbutton[k] = nil;
 			c.colmarker[k] = nil;
@@ -13474,6 +13654,8 @@ unstyle(d: ref Doc, c: ref Computed, n, top: int)
 {
 	while(n != 0) {
 		if(n < len c.st)
+			keepold(c, n);
+		if(n < len c.st)
 			(c.st[n], c.before[n], c.after[n], c.marker[n], c.firstletter[n], c.firstline[n], c.placeholder[n], c.scrollmarker[n], c.smgroup[n]) = (nil, nil, nil, nil, nil, nil, nil, nil, nil);
 			c.sbutton[n] = nil;
 			c.colmarker[n] = nil;
@@ -13532,7 +13714,7 @@ instance(d: ref Doc, s: ref Styles, env: ref Env, c0: ref Computed, t: int, up: 
 		return nil;
 	lastenv = ref *env;
 	setdpr(env);
-	c := ref Computed(grow(c0.st, d.n), array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, c0.counters);
+	c := ref Computed(grow(c0.st, d.n), array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, c0.counters, nil);
 	cqcomp = c;
 	(curprops, curfns) = (s.idx.props, s.idx.fns);
 	usecounters(s.idx.counters);
@@ -13619,7 +13801,13 @@ elementin(d: ref Doc, s: ref Styles, env: ref Env, n: int, any: int): ref St
 	}
 	if(chain == nil || hd chain != root)
 		return nil;	# not in the document's tree
-	c := ref Computed(array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, s.idx.counters);
+	c := spare;
+	spare = nil;
+	if(c == nil || len c.st < d.n) {
+		k := room(d.n);
+		c = ref Computed(array[k] of ref St, array[k] of ref St, array[k] of ref St, array[k] of ref St, array[k] of ref St, array[k] of ref St, array[k] of ref St, array[k] of ref St, array[k] of ref St, array[k] of ref St, array[k] of ref St, array[k] of ref St, array[k] of array of ref St, array[k] of ref St, array[k] of ref St, array[k] of array of ref St, nil, nil);
+	}
+	c.counters = s.idx.counters;
 	cqcomp = c;
 	(curprops, curfns) = (s.idx.props, s.idx.fns);
 	usecounters(s.idx.counters);
@@ -13627,6 +13815,7 @@ elementin(d: ref Doc, s: ref Styles, env: ref Env, n: int, any: int): ref St
 	ctx := ref Ctx(16.0*dpr, 16.0*dpr, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, nil);
 	share := array[Nshare] of list of (string, ref Shared);
 	m.flat = f;
+	path := chain;
 	scopes: Scopes;
 	if(f != nil)
 		scopes = scopeindexes(d, f, s, env);
@@ -13660,7 +13849,11 @@ elementin(d: ref Doc, s: ref Styles, env: ref Env, n: int, any: int): ref St
 			pf = childfilter(m, k, pf);
 		ps = st;
 	}
-	(m.host, m.sroot) = (0, 0);
+	for(; path != nil; path = tl path)
+		wipestyles(c, hd path);
+	c.counters = nil;
+	spare = c;
+	mdone(m);
 	(docsib, sibnode) = (nil, 0);
 	schemedark = -1;
 	return st;
@@ -14001,8 +14194,12 @@ treesheet(d: ref Doc, c: int, env: ref Env): string
 		return nil;
 	if((m := d.attr(c, "media")) != nil && !mediamatch(css->tokenize(m), env))
 		return nil;
-	if(nd.name == "style")
-		return d.textof(c);
+	if(nd.name == "style") {
+		t := d.textof(c);
+		if(d.policies != nil && !csp->inline(d, "style-src-elem", c, t))
+			return nil;
+		return t;
+	}
 	rel := " " + lower(d.attr(c, "rel")) + " ";
 	href := trimstr(d.attr(c, "href"));
 	if(href == "" || index(rel, " stylesheet ", 0) < 0 || index(rel, " alternate ", 0) >= 0)
@@ -14014,6 +14211,15 @@ treesheet(d: ref Doc, c: int, env: ref Env): string
 		q[len q] = href[i];
 	}
 	return "@import \"" + q + "\";";
+}
+
+# whether n's style attribute counts: a script's way with
+# element.style, which policies say nothing of, is marked by it
+styleok(d: ref Doc, n: int, text: string): int
+{
+	if(d.hasattr(n, "\u0000cssom") && d.attr(n, "\u0000cssom") == text)
+		return 1;
+	return csp->inline(d, "style-src-attr", n, text);
 }
 
 shadowimports(d: ref Doc, env: ref Env): list of string
@@ -14190,7 +14396,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		mds = ref Md(Thints, 0, ho++, hd h, 0) :: mds;	# (a later one wins, as in any block)
 		nmd++;
 	}
-	if((sa := d.attr(n, "style")) != nil) {
+	if((sa := d.attr(n, "style")) != nil && (d.policies == nil || styleok(d, n, sa))) {
 		decls := styleattr(sa, d.url);
 		for(k := 0; k < len decls; k++) {
 			# a layer of its own above the unlayered rules, so that
@@ -14368,6 +14574,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 		if(animgiven && smd != nil)
 			st.toplayer = overlaytrans(smd, st, d, n, st.toplayer);
 	}
+	if(wantpse == nil && askfor == nil)
+		pse = worthit(pse, st);
 	if(pse != nil) {
 		(psnode, pseidx, psdoc, psst) = (n, idx, d, ctx.env.pse);
 		if(c != nil && n < len c.st)
@@ -14524,6 +14732,51 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	return st;
 }
 
+# pse less what can come to nothing for an element of style st: the UA
+# sheet has rules for every element's scroll buttons and markers, none of
+# which it gives content, and each pseudo-element asked for looked
+# through them all (a third of styling)
+worthit(pse: list of (string, ref Md), st: ref St): list of (string, ref Md)
+{
+	(sb, sm, ba) := (0, 0, 0);
+	for(l := pse; l != nil; l = tl l) {
+		(nm, md) := hd l;
+		if(nm == "" || nm[0] == 'm')
+			continue;
+		if(nm[0] == 'b' || nm[0] == 'a')
+			ba |= !suffix(nm, "::marker");
+		else if((nm[0] == 's' || nm[0] == 'c') && md.decl.name == "content") {
+			sb |= prefix(nm, "scroll-button(");
+			sm |= prefix(nm, "scroll-marker") || prefix(nm, "column::");
+		}
+	}
+	li := st.display == Dlistitem || st.inlineli;
+	r: list of (string, ref Md);
+	for(; pse != nil; pse = tl pse) {
+		nm := (hd pse).t0;
+		if(nm != "")
+			case nm[0] {
+			's' =>
+				if(prefix(nm, "scroll-marker-group") && !st.smgroup || !sb && prefix(nm, "scroll-button(") ||
+				   !sm && prefix(nm, "scroll-marker") && !prefix(nm, "scroll-marker-group"))
+					continue;
+			'c' =>
+				if(!sm && prefix(nm, "column::scroll-marker"))
+					continue;
+			'm' =>
+				if(!li && prefix(nm, "marker"))
+					continue;
+			'a' or 'b' =>
+				if(!ba && suffix(nm, "::marker"))
+					continue;
+			}
+		r = hd pse :: r;
+	}
+	for(; r != nil; r = tl r)
+		pse = hd r :: pse;
+	return pse;
+}
+
 # whether any declaration sets color
 setscolor(mds: list of ref Md): int
 {
@@ -14617,7 +14870,7 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 		return nil;	# so do its rules
 	if(nd.tag == Dom->Timg && nd.parent != 0 && d.nodes[nd.parent].tag == Dom->Tpicture)
 		return nil;	# its size may be its <source>'s
-	if(nd.attrs != nil && hasattrstyle(d.attr(n, "style")))
+	if(nd.attrs != nil && (d.policies != nil && d.hasattr(n, "style") || hasattrstyle(d.attr(n, "style"))))
 		return nil;	# its own style names attributes no sheet does
 	if(nd.attrs != nil && attrall) {
 		k += "|" + nd.name;
@@ -20104,6 +20357,16 @@ lenauto(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 	return length(v, ctx);
 }
 
+# 0% across: a percentage, as small as makes no difference, so that what
+# asks whether it is one (what a box contributes, how it is said) is told
+tinypct(v: array of ref Tok, l: Len): Len
+{
+	v = trim(v);
+	if(len v == 1 && v[0].kind == Kpercent && v[0].n == 0.0)
+		return Len(Lpx, 0.0, 1.0e-12, nil);
+	return l;
+}
+
 # 0% as a height: a percentage still, which an indefinite containing
 # block makes auto, not 0px (a calculation of it, which needs its basis)
 zeropct(v: array of ref Tok, l: Len): Len
@@ -24499,7 +24762,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(!ok || l.kind == Lpx && (l.px < 0.0 && l.pct == 0.0 || l.pct < 0.0 && l.px == 0.0))
 			return 0;	# a negative length or percentage is invalid (height-089)
 		case nm {
-		"width" => st.width = l;
+		"width" => st.width = tinypct(v, l);
 		"height" => st.height = l;
 		"min-width" => st.minwidth = l;
 		"min-height" => st.minheight = l;
@@ -24515,7 +24778,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(!ok || l.kind == Lauto || l.kind == Lpx && (l.px < 0.0 && l.pct == 0.0 || l.pct < 0.0 && l.px == 0.0))
 			return 0;	# (none negative: max-width-089)
 		if(nm == "max-width")
-			st.maxwidth = l;
+			st.maxwidth = tinypct(v, l);
 		else
 			st.maxheight = zeropct(v, l);
 	"aspect-ratio" =>
@@ -24559,6 +24822,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		anchorok = 0;
 		if(!ok || (l.kind != Lpx && l.kind != Lauto && l.kind != Lcalc))
 			return 0;
+		l = tinypct(v, l);
 		case nm {
 		"margin-top" => st.mt = l;
 		"margin-right" => st.mr = l;
@@ -29138,7 +29402,7 @@ backgroundhint(d: ref Doc, n: int): string
 	b := trimstr(d.attr(n, "background"));
 	if(b == "")
 		return "";
-	return "background-image:url(\"" + quoted(resolveurl(d.url, b)) + "\");";
+	return "background-image:url(\"" + quoted(d.encquery(resolveurl(d.url, b))) + "\");";
 }
 
 # text for inside a CSS string

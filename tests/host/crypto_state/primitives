@@ -107,6 +107,8 @@ appl/lib/git/git.b sha1
 # crypto.subtle: a web page's own algorithms on its own data (the Web Cryptography API's)
 appl/lib/js/jscrypt.b aescbc
 appl/lib/js/jscrypt.b aessetup
+appl/lib/js/jscrypt.b ccpolydecrypt
+appl/lib/js/jscrypt.b ccpolyencrypt
 appl/lib/js/jscrypt.b ed25519_sign
 appl/lib/js/jscrypt.b ed25519_verify
 appl/lib/js/jscrypt.b hmac_sha1

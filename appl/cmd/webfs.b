@@ -18,6 +18,9 @@ implement Webfs;
 #                       Content-Types whose body is wanted; another's is not
 #                       fetched: status as answered, body empty)
 #           body        open triggers HTTP fetch; read returns response body
+#                       "live on" (the answer is given as it comes: status
+#                       once the header has, and a read of body past what
+#                       has come waits), "stop" (the fetch is given up)
 #           postbody    write: POST request body (before opening body)
 #           contenttype read: response Content-Type header
 #           status      read: "200 OK" or "error: ..."
@@ -60,7 +63,7 @@ include "legacy.m";
 
 include "webclient.m";
 	webclient: Webclient;
-	Response, Header, Jar: import webclient;
+	Response, Header, Jar, Live: import webclient;
 
 include "url.m";
 	urlmod: Url;
@@ -113,6 +116,11 @@ ConnState: adt {
 	types:       list of string;    # "types ...": the bodies wanted (webclient->requesttypes)
 	used:        int;               # when it was made or last let go of (sys->millisec)
 	once:	int;	# "redirects off": a redirect is the response
+	site:	string;	# "cookies site ...": the jar is for that address's site alone
+	aslive:	int;	# "live on": the answer is given as it comes
+	live:	ref Live;	# the fetch running so
+	ended:	int;	# the whole body has come
+	cut:	string;	# or why it will not
 };
 
 # Connections nobody has open are kept, so that a client may write ctl
@@ -139,6 +147,7 @@ Done: adt {
 	gen:	int;
 	resp:	ref Response;
 	err:	string;
+	more:	int;	# the header, or more of the body, and not its end
 };
 
 stderr: ref Sys->FD;
@@ -279,7 +288,7 @@ newconn(): ref ConnState
 		nextid++;
 	}
 	id := nextid++;
-	c := ref ConnState(id, "", "GET", nil, nil, nil, "", 0, "", 0, 0, nil, 0, 0, nil, sys->millisec(), 0);
+	c := ref ConnState(id, "", "GET", nil, nil, nil, "", 0, "", 0, 0, nil, 0, 0, nil, sys->millisec(), 0, nil, 0, nil, 0, nil);
 
 	# The pool is never changed where it stands: the navigator, a
 	# process of its own, walks it while this one adds and removes,
@@ -368,7 +377,7 @@ needfetch(c: ref ConnState, m: ref Tmsg): int
 		return 1;
 	c.fetching = 1;
 	if(c.url == "") {
-		spawn fetchdone(ref Done(c, c.gen, nil, "no URL set"));
+		spawn fetchdone(ref Done(c, c.gen, nil, "no URL set", 0));
 		return 1;
 	}
 
@@ -381,6 +390,13 @@ needfetch(c: ref ConnState, m: ref Tmsg): int
 			has_ua = 1;
 		"accept-encoding" =>
 			has_ae = 1;
+		"accept" =>
+			# (events are wanted as they are sent, and an encoded
+			# body is had whole)
+			if(c.aslive && tolower((hd h).value) == "text/event-stream" && !has_ae) {
+				hdrs = Header("Accept-Encoding", "identity") :: hdrs;
+				has_ae = 1;
+			}
 		}
 	if(!has_ua)
 		hdrs = Header("User-Agent", useragent) :: hdrs;
@@ -390,16 +406,29 @@ needfetch(c: ref ConnState, m: ref Tmsg): int
 	if(c.nocookies)
 		j = nil;
 	inflight++;
-	spawn fetcher(c, c.gen, c.method, c.url, hdrs, c.postdata, j, c.types, c.once);
+	c.ended = 0;
+	c.cut = nil;
+	c.live = nil;
+	if(c.aslive) {
+		c.live = ref Live(chan[1] of ref Response, 0);
+		end := chan of ref Done;
+		spawn relay(c, c.gen, c.live.got, end);
+		spawn fetcher(c, c.gen, c.method, c.url, hdrs, c.postdata, j, c.types, c.once, c.site, c.live, end);
+	} else
+		spawn fetcher(c, c.gen, c.method, c.url, hdrs, c.postdata, j, c.types, c.once, c.site, nil, done);
 	return 1;
 }
 
-fetcher(c: ref ConnState, gen: int, method, url: string, hdrs: list of Header, body: array of byte, j: ref Jar, types: list of string, once: int)
+fetcher(c: ref ConnState, gen: int, method, url: string, hdrs: list of Header, body: array of byte, j: ref Jar, types: list of string, once: int, site: string, l: ref Live, end: chan of ref Done)
 {
 	resp: ref Response;
 	err: string;
 	{
-		if(once)
+		if(l != nil)
+			(resp, err) = webclient->requestlive(method, url, hdrs, body, j, types, once, site, l);
+		else if(site != nil)
+			(resp, err) = webclient->requestsite(method, url, hdrs, body, j, types, once, site);
+		else if(once)
 			(resp, err) = webclient->requestonce(method, url, hdrs, body, j, types);
 		else
 			(resp, err) = webclient->requesttypes(method, url, hdrs, body, j, types);
@@ -408,7 +437,18 @@ fetcher(c: ref ConnState, gen: int, method, url: string, hdrs: list of Header, b
 		resp = nil;
 		err = "fetch failed: " + e;
 	}
-	done <-= ref Done(c, gen, resp, err);
+	if(l != nil)
+		l.got <-= nil;	# (that is all of it)
+	end <-= ref Done(c, gen, resp, err, 0);
+}
+
+# what has come of a live fetch, told to the serve loop as it can take
+# it, and then how it ended
+relay(c: ref ConnState, gen: int, got: chan of ref Response, end: chan of ref Done)
+{
+	while((r := <-got) != nil)
+		done <-= ref Done(c, gen, r, nil, 1);
+	done <-= <-end;
 }
 
 fetchdone(d: ref Done)
@@ -420,10 +460,19 @@ fetchdone(d: ref Done)
 finish(srv: ref Styxserver, d: ref Done)
 {
 	c := d.conn;
-	c.fetching = 0;
-	c.used = sys->millisec();
-	inflight--;
-	if(d.gen == c.gen) {
+	if(!d.more) {
+		c.fetching = 0;
+		c.ended = 1;
+		c.live = nil;
+		c.used = sys->millisec();
+		inflight--;
+	}
+	if(d.gen == c.gen && c.fetched && (d.more || d.err != nil)) {
+		# (the header is known: this is more of the body, or its end)
+		c.cut = d.err;
+		if(d.resp != nil)
+			c.resp = d.resp;
+	} else if(d.gen == c.gen) {
 		if(d.err == nil && d.resp == nil)
 			d.err = "no response";
 		if(d.err != nil) {
@@ -514,14 +563,18 @@ Serve:
 	# Fetches still out had no one to report to, and waited to for
 	# ever, each with its connection and what it had read. They are
 	# heard out, and what they say is dropped.
+	for(i := 0; i < len conns; i++)
+		if(conns[i].live != nil)
+			conns[i].live.stop = 1;
 	if(inflight > 0)
 		spawn drain(inflight);
 }
 
 drain(n: int)
 {
-	for(; n > 0; n--)
-		<-done;
+	while(n > 0)
+		if(!(<-done).more)
+			n--;
 }
 
 handle(srv: ref Styxserver, gm: ref Tmsg)
@@ -632,6 +685,14 @@ handle(srv: ref Styxserver, gm: ref Tmsg)
 				}
 				if(needfetch(conn, gm))
 					break;
+				if(conn.fetching && conn.aslive && (conn.resp == nil || m.offset >= big len conn.resp.body)) {
+					conn.pending = gm :: conn.pending;
+					break;
+				}
+				if(conn.cut != nil && (conn.resp == nil || m.offset >= big len conn.resp.body)) {
+					srv.reply(ref Rmsg.Error(m.tag, conn.cut));
+					break;
+				}
 				if(conn.resp != nil && conn.resp.body != nil)
 					srv.reply(styxservers->readbytes(m, conn.resp.body));
 				else
@@ -810,6 +871,8 @@ closed(f: ref Fid)
 	if(f != nil && f.isopen && (conn := findconn(CONNID(f.path))) != nil) {
 		conn.nopen--;
 		conn.used = sys->millisec();
+		if(conn.nopen == 0 && conn.live != nil)
+			conn.live.stop = 1;	# (nobody is there to have the rest)
 	}
 }
 
@@ -833,6 +896,20 @@ token(s: string): int
 
 connctl(c: ref ConnState, data: string): string
 {
+	if(data == "stop") {
+		if(c.live != nil)
+			c.live.stop = 1;
+		return nil;
+	}
+	if(c.live != nil && !(c.live.stop))
+		c.live.stop = 1;	# (what follows changes the request)
+	if(data == "live on" || data == "live off") {
+		c.aslive = data == "live on";
+		c.fetched = 0;
+		c.gen++;
+		vers++;
+		return nil;
+	}
 	if(hasprefix(data, "url ")) {
 		c.url = data[len "url ":];
 		c.fetched = 0;
@@ -862,6 +939,15 @@ connctl(c: ref ConnState, data: string): string
 	}
 	if(data == "cookies off" || data == "cookies on") {
 		c.nocookies = data == "cookies off";
+		c.site = nil;
+		c.fetched = 0;
+		c.gen++;
+		vers++;
+		return nil;
+	}
+	if(hasprefix(data, "cookies site ")) {
+		c.nocookies = 0;
+		c.site = data[len "cookies site ":];
 		c.fetched = 0;
 		c.gen++;
 		vers++;

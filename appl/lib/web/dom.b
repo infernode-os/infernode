@@ -202,9 +202,44 @@ seedof(): int
 
 Doc.new(url: string): ref Doc
 {
-	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil, 0, nil, nil, seedof(), 0, 0);
+	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil, 0, nil, nil, seedof(), 0, 0, nil, nil, nil);
 	d.create(Document, "#document", HTML);
 	return d;
+}
+
+Doc.encquery(d: self ref Doc, url: string): string
+{
+	if(d.enc == nil)
+		return url;
+	for(q := 0; q < len url && url[q] != '?'; q++)
+		if(url[q] == '#')
+			return url;
+	for(e := q; e < len url && url[e] != '#' && url[e] < 16r80; e++)
+		;
+	if(e >= len url || url[e] == '#')
+		return url;
+	for(c := 0; c < len url && url[c] != ':'; c++)
+		;
+	case url[0:c] {
+	"http" or "https" or "ftp" or "file" => ;
+	* =>
+		return url;
+	}
+	if(sys == nil)	# (each program's own copy of this module)
+		sys = load Sys Sys->PATH;
+	s := url[0:e];
+	for(; e < len url && url[e] != '#'; e++) {
+		c = url[e];
+		if(c < 16r80)
+			s[len s] = c;
+		else if(c >= len d.enc || d.enc[c] == 0)
+			s += "%26%23" + string c + "%3B";
+		else if(d.enc[c] < 256)
+			s += sys->sprint("%%%.2X", d.enc[c]);
+		else
+			s += sys->sprint("%%%.2X%%%.2X", d.enc[c] >> 8, d.enc[c] & 16rFF);
+	}
+	return s + url[e:];
 }
 
 Doc.create(d: self ref Doc, kind: int, name: string, ns: int): int

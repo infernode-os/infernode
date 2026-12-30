@@ -694,6 +694,8 @@ Style: module
 		parts:	list of ref Entry;	# ::part() rules, which are for elements of other trees
 		keyframes:	list of (string, list of (real, array of ref Css->Decl));	# @keyframes by name, the last first; each keyframe's offset and declarations
 		hovers:	list of array of ref Css->Simple;	# what an element must match for a rule's :hover to be asked of it (its compound, less that)
+		focuses:	list of array of ref Css->Simple;	# :focus and :focus-visible, the same
+		withins:	list of array of ref Css->Simple;	# and :focus-within
 		counters:	ref Counters;
 		tryrules:	list of (string, array of ref Css->Decl);	# @position-try's, the last first
 		pages:	list of ref Pagerule;	# the last first
@@ -778,6 +780,7 @@ Style: module
 		dfletter:	array of ref St;	# and ::first-letter
 		colmarker:	array of array of ref St;	# its ::column::scroll-marker's, as a column's and the current column's
 		counters:	ref Counters;	# the counter styles its markers and counters are in
+		said:	array of string;	# by layout: what node n's ::before (2n) and ::after (2n+1) are said as, or nil where none has text
 	};
 
 	compute:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env): ref Computed;
@@ -794,6 +797,8 @@ Style: module
 	# pointer is over node new and not over old (Env.hover; 0: none)
 	instance:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, c: ref Computed, n: int, up: ref St, use: int): ref Computed;	# c, with n and what is in it styled as a copy of them in a tree of its own is, in <use> use of style up (SVG 2 5.6); nil: as they are
 	hovered:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, old, new: int): list of int;
+	# and the focus goes from old to new (no shadow trees in d); all of it, if that cannot be known: (1, nil)
+	refocused:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, old, new: int): (int, list of int);
 	restyle:	fn(d: ref Dom->Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Computed;	# compute's, from prev and what d says changed since (Doc.changed)
 	match:	fn(d: ref Dom->Doc, n: int, sel: ref Css->Sel, env: ref Env, scope: int): int;	# scope: the :scope element, or 0 for the root
 	# a document shown no more: what was kept to answer about it (the

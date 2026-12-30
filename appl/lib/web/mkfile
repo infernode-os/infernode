@@ -24,6 +24,7 @@ TARG=\
 	declared.dis\
 	aria.dis\
 	innertext.dis\
+	csp.dis\
 
 MODULES=
 
@@ -56,6 +57,7 @@ SYSMODULES=\
 	web/declared.m\
 	web/aria.m\
 	web/innertext.m\
+	web/csp.m\
 	styx.m\
 	styxservers.m\
 	js.m\
@@ -77,7 +79,10 @@ SYSMODULES=\
 	animimage.m\
 	svgfilter.m\
 	idna.m\
+	string.m\
 
 DISBIN=$ROOT/dis/lib/web
 
 <$ROOT/mkfiles/mkdis
+
+browser.dis:	frames.b

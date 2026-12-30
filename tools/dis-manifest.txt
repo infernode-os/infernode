@@ -641,6 +641,7 @@ dis/lib/web/browser.dis
 dis/lib/web/canvas.dis
 dis/lib/web/charonfs.dis
 dis/lib/web/counter.dis
+dis/lib/web/csp.dis
 dis/lib/web/css.dis
 dis/lib/web/cssom.dis
 dis/lib/web/declared.dis
@@ -900,6 +901,7 @@ dis/tests/bthci_test.dis
 dis/tests/bufio_test.dis
 dis/tests/camsrv_test.dis
 dis/tests/casel_test.dis
+dis/tests/charon_frames.dis
 dis/tests/charon_fuzz.dis
 dis/tests/charon_heaplock.dis
 dis/tests/charon_imgmem.dis
@@ -1392,6 +1394,7 @@ dis/tests/wallet9p_test.dis
 dis/tests/wallet_capability_test.dis
 dis/tests/wallet_policy_test.dis
 dis/tests/web_browser_test.dis
+dis/tests/web_csp_test.dis
 dis/tests/web_css_test.dis
 dis/tests/web_declared_test.dis
 dis/tests/web_fonts_test.dis

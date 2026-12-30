@@ -282,9 +282,46 @@ def substitute(body, handler):
     t = body.decode('utf-8', 'surrogateescape')
     t = t.replace('https://{{', 'http://{{')    # (nothing here speaks TLS)
     t = re.sub(r'\{\{\s*(uuid\(\)|\w+)(?:\[([^\]]*)\])?(?:\[([^\]]*)\])?\s*\}\}', one, t)
+    named = {}	# {{$name:what}}, and {{$name}} after it
+
+    def call(m):
+        if m.group(2):
+            named[m.group(1)] = re.sub(r'(\w+(?:\(\))?)(?:\[([^\]]*)\])?(?:\[([^\]]*)\])?', one, m.group(2), count=1)
+        return named.get(m.group(1), m.group(0))
+    t = re.sub(r'\{\{\s*\$(\w+)(?::([^}]*))?\s*\}\}', call, t)
     # (get-host-info.sub.js names the other host itself)
     t = t.replace("('www1.' + ORIGINAL_HOST)", "'" + OTHERHOST[0] + "'")
     return t.encode('utf-8', 'surrogateescape')
+
+
+NAMESOTHER = {}
+
+
+def namesother(path):
+    if path not in NAMESOTHER:
+        r = False
+        if path.endswith(('.html', '.htm', '.js')):
+            try:
+                with open(path, 'rb') as f:
+                    b = f.read()
+                r = otherhosts(b) != b
+            except OSError:
+                pass
+        NAMESOTHER[path] = r
+    return NAMESOTHER[path]
+
+
+# Tests that make another host's name of their own page's by putting one
+# before it ('http://www2.' + location.host), which an address has none
+# of: the other address instead.
+def otherhosts(body):
+    if b'www' not in body:
+        return body
+    here = b'//' + OTHERHOST[0].encode() + b':'
+    body = re.sub(rb'''(["'](?:http:)?)//www\d?\.(["']\s*\+\s*)(?:document\.)?location\.host\b''',
+                  lambda m: m.group(1) + here + m.group(2) + b'location.port', body)
+    return re.sub(rb'''\.replace\((["'])((?:http)?:)//\1,\s*(["'])((?:http)?:)//www\d?\.\3\)''',
+                  b'.replace(/\\/\\/[^:/]+/, "//' + OTHERHOST[0].encode() + b'")', body)
 
 
 # What wptserve does itself, the server WPT's tests are written for: a .py
@@ -345,6 +382,7 @@ def wptserve():
             for d in ('third_party/h2', 'third_party/h2/src', 'third_party/hpack', 'third_party/hpack/src',
                       'third_party/hyperframe', 'third_party/hyperframe/src'):
                 sys.path.append(os.path.join(WPTROOT, 'tools', d))
+            sys.path.append(WPTROOT)  # (some take modules of the suite's own: common.security_features)
             # (handlers take one function of the wpt command's)
             for n in ('tools', 'tools.wpt', 'tools.wpt.utils'):
                 sys.modules.setdefault(n, types.ModuleType(n))
@@ -390,6 +428,23 @@ def servedbywpt(h, path):
             resp.set_error(500, str(e))
         if not resp.writer.content_written:
             resp.write()
+
+
+def sidecar(path, handler):
+    """the headers files beside path say it is sent with: its directory's
+    and its own, one named .sub. with its templates filled in (as
+    wptserve's load_headers)"""
+    r = []
+    for p in (os.path.join(os.path.dirname(path), '__dir__'), path):
+        for e in ('.sub.headers', '.headers'):
+            if os.path.isfile(p + e):
+                with open(p + e, 'rb') as f:
+                    t = f.read()
+                if e == '.sub.headers':
+                    t = substitute(t, handler)
+                r += [l.split(':', 1) for l in t.decode('latin-1').splitlines() if ':' in l]
+                break
+    return r
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -454,17 +509,14 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         path = self.translate_path(self.path.split('?')[0])
         if os.path.isfile(path) and (path.endswith(('.py', '.asis')) or re.search('[?&]pipe=', self.path) or 'Range' in self.headers):
             return servedbywpt(self, path)
-        hdrs = []
-        if os.path.isfile(path + '.headers'):
-            with open(path + '.headers') as f:
-                hdrs = [l.split(':', 1) for l in f.read().splitlines() if ':' in l]
+        hdrs = sidecar(path, self) if os.path.isfile(path) else []
         sub = '.sub.' in os.path.basename(path)
         rendered = path.endswith(('.html', '.htm', '.xht', '.xhtml')) and os.path.isfile(path) and \
             b'TestRendered' in open(path, 'rb').read()
         vendor = self.path.split('?')[0] == '/resources/testdriver-vendor.js'
         if vendor:
             path = os.path.join(ROOT, 'tools/ref/testdriver-vendor.js')
-        elif not hdrs and not rendered and not sub:
+        elif not hdrs and not rendered and not sub and not namesother(path):
             return super().do_GET()
         try:
             body = open(path, 'rb').read()
@@ -472,6 +524,8 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             return self.send_error(404)
         if sub:
             body = substitute(body, self)
+        if namesother(path):
+            body = otherhosts(body)
         if rendered:
             body = testrendered(body)
         self.send_response(200)

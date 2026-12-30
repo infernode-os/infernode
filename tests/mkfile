@@ -427,9 +427,11 @@ TARG=\
 	tkrender.dis\
 	charonshot.dis\
 	charonbatch.dis\
+	charon_frames.dis\
 	cowrevert.dis\
 	web_html_test.dis\
 	web_css_test.dis\
+	web_csp_test.dis\
 	web_declared_test.dis\
 	web_style_test.dis\
 	web_page_test.dis\
@@ -796,6 +798,7 @@ SYSMODULES=\
 	web/declared.m\
 	dialog.m\
 	tkclient.m\
+	web/csp.m\
 
 DISBIN=$ROOT/dis/tests
 

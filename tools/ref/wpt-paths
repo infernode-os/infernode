@@ -26,3 +26,23 @@ tools/wptserve
 tools/third_party/h2
 tools/third_party/hpack
 tools/third_party/hyperframe
+# (single directories and files that a test or two of a held folder ask for)
+fetch/data-urls/resources
+fetch/connection-pool/resources
+fetch/range/blob.any.js
+fetch/range/resources
+fetch/metadata/resources
+mimesniff/mime-types/resources
+clipboard-apis/resources
+permissions-policy/resources
+reporting/resources
+storage/buckets/resources
+html/anonymous-iframe/resources
+html/cross-origin-embedder-policy/credentialless/resources
+media-source/mp4
+media-source/webm
+media-source/mediasource-util.js
+css/css-easing/testcommon.js
+cors/support.js
+fullscreen/trusted-click.js
+visual-viewport/viewport_support.js

@@ -646,6 +646,7 @@ Data: adt {
 	Env =>
 		scope:	ref Scope;	# the names, for eval and with; nil for a function's plain closure env
 		withobj:	int;	# a with statement's object, or -1
+		lex:	int;	# a second global's environment (jsglobal.b): its let, const and class names; or -1
 	Map =>
 		keys:	array of V;	# Tempty: deleted
 		vals:	array of V;
@@ -1434,6 +1435,7 @@ markdata(d: ref Data)
 			marko(-2 - x.withobj);	# eval's vars
 		else
 			marko(x.withobj);
+		marko(x.lex);
 	Map =>
 		for(i := 0; i < x.n; i++) {
 			markv(x.keys[i]);

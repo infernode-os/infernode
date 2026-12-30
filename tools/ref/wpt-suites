@@ -118,3 +118,7 @@ accname
 wai-aria
 inert
 touch-events
+content-security-policy
+eventsource
+urlpattern
+html/the-xhtml-syntax

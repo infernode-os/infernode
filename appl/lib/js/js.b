@@ -52,6 +52,8 @@ include "js.m";
 include "web/dom.m";
 	dom: Dom;
 	Doc: import dom;
+include "web/csp.m";
+	csp: Csp;
 
 include "web/originfs.m";
 	originfs: Originfs;
@@ -69,6 +71,7 @@ include "jsops.b";
 include "jscomp.b";
 include "jsvm.b";
 include "jsrt.b";
+include "jsglobal.b";
 include "jsbuiltin.b";
 include "jsarray.b";
 include "jsstring.b";

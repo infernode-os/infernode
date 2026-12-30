@@ -57,6 +57,8 @@ Command: module
 	init:	fn(nil: ref Draw->Context, args: list of string);
 };
 
+framescripts := "off";
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -64,6 +66,10 @@ init(nil: ref Draw->Context, args: list of string)
 	bufio = load Bufio Bufio->PATH;
 	stdout := sys->fildes(1);
 	harness := 0;	# -j: testharness.js tests (tools/ref/wptjs.py): each line "url number -seconds"
+	if(len args == 6 && len hd tl args > 2 && (hd tl args)[0:2] == "-f") {	# (-fsame: frames' scripts: wptjs.py)
+		framescripts = (hd tl args)[2:];
+		args = tl args;
+	}
 	if(len args == 5 && hd tl args == "-j") {
 		harness = 1;
 		args = tl args;
@@ -200,6 +206,7 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, paged:
 	s := Session.new(w, h);
 	{
 		s.configure("scripts on");
+		s.configure("framescripts " + framescripts);
 		ev := s.listen();
 		donec := chan[1] of string;
 		quit := chan of int;
@@ -254,6 +261,9 @@ scripted(disp: ref Display, img: ref Draw->Image, url, out: string, w, h, paged:
 		      s.fetching > 0 && sys->millisec() - t0 < 5000)	# (and the images of that)
 			sys->sleep(10);
 		if(paged) {
+			# (a painting makes the frames' pictures, which printing takes)
+			for(t = 0; !s.paint(img, Point(0, 0)) && t < 5000; t += 20)
+				sys->sleep(20);
 			e = printed(disp, browser->pagemod(), s.pg, out);
 			finish(s, ev, quit);
 			return e;
@@ -305,6 +315,7 @@ harnessed(disp: ref Display, url: string, w, h, ms: int): string
 	e := "no result";
 	{
 		s.configure("scripts on");
+		s.configure("framescripts " + framescripts);
 		s.open(url);
 		t0 := sys->millisec();
 		handled := 0;

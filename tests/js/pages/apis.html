@@ -264,6 +264,79 @@ const refused = async (p) => { try { await p; } catch (e) { return e.name; } ret
 		check('an interface\'s members', [Object.keys(Node.prototype).includes('baseURI'), Object.keys(Node.prototype).includes('constructor'), Object.keys(SVGRectElement.prototype).includes('width')], [true, false, true]);
 		check('an attribute of none of its', (() => { try { Object.getOwnPropertyDescriptor(SVGRectElement.prototype, 'width').get.call(document.body); } catch (x) { return x.constructor === TypeError; } })(), true);
 	});
+	await test('selectors and names of another case', () => {
+		const d = document.createElement('div');
+		d.innerHTML = '<svg viewBox="0 0 1 1"><set attributeName="x"/></svg><p DATA-Odd=1></p>';
+		check('an SVG attribute by its own case', [d.querySelectorAll('[viewBox]').length, d.querySelectorAll('set[attributeName=x]').length, d.querySelectorAll('[data-ODD]').length], [1, 1, 1]);
+		check('a value by its case', [d.querySelectorAll('[data-odd="1" s]').length], [1]);
+		const t = document.createElement('template');
+		t.innerHTML = '<td>1</td><td>2</td>';
+		check('a template of cells', [t.innerHTML, t.content.childNodes.length], ['<td>1</td><td>2</td>', 2]);
+		const s = document.createElement('select');
+		s.innerHTML = '<option>a</option><optgroup><option>b</option></optgroup>';
+		check('a select\'s options', [...s.options].map((o) => o.text), ['a', 'b']);
+	});
+	await test('observables', async () => {
+		const o = new Observable((s) => { s.next(1); s.next(2); s.next(3); s.complete(); });
+		check('mapped', await o.map((x) => x * 2).filter((x) => x > 2).toArray(), [4, 6]);
+		const t = new EventTarget(), got = t.when('x').first();
+		t.dispatchEvent(new Event('x'));
+		check('an event', (await got).type, 'x');
+	});
+	await test('URLPattern', () => {
+		const p = new URLPattern({pathname: '/books/:id'}), m = p.exec('https://h/books/7');
+		check('groups', [m.pathname.groups.id, p.test('https://h/other')], ['7', false]);
+	});
+	await test('what is called of another object', async () => {
+		const threw = (f) => { try { f(); return 'nothing'; } catch (e) { return e.name; } };
+		check('Location\'s and History\'s', [threw(() => Object.getPrototypeOf(history).go.call({}, 0)), threw(() => location.assign.call({}, location.href)), threw(() => location.assign())], ['TypeError', 'TypeError', 'TypeError']);
+		check('a promise\'s refusal', await document.fonts.load.call({}, '1px x').catch((e) => e.name), 'TypeError');
+	});
+	await test('a form in a template\'s table', () => {
+		const t = document.createElement('template');
+		t.innerHTML = '<table><form></table>';
+		check('is kept', t.innerHTML, '<table><form></form></table>');
+	});
+	await test('a script put in before a frame', () => {
+		const d = document.createElement('div'), s = document.createElement('script'), f = document.createElement('iframe');
+		s.textContent = 'window.framethen = String(framenow.contentWindow);';
+		window.framenow = f;
+		d.append(s, f);
+		document.body.append(d);
+		check('runs before it is made', [window.framethen, f.contentWindow !== null], ['null', true]);
+		f.name = 'made';
+		d.remove();
+		const g = document.createElement('iframe');
+		g.name = 'named';
+		document.body.append(g);
+		check('open finds a frame by its name', [open('', 'named') === g.contentWindow, open('', 'nosuch')], [true, null]);
+		g.remove();
+	});
+	await test('a clone given up', async () => {
+		const r = new Response('some text'), c = r.clone();
+		await c.body.cancel();
+		check('leaves the other', await r.text(), 'some text');
+	});
+	await test('deleting forward beside other text', () => {
+		const d = document.createElement('div');
+		d.innerHTML = 'XYZ<span contenteditable>abc</span>';
+		document.body.append(d);
+		getSelection().collapse(d.lastChild.firstChild, 0);
+		for (let k = 0; k < 3; k++)
+			document.execCommand('forwarddelete');
+		check('goes on where it is', d.textContent, 'XYZ');
+		d.remove();
+	});
+	await test('live answers', async () => {
+		check('what cannot be one', [(() => { try { new EventSource('http://['); } catch (e) { return e.name; } })(), EventSource.CLOSED, EventSource.length], ['SyntaxError', 2, 1]);
+		const s = new EventSource('data:text/event-stream,data:%20one%0Adata:two%0A%0Aid:%207%0Aevent:%20odd%0Adata:x%0A%0A'), l = [];
+		await new Promise((done) => {
+			s.onmessage = (e) => l.push(e.data);
+			s.addEventListener('odd', (e) => { l.push(e.lastEventId); s.close(); done(); });
+			s.onerror = done;
+		});
+		check('its events', l, ['one\ntwo', '7']);
+	});
 	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
 	console.log(document.title);
 })();

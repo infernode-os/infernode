@@ -75,8 +75,10 @@ def wrapper(root, page):
 
 
 class Handler(wptrun.Quiet):
-    def reply(self, body, ctype):
+    def reply(self, body, ctype, hdrs=()):
         self.send_response(200)
+        for k, v in hdrs:
+            self.send_header(k.strip(), v.strip())
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -90,7 +92,8 @@ class Handler(wptrun.Quiet):
             self.path = '/resources/webidl2/lib/webidl2.js'
         if re.search(r'\.(any|window)\.html$', path) and not os.path.exists(self.translate_path(path)) and \
                 os.path.exists(self.translate_path(path[:-5] + '.js')):
-            return self.reply(wrapper(self.directory, urllib.parse.unquote(path)).encode('utf-8'), 'text/html;charset=utf-8')
+            return self.reply(wrapper(self.directory, urllib.parse.unquote(path)).encode('utf-8'), 'text/html;charset=utf-8',
+                              wptrun.sidecar(self.translate_path(path[:-5] + '.js'), self))
         return super().do_GET()
 
     def do_POST(self):
@@ -128,6 +131,7 @@ def findtests(root, paths, left):
     """[(path with query, long)] of the tests under paths; left counts what is not run"""
     tests = []
     for p in paths:
+        only = p if '?' in p else None	# (one of a test's variants, as results.txt names it)
         p = os.path.join(root, urllib.parse.unquote(p.split('?')[0]))
         if re.search(r'\.(any|window)\.html$', p) and not os.path.exists(p):	# (as results.txt names it)
             p = p[:-5] + '.js'
@@ -159,9 +163,11 @@ def findtests(root, paths, left):
             if '-manual' in rel:
                 left['a person'] += 1
                 continue
-            tests += [(rel + v.replace(' ', '%20'), long) for v in vs]
+            tests += [t for t in ((rel + v.replace(' ', '%20'), long) for v in vs) if only in (None, t[0])]
     return tests
 
+
+FRAMES = ''
 
 def runbatch(jobs, port, out, shard):
     """each job's page in one emu; one that ends or stops the emu is
@@ -175,7 +181,7 @@ def runbatch(jobs, port, out, shard):
             for i, (t, long) in enumerate(todo):
                 f.write('http://127.0.0.1:%d/%s %d -%d\n' % (port, t, i, 90 if long else 30))
         cmd = ['setsid', '-w', wptrun.emu(), '-c1', '-pheap=1024m', '-pmain=1024m', '-pimage=1024m', '-r' + ROOT,
-               '/dis/tests/charonbatch.dis', '-j', str(wptrun.W), str(wptrun.H), '/' + os.path.relpath(lst, ROOT)]
+               '/dis/tests/charonbatch.dis', *([FRAMES] if FRAMES else []), '-j', str(wptrun.W), str(wptrun.H), '/' + os.path.relpath(lst, ROOT)]
         with open(log, 'w') as lf:
             p = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         last, seen, got = time.time(), 0, []
@@ -223,9 +229,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('-j', type=int, default=6)
     ap.add_argument('-o', default=os.path.join(ROOT, 'tmp/wptjs'))
+    ap.add_argument('--framescripts', choices=['off', 'same', 'on'], default='off', help="Charon's setting of that name (docs/CHARON-FRAMES.md)")
     ap.add_argument('root')
     ap.add_argument('paths', nargs='+')
     a = ap.parse_args()
+    global FRAMES
+    FRAMES = '' if a.framescripts == 'off' else '-f' + a.framescripts
     root, out = os.path.abspath(a.root), os.path.abspath(a.o)
     if not out.startswith(ROOT + '/'):
         sys.exit('outdir must be inside %s (emu reads there)' % ROOT)

@@ -1060,14 +1060,19 @@ dynamicfunction(a, n: int, nt: V, kind: int): V
 		throwerr(SyntaxError, err);
 	pick p := prog {
 	Program =>
+		env := -1;
+		if(nframe > 0 && (code.flags & Cframed) && (e := vs[base+Renv]).t == Tobj)
+			env = topenv(e.x);	# (a function of that global's)
+		framedin = env >= 0;
 		c := compilescript(p, "(" + src + ")", 0, 0);
+		framedin = 0;
 		# the script's one expression is the function: take its template
 		if(len c.funcs != 1)
 			throwerr(SyntaxError, "invalid function body");
 		fc := c.funcs[0];
 		fc.src = src;
 		fc.name = "anonymous";
-		h := closure(fc, -1);
+		h := closure(fc, env);
 		defown(h, aname, Aconf, strv("anonymous"));
 		if(nt.t != Tundef) {
 			dflt := ifuncproto;
@@ -1604,6 +1609,8 @@ globalfnsinit()
 
 global_eval(nil: V, a, n: int, nil: V, nil: int): V
 {
+	if(nframe > 0 && (code.flags & Cframed) && (e := vs[base+Renv]).t == Tobj && arg(a, n, 0).t == Tstr)
+		return runframed(topenv(e.x), str(arg(a, n, 0).x), code.file);
 	return indirecteval(arg(a, n, 0));
 }
 

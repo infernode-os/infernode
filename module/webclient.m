@@ -124,6 +124,25 @@ Webclient: module {
 	# requesttypes, following no redirect: one is the response, its
 	# Location made whole (against the URL asked), for a caller that
 	# judges each place it is sent to.
+	# requesttypes, or requestonce, for a page framed in one at the
+	# address site: the jar is for that site's own requests alone, each
+	# redirect asked anew
+	requestsite:	fn(method, url: string, hdrs: list of Header,
+		body: array of byte, jar: ref Jar, types: list of string, once: int, site: string): (ref Response, string);
+	# A request whose answer is wanted as it comes.  got is sent the
+	# response once its header has been read, body nil, and again when
+	# more of the body has come, response.body being what there is
+	# (only as often as it is received); nothing for a redirect, unless
+	# none is followed.  An encoded body is there only when it is whole
+	# and decoded.  Once the header has come there is no deadline.
+	# stop set, the connection is hung up and the request fails.
+	Live: adt {
+		got:	chan of ref Response;	# buffered
+		stop:	int;
+	};
+	# requesttypes, or requestonce, or (site not nil) requestsite, so
+	requestlive:	fn(method, url: string, hdrs: list of Header,
+		body: array of byte, jar: ref Jar, types: list of string, once: int, site: string, l: ref Live): (ref Response, string);
 	requestonce:	fn(method, url: string, hdrs: list of Header,
 			   body: array of byte, jar: ref Jar, types: list of string): (ref Response, string);
 	get:		fn(url: string): (ref Response, string);

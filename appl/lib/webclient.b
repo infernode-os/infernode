@@ -410,6 +410,10 @@ Req: adt {
 	over:	int;	# the deadline passed: nothing more is read or dialled
 	done:	int;	# answered: the watch ends
 	once:	int;	# a redirect is the response
+	site:	string;	# the jar is for this site's addresses alone (requestsite)
+	live:	ref Live;	# whoever wants the answer as it comes (requestlive)
+	jar:	ref Jar;	# (for the answer's cookies, told so early)
+	url:	string;
 
 	attach:	fn(r: self ref Req, l: ref Link): int;
 	detach:	fn(r: self ref Req);
@@ -422,7 +426,7 @@ newreq(ms, stall, maxbody: int): ref Req
 	if(maxbody <= 0 || maxbody > MAXBODY)
 		maxbody = MAXBODY;
 	t := sys->millisec();
-	return ref Req(ms, stall, t, maxbody, chan[1] of int, nil, t, 0, 0, 0);
+	return ref Req(ms, stall, t, maxbody, chan[1] of int, nil, t, 0, 0, 0, nil, nil, nil, nil);
 }
 
 # l is the connection in use, unless the time is up (0)
@@ -520,7 +524,7 @@ watch(rq: ref Req, late: chan of int)
 		sys->sleep(POLLMS);
 		if(rq.done)
 			return;
-		if(rq.late(sys->millisec())) {
+		if(rq.live != nil && rq.live.stop || rq.late(sys->millisec())) {
 			rq.expire();
 			late <-= 1;
 			return;
@@ -543,6 +547,52 @@ requestonce(method, requrl: string, hdrs: list of Header, body: array of byte, j
 	rq := newreq(totalms, stallms, 0);
 	rq.once = 1;
 	return requestdecoded(rq, method, requrl, hdrs, body, jar, types);
+}
+
+requestsite(method, requrl: string, hdrs: list of Header, body: array of byte, jar: ref Jar, types: list of string, once: int, site: string): (ref Response, string)
+{
+	rq := newreq(totalms, stallms, 0);
+	rq.once = once;
+	rq.site = site;
+	return requestdecoded(rq, method, requrl, hdrs, body, jar, types);
+}
+
+requestlive(method, requrl: string, hdrs: list of Header, body: array of byte, jar: ref Jar, types: list of string, once: int, site: string, l: ref Live): (ref Response, string)
+{
+	rq := newreq(totalms, stallms, 0);
+	if(rq.ms <= 0 && rq.stall <= 0)
+		rq.ms = DEADLINE;	# (one is watched, or could not be stopped)
+	rq.once = once;
+	rq.site = site;
+	rq.live = l;
+	return requestdecoded(rq, method, requrl, hdrs, body, jar, types);
+}
+
+# whether two addresses are one site's: of one scheme, and hosts of one
+# registered domain
+samesite(a, b: string): int
+{
+	(as, ah, nil) := urlparts(a);
+	(bs, bh, nil) := urlparts(b);
+	if(as != bs || ah == nil || bh == nil)
+		return 0;
+	if(ah == bh)
+		return 1;
+	if(isip(ah) || isip(bh))
+		return 0;
+	return registered(ah) == registered(bh);
+}
+
+# the domain a host is of that someone registered: one name more than a
+# public suffix
+registered(h: string): string
+{
+	for(i := 0; i < len h; i++)
+		if(h[i] == '.' && publicsuffix(h[i+1:]))
+			return h;
+		else if(h[i] == '.')
+			return registered(h[i+1:]);
+	return h;
 }
 
 requestdecoded(rq: ref Req, method, requrl: string, hdrs: list of Header, body: array of byte, jar: ref Jar, types: list of string): (ref Response, string)
@@ -646,6 +696,46 @@ decompress(data: array of byte, param: string): (array of byte, string)
 
 # Revalidates every redirect target. Public mode resolves first and dials the
 # exact validated address, preventing redirect and DNS-rebinding SSRF.
+# the cookies a response sets
+fill(jar: ref Jar, resp: ref Response)
+{
+	for(h := resp.headers; h != nil; h = tl h)
+		if(str->tolower((hd h).name) == "set-cookie")
+			jar.set(resp.url, (hd h).value);
+}
+
+# resp's header has come: told to whoever wants it so (requestlive)
+begun(rq: ref Req, resp: ref Response)
+{
+	case resp.statuscode {
+	301 or 302 or 303 or 307 or 308 =>
+		return;	# (it is followed, or its Location is to be made whole)
+	}
+	resp.url = rq.url;
+	if(rq.jar != nil)
+		fill(rq.jar, resp);
+	rq.lk <-= 1;
+	(rq.ms, rq.stall) = (0, 0);
+	<-rq.lk;
+	came(rq, resp, nil);
+}
+
+# and more of its body, if that is as it was sent
+came(rq: ref Req, resp: ref Response, g: ref Grow)
+{
+	if(g != nil) {
+		if(resp.hdrval("Content-Encoding") != nil)
+			return;
+		resp.body = g.bytes();
+	}
+	alt {
+	rq.live.got <-= resp =>
+		;
+	* =>
+		;	# (one is there already: whoever takes it sees this too)
+	}
+}
+
 request0(rq: ref Req, method, requrl: string, hdrs: list of Header, body: array of byte, public: int, jar: ref Jar, types: list of string): (ref Response, string)
 {
 	for(redir := 0; redir < maxredirects || redir == 0; redir++) {
@@ -657,19 +747,22 @@ request0(rq: ref Req, method, requrl: string, hdrs: list of Header, body: array 
 			return (nil, herr);
 		requrl = encodeurl(requrl);
 		rh := hdrs;
-		if(jar != nil && (c := jar.header(requrl)) != nil)
+		cjar := jar;
+		if(rq.site != nil && !samesite(rq.site, requrl))
+			cjar = nil;
+		if(cjar != nil && (c := cjar.header(requrl)) != nil)
 			rh = Header("Cookie", c) :: rh;
 		verr := validrequesttext(method, requrl, rh);
 		if(verr != nil)
 			return (nil, verr);
+		(rq.jar, rq.url) = (cjar, requrl);
 		(resp, err) := dorequest(rq, method, requrl, rh, body, public, types);
 		if(err != nil)
 			return (nil, err);
+		told := resp.url != nil;
 		resp.url = requrl;
-		if(jar != nil)
-			for(h := resp.headers; h != nil; h = tl h)
-				if(str->tolower((hd h).name) == "set-cookie")
-					jar.set(requrl, (hd h).value);
+		if(cjar != nil && !told)
+			fill(cjar, resp);
 
 		# Handle redirects
 		case resp.statuscode {
@@ -679,7 +772,7 @@ request0(rq: ref Req, method, requrl: string, hdrs: list of Header, body: array 
 				return (resp, nil);
 			if(rq.once) {
 				hl: list of Header;
-				for(h = resp.headers; h != nil; h = tl h)
+				for(h := resp.headers; h != nil; h = tl h)
 					if(str->tolower((hd h).name) == "location")
 						hl = Header((hd h).name, resolve(requrl, (hd h).value)) :: hl;
 					else
@@ -1336,6 +1429,7 @@ Grow: adt {
 	a:	array of byte;
 	n:	int;	# bytes held
 	max:	int;	# never more than this
+	whose:	ref Response;	# whose body it is, where that is told as it comes
 
 	room:	fn(g: self ref Grow, want: int): int;
 	bytes:	fn(g: self ref Grow): array of byte;
@@ -1389,6 +1483,8 @@ readinto(rq: ref Req, l: ref Link, g: ref Grow, want: int): int
 			break;
 		g.n += n;
 		got += n;
+		if(g.whose != nil)
+			came(rq, g.whose, g);
 	}
 	return got;
 }
@@ -1433,7 +1529,12 @@ readresponse(rq: ref Req, l: ref Link, method: string, types: list of string): (
 		return (resp, keep, nil);
 	if(code < 300 && types != nil && !typeok(resp.hdrval("Content-Type"), types))
 		return (resp, 0, nil);	# not wanted: not read, and the connection with it not kept
-	g := ref Grow(nil, 0, rq.maxbody);
+	g := ref Grow(nil, 0, rq.maxbody, nil);
+	if(rq.live != nil) {
+		begun(rq, resp);
+		if(resp.url != nil)
+			g.whose = resp;
+	}
 	if(te != nil && contains(te, "chunked")) {
 		(ok, trunc, cerr) := readchunked(rq, l, g);
 		if(cerr != nil) {

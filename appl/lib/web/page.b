@@ -30,6 +30,8 @@ include "keyring.m";
 	keyring: Keyring;
 include "web/dom.m";
 	dom: Dom;
+include "web/csp.m";
+	csp: Csp;
 	Doc: import dom;
 include "web/html.m";
 	html: Html;
@@ -198,6 +200,9 @@ init(d: ref Display): string
 	draw = load Draw Draw->PATH;
 	bufio = load Bufio Bufio->PATH;
 	dom = load Dom Dom->PATH;
+	csp = load Csp Csp->PATH;
+	if(dom != nil && csp != nil)
+		csp->init(dom);
 	html = load Html Html->PATH;
 	css = load Css Css->PATH;
 	style = load Style Style->PATH;
@@ -212,7 +217,7 @@ init(d: ref Display): string
 	jpegscaled = load Jpegscaled Jpegscaled->PATH;	# (without it, JPEGs decode whole)
 	base64 = load Encoding Encoding->BASE64PATH;
 	publicnet = load Publicnet Publicnet->PATH;
-	if(html == nil || css == nil || style == nil || layout == nil || publicnet == nil)
+	if(html == nil || css == nil || style == nil || layout == nil || publicnet == nil || csp == nil)
 		return sys->sprint("cannot load modules: %r");
 	display = d;
 	html->init();
@@ -320,8 +325,17 @@ notallowed(url: string): string
 # is the page that asks for it, nil if none does
 begin0(from, url, method, reqctype: string, body: array of byte, width, height: int, page: int, want: ref Want): (ref Pg, string)
 {
+	if(want != nil && want.from != nil)
+		from = want.from;
 	if(!mayload(from, url))
 		return (nil, notallowed(url));
+	over: list of string;
+	if(want != nil)
+		over = want.over;
+	if(over != nil && mixed(url, over))
+		return (nil, "a page sent over https: has no frame sent over http:");
+	if(over != nil && page == 2)
+		page = 1;	# (what a frame is of is not a person's to have asked for: not saved)
 	readsettings();
 	(pok, nil) := sys->stat("/env/pagetime");
 	ptime = pok >= 0;
@@ -336,8 +350,10 @@ begin0(from, url, method, reqctype: string, body: array of byte, width, height: 
 	data: array of byte;
 	ctype, err, final, header: string;
 	(scheme, nil) := splitscheme(url);
-	if(method == "POST" || scheme == "http" || scheme == "https")
-		(data, ctype, err, final, header) = webfsp(url, method, reqctype, body, nil, page);
+	if(method == "about" && over != nil)
+		(data, ctype, final) = (body, "text/html;charset=utf-8", hd over);	# (a frame's srcdoc, or its blank page: whose page it is in)
+	else if(method == "POST" || scheme == "http" || scheme == "https")
+		(data, ctype, err, final, header) = webfsp(url, method, reqctype, body, nil, page, over);
 	else if((scheme == "file" || scheme == "") && !showable(t := filectype(path := filepath(scheme, url)))) {
 		# a local file Charon does not show is not read as a page, as
 		# webfs does not fetch one (a font in a frame was laid out as
@@ -356,14 +372,17 @@ begin0(from, url, method, reqctype: string, body: array of byte, width, height: 
 	phase(sys->sprint("fetched (%d bytes)", len data));
 	if(err != nil && len data == 0)
 		return (nil, err);	# (webfs gives a failed dial an empty body, not none)
+	if(over != nil) {
+		if(mixed(final, over))
+			return (nil, "a page sent over https: has no frame sent over http:");
+		if((why := unframed(header, final, over)) != nil)
+			return (nil, why);
+	}
 	# a redirected page's links are relative to where it is
-	p := document1(data, ctype, final, width, height, hdrfield(header, "content-language"), want);
+	p := document1(data, ctype, final, width, height, hdrfield(header, "content-language"), want,
+		(hdrfields(header, "content-security-policy"), hdrfields(header, "content-security-policy-report-only")));
 	if(p == nil)
 		return (nil, "superseded");
-	if((csp := hdrfields(header, "content-security-policy")) != nil)
-		p.doc.setattr(1, "\u0000csp", csp);	# (lib/js/csp.js)
-	if((csp = hdrfields(header, "content-security-policy-report-only")) != nil)
-		p.doc.setattr(1, "\u0000cspro", csp);
 	return (p, nil);
 }
 
@@ -415,7 +434,12 @@ images(p: ref Pg)
 {
 	if((urls := p.wanted()) != nil) {
 		pics: list of ref Pic;
-		got := fetchall(p.url, urls, ACCEPTIMAGE);
+		no := urls;
+		urls = let(p, "img-src", urls);
+		for(; no != nil; no = tl no)
+			if(!member(hd no, urls))
+				pics = picture(hd no, nil, nil, REFUSED) :: pics;
+		got := came(p, "img-src", fetchall(p.url, urls, ACCEPTIMAGE));
 		phase(sys->sprint("images fetched (%d)", len got));
 		for(; got != nil; got = tl got) {
 			g := hd got;
@@ -432,21 +456,25 @@ images(p: ref Pg)
 # the document and its style sheets, laid out with no images yet
 document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 {
-	return document1(data, ctype, url, width, height, nil, nil);
+	return document1(data, ctype, url, width, height, nil, nil, (nil, nil));
 }
 
 # lang: the Content-Language the server gave, the document's language
 # where no <meta> gives one (lang-selector-005)
 # want: nil is returned once it is no longer wanted
-document1(data: array of byte, ctype, url: string, width, height: int, lang: string, want: ref Want): ref Pg
+document1(data: array of byte, ctype, url: string, width, height: int, lang: string, want: ref Want, cspl: (string, string)): ref Pg
 {
 	if(unwanted(want))
 		return nil;
 	charset := param(ctype, "charset");
-	scripting := setting("scripts") == "on" && !(framepg != nil && noscripts(framepg.doc, frameel));
+	(fe, fp) := (frameel, framepg);
+	(frameel, framepg) = (0, nil);
+	if(want != nil && want.over != nil)	# (a live frame's)
+		(fe, fp) = (want.fe, want.fp);
+	scripting := setting("scripts") == "on" && !(fp != nil && noscripts(fp.doc, fe));
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting, nil), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0, 0, nil, nil, nil);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting, nil), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0, 0, nil, nil, nil, 0, nil, ctype);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -459,9 +487,8 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	else
 		p.doc = html->parse(data, charset, url);
 	d := p.doc;
-	(fe, fp) := (frameel, framepg);
-	(frameel, framepg) = (0, nil);
-	d.scripted = scripting && fp == nil;
+	policies(p, fp, cspl);
+	d.scripted = scripting && (fp == nil || want != nil && want.over != nil && (setting("framescripts") == "on" || setting("framescripts") == "same" && (url == hd want.over || mayread(hd want.over, url))));
 	if(fp != nil)
 		framegives(p, fp, fe);
 	if(d.lang == nil && lang != nil) {
@@ -478,8 +505,11 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	# too: a page saying <base href="file:///usr/x/"> was then a file:
 	# page to everything that asked, its scripts given that directory,
 	# and the address shown for it whatever the page chose.
-	if((b := d.find(1, Dom->Tbase)) != 0 && (h := d.attr(b, "href")) != nil)
-		d.url = style->resolveurl(url, h);
+	if((b := d.find(1, Dom->Tbase)) != 0 && (h := d.attr(b, "href")) != nil) {
+		h = style->resolveurl(url, h);
+		if(csp->url(d, "base-uri", b, h, 0))
+			d.url = h;
+	}
 	if((t := d.find(1, Dom->Ttitle)) != 0)
 		p.title = squash(d.textof(t));
 	if(unwanted(want))
@@ -518,6 +548,59 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 		return nil;
 	}
 	return p;
+}
+
+# p's document's policies: its server's (kept to, and only told of), its
+# own, and those of the page it is in where it was made of no answer of
+# a server's (HTML 7.1.4)
+policies(p, fp: ref Pg, l: (string, string))
+{
+	(keep, tell) := l;
+	d := p.doc;
+	if(fp != nil && fp.doc.policies != nil) {
+		(scheme, nil) := splitscheme(p.url);
+		if(scheme == "about" || scheme == "data" || scheme == "blob")
+			for(o := fp.doc.policies; o != nil; o = tl o) {
+				q := ref *hd o;
+				q.from = 0;
+				d.policies = q :: d.policies;
+			}
+	}
+	if(keep != nil) {
+		d.setattr(1, "\u0000csp", keep);	# (lib/js/csp.js)
+		csp->add(d, keep, 0, 0, p.url);
+	}
+	if(tell != nil) {
+		d.setattr(1, "\u0000cspro", tell);
+		csp->add(d, tell, 1, 0, p.url);
+	}
+	csp->metas(d, p.url);
+	if(keep != nil || tell != nil)
+		csp->hide(d);
+}
+
+# those of urls the page's policies let it have as what
+let(p: ref Pg, what: string, urls: list of string): list of string
+{
+	if(p.doc.policies == nil)
+		return urls;
+	r: list of string;
+	for(; urls != nil; urls = tl urls)
+		if(csp->url(p.doc, what, 0, hd urls, 0))
+			r = hd urls :: r;
+	return r;
+}
+
+# what has come, less what a server sent on to where the policies let nothing be had from
+came(p: ref Pg, what: string, got: list of ref Got): list of ref Got
+{
+	if(p.doc.policies == nil)
+		return got;
+	r: list of ref Got;
+	for(; got != nil; got = tl got)
+		if((hd got).final == nil || (hd got).final == (hd got).url || csp->url(p.doc, what, 0, (hd got).final, 1))
+			r = hd got :: r;
+	return r;
 }
 
 unwanted(want: ref Want): int
@@ -1059,9 +1142,12 @@ Pg.wanted(p: self ref Pg): list of string
 		# none if styling was refused (a zoom drops what it had, and the
 		# realm's share was spent): the images of the boxes there are
 		c := p.computed;
+		svgs := svgin(p.doc);
 		if(p.lazy && setting("scripts") == "on")
 			urls = hiddenimages(p, ny, urls);
 		for(i := 0; c != nil && i < len c.st; i++) {
+			if(c.st[i] == nil && (!svgs || !drawingnode(p, i)))
+				continue;	# (most: a page's scripts leave nodes out of it behind them)
 			y := Unplaced;
 			if(i < len ny && ny[i] >= 0)
 				y = ny[i];
@@ -1148,14 +1234,23 @@ hiddenimages(p: ref Pg, ny: array of int, urls: list of (string, int)): list of 
 	layout->imgstyles(d, p.computed);
 	for(i := 2; i < d.n; i++) {
 		nd := d.nodes[i];
-		if(nd == nil || nd.kind != Dom->Element || nd.tag != Dom->Timg || nd.ns != Dom->HTML || islazy(d, i) || !attached(d, i))
+		if(nd == nil || nd.kind != Dom->Element || nd.tag != Dom->Timg || nd.ns != Dom->HTML || islazy(d, i) || !attached(d, i) || intemplate(d, i))
 			continue;
 		if(i < len ny && ny[i] >= 0)
 			continue;	# (shown: it has a box)
 		if((src := layout->imgsrc(d, i)) != nil)
-			urls = (style->resolveurl(d.url, src), Unplaced) :: urls;
+			urls = (d.encquery(style->resolveurl(d.url, src)), Unplaced) :: urls;
 	}
 	return urls;
+}
+
+# in a <template>'s contents, where nothing is fetched (HTML 4.12.3)
+intemplate(d: ref Doc, n: int): int
+{
+	for(n = d.nodes[n].parent; n > 1; n = d.nodes[n].parent)
+		if(d.nodes[n].tag == Dom->Ttemplate && d.nodes[n].ns == Dom->HTML)
+			return 1;
+	return 0;
 }
 
 islazy(d: ref Doc, n: int): int
@@ -1424,7 +1519,7 @@ islistimage(p: ref Pg, url: string): int
 
 Pg.frames(p: self ref Pg)
 {
-	loadframes(p);
+	loadframes(p, 0);
 }
 
 picof(p: ref Pg, url: string): ref Pic
@@ -1611,7 +1706,7 @@ svgown(data: array of byte): array of byte
 			iw = 300;
 		if(ih <= 0)
 			ih = 150;
-		sub = document1(data, "application/xml;charset=utf-8", SVGSELF, iw, ih, nil, nil);
+		sub = document1(data, "application/xml;charset=utf-8", SVGSELF, iw, ih, nil, nil, (nil, nil));
 		if((urls := sub.wanted()) != nil) {
 			pics: list of ref Pic;
 			for(got := fetchall(SVGSELF, urls, ACCEPTIMAGE); got != nil; got = tl got)
@@ -1829,11 +1924,13 @@ FRAMEDEPTH: con 3;
 framedepth := 0;
 framing: list of string;	# the URLs of the pages being framed, innermost first
 
-loadframes(p: ref Pg)
+# asrealm: as the page's scripts, whose name space has no other site's
+# pages in it: those are left for the browser to load (browser.b's Changed)
+loadframes(p: ref Pg, asrealm: int)
 {
 	if(p.closed)
 		return;
-	for(pass := 0; pass < 3 && loadframes1(p); pass++) {
+	for(pass := 0; pass < 3 && loadframes1(p, asrealm); pass++) {
 		# a frame sized by its document changed size: lay the page
 		# out again, and show the frames at their new sizes
 		plockp(p);
@@ -1850,13 +1947,19 @@ loadframes(p: ref Pg)
 
 # Load the frames the page shows; whether a frame sized by its document
 # (frame-sizing) has to change size.
-loadframes1(p: ref Pg): int
+loadframes1(p: ref Pg, asrealm: int): int
 {
 	if(framedepth >= FRAMEDEPTH)
 		return 0;
 	resize := 0;
 	for(l := frameboxes(p, p.root, nil); l != nil; l = tl l) {
 		b := hd l;
+		if(p.live && p.doc.nodes[b.node].tag != Dom->Tobject) {
+			for(ll := p.stills; ll != nil && hd ll != b.node; ll = tl ll)
+				;
+			if(ll == nil)
+				continue;	# (a page of its own)
+		}
 		w := b.w - b.bl - b.br - b.pl - b.pr;
 		h := b.h - b.bt - b.bb - b.pt - b.pb;
 		if(w <= 0 || h <= 0)
@@ -1865,6 +1968,8 @@ loadframes1(p: ref Pg): int
 			continue;	# a relayout at the same size
 		url := b.url;
 		srcdoc := url == "about:srcdoc";
+		if(asrealm && !srcdoc && !mayread(p.url, url))
+			continue;
 		b.alien = p.doc.nodes[b.node].tag == Dom->Tembed || foreign(p, b.node, url);
 		if(!srcdoc && (framed(url) || unfrag(url) == unfrag(p.url)))
 			continue;
@@ -1964,6 +2069,140 @@ site(u: string): string
 	return lower(u[0:i]);
 }
 
+# What of its server's own word a page is framed by: whether the pages at
+# over (the nearest first) may show the one at url in a frame, by its
+# Content-Security-Policy's frame-ancestors or, with none, its
+# X-Frame-Options.  nil, or why not.  A site that says no is one that a
+# page could have a person click in unawares.
+unframed(header, url: string, over: list of string): string
+{
+	csps := hdrfields(header, "content-security-policy");
+	said := 0;
+	(nil, pl) := sys->tokenize(csps, ",");
+	for(; pl != nil; pl = tl pl) {
+		(nil, dl) := sys->tokenize(hd pl, ";");
+		for(; dl != nil; dl = tl dl) {
+			(nil, w) := sys->tokenize(hd dl, " \t");
+			if(w == nil || lower(hd w) != "frame-ancestors")
+				continue;
+			said = 1;
+			for(l := over; l != nil; l = tl l)
+				if(!cspsource(tl w, hd l, url))
+					return "the site allows no frame of it here (frame-ancestors)";
+			break;	# (the first of a policy's)
+		}
+	}
+	if(said)
+		return nil;
+	xfo := lower(hdrfields(header, "x-frame-options"));
+	if(xfo == "")
+		return nil;
+	no := "the site allows no frame of it here (X-Frame-Options)";
+	first := "";
+	known := 0;
+	n := 0;
+	(nil, vl) := sys->tokenize(xfo, ",");
+	for(; vl != nil; vl = tl vl) {
+		v := squash(hd vl);
+		if(v == "deny" || v == "sameorigin" || v == "allowall")
+			known = 1;
+		if(n == 0)
+			first = v;
+		if(n == 0 || v != first)
+			n++;
+	}
+	if(n > 1) {	# more than one, not alike: refused if any is one there is (HTML 7.6)
+		if(known)
+			return no;
+		return nil;
+	}
+	case first {
+	"deny" =>
+		return no;
+	"sameorigin" =>
+		for(l := over; l != nil; l = tl l)
+			if(site(hd l) != site(url))
+				return no;
+	}
+	return nil;
+}
+
+# whether a list of CSP's sources has the address of page at; own is
+# whose policy it is
+cspsource(l: list of string, at, own: string): int
+{
+	(as, ar) := splitscheme(site(at));
+	(ss, nil) := splitscheme(own);
+	for(; l != nil; l = tl l) {
+		w := lower(hd l);
+		case w {
+		"'none'" =>
+			;
+		"'self'" =>
+			if(site(at) == site(own))
+				return 1;
+		"*" =>
+			if(as == "http" || as == "https" || as == "ws" || as == "wss" || as == ss)
+				return 1;
+		* =>
+			if(w[len w - 1] == ':') {
+				if(w[0:len w - 1] == as || w == "http:" && as == "https")
+					return 1;
+				continue;
+			}
+			if((i := index(w, "://")) >= 0) {
+				if(w[0:i] != as && !(w[0:i] == "http" && as == "https"))
+					continue;
+				w = w[i + 3:];
+			} else if(as != ss && !(ss == "http" && as == "https"))
+				continue;
+			for(i = 0; i < len w; i++)
+				if(w[i] == '/') {
+					w = w[0:i];	# (its path is nothing to an ancestor's)
+					break;
+				}
+			(wh, wp) := hostport(w, ss);
+			h := ar;
+			while(len h > 0 && h[0] == '/')
+				h = h[1:];
+			(ah, ap) := hostport(h, as);
+			if(wp != "*" && wp != ap && !(wp == "80" && ap == "443"))
+				continue;
+			if(wh == ah || len wh > 2 && wh[0:2] == "*." && len ah > len wh - 1 && ah[len ah - (len wh - 1):] == wh[1:])
+				return 1;
+		}
+	}
+	return 0;
+}
+
+# a host and its port, its scheme's own if it says none
+hostport(s, scheme: string): (string, string)
+{
+	for(i := len s - 1; i >= 0 && s[i] != ':' && s[i] != ']'; i--)
+		;
+	if(i >= 0 && s[i] == ':')
+		return (s[0:i], s[i + 1:]);
+	if(scheme == "https" || scheme == "wss")
+		return (s, "443");
+	return (s, "80");
+}
+
+# whether a page at one of over was had safely and one at url is not
+mixed(url: string, over: list of string): int
+{
+	if(!prefix(lower(url), "http:"))
+		return 0;
+	h := site(url);
+	if(len h > 7)
+		(h, nil) = hostport(h[7:], "http");
+	if(h == "localhost" || h == "127.0.0.1" || h == "[::1]")	# (this machine: Secure Contexts 3.1)
+		return 0;
+	for(; over != nil; over = tl over)
+		if(prefix(lower(hd over), "https:"))
+			return 1;
+	return 0;
+}
+
 # how far down a frame's page is scrolled to what its URL's #fragment names
 framescroll(sub: ref Pg, url: string, h: int): int
 {
@@ -2005,7 +2244,7 @@ closeframe(sub: ref Pg)
 sizedframe(p: ref Pg, node: int, sub: ref Pg): int
 {
 	h := -1;
-	if(sub != nil && embedsizing(sub.doc))
+	if(sub != nil && embedsizing(p, sub))
 		h = sub.pageheight();
 	old := -1;
 	rest: list of (int, int, string);
@@ -2027,16 +2266,42 @@ sizedframe(p: ref Pg, node: int, sub: ref Pg): int
 	return 1;
 }
 
-# a <meta name="responsive-embedded-sizing"> among the head's children
-embedsizing(d: ref Dom->Doc): int
+# a frame that is a page of its own (Browser's) has loaded
+sizeframe(p: ref Pg, n: int, sub: ref Pg): int
 {
+	if(p.closed || !sizedframe(p, n, sub))
+		return 0;
+	plockp(p);
+	{
+		rebuild(p);
+	} exception e {
+	"*" =>
+		pdone(p);
+		raise e;
+	}
+	pdone(p);
+	return 1;
+}
+
+# a <meta name="responsive-embedded-sizing"> among the head's children,
+# whose allow-origins has the page it is framed by
+embedsizing(p, sub: ref Pg): int
+{
+	d := sub.doc;
 	if((head := d.find(1, Dom->Thead)) == 0)
 		return 0;
 	for(c := d.nodes[head].first; c != 0; c = d.nodes[c].next) {
 		nd := d.nodes[c];
 		if(nd.kind == Dom->Element && nd.ns == Dom->HTML && nd.tag == Dom->Tmeta &&
-		   lower(d.attr(c, "name")) == "responsive-embedded-sizing")
-			return 1;
+		   lower(d.attr(c, "name")) == "responsive-embedded-sizing") {
+			(nil, w) := sys->tokenize(d.attr(c, "content"), " \t\r\n\u000c");
+			if(w == nil || !prefix(hd w, "allow-origins="))
+				return 0;
+			w = (hd w)[len "allow-origins=":] :: tl w;
+			if(hd w == "")
+				w = tl w;
+			return cspsource(w, p.url, sub.url);
+		}
 	}
 	return 0;
 }
@@ -2456,7 +2721,7 @@ Pg.update(p: self ref Pg)
 		raise e;
 	}
 	pdone(p);
-	loadframes(p);
+	loadframes(p, p.live && p.doc.scripted);
 }
 
 # a scroller was scrolled (a script's scrollTop): if that changes which
@@ -3165,6 +3430,8 @@ sheetkeyof(p: ref Pg): string
 # the page's sheets as its document now has them; whether they changed
 resheet(p: ref Pg): int
 {
+	if(!p.doc.scripted)	# (one its scripts put in, they say: csp.js)
+		csp->metas(p.doc, p.url);
 	key := sheetkeyof(p);
 	if(p.sheetlist != nil && key == p.sheetkey) {
 		shadowsheets(p);
@@ -3352,8 +3619,11 @@ sheetsof(p: ref Pg): array of (string, string, string, int)
 			continue;
 		if(nd.ns == Dom->SVG && nd.name == "style") {
 			# an svg's <style> is the document's as any is (SVG 2 §6.2; scope-implicit-003)
-			if(indoc(d, n) && style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
-				sheets = (t := d.textof(n), nil, scopeat(d, n, t), n) :: sheets;
+			if(indoc(d, n) && style->mediamatch(css->tokenize(d.attr(n, "media")), p.env)) {
+				t := d.textof(n);
+				if(d.policies == nil || csp->inline(d, "style-src-elem", n, t))
+					sheets = (t, nil, scopeat(d, n, t), n) :: sheets;
+			}
 			continue;
 		}
 		if(nd.ns != Dom->HTML)
@@ -3363,7 +3633,10 @@ sheetsof(p: ref Pg): array of (string, string, string, int)
 			# (disabled as its script sets it, the attribute dom.js keeps: table-anonymous-objects-015)
 			if(d.hasattr(n, "disabled") || !indoc(d, n) || !csstype(d.attr(n, "type"), 0) || !style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
 				continue;
-			sheets = (t := d.textof(n), nil, scopeat(d, n, t), n) :: sheets;
+			t := d.textof(n);
+			if(d.policies != nil && !csp->inline(d, "style-src-elem", n, t))
+				continue;
+			sheets = (t, nil, scopeat(d, n, t), n) :: sheets;
 		Dom->Tlink =>
 			rel := " " + lower(d.attr(n, "rel")) + " ";
 			onload := d.attr(n, "onload");
@@ -3386,7 +3659,10 @@ sheetsof(p: ref Pg): array of (string, string, string, int)
 			href := d.attr(n, "href");
 			if(href == nil)
 				continue;
-			sheets = (nil, style->resolveurl(d.url, href), d.attr(n, "charset"), n) :: sheets;
+			href = d.encquery(style->resolveurl(d.url, href));
+			if(d.policies != nil && !csp->url(d, "style-src-elem", n, href, 0))
+				continue;
+			sheets = (nil, href, d.attr(n, "charset"), n) :: sheets;
 		}
 	}
 	# the document's adopted sheets, after its own
@@ -3485,7 +3761,7 @@ shadowsheets(p: ref Pg)
 		urls := style->shadowimports(p.doc, p.env);
 		if(urls == nil)
 			break;
-		got := fetchall(p.url, urls, nil);
+		got := came(p, "style-src-elem", fetchall(p.url, let(p, "style-src-elem", urls), nil));
 		for(; urls != nil; urls = tl urls) {
 			(data, ctype, err) := fetched(got, hd urls);
 			if(err != nil) {
@@ -3507,7 +3783,7 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 			urls = a[i].t1 :: urls;
 	got: list of ref Got;
 	if(urls != nil)
-		got = fetchall(p.url, urls, nil);
+		got = came(p, "style-src-elem", fetchall(p.url, urls, nil));
 	# a sheet linked (or written inline) again is parsed once: the
 	# parsed form is never changed, and each use keeps its own place
 	# in the cascade.  (GitHub links some of its largest sheets five
@@ -3568,7 +3844,7 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 		urls = p.styles.imports(p.env);
 		if(urls == nil)
 			break;
-		got = fetchall(p.url, urls, nil);
+		got = came(p, "style-src-elem", fetchall(p.url, let(p, "style-src-elem", urls), nil));
 		for(; urls != nil; urls = tl urls) {
 			(data, ctype, err) := fetched(got, hd urls);
 			if(err != nil) {
@@ -3738,6 +4014,8 @@ forget(p: ref Pg)
 		curdoc = nil;
 	if(curpg == p)
 		curpg = nil;
+	if(svgseen.t0 == p.doc)
+		svgseen = (nil, 0, 0);
 	if(iddoc == p.doc) {
 		iddoc = nil;
 		idtab = nil;
@@ -3819,7 +4097,7 @@ loadfonts(p: ref Pg, locked: int)
 	# 4.9) is gone without: a server that answers when the page asks
 	# it to had the page wait for itself, for good)
 	if(urls != nil)
-		got = fetchwithin(p.url, urls, nil, 3000 * locked);
+		got = came(p, "font-src", fetchwithin(p.url, let(p, "font-src", urls), nil, 3000 * locked));
 	phase(sys->sprint("fonts: fetched (%d)", len got));
 	if(!locked)
 		plock();
@@ -4525,14 +4803,14 @@ findobjects(p: ref Pg)
 			an = "src";	# <embed src> shows an image as <object data> does (aspect-ratio/replaced-element-018)
 		if((data := d.attr(n, an)) == nil)
 			continue;
-		urls = (n, style->resolveurl(d.url, data)) :: urls;
+		urls = (n, d.encquery(style->resolveurl(d.url, data))) :: urls;
 	}
 	if(urls == nil)
 		return;
 	ul: list of string;
 	for(l := urls; l != nil; l = tl l)
 		ul = (hd l).t1 :: ul;
-	got := fetchall(p.url, ul, nil);
+	got := came(p, "object-src", fetchall(p.url, let(p, "object-src", ul), nil));
 	r: list of (int, int, string);
 	for(l = urls; l != nil; l = tl l) {
 		(n, u) := hd l;
@@ -4564,7 +4842,7 @@ objecturl(d: ref Dom->Doc, n: int): string
 		return nil;
 	if((b := d.attr(n, "\u0000blob")) != nil)
 		return b;	# (dom.js's blobimage)
-	return style->resolveurl(d.url, u);
+	return d.encquery(style->resolveurl(d.url, u));
 }
 
 # the objects a script has put in, or given other data, since
@@ -4798,7 +5076,10 @@ bgurls(p: ref Pg): list of string
 	c := p.computed;
 	if(c == nil)
 		return nil;
+	svgs := svgin(p.doc);
 	for(i := 0; i < len c.st; i++) {
+		if(c.st[i] == nil && (!svgs || !drawingnode(p, i)))
+			continue;
 		if(c.st[i] != nil)
 			for(lb := layout->bgurls(c.st[i]); lb != nil; lb = tl lb)
 				urls = hd lb :: urls;
@@ -4814,6 +5095,26 @@ bgurls(p: ref Pg): list of string
 			urls = hd lp :: urls;
 	}
 	return urls;
+}
+
+# whether d has had any node of SVG: nodes are only ever added
+svgseen: (ref Doc, int, int);	# d, those looked at, whether one was
+
+svgin(d: ref Doc): int
+{
+	(sd, k, r) := svgseen;
+	if(sd != d || k > d.n)
+		(k, r) = (1, 0);
+	for(; k < d.n && !r; k++)
+		r = (nd := d.nodes[k]) != nil && nd.ns == Dom->SVG;
+	svgseen = (d, k, r);
+	return r;
+}
+
+# whether node i, though it has no style, may name what is to be fetched (drawingurls)
+drawingnode(p: ref Pg, i: int): int
+{
+	return i > 0 && i < p.doc.n && (nd := p.doc.nodes[i]) != nil && nd.ns == Dom->SVG;
 }
 
 # what node i's filter needs fetched: another document's, or, a feImage,
@@ -4900,7 +5201,7 @@ usehref(d: ref Doc, n: int): string
 		h = d.attr(n, "xlink:href");
 	if(h == "" || h[0] == '#')
 		return "";
-	return style->resolveurl(d.url, h);
+	return d.encquery(style->resolveurl(d.url, h));
 }
 
 # what is at h: the id it is drawn under, and its markup
@@ -4921,7 +5222,7 @@ extof(p: ref Pg, h: string): (string, string)
 # as it is there, the ids of it and of what it refers to made its own
 extmarkup(data: array of byte, at, id: string): string
 {
-	sub := document1(data, "application/xml;charset=utf-8", at, 300, 150, nil, nil);
+	sub := document1(data, "application/xml;charset=utf-8", at, 300, 150, nil, nil, (nil, nil));
 	if(id != "")
 		sub.target(id);
 	if((urls := sub.wanted()) != nil) {
@@ -5004,7 +5305,7 @@ imagehref(d: ref Doc, i: int): string
 		h = d.attr(i, "xlink:href");
 	if(h == nil || h[0] == '#')
 		return "";
-	return cutfragment(style->resolveurl(d.url, h)).t0;
+	return cutfragment(d.encquery(style->resolveurl(d.url, h))).t0;
 }
 
 # whether image-orientation: none turns the picture at u, for the page at
@@ -6653,7 +6954,7 @@ paintdocs(d: ref Doc, st: ref Style->St, n: int): list of string
 # lets this one have it (SVG 2 16.1.5; url-processing-fetch-properties)
 paintdoc(d: ref Doc, u: string): string
 {
-	u = style->resolveurl(d.url, u);
+	u = d.encquery(style->resolveurl(d.url, u));
 	if(!prefix(u, "http:") && !prefix(u, "https:") || urlorigin(u) == urlorigin(d.url))
 		return u;
 	return u + "\u0001cors=anonymous\u0001base=" + d.url;
@@ -8915,7 +9216,23 @@ fetch(url: string): (array of byte, string, string)
 	return (data, ctype, err);
 }
 
-fetchimage(url: string): (array of byte, string, string, string)
+REFUSED: con "the page's Content Security Policy does not let it be had";
+
+# an image for p, if its policies let it have it
+fetchimage(p: ref Pg, url: string): (array of byte, string, string, string)
+{
+	d := p.doc;
+	if(d.policies == nil)
+		return fetchimage1(url);
+	if(!csp->url(d, "img-src", 0, url, 0))
+		return (nil, nil, REFUSED, url);
+	(data, ctype, err, final) := fetchimage1(url);
+	if(final != nil && final != url && !csp->url(d, "img-src", 0, final, 1))
+		return (nil, nil, REFUSED, url);
+	return (data, ctype, err, final);
+}
+
+fetchimage1(url: string): (array of byte, string, string, string)
 {
 	(scheme, nil) := splitscheme(url);
 	if(scheme != "http" && scheme != "https" || hasmods(url))	# (not kept: what it may have depends on who asks)
@@ -8923,7 +9240,7 @@ fetchimage(url: string): (array of byte, string, string, string)
 	if((c := cachedimage(url)) != nil)
 		return (c.data, c.ctype, nil, c.final);
 	(data, ctype, err, final, header) := webfsh(url, "GET", nil, nil, ACCEPTIMAGE);
-	if(err == nil && data != nil && !nostore(header))
+	if(err == nil && len data > 0 && !nostore(header))
 		keepimage(url, data, ctype, final);
 	return (data, ctype, err, final);
 }
@@ -8942,7 +9259,7 @@ picpixels(p: ref Pg, n: int, u: string, w, h, stored: int): (ref Image, ref Imag
 				if((hd l).url != nil)
 					u = (hd l).url;
 		if(u == nil && (src := layout->imgsrc(d, n)) != nil)
-			u = style->resolveurl(d.url, src);
+			u = d.encquery(style->resolveurl(d.url, src));
 	}
 	if(u == nil)
 		return none;
@@ -8950,7 +9267,7 @@ picpixels(p: ref Pg, n: int, u: string, w, h, stored: int): (ref Image, ref Imag
 	if(pic == nil) {
 		if(!mayload(p.url, u))
 			return none;
-		(data, ctype, err, final) := fetchimage(u);
+		(data, ctype, err, final) := fetchimage(p, u);
 		pic = picture(u, data, ctype, err);
 		pic.final = final;
 	}
@@ -9661,7 +9978,7 @@ webfs(url, method, reqctype: string, body: array of byte, accept: string): (arra
 # webfs, and the response's header
 webfsh(url, method, reqctype: string, body: array of byte, accept: string): (array of byte, string, string, string, string)
 {
-	return webfsp(url, method, reqctype, body, accept, 0);
+	return webfsp(url, method, reqctype, body, accept, 0, nil);
 }
 
 # what webfs is asked to fetch the body of, for a page (webfs(4) types)
@@ -9691,7 +10008,7 @@ showable(ctype: string): int
 
 # webfsh; for a page (page set), what Charon cannot show is not read,
 # and for one navigated to (page 2) it is saved and opened
-webfsp(url, method, reqctype: string, body: array of byte, accept: string, page: int): (array of byte, string, string, string, string)
+webfsp(url, method, reqctype: string, body: array of byte, accept: string, page: int, over: list of string): (array of byte, string, string, string, string)
 {
 	cfd := sys->open(WEBFS + "/clone", Sys->OREAD);
 	if(cfd == nil)
@@ -9707,6 +10024,10 @@ webfsp(url, method, reqctype: string, body: array of byte, accept: string, page:
 		return (nil, nil, sys->sprint("webfs: %r"), url, nil);
 	if(accept != nil && sys->fprint(ctl, "header Accept: %s", accept) < 0)
 		return (nil, nil, sys->sprint("webfs: %r"), url, nil);
+	for(ol := over; ol != nil && tl ol != nil; ol = tl ol)
+		;
+	if(ol != nil && sys->fprint(ctl, "cookies site %s", hd ol) < 0)
+		sys->fprint(ctl, "cookies off");	# (a site framed in another's has no cookies: they would say who is here)
 	if(page == 1)
 		sys->fprint(ctl, "types %s", SHOWN);	# (an older webfs refuses it, and fetches it all)
 	if(method != "GET") {
@@ -10110,6 +10431,7 @@ settings0()
 		ref Setting("fonts", array[] of {"web", "system"}, "web"),
 		ref Setting("effects", array[] of {"on", "off"}, "on"),
 		ref Setting("scripts", array[] of {"on", "off"}, "off"),
+		ref Setting("framescripts", array[] of {"on", "same", "off"}, "off"),
 		ref Setting("scrollbars", array[] of {"on", "off"}, "on"),
 	};
 }

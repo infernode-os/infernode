@@ -2,18 +2,18 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29491 of 30885. Of the 1394 it fails, 692 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 145 | 117 |
-| Not looked into yet (Chromium passes) | 164 | 164 |
-| Features Charon lacks | 402 | 287 |
-| Needs the user's decision (data, fonts) | 17 | 17 |
+| Bugs, known | 141 | 113 |
+| Not looked into yet (Chromium passes) | 173 | 173 |
+| Features Charon lacks | 395 | 280 |
+| Needs the user's decision (data, fonts) | 14 | 14 |
 | Needs more of the test harness | 44 | 11 |
 | Sub-pixel placement (held) | 79 | 78 |
 | Cannot pass with the tests beside them | 25 | 23 |
-| Failing in Chromium too | 525 | 0 |
+| Failing in Chromium too | 523 | 0 |
 
 ## Bugs, known
 
@@ -39,9 +39,7 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
   - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-040.html`
   - **C** `css/css-break/flexbox/multi-line-row-flex-fragmentation-067.html`
   - **C** `css/css-break/flexbox/single-line-row-flex-fragmentation-044.html`
-- A frame's preferred scheme changed by its page's after it is loaded (4)
-  - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-background-mismatch-dynamic-cross-origin.sub.html`
-  - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-background-mismatch-dynamic.html`
+- A frame's preferred scheme changed by its page's after it is loaded (2)
   - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-background-mismatch-used-preferred.html`
   - **C** `css/css-color-adjust/rendering/dark-color-scheme/color-scheme-iframe-preferred-change-cross-origin.sub.html`
 - A grid broken between columns: what is left of it (21)
@@ -75,8 +73,6 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
 - A scroll target's snap position (Chromium fails it too) (2)
   - **C** `css/css-scroll-snap/scroll-target-align-001.html`
   - **C** `css/css-scroll-snap/scroll-target-align-002.html`
-- A select moved to another document (1)
-  - **C** `html/rendering/replaced-elements/the-select-element/select-adopted.html`
 - A shaped corner's clip in a preserve-3d context (1)
   - **C** `css/css-borders/corner-shape/corner-shape-bevel-overflow-composite.html`
 - A size-contained box in columns: why Chromium breaks it is not clear (1)
@@ -112,8 +108,6 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
   - **C** `css/css-anchor-position/anchor-position-inline-004.html`
 - An arc's border at its sharp corners (1)
   - **C** `css/css-borders/border-shape/border-shape-shape-arc-miter-limit.html`
-- An image adopted by a document with another base URL (1)
-  - **C** `html/semantics/embedded-content/the-img-element/document-adopt-base-url.html`
 - Antialiasing at a fraction of a pixel (1)
   - **C** `css/css-text-decor/text-decoration-inset-025.html`
 - Appearance: base-select given to the picker before the select (1)
@@ -226,7 +220,7 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (164)
+- Not looked into yet (173)
   - **C** `css/css-borders/border-shape/border-shape-outline-with-border-double-ellipse.html`
   - **C** `css/css-borders/border-shape/border-shape-stroke-from-border.html`
   - **C** `css/css-conditional/container-queries/custom-layout-container-001.https.html`
@@ -237,6 +231,10 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
   - **C** `css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html`
   - **C** `css/css-transforms/perspective-svg-child-001.html`
   - **C** `css/css-transforms/perspective-svg-child-002.html`
+  - **C** `custom-elements/form-associated/ElementInternals-reportValidity-bubble.html`
+  - **C** `custom-elements/many-slots-crash.html`
+  - **C** `editing/edit-context/edit-context-canvas-caret.tentative.html`
+  - **C** `editing/plaintext-only/backspace-end-of-plaintext-only-pre.html`
   - **C** `html/canvas/element/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.html`
   - **C** `html/canvas/element/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.html`
   - **C** `html/canvas/element/filters/2d.filter.canvasFilterObject.componentTransfer.discrete.tentative.html`
@@ -276,6 +274,9 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
   - **C** `html/canvas/element/text/2d.text.shape.strokeGlyphRun-direction-change.tentative.html`
   - **C** `html/canvas/element/text/2d.text.shape.strokeGlyphRun-drawing-styles-change.tentative.html`
   - **C** `html/canvas/element/text/2d.text.shape.strokeGlyphRun-font-change.tentative.html`
+  - **C** `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.drawImage.w.html`
+  - **C** `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.pattern.w.html`
+  - **C** `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.pattern.w.html`
   - **C** `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.html`
   - **C** `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.w.html`
   - **C** `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.html`
@@ -344,7 +345,6 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
   - **C** `html/canvas/offscreen/text/2d.text.shape.strokeGlyphRun-font-change.tentative.w.html`
   - **C** `html/rendering/widgets/input-text-overflow-ellipsis-rtl-scrolled.html`
   - **C** `html/rendering/widgets/input-text-overflow-ellipsis-scrolled.html`
-  - **C** `html/semantics/embedded-content/the-img-element/adopt-from-image-document.html`
   - **C** `html/semantics/forms/customizable-combobox/customizable-combobox-appearance.html`
   - **C** `html/semantics/forms/the-input-element/input-text-overflow-ellipsis-scroll.html`
   - **C** `html/semantics/forms/the-select-element/customizable-select-multiple-popup/select-multiple-popup-appearance.tentative.html`
@@ -361,6 +361,9 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
   - **C** `mathml/relations/html5-tree/href-click-002.html`
   - **C** `mathml/relations/html5-tree/link-color-001.html`
   - **C** `resize-observer/iframe-same-origin.html`
+  - **C** `shadow-dom/imperative-slot-layout-invalidation-001.html`
+  - **C** `shadow-dom/shadow-style-invalidation-vw-units.html`
+  - **C** `shadow-dom/slot-fallback-content-006.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-img-element.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-last-wins.html`
   - **C** `svg/linking/reftests/media-fragment-spatial-overflow-clamped-nonzero-origin.html`
@@ -465,15 +468,10 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
   - **C** `svg/embedded/image-embedding-nested-data-url-from-canvas-post-window-load.html`
   - **C** `svg/embedded/image-embedding-nested-data-url-from-canvas-window-load.html`
   - **C** `svg/embedded/image-embedding-nested-data-url-from-canvas.html`
-- A frame's document changed by its parent's script (docs/CHARON-FRAMES.md) (1)
-  - **C** `css/css-writing-modes/bidi-dynamic-iframe-001.html`
-- A frame's document reached from script (1)
-  - **C** `dom/nodes/remove-from-shadow-host-and-adopt-into-iframe.html`
-- A frame's document reached from script (contentDocument) (4)
+- A frame's document reached from script (contentDocument) (3)
   - **C** `css/css-images/object-fit-dyn-aspect-ratio-001.html`
   - **C** `css/css-images/object-fit-dyn-aspect-ratio-002.html`
   - **C** `css/css-masking/mask-image/mask-image-cors-001.sub.html`
-  - **C** `css/filter-effects/svg-relative-urls-001.html`
 - A frame's document reached from script (contentWindow.scrollTo) (1)
   - **C** `css/css-transforms/transform-iframe-scroll-position.html`
 - A language's digraphs as one first letter (Dutch ij; Chromium has none) (2)
@@ -486,16 +484,12 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
 - A line break inside a ruby base, or before the bracket held to one (2)
   - `css/css-ruby/ruby-line-breaking-001.html`
   - **C** `css/css-ruby/ruby-line-breaking-002.html`
-- A page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md) (9)
+- A page's scripts reaching into a frame's document (docs/CHARON-FRAMES.md) (5)
   - **C** `css/css-highlight-api/painting/custom-highlight-painting-iframe-001.html`
   - **C** `css/css-highlight-api/painting/custom-highlight-painting-iframe-002.html`
   - **C** `css/css-highlight-api/painting/custom-highlight-painting-iframe-003.html`
-  - **C** `css/css-highlight-api/painting/custom-highlight-painting-iframe-004.html`
   - **C** `css/css-highlight-api/painting/custom-highlight-painting-iframe-005.html`
-  - **C** `css/css-highlight-api/painting/custom-highlight-painting-iframe-006.html`
   - **C** `html/semantics/embedded-content/the-iframe-element/iframe-initially-empty-is-updated.html`
-  - **C** `svg/styling/svg-filter-render-cross-origin-navigation-in-srcdoc-frame.tentative.sub.https.html`
-  - **C** `svg/styling/svg-filter-render-same-origin-frame-reload-as-sandbox.tentative.https.html`
 - A style element's sheet adopted (Chromium has it not either) (3)
   - `css/cssom/adoptedstylesheets-adopt-link.tentative.html`
   - `css/cssom/adoptedstylesheets-adopt-style-subresource.tentative.html`
@@ -877,13 +871,10 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
   - **C** `css/css-fonts/font-variant-emoji-004.html`
   - **C** `css/css-fonts/font-variant-emoji-005.html`
   - **C** `css/css-fonts/font-variant-emoji-1.html`
-- A page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first (6)
+- A page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first (3)
   - **C** `css/css-backgrounds/background-image-shared-stylesheet.html`
-  - **C** `css/css-display/display-change-iframe.html`
   - **C** `css/css-display/display-change-object-iframe.html`
-  - **C** `css/css-position/sticky/position-sticky-fixed-ancestor-iframe.html`
   - **C** `css/css-values/vh-update-and-transition-in-subframe.html`
-  - **C** `quirks/class-names-across-iframes.html`
 - Fonts for Chinese and Japanese, which differ by language (2)
   - **C** `svg/text/reftests/lang-attribute.svg`
   - **C** `svg/text/reftests/xml-lang-attribute.svg`
@@ -1120,7 +1111,11 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (525)
+- Fails in Chrome and Edge too; not looked into (523)
+  - `content-security-policy/generic/image-document-ignores-csp-for-loading-main-image.tentative.html`
+  - `content-security-policy/img-src/shared-stylesheet-image-cache-bypass-strict-first.html`
+  - `content-security-policy/img-src/shared-stylesheet-image-set-cache-bypass-strict-first.html`
+  - `content-security-policy/img-src/shared-stylesheet-mask-cache-bypass-strict-first.html`
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1477,10 +1472,6 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
   - `css/mediaqueries/at-custom-media-basic.html`
   - `css/mediaqueries/viewport-script-dynamic.html`
   - `css/selectors/user-invalid-form-submission-invalidation.html`
-  - `custom-elements/form-associated/ElementInternals-reportValidity-bubble.html`
-  - `custom-elements/many-slots-crash.html`
-  - `editing/edit-context/edit-context-canvas-caret.tentative.html`
-  - `editing/plaintext-only/backspace-end-of-plaintext-only-pre.html`
   - `html/canvas/element/filters/2d.filter.canvasFilterObject.dropShadow.tentative.html`
   - `html/canvas/element/filters/2d.filter.layers.dropShadow.tentative.html`
   - `html/canvas/element/manual/filters/svg-filter-lh-rlh.html`
@@ -1519,6 +1510,7 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
   - `html/semantics/forms/the-select-element/customizable-select/standalone-option-no-shadow-tree-after-select.html`
   - `html/semantics/forms/the-select-element/customizable-select/standalone-option-no-shadow-tree.html`
   - `html/semantics/grouping-content/the-li-element/grouping-li-reftest-007.html`
+  - `html/the-xhtml-syntax/parsing-xhtml-documents/adopt-while-parsing-001.html`
   - `mathml/presentation-markup/operators/mo-fallback-font.html`
   - `mathml/presentation-markup/operators/mo-lspace-rspace.html`
   - `mathml/presentation-markup/scripts/stretchy-mover-2a.html`
@@ -1529,9 +1521,6 @@ Charon passes 29474 of 30875. Of the 1401 it fails, 697 pass in Chrome or Edge (
   - `mathml/relations/css-styling/first-line-first-letter-pseudo-elements-003.html`
   - `mathml/relations/css-styling/table-width-3.html`
   - `selection/visible-selection-form-controls.html`
-  - `shadow-dom/imperative-slot-layout-invalidation-001.html`
-  - `shadow-dom/shadow-style-invalidation-vw-units.html`
-  - `shadow-dom/slot-fallback-content-006.html`
   - `svg/animations/media-fragment-override-animation.html`
   - `svg/coordinate-systems/viewBox-synthesized-in-img-001.tentative.html`
   - `svg/embedded/image-preserveaspectratio-ignores-svg-root-viewbox.html`

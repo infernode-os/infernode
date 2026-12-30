@@ -276,6 +276,7 @@ forgetdoc(d: ref Doc)
 	}
 	if(langdoc == d) {
 		langs = nil;
+		langset = nil;
 		langdoc = nil;
 	}
 	if(hroot != nil && hroot.doc == d)
@@ -1299,7 +1300,7 @@ videourl(d: ref Doc, n: int): string
 	if(d.hasattr(n, "src")) {
 		s := trimsp(d.attr(n, "src"));
 		if(webmtype("", s))
-			return style->resolveurl(d.url, s);
+			return d.encquery(style->resolveurl(d.url, s));
 		return nil;
 	}
 	for(c := d.nodes[n].first; c != 0; c = d.nodes[c].next) {
@@ -1307,7 +1308,7 @@ videourl(d: ref Doc, n: int): string
 		if(nd.kind == Dom->Element && nd.tag == Dom->Tsource && nd.ns == Dom->HTML) {
 			s := trimsp(d.attr(c, "src"));
 			if(webmtype(lower(trimsp(d.attr(c, "type"))), s))
-				return style->resolveurl(d.url, s);
+				return d.encquery(style->resolveurl(d.url, s));
 		}
 	}
 	return nil;
@@ -3421,7 +3422,7 @@ altshown(d: ref Dom->Doc, n: int, st: ref St): int
 	src := imgsrc(d, n);
 	if(src == nil)
 		return 1;
-	url := style->resolveurl(d.url, src);
+	url := d.encquery(style->resolveurl(d.url, src));
 	for(l := objects; l != nil; l = tl l) {
 		(nil, kind, u) := hd l;
 		if(kind == Obroken && u == url)
@@ -3485,7 +3486,7 @@ nopicture(d: ref Dom->Doc, src: string): int
 {
 	if(src == nil)
 		return 1;
-	url := style->resolveurl(d.url, src);
+	url := d.encquery(style->resolveurl(d.url, src));
 	for(l := objects; l != nil; l = tl l) {
 		(nil, kind, u) := hd l;
 		if(kind == Obroken && u == url)
@@ -4996,7 +4997,9 @@ generated(b: ref B, n: int, st: ref St): ref Box
 	if(li)
 		kids = insidemarker(marker(b, n, st, 1)) :: kids;
 	# its text, with each url() an image: a replaced inline box
-	v := st.content;
+	v := shownof(st.content);
+	if(g.pse == 1 || g.pse == 2)
+		sayof(b, n, st, g.pse);
 	s0 := 0;
 	for(i := 0; i <= len v; i++) {
 		if(i < len v && v[i].kind != Css->Kurl)
@@ -5345,7 +5348,38 @@ ctrset(b: ref B, n: int, nm: string, x: int)
 # The text of a content property.
 content(b: ref B, n: int, st: ref St): string
 {
-	return contentof(b, n, st, st.content);
+	return contentof(b, n, st, shownof(st.content));
+}
+
+# what of a content property is shown: not the text after its "/",
+# which is how it is said (Content 3 1.2)
+shownof(v: array of ref Css->Tok): array of ref Css->Tok
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Css->Kdelim && v[i].s == "/")
+			return v[0:i];
+	return v;
+}
+
+# how n's ::before (pse 1) or ::after (2) is said, kept for aria.b
+sayof(b: ref B, n: int, st: ref St, pse: int)
+{
+	v := st.content;
+	if(len (w := shownof(v)) < len v)
+		v = v[len w + 1:];
+	q := b.qdepth;
+	s := contentof(b, n, st, v);
+	b.qdepth = q;
+	c := b.c;
+	if(2*n + 1 >= len c.said) {
+		if(s == "")
+			return;
+		a := array[2 * len c.st] of string;
+		a[0:] = c.said;
+		c.said = a;
+	}
+	if(2*n + 1 < len c.said)
+		c.said[2*n + pse - 1] = s;
 }
 
 contentof(b: ref B, n: int, st: ref St, v: array of ref Css->Tok): string
@@ -5762,7 +5796,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		r := newbox(Kreplaced, inl, n, st);
 		src := imgsrc(b.d, n);
 		if(src != nil)
-			r.url = style->resolveurl(b.d.url, src);
+			r.url = b.d.encquery(style->resolveurl(b.d.url, src));
 		r.dens = srcdens;
 		r.text = b.d.attr(n, "alt");
 		return r;
@@ -5817,14 +5851,14 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		}
 		if(nd.tag == Dom->Tvideo) {
 			if((p := b.d.attr(n, "poster")) != nil && !b.d.hasattr(n, "autoplay"))
-				r.url = style->resolveurl(b.d.url, p);
+				r.url = b.d.encquery(style->resolveurl(b.d.url, p));
 			else if((r.url = videourl(b.d, n)) == nil && p != nil)
-				r.url = style->resolveurl(b.d.url, p);
+				r.url = b.d.encquery(style->resolveurl(b.d.url, p));
 		}
 		if(nd.tag == Dom->Tiframe || nd.tag == Dom->Tframe) {
 			# the document shown, fetched and rendered by page
 			if((src := b.d.attr(n, "src")) != nil)
-				r.url = style->resolveurl(b.d.url, src);
+				r.url = b.d.encquery(style->resolveurl(b.d.url, src));
 			else if(b.d.hasattr(n, "srcdoc"))
 				r.url = "about:srcdoc";
 			# frame-sizing: content-height, and its document agreed:
@@ -5862,7 +5896,7 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 			r.iw = r.ih = zdp(13, st);
 		"image" =>
 			if((src := b.d.attr(n, "src")) != nil)
-				r.url = style->resolveurl(b.d.url, src);
+				r.url = b.d.encquery(style->resolveurl(b.d.url, src));
 		"range" =>
 			r.iw = zdp(129, st);
 			r.ih = zdp(16, st);
@@ -20046,7 +20080,7 @@ tgrid(d: ref Doc, b: ref Box): ref Tgrid
 		if(w < 0) {
 			w = 0;
 			cw := colst(k).width;
-			if(cw.kind == Style->Lpx && cw.px == 0.0)
+			if(cw.kind == Style->Lpx && cw.px == 0.0 && cw.pct > 1.0e-9)	# (0% is no share of the table)
 				pc = cw.pct;
 		}
 		hid := k.st.visibility == Style->Vcollapse;
@@ -20611,11 +20645,11 @@ tcolumns(t: ref Tgrid, tw: int): (array of int, array of int, array of real, arr
 			cellhalves(t, c);
 		(cmn, cmx) := contribution(k);
 		ks := k.st;
-		if(ks.width.kind == Style->Lpx && ks.width.pct != 0.0 && ks.width.px == 0.0) {
+		if(ks.width.kind == Style->Lpx && ks.width.pct > 1.0e-9 && ks.width.px == 0.0) {	# (0% is no share of the table)
 			if(one && ks.width.pct > pct[c.c]) {
 				pct[c.c] = ks.width.pct;
 			}
-		} else if(ks.width.kind == Style->Lpx && ks.width.pct == 0.0) {
+		} else if(ks.width.kind == Style->Lpx && ks.width.pct < 1.0e-9) {
 			w := ir(ks.width.px);
 			if(ks.maxwidth.kind == Style->Lpx && ks.maxwidth.pct == 0.0 && ks.maxwidth.px < ks.width.px)
 				w = ir(ks.maxwidth.px);	# a max-width under it limits it, as browsers have a cell's (max-width-applies-to-007)
@@ -21261,7 +21295,7 @@ tableintrinsic1(b: ref Box, widen: int): (int, int)
 		b.fmx = real smx + sumf;
 		b.fgen = laygen;
 	}
-	if(b.st.tablefixed && b.st.width.kind == Style->Lpx && b.st.width.pct > 0.0)
+	if(b.st.tablefixed && b.st.width.kind == Style->Lpx && b.st.width.pct > 1.0e-9)
 		return (smn + hextra(b), Tablemax);	# a fixed table of a percentage width: as wide as can be, as Blink has it (fixed-table-layout-with-percentage-width-in-flex-item)
 	return (smn + hextra(b), smx + hextra(b));
 }
@@ -28925,13 +28959,18 @@ casemap(s: string, t: int, first: int, lang: string): string
 langs: array of string;
 langgen := 0;	# the layout langs is for
 langdoc: ref Doc;
+langset: list of int;	# the nodes langs has
 
 langof(n: int): string
 {
 	if(curdoc == nil)
 		return nil;
 	if(langgen != laygen || langdoc != curdoc || len langs < curdoc.n) {
-		langs = array[curdoc.n] of string;
+		if(len langs < curdoc.n)
+			langs = array[curdoc.n + curdoc.n/8 + 32] of string;
+		else for(; langset != nil; langset = tl langset)
+			langs[hd langset] = nil;
+		langset = nil;
 		langgen = laygen;
 		langdoc = curdoc;
 	}
@@ -28960,6 +28999,7 @@ langof1(n: int): string
 		langs[n] = Nolang;
 	else
 		langs[n] = l;
+	langset = n :: langset;
 	return l;
 }
 

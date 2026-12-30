@@ -37,6 +37,8 @@ getfile:    fn(conn: ref Dial->Connection, name: string,
 fetch:      fn(conn: ref Dial->Connection, name: string,
                 maxsize: int): (array of byte, int, string);
 putfile:    fn(conn: ref Dial->Connection, name: string, data: array of byte): int;
+keep:       fn(conn: ref Dial->Connection, name: string,
+                lines: array of byte, rootkey: array of byte): string;
 remove:     fn(conn: ref Dial->Connection, file: string): int;
 bye:        fn(conn: ref Dial->Connection);
 
@@ -261,8 +263,19 @@ that the caller writes it again under
 An account at version 4 is moved over version 5's exchange, which
 is CNSA's (ML-KEM-1024, SHA-384, AES-256): the version 6 verifier goes inside
 it, and the session does nothing else.  An account at version 3 or 1, whose
-exchanges are classical, is refused, saying to make the account again on the
-server with the password.
+exchanges are classical, is refused and left as it is: InferNode 0.12.1, which
+still speaks them, moves it to version 6 when it is unlocked there once.
+.B Keep
+adds
+.I lines
+to the encrypted file
+.I name
+of the account, those not in it already, making it if there is none:
+the login screen and
+.IR factotum (4)
+keep there, in
+.BR factotum.refused ,
+a key that a new factotum will not take, before the keys are saved without it.
 .B Setverifier
 replaces the account's verifier, with one made by
 .BI mkverifier( user ,\ \&"secstore4" ,\ pwhash4 )

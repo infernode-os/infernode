@@ -183,7 +183,7 @@ n=$(sect wrong | grep -c 'secstored: new connection' || true)
 # classical (it was reached through 6, 5, 3 and 1 and moved); the client
 # speaks 6, and 5 only to move an account from 4
 has old '^STATUS old .'; check $? "an account on the oldest version is refused"
-has old 'not quantum-resistant'; check $? "saying how it is moved"
+has old 'start InferNode 0.12.1 once'; check $? "saying how it is moved"
 n=$(sect old | grep -c 'secstored: new connection' || true)
 [ "$n" = 2 ]; check $? "after versions 6 and 5 alone ($n connections)"
 hasnot old '^OLDPAK secstore6'; check $? "and the account is not moved"

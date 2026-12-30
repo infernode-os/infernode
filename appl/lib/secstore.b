@@ -198,7 +198,9 @@ connect6(addr: string, c: ref Creds): (ref Dial->Connection, string, string)
 
 # An account at version 3 or older: what to do, in words the login
 # screen shows
-Oldaccount: con "this secstore account is at an old version whose login is not quantum-resistant, and it is not moved over it: make the account again on the server (secstored) with the password";
+# (not "make the account again": the keys are in the old one, and an
+# InferNode of 0.11.0 to 0.12.1 moves it with them)
+Oldaccount: con "this account was made by InferNode 0.10 or older. Its keys are safe, but this version cannot open it: start InferNode 0.12.1 once and unlock there, then use this version";
 
 # Everything a password gives a client of the store, for a store and its
 # files at any version: the PAK hashes of each verifier version and the
@@ -648,6 +650,51 @@ putfile(conn: ref Dial->Connection, name: string, data: array of byte): int
 	if(isacked(conn) && (e := ack(conn)) != nil){
 		sys->werrstr(e);
 		return -1;
+	}
+	return 0;
+}
+
+#
+# Lines kept in a file of the account's own: what a key file held and
+# this version does not take, before the key file is written again
+# without them.
+#
+keep(conn: ref Dial->Connection, name: string, lines: array of byte, root: array of byte): string
+{
+	(file, absent, err) := fetch(conn, name, 0);
+	if(err != nil)
+		return err;
+	old := array[0] of byte;
+	if(!absent){
+		old = decrypt3(file, root, nil, nil);
+		if(old == nil)
+			return name + " is there and does not open";
+	}
+	new := old;
+	for(i := 0; i < len lines;){
+		for(j := i; j < len lines && lines[j] != byte '\n'; j++)
+			;
+		if(j < len lines)
+			j++;
+		if(!hasline(old, lines[i:j]))
+			new = catb(new, lines[i:j]);
+		i = j;
+	}
+	if(len new == len old)
+		return nil;
+	nf := encrypt3(new, root);
+	if(nf == nil || putfile(conn, name, nf) < 0)
+		return sys->sprint("%r");
+	return nil;
+}
+
+hasline(a, line: array of byte): int
+{
+	for(i := 0; i + len line <= len a; i++){
+		if(i > 0 && a[i-1] != byte '\n')
+			continue;
+		if(samebytes(a[i:i+len line], line))
+			return 1;
 	}
 	return 0;
 }

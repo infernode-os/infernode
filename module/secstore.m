@@ -65,6 +65,10 @@ Secstore: module
 	fetch:		fn(conn: ref Dial->Connection, filename: string, maxsize: int): (array of byte, int, string);
 	remove:	fn(conn: ref Dial->Connection, filename: string): int;
 	putfile:	fn(conn: ref Dial->Connection, filename: string, data: array of byte): int;
+	# lines (each ended by a newline) added to the account's file name,
+	# under root as encrypt3 has it, those already there left out; nil,
+	# or why they are not kept
+	keep:	fn(conn: ref Dial->Connection, name: string, lines: array of byte, root: array of byte): string;
 	bye:		fn(conn: ref Dial->Connection);
 	mkverifier:	fn(user, version: string, passhash: array of byte): string;
 	formatverifier:	fn(version, hexHi: string): string;

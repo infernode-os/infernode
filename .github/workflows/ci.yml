@@ -1473,6 +1473,15 @@ jobs:
           ROOT=. sh tests/host/$t.sh
         done
 
+    - name: Upgrade from the last release, and back
+      if: matrix.part == 'display'
+      run: |
+        # the published package of the last release makes a user's home and
+        # this tree is started on it (tests/host/upgrade_test.sh); a skip
+        # is a failure
+        python3 -c 'import cryptography' 2>/dev/null || sudo apt-get -o Acquire::Retries=5 install -y python3-cryptography
+        UPGRADE_REQUIRED=1 ROOT=. bash tests/host/upgrade_test.sh
+
     - name: Run Xenith and display host tests
       if: matrix.part == 'display'
       env:
@@ -2514,6 +2523,16 @@ jobs:
           esac
         done
         [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+
+    - name: Upgrade from the last release, and back
+      if: matrix.gui == 'osk'
+      run: |
+        # as the Linux job runs it, from the published InferNode.app
+        python3 -m venv "$RUNNER_TEMP/upgradevenv"
+        "$RUNNER_TEMP/upgradevenv/bin/pip" install --quiet --only-binary :all: --require-hashes \
+          -r .github/requirements-upgrade-test.txt
+        export PATH="$RUNNER_TEMP/upgradevenv/bin:$PATH"
+        UPGRADE_REQUIRED=1 ROOT=. bash tests/host/upgrade_test.sh
 
   # ─────────────────────────────────────────────
   # Windows AMD64: MSVC build from source

@@ -56,6 +56,9 @@ SNAPDIR: con "/usr/inferno/snapshots";
 # own backup domain); the store stays out (outside these trees by
 # construction).
 DEFTREES: con "/usr /lib/lucifer/theme /lib/veltro";
+# Not a file to archive: a read of it waits for the next change of
+# theme (themefs), and the first snapshot waited there for good.
+SKIP: con "/lib/lucifer/theme/event\n";
 DAYMS: con 24 * 60 * 60 * 1000;
 MAXDATA: con big 8589934592;	# keep in sync with the profile's ventisrv args
 WARNPCT: con 80;
@@ -172,8 +175,15 @@ vacput(): (string, string)
 		sys->remove(outpath);
 		return (nil, "cannot restrict vacput output file");
 	}
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		return (nil, sprint("cannot make a pipe: %r"));
+	skip := array of byte SKIP;
+	sys->write(p[1], skip, len skip);
+	p[1] = nil;
 	donec := chan of string;
-	spawn vacputproc(cmd, ofd, donec);
+	spawn vacputproc(cmd, p[0], ofd, donec);
+	p[0] = nil;
 	ofd = nil;
 	err := <-donec;
 
@@ -199,14 +209,16 @@ vacput(): (string, string)
 	return (nil, nil);
 }
 
-vacputproc(cmd: Command, ofd: ref Sys->FD, donec: chan of string)
+vacputproc(cmd: Command, ifd, ofd: ref Sys->FD, donec: chan of string)
 {
-	sys->pctl(Sys->NEWFD, ofd.fd :: 2 :: nil);
+	sys->pctl(Sys->NEWFD, ifd.fd :: ofd.fd :: 2 :: nil);
 	sys->dup(ofd.fd, 1);
 	ofd = nil;
+	sys->dup(ifd.fd, 0);
+	ifd = nil;
 	err: string;
 	{
-		cmd->init(nil, "vacput" :: "-a" :: addr :: revtrees());
+		cmd->init(nil, "vacput" :: "-x" :: "-a" :: addr :: revtrees());
 	} exception e {
 	"fail:*" =>
 		err = e[len "fail:":];

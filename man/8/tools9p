@@ -168,6 +168,63 @@ shows the agent's world as a tool call sees it.
 It is read-only (a create, remove, wstat, write or open for writing is
 refused), and it goes when the file is closed; a new mount shows changes
 made since.
+.PP
+Each change of what the agent holds made through
+.B ctl
+.RB ( add ,
+.BR remove ,
+.BR bindpath ,
+.BR unbindpath ,
+.BR setperm ,
+.BR budget-add ,
+.BR budget-remove )
+is one record in the audit log
+.RI ( auditfs (4)),
+where one is mounted, of source
+.B tools9p
+and event
+.BR grant :
+.IP
+.EX
+tools=/tool activity=0 op=bindpath path=/n/branch was=none now=ro reachable=yes by=inferno
+.EE
+.PP
+.B Was
+and
+.B now
+are the grant before and after:
+.BR none ,
+.B ro
+or
+.B rw
+for a path, as
+.B paths
+gives it;
+.B off
+or
+.B on
+for a tool.
+.B Reachable
+says whether the path is in the name space a tool call gets with the
+change made
+.RB ( yes ,
+.BR no ,
+or
+.B unknown
+if that could not be found out in five seconds, as when the path is on a
+machine that does not answer), and
+.B by
+is the user who wrote it.
+The record is sealed before the change is in force and the write answered
+after, so every call made under a grant follows its record.
+Where the install requires auditing
+.RB ( /usr/inferno/audit/on )
+a change that cannot be recorded is refused; elsewhere it is made, and
+standard error says it was not recorded.
+A change that is refused has no record, nor has
+.B lend
+or
+.BR unlend .
 .SS Agents
 An agent (veltro's
 .B agent

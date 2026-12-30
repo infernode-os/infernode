@@ -2134,7 +2134,9 @@ rolesuffix(s: ref Session): string
 	return suffix;
 }
 
-setsystemprompt(s: ref Session): string
+# Returns what the prompt says of the name space (the tools and paths,
+# several lines) and the prompt.
+setsystemprompt(s: ref Session): (string, string)
 {
 	ns := s.al->discovernamespace();
 	persona := "";
@@ -2168,7 +2170,7 @@ setsystemprompt(s: ref Session): string
 	}
 	sysprompt += suffix;
 	s.al->setsystemprompt("/mnt/llm/" + s.llmid + "/system", sysprompt);
-	return ns + "\n" + sysprompt;
+	return (ns, sysprompt);
 }
 
 # A change to what the model was told at the start.  Before the session's
@@ -2260,7 +2262,7 @@ llmstart(s: ref Session): string
 	if(s.llmfd == nil)
 		return sys->sprint("cannot open %s: %r", askpath);
 
-	nsandprompt := setsystemprompt(s);
+	(ns, sysprompt) := setsystemprompt(s);
 
 	# Anchor every response in the agent's identity: the model's turn is
 	# prefilled with "[Name] ", which agentlib strips on display.
@@ -2277,9 +2279,6 @@ llmstart(s: ref Session): string
 		atype = s.persona;
 	if(atype == "")
 		atype = "default";
-	(ns, sysprompt) := str->splitstrl(nsandprompt, "\n");
-	if(sysprompt != nil)
-		sysprompt = sysprompt[1:];
 	prov("agentstart", sys->sprint("agent=%s agenttype=%s", s.llmid, atype), nil);
 	prov("nscaps", sys->sprint("agent=%s", s.llmid), array of byte ns);
 	prov("sysprompt", sys->sprint("agent=%s", s.llmid), array of byte sysprompt);
@@ -3756,7 +3755,7 @@ Serve:
 
 usage()
 {
-	sys->fprint(stderr, "usage: veltrosrv [-Av] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-P persona] [-t tools] [-p paths] [-M mountpoint] [-c clientmount]...\n");
+	sys->fprint(stderr, "usage: veltrosrv [-Av] [-n maxsteps] [-m toolmount] [-S scratchdir] [-a tag] [-P persona] [-t tools]... [-p paths]... [-M mountpoint] [-c clientmount]...\n");
 	raise "fail:usage";
 }
 
@@ -3798,8 +3797,9 @@ init(nil: ref Draw->Context, args: list of string)
 			defpersona = arg->earg();
 			if(!safename(defpersona) || readfile("/lib/veltro/agents/" + defpersona + ".txt") == "")
 				fatal("no such persona: " + defpersona);
-		't' =>	(nil, toolargs) = sys->tokenize(arg->earg(), ",");
-		'p' =>	(nil, pathargs) = sys->tokenize(arg->earg(), ",");
+		# Each -t and -p adds to the ones before it.
+		't' =>	toolargs = addwords(toolargs, arg->earg());
+		'p' =>	pathargs = addwords(pathargs, arg->earg());
 		'M' =>	mountpt = arg->earg();
 		'A' =>	activitystores = 1;
 		'c' =>	clientpts = arg->earg() :: clientpts;
@@ -3943,6 +3943,18 @@ init(nil: ref Draw->Context, args: list of string)
 	fds[1] = nil;
 	if(verbose)
 		sys->fprint(stderr, "veltrosrv: serving %s (tools at %s)\n", mountpt, toolmount);
+}
+
+# l and then the words of s, which commas separate.
+addwords(l: list of string, s: string): list of string
+{
+	(nil, w) := sys->tokenize(s, ",");
+	r: list of string;
+	for(; l != nil; l = tl l)
+		r = hd l :: r;
+	for(; r != nil; r = tl r)
+		w = hd r :: w;
+	return w;
 }
 
 member(l: list of string, s: string): int

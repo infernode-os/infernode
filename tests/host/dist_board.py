@@ -110,7 +110,7 @@ if emu:
 	os.makedirs(srv + "/keys")
 	shutil.copytree(rel, srv + "/rel2")
 	open(srv + "/rel2/dis/distmark", "w").write("release2\n")
-	inferno("cd $d; sh /lib/sh/dist $d list $d/rel2 `{sed -n 's,^([a-z]+)$,\\1,p' /lib/dist/parts} > $d/rel2/list; auth/createsignerkey -f $d/keys/signer dist-signer; k='key='^$d^/keys/signer; auth/mkauthinfo -k $k `{cat /dev/user} $d/keys/server; auth/mkauthinfo -k $k board $d/keys/board")
+	inferno("cd $d; sh /lib/sh/dist $d list $d/rel2 `{sed -n 's,^([a-z]+)$,\\1,p' /lib/dist/parts} > $d/rel2/list; auth/createsignerkey -f $d/keys/signer dist-signer; k='key=./keys/signer'; auth/mkauthinfo -k $k `{cat /dev/user} $d/keys/server; auth/mkauthinfo -k $k board $d/keys/board")
 	os.mkfifo(srv + "/req")
 	req = os.open(srv + "/req", os.O_RDWR)
 	server = subprocess.Popen([emu, "-c1", "-r" + root, "/dis/sh.dis", "/tests/dist/publish.sh", "#U*" + srv, str(port), "a,b"],

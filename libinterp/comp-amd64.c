@@ -429,6 +429,7 @@ rmcall(void)
 		unextend(f);
 	else
 		freeptrs(f, f->t);
+	R.PC = lr;
 	p = currun();
 	if(p->kill != nil){
 		/*
@@ -2902,7 +2903,8 @@ macret(void)
 	genb(REXW);
 	gen2(Ocallrm, (3<<6)|(2<<3)|RAX);
 #ifdef _WIN32
-	gen_addsp(8);
+	genb(REXW);
+	gen3(0x83, 0xC4, 8);	/* add rsp, 8 */
 #endif
 	modrm(Ostw, O(REG, SP), RLINK, RRFP);
 	modrm(Oldw, O(Frame, lr), RRFP, RAX);
@@ -2922,7 +2924,8 @@ macret(void)
 	genb(REXW);
 	gen2(Ocallrm, (3<<6)|(2<<3)|RAX);
 #ifdef _WIN32
-	gen_addsp(8);
+	genb(REXW);
+	gen3(0x83, 0xC4, 8);	/* add rsp, 8 */
 #endif
 	modrm(Ostw, O(REG, SP), RLINK, RRFP);
 	modrm(Oldw, O(Frame, lr), RRFP, RAX);
@@ -3011,7 +3014,14 @@ macmcal(void)
 #endif
 	modrm(Oldw, O(REG, FP), RLINK, RRFP);
 	modrm(Oldw, O(REG, MP), RLINK, RRMP);
-	genb(Oret);
+	/*
+	 * Back by the frame's lr, which rmcall left in R.PC, and not by the
+	 * return address on this stack: the same, but when the module was
+	 * replaced while the built-in waited (relink.c).
+	 */
+	genb(REXW);
+	gen3(0x83, 0xC4, 8);	/* add rsp, 8 */
+	modrm(Ojmprm, O(REG, PC), RLINK, 4);
 
 	*label = code-label-1;
 	modrr(Oldw, RCX, RRFP);

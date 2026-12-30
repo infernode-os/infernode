@@ -417,6 +417,7 @@ struct Module
 	ulong	ss;		/* Stack size */
 	ulong	rt;		/* Runtime flags */
 	ulong	mtime;		/* Modtime of dis file */
+	uchar	hash[48];	/* SHA-384 of the file, for relink */
 	Qid		qid;		/* Qid of dis file */
 	ushort	dtype;		/* type of dis file's server*/
 	uint	dev;	/* subtype of dis file's server */
@@ -471,6 +472,15 @@ struct	Atidle
 	int	(*fn)(void*);
 	void*	arg;
 	Atidle*	link;
+};
+
+typedef struct Carry Carry;
+struct Carry
+{
+	ulong	o;	/* in the old module's data */
+	ulong	w;	/* in the new one's */
+	ulong	n;	/* bytes */
+	int	code;	/* o, w and n are instructions: the same in both */
 };
 
 struct Import
@@ -640,6 +650,7 @@ extern	void		killcomm(Progq **p);
 extern	int		killprog(Prog*, char*);
 extern	int		killgrp(Prog*, char*, int);
 extern	int		killgrptree(Prog*, char*, int);
+extern	char*		relink(char*, char*, int);
 extern	Modlink*	linkmod(Module*, Import*, int);
 extern	Modlink*	mklinkmod(Module*, int);
 extern	Module*		load(char*);

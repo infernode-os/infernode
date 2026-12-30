@@ -802,6 +802,7 @@ dis/raw2iaf.dis
 dis/rawdbfs.dis
 dis/rcmd.dis
 dis/read.dis
+dis/relink.dis
 dis/rm.dis
 dis/rng.dis
 dis/rngdump.dis
@@ -1246,6 +1247,7 @@ dis/tests/publicnet_test.dis
 dis/tests/random_fail_test.dis
 dis/tests/rcpu_tree_test.dis
 dis/tests/readfault.dis
+dis/tests/relinkdrive.dis
 dis/tests/readjpg_test.dis
 dis/tests/readwebp_test.dis
 dis/tests/realconv_test.dis

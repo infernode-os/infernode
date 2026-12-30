@@ -2,6 +2,8 @@
 #include "isa.h"
 #include "interp.h"
 #include "kernel.h"
+#include "mp.h"
+#include "libsec.h"
 
 /* the kernel's (discall.c): parsemod under an error label */
 extern	Module*	libparsemod(char*, uchar*, ulong, Dir*);
@@ -70,6 +72,8 @@ done1:
 	if(code != nil) {
 		/* (if it raises, code and d are freed there) */
 		ans = libparsemod(path, code, length, d);
+		if(ans != nil)
+			sha384(code, length, ans->hash, nil);
 		free(code);
 	}
 	free(d);

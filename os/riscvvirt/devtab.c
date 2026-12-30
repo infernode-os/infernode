@@ -22,6 +22,7 @@ extern Dev sddevtab;
 extern Dev bootdevtab;
 extern Dev benchdevtab;
 extern Dev srvdevtab;
+extern Dev dupdevtab;
 extern Dev etherdevtab;
 extern Dev ssldevtab;
 extern Dev uartdevtab;
@@ -41,6 +42,7 @@ Dev*	devtab[] =
 	&bootdevtab,		/* 'B' -- #B, the running kernel image */
 	&benchdevtab,		/* 'x' -- #x, microsecond timing */
 	&srvdevtab,		/* 's' -- #s, names a Limbo program serves */
+	&dupdevtab,		/* 'd' -- #d, a process's open files by number */
 	&etherdevtab,		/* 'l' -- #l, the kernel Ethernet data path */
 	&ssldevtab,		/* 'D' -- #D, SSL/TLS record layer */
 	&uartdevtab,		/* 't' -- #t, serial ports: eia0 the 16550, the console */

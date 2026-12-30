@@ -12,7 +12,14 @@
 #     are the kernel's still
 #  3  a file of the copy changed on the card: said, not used, and the
 #     tree on the card runs
-import os, shutil, subprocess, sys, threading, time
+#  4  a release published for it by a server beside it (tests/dist/publish.sh,
+#     in the hosted emulator; left out where there is none), over a connection
+#     each end of which shows its certificate: refused with one signature of
+#     the two, put on the card with both, nobody doing anything, and what the
+#     next boot runs.  The start-up program had the lock for good, so no
+#     board's watcher ever dialled, and the kernel had no #d for it to mount
+#     its connection by.
+import glob, os, shutil, subprocess, sys, threading, time
 
 qemu, img, extra, root, build = sys.argv[1:6]
 card, rel = build + "/dist-card.img", build + "/dist-rel"
@@ -27,7 +34,7 @@ def check(what, ok, out=""):
 
 # what is waited for is written A^B, which the shell prints as AB: the
 # console echoes what is typed
-def boot(lines, secs=1200):
+def boot(lines, secs=1200, then=None):
 	p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img, "-display", "none", "-serial", "stdio",
 		"-drive", f"file={card},if=none,format=raw,id=sd", "-device", "virtio-blk-device,drive=sd",
 		"-netdev", "user,id=n0", "-device", "virtio-net-device,netdev=n0", "-device", "usb-kbd"],
@@ -53,6 +60,8 @@ def boot(lines, secs=1200):
 					break
 				if time.time() - t0 > 30:
 					print(f"virt: dist: {l.split(';')[0]}: {time.time() - t0:.0f} s", flush=True)
+			if then:
+				then(waitfor)
 		time.sleep(2)	# the card's last writes
 	finally:
 		p.kill()
@@ -80,6 +89,39 @@ shutil.rmtree(build + "/dist-st/a/dis/ndb")
 shutil.rmtree(build + "/dist-st/a/lib/ndb")
 open(build + "/dist-st/a/dis/gone.dis", "w").write("not in the release")
 open(build + "/dist-rootpath", "w").write("local\n")
+
+# The server, its two signers and the certificates, all made for the test
+emu = next(iter(glob.glob(root + "/emu/*/o.emu")), None)
+srv, port, server = os.path.abspath(build) + "/dist-srv", 17330, None
+def inferno(script):
+	subprocess.run([emu, "-c1", "-r" + root, "/dis/sh.dis", "-c", "load std; d='#U*" + srv + "'; " + script + "; echo halt > /dev/sysctl"],
+		stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+def told(l=None):	# a line of publish.sh's, and its answer
+	want = "did " + l + "\n" if l else "ready\n"
+	had = open(srv + "/out").read().count(want)
+	if l:
+		os.write(req, (l + "\n").encode())
+	end = time.time() + 240
+	while time.time() < end and open(srv + "/out").read().count(want) <= (had if l else 0):
+		time.sleep(.2)
+	return time.time() < end
+if emu:
+	shutil.rmtree(srv, ignore_errors=True)
+	os.makedirs(srv + "/keys")
+	shutil.copytree(rel, srv + "/rel2")
+	open(srv + "/rel2/dis/distmark", "w").write("release2\n")
+	inferno("cd $d; sh /lib/sh/dist $d list $d/rel2 `{sed -n 's,^([a-z]+)$,\\1,p' /lib/dist/parts} > $d/rel2/list; auth/createsignerkey -f $d/keys/signer dist-signer; k='key='^$d^/keys/signer; auth/mkauthinfo -k $k `{cat /dev/user} $d/keys/server; auth/mkauthinfo -k $k board $d/keys/board")
+	os.mkfifo(srv + "/req")
+	req = os.open(srv + "/req", os.O_RDWR)
+	server = subprocess.Popen([emu, "-c1", "-r" + root, "/dis/sh.dis", "/tests/dist/publish.sh", "#U*" + srv, str(port), "a,b"],
+		stdin=subprocess.DEVNULL, stdout=open(srv + "/out", "w"), stderr=subprocess.STDOUT)
+	told()
+	st = build + "/dist-st"
+	os.makedirs(st + "/keys", exist_ok=True)
+	for k in "a", "b":
+		shutil.copy(f"{srv}/{k}.pub", f"{st}/keys/{k}")
+	shutil.copy(srv + "/keys/board", st + "/cert")
+	open(st + "/from", "w").write(f"tcp!10.0.2.2!{port} tcp!10.0.2.2!{port+1}\n")
 open(build + "/dist-skip", "w").close()
 subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "256"] + [f"/{d}={root}/{d}" for d in
 	("dis", "lib", "fonts", "icons", "acme", "xenith")] + ["/usr=", "/usr/inferno/dist=" + build + "/dist-st",
@@ -111,6 +153,25 @@ o = boot(["echo x >> /n/dos/usr/inferno/dist/a/dis/date.dis"])
 o = boot(["run /lib/sh/distboot status"])
 check("a changed file said", "dis/date.dis is not as in the release" in o, o)
 check("and the tree on the card runs instead", "\nrunning the tree shipped\n" in o and "panic:" not in o, o)
+if server:
+	seen = {}
+	def published(waitfor):
+		told("archive 2"), told("sign a 2"), told("wake one")
+		end = time.time() + 240
+		while time.time() < end and " b: nothing signed yet" not in open(srv + "/reports").read():
+			time.sleep(1)
+		seen["one"] = open(srv + "/reports").read()
+		told("sign b 2"), told("wake two")
+		seen["two"] = waitfor(b"release 2 starts at the next restart")
+	o = boot([], then=published)
+	check("the server is told by the board, under its name, that a release has one signature of two", "\nboard failed - running shipped b: nothing signed yet" in "\n" + seen.get("one", ""), seen.get("one", ""))
+	check("a release published and signed by both is put on the card, nobody doing anything", seen.get("two", False), o)
+	o = boot(["cat /dis/distmark", "run /lib/sh/distboot status"])
+	check("and is what the next boot runs", "\nrelease2\n" in o and "\nrunning a 2\n" in o and "\ngood a 2\n" in o and "panic:" not in o, o)
+	server.kill()
+	shutil.rmtree(srv)
+else:
+	print("virt: dist: no hosted emulator: nothing published to the board")
 print(f"virt: dist: {time.time() - t:.0f} s")
 shutil.rmtree(rel); os.remove(card)
 sys.exit(rc)

@@ -568,7 +568,7 @@ checks at each boot, rather than venti at each read.
 | The list signed with the release, and what is installed held to it | **Done**: `lib/sh/dist`, `distwatch_test.sh` (A). Boot holds a copy to its list, and not the list to a signature |
 | The application upgraded: its own tree runs, not an older copy | **Done**: `lib/sh/dist`, `distwatch_test.sh` (U) |
 | What became of each release, written to the server's `report` file | **Done**: `lib/sh/distwatch`, `distwatch_test.sh` (E, C) |
-| Releases signed in an auditfs log; the watcher; any number of keys, all to agree | **Done**: `lib/sh/distwatch`, dist(8), `tests/host/distwatch_test.sh`; off until a machine is given an address and a key. Run in the hosted emulator on Linux; not yet on a board, macOS or Windows |
+| Releases signed in an auditfs log; the watcher; any number of keys, all to agree | **Done**: `lib/sh/distwatch`, dist(8), `tests/host/distwatch_test.sh`; off until a machine is given an address and a key. Run in the hosted emulator on Linux, and on the native kernel in QEMU (`dist_board.py`); not yet on macOS or Windows |
 | Replacing a lost or stolen key | **Done**: `lib/sh/distwatch`, `distwatch_test.sh` (K); section 5a |
 | `tls.b` reload on the watcher's event, keeping suites in use | Not done |
 | `libinterp/sign.c` refuses SMAGIC while nothing verifies | Undecided |

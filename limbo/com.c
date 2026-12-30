@@ -317,7 +317,7 @@ if(debug['v']) print("fncom: %s %d %p\n", d->sym->name, d->refs, d);
 			hints |= HASLDT;
 		if(excs != nil)
 			hints |= HASEXCEPT;
-		hints |= HASSIGS;
+		hints |= HASSIGS|HASVARS;
 		discon(hints);		/* runtime hints */
 		discon(maxstack);	/* minimum stack extent size */
 		discon(ninst);
@@ -335,6 +335,7 @@ if(debug['v']) print("fncom: %s %d %p\n", d->sym->name, d->refs, d);
 			disexc(excs);
 		dispath();
 		dissigs(impdecl, LDT ? ldts : nil);
+		disvars(globals, fns, nfns);
 	}else{
 		asminst(firstinst);
 		asmentry(entry);

@@ -1,7 +1,7 @@
 implement Relinkdrive;
 
 # relinkdrive dir: tests/host/relink_test.sh's half inside.  dir has
-# v1 ... v5, each a version of tests/relink/mod.b with its symbols.
+# v1 ... v5, each a version of tests/relink/mod.b.
 
 include "sys.m"; sys: Sys; print: import sys;
 include "draw.m";
@@ -74,7 +74,7 @@ relink(nil, w, claim: string): string
 	d.name = "mod.dis";
 	sys->remove(cur);
 	sys->wstat(cur+".new", d);
-	return ask(sys->sprint("%s %s/v%s/mod.dis %s/v%s/mod.sbl %s/v%s/mod.sbl\n", cur, dir, claim, dir, claim, dir, w));
+	return ask(sys->sprint("%s %s/v%s/mod.dis\n", cur, dir, claim));
 }
 
 ask(s: string): string
@@ -153,7 +153,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	# the list made for another old version than the one loaded
 	e := relink("1", "2", "3");
-	ck(has(e, "replaced 0,") && has(e, "of another version 1"), "a list for another old version replaces nothing: " + e);
+	ck(has(e, "not replaced: what is loaded is of an older version"), "a list for another old version replaces nothing: " + e);
 	ck(m->version() == "v1 inited 1 names 6 helper 8 str abc", "and the old module runs on");
 	# relink(1) has answered, so it has the control file
 	ck(sys->open("/dev/relink", Sys->OWRITE) == nil, sys->sprint("the control file opens to write once: %r"));

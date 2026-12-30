@@ -321,6 +321,8 @@ void	shareloc(Decl*);
 int	shiftchk(Node*);
 ulong	sign(Decl*);
 uchar*	signdigest(Decl*);
+void	disvars(Decl*, Decl**, int);
+int	isvis(Decl*);
 Node	*simplify(Node*);
 Szal	sizeids(Decl*, long);
 void	sizetype(Type*);

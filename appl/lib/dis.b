@@ -446,6 +446,25 @@ readobj(disfile: string): (ref Mod, string)
 				m.imports[i][j].dig = getdig();
 	}
 
+	if(m.rt & Dis->HASVARS){
+		m.vars = array[count(operand())] of ref Var;
+		for(i = 0; i < len m.vars; i++){
+			v := m.vars[i] = ref Var;
+			v.name = gets();
+			v.off = operand();
+			v.size = operand();
+			v.dig = array[VDIGLEN] of byte;
+			v.dig[0:] = disobj[disptr:disptr+VDIGLEN];
+			disptr += VDIGLEN;
+		}
+		m.funcs = array[count(operand())] of ref Func;
+		for(i = 0; i < len m.funcs; i++){
+			f := m.funcs[i] = ref Func;
+			f.name = gets();
+			f.pc = operand();
+		}
+	}
+
 	disobj = nil;
 	return (m, nil);
 }
@@ -715,7 +734,7 @@ writeobj(m: ref Mod): array of byte
 		obytes(o, m.sign);
 	}
 	oop(o, XMAGIC);
-	rt := m.rt & ~(HASLDT|HASEXCEPT|HASSIGS);
+	rt := m.rt & ~(HASLDT|HASEXCEPT|HASSIGS|HASVARS);
 	if(m.imports != nil)
 		rt |= HASLDT;
 	if(m.handlers != nil)
@@ -737,6 +756,9 @@ writeobj(m: ref Mod): array of byte
 	}
 	if(sigs)
 		rt |= HASSIGS;
+	vars := sigs && m.vars != nil;	# they follow the digests
+	if(vars)
+		rt |= HASVARS;
 	oop(o, rt);
 	oop(o, m.ssize);
 	oop(o, len m.inst);
@@ -846,6 +868,20 @@ writeobj(m: ref Mod): array of byte
 		for(i = 0; i < len m.imports; i++) {
 			for(j := 0; j < len m.imports[i]; j++)
 				obytes(o, m.imports[i][j].dig);
+		}
+	}
+	if(vars) {
+		oop(o, len m.vars);
+		for(i = 0; i < len m.vars; i++) {
+			ostr(o, m.vars[i].name);
+			oop(o, m.vars[i].off);
+			oop(o, m.vars[i].size);
+			obytes(o, m.vars[i].dig);
+		}
+		oop(o, len m.funcs);
+		for(i = 0; i < len m.funcs; i++) {
+			ostr(o, m.funcs[i].name);
+			oop(o, m.funcs[i].pc);
 		}
 	}
 	return o.b[0:o.n];

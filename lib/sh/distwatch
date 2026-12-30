@@ -220,7 +220,10 @@ fn look {
 				s=$status
 				show /tmp/inst
 				unmount /tmp/rel
-				if {~ $s ''} {if {ftest -e /mnt/audit/log} {echo dist installed release'='$name content'='$score > /mnt/audit/log}}
+				if {~ $s ''} {
+					if {ftest -e /mnt/audit/log} {echo dist installed release'='$name content'='$score > /mnt/audit/log}
+					patch
+				}
 				if {~ $s fail:unreadable fail:copy} {raise store}
 				state=${stands $name}
 				if {! ~ $s '' || ~ $#state 0} {state=failed}
@@ -228,6 +231,24 @@ fn look {
 		}
 	} {~ $state failed} {
 		say release $name did not boot here
+	}
+}
+# The release's modules, put in place of the ones they replace in the programs that
+# run: what was signed for is what they run from their next call on.  What could not be,
+# and what is still in a call it began in the old one, is kept in left (dist status).
+fn patch {
+	if {ftest -e /tmp/run/relink && ftest -s patch} {
+		getlines {echo $line > /tmp/run/relink >[2] /dev/null; cat /tmp/run/relink} < patch | grep -v ': not loaded$' > /tmp/did
+		sed -n -e 's/^([^ ]*): not replaced: (.*)$/\1 \2/p' -e 's/^([^ ]*): replaced .*; calls left in the old ([1-9][0-9]*);.*$/\1 calls it was in: \2/p' /tmp/did > left
+		if {~ $#quiet 0} {cat /tmp/did >[1=2]}
+		n=`{grep ': replaced ' /tmp/did | wc -l}
+		say release $name: modules replaced in running programs: $n^, those with something of the old one left: `{wc -l < left}
+		if {ftest -e /mnt/audit/log} {
+			getlines {echo dist patched release'='$name $line > /mnt/audit/log} < /tmp/did
+		}
+		if {! ftest -s left} {rm left}
+		rm patch
+		if {ftest -e was} {rm -r was}
 	}
 }
 # How a release stands here: ok (it runs), restart (it waits for one), failed
@@ -293,6 +314,9 @@ if {! ~ $#store 1} {say $distdir/from: not two addresses, of a file server and a
 if {~ $#keys 0} {say $distdir/keys: no key; raise fail:keys}
 if {! distinct $kd $keys $spare} {say $distdir/$kd: a key has two names; raise fail:keys}
 memfs -m 50331648
+# In this name space alone.  What is started from here on has not the descriptor.
+mkdir /tmp/run	# for relink's file alone: what is made there after goes with it
+relink /tmp/run/relink <>[0=3] >[2] /dev/null &
 mkdir /tmp/dist /tmp/rel
 > /tmp/said
 > /tmp/tries

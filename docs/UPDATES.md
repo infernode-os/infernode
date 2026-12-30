@@ -8,9 +8,9 @@ The status table in section 10 says which parts exist today.
 **The contract.** When a release is published, every machine that has
 asked for updates runs it with nobody doing anything.
 - Userland (any Limbo module, crypto included) takes effect without a
-  reboot, in every name space on the machine, from each program's next
-  load. On boards and Windows it takes effect at the next restart, for now
-  (section 3).
+  reboot, in every name space on the machine, from each running
+  program's next call. On Windows it takes effect at the next restart, for
+  now (section 3).
 - The kernel and the emulator are not updated this way: a release is `/dis`.
 - A release that fails any check is not installed: the machine stays as
   it was, and says why.
@@ -132,23 +132,10 @@ a tree, `comm` compares two lists, `cp` and `mv` change the files.
 
 **Where a file cannot be replaced under its users**, the release goes into
 the copy that is not running, and starts at the next restart. That is
-everywhere but a host's own files on Linux and macOS, and the script goes
-by that: trying it was no guide. On a FAT card a bind of a file removed
-is of whatever is next made in its place in the directory, so a trial
-passed or failed by which place was free, and a program could have had
-another file's contents. Measured, a file replaced 60 times under two
-readers:
-
-| File system | Rename over a file | Remove, then rename |
-|---|---|---|
-| Linux host | Replaced; no read missed or short | A few reads found no file |
-| FAT card (dossrv) | Refused: "file exists", as stat(5) has it | Reads found no file, or part of one |
-| kfs, gefs | Refused: "file exists" | Reads found no file, and **a bind of the old file (the core's pieces) is dead for good** |
-| Windows | Refused (`MoveFile`, by reading) | Not tried |
-
-To update a running board, its file servers would have to keep a bind to a
-name rather than to a place on the disk, or the core to bind directories
-of pieces and not files.
+Windows (`MoveFile` refuses). The script tries it, on files made for it: a
+file moved over one that is bound and open has to be what the bind then
+shows, and the open one what it was. A Linux or macOS host's files do that,
+and so do kfs, gefs and, since dossrv was made to, a board's FAT card.
 
 **Tried first, and removed:** `distfs`, a server mounted by every name
 space whose state said which release it served, each through a vacfs of its
@@ -164,7 +151,27 @@ it back, is case 15 of [COMPOSITION-CASES.md](COMPOSITION-CASES.md).
 What an installed release reaches:
 - **Commands** load modules when they run, so their next run uses the
   release.
-- **A running program** that loaded module A from the old tree and later
+- **A running program** has the modules it loaded replaced in it by those of
+  the release (relink(1), `/dev/relink`). The VM puts the new module where
+  the old one was in every program that has it, keeps the module's data by a
+  list of the variables both have, which the compiler writes into each
+  module, and moves a call that waits in a function the release did not
+  change into the new code: a server blocked on its next message handles that
+  message with the new module. Nothing is restarted and no connection drops.
+  - *Who can*: the control file opens for writing once in the life of the
+    system. The login has the watcher open it before anything of the user's
+    is started, or opens it and closes it where there is no watcher. What the
+    watcher gives it are the modules of a release that as many keys as the
+    machine asks for have signed, each named by its SHA-384.
+  - *What stays in the old code*: a call in progress in a function that
+    changed, until it returns; a module with a variable that is new or of
+    another type; a second emulator's programs. `dist status` names them.
+  - *What it is not*: a cure for a machine already broken into. The data is
+    carried over, whoever wrote it.
+  - `distwatch_test.sh` H is the claim, tested: a video stream, every frame
+    checked, through the release that closes a hole in the server sending it,
+    the same attack before and after.
+- **A program** that loaded module A from the old tree and later
   loads B from the new one may find B's interface changed. Dis's type
   digests refuse that link (`link typecheck`), so the failure is loud,
   never silent corruption, but the program fails. So a release names the
@@ -174,10 +181,7 @@ What an installed release reaches:
   they load again. TLS's suites are the first: a record finds its suite by
   id among those its TLS has loaded, so after a reload even live
   connections run the new code from their next record
-  (`tests/hotpatch_test.b`). What tells a service to reload is the
-  watcher's `event` file (section 5), a long read; it is not built. Each
-  long-running service is audited for the same, or listed as restarted on
-  update.
+  (`tests/hotpatch_test.b`). Replaced in place, they need no reload.
 
 
 ## 4. What a machine trusts
@@ -565,7 +569,8 @@ checks at each boot, rather than venti at each read.
 | Live crypto modules replaced under running TLS | **Shown** in one name space: `tests/hotpatch_test.b` |
 | SHA-384 venti; old stores set aside at login | **Done**: `module/venti.m`, `appl/lib/venti.b`, `appl/cmd/ventisrv.b`, `lib/sh/profile`, `tests/host/venti_roundtrip_test.sh` |
 | vacfs: errors not empty listings (styxservers), whole listings, whole reads | **Done**: `appl/lib/styxservers.b`, `appl/cmd/vacfs.b`, `appl/lib/vac.b`; `tests/host/vacfs_gone_test.sh`. Not fuzzed yet |
-| Releases put into a running machine, and boot with a copy to fall back to | **Done**: `lib/sh/dist` and `lib/sh/distboot`, dist(8) (nothing unless asked for); `tests/host/distboot_test.sh`, and `dist_board.py` for a board (QEMU). At the next restart only, on boards and Windows |
+| Releases put into a running machine, and boot with a copy to fall back to | **Done**: `lib/sh/dist` and `lib/sh/distboot`, dist(8) (nothing unless asked for); `tests/host/distboot_test.sh`, and `dist_board.py` for a board (QEMU). At the next restart only, on Windows |
+| A release's modules put under the programs that run | **Done**: relink(1), `libinterp/relink.c`, `lib/sh/distwatch`; `relink_test.sh`, `distwatch_test.sh` (H, G), `relink_board.py` and `dist_board.py` for a board (QEMU) |
 | `/lib` in a release, with the machine's own files kept | **Done**: `lib/sh/dist`, `lib/sh/distboot`; `distboot_test.sh` (L, M, P), `dist_board.py`; section 6a |
 | The list signed with the release, and what is installed held to it | **Done**: `lib/sh/dist`, `distwatch_test.sh` (A). Boot holds a copy to its list, and not the list to a signature |
 | The application upgraded: its own tree runs, not an older copy | **Done**: `lib/sh/dist`, `distwatch_test.sh` (U) |

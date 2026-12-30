@@ -31,7 +31,7 @@ one() {
 	ver() {	# name, extra, spare's type, check, spare's value
 		mkdir -p "$D/v$1"
 		sed "s/VERSION/v$1/g; s/^EXTRA\$/$2/; s/^SPARE\$/spare: $3;/; s/^	SPARESET\$/	spare = $5;/; s/^	CHECK\$/	$4/" tests/relink/mod.b > "$D/v$1/mod.b"
-		(cd "$D/v$1" && "$LIMBO" -g -I"$ROOT/module" -o mod.dis mod.b) || { echo "FAIL: -c$c: version $1 does not compile"; rc=1; }
+		(cd "$D/v$1" && "$LIMBO" -I"$ROOT/module" -o mod.dis mod.b) || { echo "FAIL: -c$c: version $1 does not compile"; rc=1; }
 	}
 	chk='if(len s > 8) raise "refused: " + why;'
 	why='why: con "too long";'
@@ -49,7 +49,7 @@ one() {
 	cp appl/lib/styx.b "$D/new/styx.b"
 	sed 's/if(count < 0 || count > len f-O)/if(count > len f-O)/' appl/lib/styx.b > "$D/old/styx.b"
 	cmp -s "$D/old/styx.b" "$D/new/styx.b" && { echo "FAIL: -c$c: styx.b has no such check to take out"; rc=1; }
-	for v in old new; do (cd "$D/$v" && "$LIMBO" -g -I"$ROOT/module" -o styx.dis styx.b) || rc=1; done
+	for v in old new; do (cd "$D/$v" && "$LIMBO" -I"$ROOT/module" -o styx.dis styx.b) || rc=1; done
 	with_timeout 100 python3 tests/host/relink/stream.py "$ROOT" $c $T $(freeport) || rc=1
 	rm -rf "$D"
 }

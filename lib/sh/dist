@@ -206,6 +206,12 @@ fn put {
 			say release $3: its files are not those of the list signed with it
 			raise fail:list
 		}
+		if {~ $was was} {
+			# the modules it replaces, for the programs that have them (relink(1)):
+			# the other copy is not of this one's release
+			for d in `{for f in $changed {echo was/$f} | sed 's,/[^/]*$,,' | sort | uniq} {mkdir -p $d}
+			for f in $changed {if {~ $f *.dis && ftest -f $c/$f} {cp $c/$f was/$f}}
+		}
 		for f in $changed {mv $c/$f.new $c/$f}
 	} {
 		for f in $changed {if {! cp $2/$f $c/$f} {full $c; say release $3: not installed; raise fail:copy}}
@@ -275,7 +281,9 @@ fn try {
 	}
 }
 fn start {
-	drop new old names oldnames newdirs olddirs want got now	# room, on a full disk
+	drop new old names oldnames newdirs olddirs want got now patch	# room, on a full disk
+	drop left	# nothing runs yet
+	if {has was} {rm -r was}
 	unchecked=no
 	echo none > run
 	r=()
@@ -356,6 +364,8 @@ fn lost {
 
 fn install {	# tree release time list
 	r=${read1 run}
+	drop patch; was=()
+	if {has was} {rm -r was}
 	if {! ~ `{echo $release | wc -w} 1 || ~ $2 unnamed} {say a release^'''s' name is one word; raise fail:name}
 	if {~ $2 ${read1 bad}} {say release $2 did not boot here; raise fail:bad}
 	if {has $r/try1} {say this boot has not finished; raise fail:unfinished}
@@ -381,12 +391,18 @@ fn install {	# tree release time list
 		}
 		# the commands that do it stay those of the release kept
 		before=`{cat $r/parts >[2] /dev/null}
-		n=$2; w=$3; l=$4; was=${read1 $r/release}
+		n=$2; w=$3; l=$4; prior=${read1 $r/release}
+		was=$o; if {! cmp -s $o/list $r/list} {was=was}
 		{pctl forkns; bind $distdir/$o/dis /dis; put $r $from $n $w $l} < /dev/null
 		if {good $r} {
-			if {~ $was shipped && ! ~ $n shipped} {lost $r $n}
+			if {~ $prior shipped && ! ~ $n shipped} {lost $r $n}
 			for p in $parts {if {! ~ $p ./mnt $before} {say /`{echo $p | sed 's,\./,,'} of release $n is seen from the next start}}
 			points $r
+			# each module that is another now, and the one it was: programs that run have
+			# that one still, and distwatch has the new one put in its place (relink(1))
+			comm -23 new old | sed -n 's,^[^	]*	\.(/[^ ]*\.dis)$,\1,p' > want
+			for f in `{cat want} {if {ftest -f $was$f} {echo $f $distdir/$was$f}} > patch
+			drop want
 			echo release $2 is running
 		} {raise fail:install}
 	} {
@@ -498,6 +514,8 @@ fn status_ {
 	}}
 	if {has bad} {echo bad ${read1 bad}}
 	if {has paused} {echo paused}
+	# programs with a module of the release before: they have the new one when started again
+	if {has left} {sed 's/^/old /' left}
 	watcher 'cat ctl' | awk 'NR == 1 {print "watcher", $0} NR > 1 {l = $0} END {if(NR > 1) print "said", l}'
 	# when each key last signed anything that reached the watcher (distwatch)
 	for k in `{ls seen >[2] /dev/null | sed 's,.*/,,'} {

@@ -67,12 +67,19 @@ if {ftest -f $distdir/on} {
 	} {~ $1 watch} {
 		if {ftest -f $distdir/from} {
 			_t=$2	# a {} in the background has arguments of its own
-			{
-				# this shell is not the one that booted, or found no loopback then
-				if {! ~ $#_dist 1 || ! ~ $_dist ''} {sh /lib/sh/dist $distdir hold}
-				sh /lib/sh/dist $distdir keep
-				sh /lib/sh/distwatch $distdir $_t
-			} >[2] /dev/cons &
+			_dw={
+				{
+					# this shell is not the one that booted, or found no loopback then
+					if {! ~ $#_dist 1 || ! ~ $_dist ''} {sh /lib/sh/dist $distdir hold}
+					sh /lib/sh/dist $distdir keep
+					sh /lib/sh/distwatch $distdir $_t
+				} >[2] /dev/cons &
+			}
+			# Its descriptor 3 puts a release's modules under the programs that run
+			# (relink(1)).  Opened here, before this returns: it opens once in the life
+			# of the emulator, and what is started later can never have it.
+			rescue 'bad redir' {{$_dw} >[3] /dev/null} {{$_dw} <>[3] /dev/relink >[2] /dev/null}
+			status ''
 		}
 	} {! ~ $1 done || ! ~ $_dist busy} {
 		sh /lib/sh/dist $distdir $*

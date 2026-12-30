@@ -485,12 +485,16 @@ testBadSection(t: ref T)
 	if(b == nil || m == nil)
 		t.fatal(sys->sprint("%s: %s", apath, err));
 	nd := len m.links;	# it imports nothing
-	if(nd > 63 || len m.imports != 0 || int b[4] != 16r80 || (int b[5] & Dis->HASSIGS) == 0)
+	if(nd > 63 || len m.imports != 0 || (int b[4] & 16rC0) != 16r80 || (int b[5] & Dis->HASSIGS) == 0)
 		t.fatal("link_digest_a.dis is not laid out as this test supposes");
-	sec := len b - 1 - nd*Dis->SIGDLEN;	# the count's one byte, then the digests
+	# the count's one byte, then the digests, then the variables and functions
+	for(sec := 0; sec+1+nd*Dis->SIGDLEN < len b; sec++)
+		if(string b[sec+1:sec+1+Dis->SIGDLEN] == string m.links[0].dig)
+			break;
+	end := sec+1+nd*Dis->SIGDLEN;
 	t.asserteq(int b[sec], nd, "the section begins with the number of digests");
 	head := b[0:sec];
-	digs := b[sec+1:];
+	digs := b[sec+1:end];
 	plain := -1;
 	for(i := 0; i < len m.links; i++)
 		if(m.links[i].name == "plain")
@@ -500,7 +504,7 @@ testBadSection(t: ref T)
 		f: array of byte;
 		case v.name {
 		"trunc" =>
-			f = b[0:len b - 1];
+			f = b[0:end - 1];
 		"nosec" =>
 			f = head;
 		"over" =>

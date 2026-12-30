@@ -6,6 +6,10 @@ relink \- replace modules under the programs that have them loaded
 [
 .B -n
 ]
+.PP
+.B relink
+.I file
+.B "<>[0] /dev/relink"
 .SH DESCRIPTION
 .I Relink
 has running programs go on with a new version of a Dis module they
@@ -15,19 +19,20 @@ open, and its next call into the module runs the new code.
 Each line of its standard input names a module whose file has been
 replaced:
 .IP
-.I "path old.dis old.sbl new.sbl"
+.I "path old"
 .PP
 .I Path
-is the file as programs load it, which is now the new one;
-.I old.dis
-is the file it was; the
-.B .sbl
-files are the compiler's symbols for each
-.RB ( "limbo -g" ).
-For each line
+is the file as programs load it, which is now the new one, and
+.I old
+is a copy of the file it was.
+For each line, if any program has the old one loaded, by whatever name,
 .I relink
 works out which of the module's variables are in both versions with the
 same type, and where each is, and which functions are the same in both,
+from what the compiler puts in the files
+.RB ( HASVARS
+in
+.IR dis (6)),
 and writes that to
 .B /dev/relink
 (see
@@ -36,6 +41,21 @@ which replaces the module; it prints what was done:
 how many loaded modules were replaced, how many calls were left to finish
 in the old one, and how many loaded modules of the name were another
 version and left alone.
+.PP
+Given a
+.IR file ,
+.I relink
+makes it, in the name space it was started in, and serves it: a line
+written to it is done when the write returns, which fails if the module
+was not replaced, and what was done is then read from it.
+The control file is its standard input.
+.PP
+In a machine that takes releases,
+.I distwatch
+(see
+.IR dist (8))
+does this for each module of a release that it has installed: what the
+machine's keys have signed is put in place with nobody asked.
 .PP
 A module is not replaced, and
 .I relink
@@ -64,9 +84,6 @@ it prints each request and opens nothing.
 A call that is waiting inside a function the new version changed
 finishes in the old version; a program whose own main module changed is
 restarted to have the new one.
-A function with a
-.B case
-is taken to have changed.
 On RISC-V a compiled program waiting in a system call finishes its
 calls in the old module.
 On the native kernel only the Dis VM that

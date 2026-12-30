@@ -29,9 +29,10 @@
  * a time slice.  The VM is held throughout.
  *
  * The list is made for one old file and one new, and says so by their
- * hashes: a module loaded from another file of the name is left alone
- * (its variables are not where the list says), and so is a new file
- * that is not the one the list was made for.
+ * hashes: what is replaced is every module loaded from that old file,
+ * by whatever name.  One loaded from another version of it is left alone
+ * (its variables are not where the list says), and a new file that is
+ * not the one the list was made for replaces nothing.
  */
 
 /*
@@ -147,19 +148,25 @@ static char*
 carryover(Module *om, Module *nm, uchar *mp, uchar *nmp, Carry *c, int nc)
 {
 	int i, n;
-	ulong o;
+	ulong o, w, k, l;
 	void *v, *was, **d;
 	Modlink *ml;
 
 	for(i = 0; i < nc; i++){
 		if(c[i].code)
 			continue;
-		if(!isptr(om->type[0], c[i].o)){
-			if(memcmp(mp+c[i].o, om->origmp+c[i].o, c[i].n) != 0)
-				memmove(nmp+c[i].w, mp+c[i].o, c[i].n);
+		/* a word at a time: an adt held by value has pointers and not */
+		for(k = 0; k < c[i].n; k += l){
+		l = c[i].n-k;
+		if(l > IBY2WD)
+			l = IBY2WD;
+		o = c[i].o+k;
+		w = c[i].w+k;
+		if(!isptr(om->type[0], o)){
+			if(memcmp(mp+o, om->origmp+o, l) != 0)
+				memmove(nmp+w, mp+o, l);
 			continue;
 		}
-		o = c[i].o;
 		v = *(void**)(mp+o);
 		if(asbegun(v, *(void**)(om->origmp+o)))
 			continue;
@@ -187,10 +194,11 @@ carryover(Module *om, Module *nm, uchar *mp, uchar *nmp, Carry *c, int nc)
 				D2H(v)->ref++;
 			Setmark(D2H(v));
 		}
-		d = (void**)(nmp+c[i].w);
+		d = (void**)(nmp+w);
 		was = *d;
 		*d = v;
 		destroy(was);
+		}
 	}
 	return nil;
 }
@@ -300,6 +308,7 @@ struct Seg
 	int	n;
 	Old*	v;
 	int	stay;
+	int	broken;	/* of a Prog kept for the debugger, which runs no more */
 	int	builtin;	/* above is a built-in's frame, the Prog waiting in it */
 };
 
@@ -412,6 +421,7 @@ segs(Module *om, Old *v, int nv, Seg *s, int max)
 						memset(cs, 0, sizeof *cs);
 						cs->r = r;
 						cs->top = up == nil;
+						cs->broken = p->state == Pbroken;
 						cs->builtin = up != nil && bi && r->FP == (uchar*)up;
 						cs->above = up;
 						cs->f = f;
@@ -432,11 +442,11 @@ segs(Module *om, Old *v, int nv, Seg *s, int max)
 				if(cs != nil)
 					cs->n++;
 			}
+			bi = ml->prog == nil;	/* f's own module, f being the one above from here */
 			if(f->mr != nil){
 				ml = f->mr;
 				cs = nil;
 				in = 0;
-				bi = ml->prog == nil;
 			}
 			up = f;
 		}
@@ -481,11 +491,11 @@ relink1(Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
 		}
 		if(om->ntype == 0 || nm->ntype == 0
 		|| c[i].o+c[i].n > om->type[0]->size || c[i].w+c[i].n > nm->type[0]->size
-		|| isptr(om->type[0], c[i].o) != isptr(nm->type[0], c[i].w)
-		|| (isptr(om->type[0], c[i].o) && (c[i].n != IBY2WD || c[i].o%IBY2WD || c[i].w%IBY2WD)))
+		|| (c[i].n >= IBY2WD && (c[i].o%IBY2WD || c[i].w%IBY2WD || c[i].n%IBY2WD)))
 			return "bad list of variables";
 		for(j = 0; j < c[i].n; j++)
-			if(j > 0 && !isptr(om->type[0], c[i].o) && (isptr(om->type[0], c[i].o+j) || isptr(nm->type[0], c[i].w+j)))
+			if(isptr(om->type[0], c[i].o+j) != isptr(nm->type[0], c[i].w+j)
+			|| (c[i].n < IBY2WD && isptr(om->type[0], c[i].o+j)))
 				return "bad list of variables";
 	}
 
@@ -652,6 +662,9 @@ relink1(Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
 			Setmark(D2H(ml->MP));
 	}
 	*nrel = n;
+	for(i = 0; i < ns; i++)
+		if(sg[i].stay && sg[i].broken)
+			(*nact)--;
 	/* whoever held a Modlink only by a frame no longer has it */
 	for(i = 0; i < n; i++){
 		if(D2H(v[i].ml)->ref == 0){
@@ -694,6 +707,8 @@ hexhash(char *s, uchar *h)
 /*
  * A request, as written to the control file:
  *	path oldhash newhash
+ * With a fourth word, loaded, and nothing more, it is only asked whether
+ * anything has the old one loaded.
  *	v old new n		a variable: n bytes at old in the old data, at new in the new
  *	c old new n		a function: n instructions from old, the same from new
  * The VM is held by the caller.  nil, or why not; said is what was done.
@@ -710,8 +725,23 @@ relink(char *b, char *said, int nsaid)
 	next = strchr(b, '\n');
 	if(next != nil)
 		*next++ = 0;
-	if(tokenize(b, f, 4) != 3 || hexhash(f[1], oh) < 0 || hexhash(f[2], nh) < 0)
+	nc = tokenize(b, f, 5);
+	if(nc < 3 || nc > 4 || hexhash(f[1], oh) < 0 || hexhash(f[2], nh) < 0
+	|| (nc == 4 && strcmp(f[3], "loaded") != 0))
 		return "relink: path oldhash newhash";
+	if(nc == 4){
+		nmods = nother = 0;
+		for(m = modules; m != nil; m = m->link){
+			if(m->path == nil || m->prog == nil || memcmp(m->hash, nh, SHA384dlen) == 0)
+				continue;
+			if(memcmp(m->hash, oh, SHA384dlen) == 0)
+				nmods++;
+			else if(strcmp(m->path, f[0]) == 0)
+				nother++;
+		}
+		snprint(said, nsaid, "%s: loaded %d; of another version %d\n", f[0], nmods, nother);
+		return nil;
+	}
 	max = 1;
 	for(l = next; l != nil && *l != 0; l = strchr(l+1, '\n'))
 		max++;
@@ -737,7 +767,15 @@ relink(char *b, char *said, int nsaid)
 		}
 		nc++;
 	}
-	nm = readmod(f[0], nil, 1);
+	nm = readmod(f[0], lookmod(f[0]), 1);
+	/*
+	 * A file replaced twice in a second can have the times and place of
+	 * the one before, and be taken for it (readmod): read it.
+	 */
+	if(nm != nil && memcmp(nm->hash, nh, SHA384dlen) != 0){
+		unload(nm);
+		nm = readmod(f[0], nil, 1);
+	}
 	if(nm == nil){
 		free(c);
 		return "relink: cannot load the new module";
@@ -748,10 +786,12 @@ relink(char *b, char *said, int nsaid)
 		e = "the file is not the new module the list was made for";
 	for(m = modules; m != nil && e == nil; m = mm){
 		mm = m->link;
-		if(m == nm || m->path == nil || strcmp(m->path, f[0]) != 0)
+		if(m == nm || m->path == nil || m->prog == nil)
 			continue;
+		/* the same file, by whatever name a program loaded it */
 		if(memcmp(m->hash, oh, SHA384dlen) != 0){
-			nother++;
+			if(strcmp(m->path, f[0]) == 0 && memcmp(m->hash, nh, SHA384dlen) != 0)
+				nother++;
 			continue;
 		}
 		m->ref++;

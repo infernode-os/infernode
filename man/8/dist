@@ -64,21 +64,36 @@ What else is in the directory is not looked at.
 A tree with a file or directory that cannot be read, or without one of the pieces its own
 .B lib/sh/core
 names, is not installed.
-On a Linux or macOS host the running copy is changed while it runs.
+On a Linux or macOS host, and on a board whose card is served by
+.IR dossrv (4),
+.B kfs
+or
+.IR gefs (4),
+the running copy is changed while it runs.
 Every new file is written first, beside the one it is for, and then each is
 moved into its place by
 .IR mv (1).
 The next program started, and the next module loaded by any program in
 any name space, is the release's;
-a module already loaded goes on, and an open file is the one opened.
+an open file is the one opened.
 Directories stay the ones they were, so what is bound over them stays.
 .PP
-Anywhere else
-.RB ( dossrv ,
-.B kfs
-and
-.IR gefs (4)
-on a board, and Windows) a file cannot be replaced under a bind of it or a
+A module that running programs have loaded is replaced in them too
+.RI ( relink (1)),
+once the release is in and by the watcher alone: their next call into it is
+the release's code, with the data the module had, and nothing is restarted.
+What could not be, as the new version has another set of variables, say, or a
+program is still in a function that changed, goes on in the old code until the
+program is started again.
+.B "Dist status"
+has a line
+.B old
+for each such module, with the reason, and the console and the audit log
+.RB ( dist
+.BR patched )
+one for each replaced.
+.PP
+Anywhere else (Windows) a file cannot be replaced under a bind of it or a
 program that has it open, so the release goes into the copy that does not
 run, and is started at the next restart.
 .PP
@@ -497,6 +512,7 @@ a copy to run
 .IR fs (1),
 .IR listen (1),
 .IR mv (1),
+.IR relink (1),
 .IR sha1sum (1),
 .IR vacfs (4),
 .IR ventisrv (8),
@@ -531,6 +547,11 @@ nor does a board, or Windows, say what was added.
 One
 .I install
 at a time by hand: only the watcher has a lock.
+And it replaces nothing in the programs that run: only the watcher can.
+.br
+Of several emulators running from one copy, the programs of the one that
+watches have their modules replaced; those of the others load the release's as
+they are started.
 .br
 Nothing is forced to the disk.
 The power lost within half a minute or so of a boot's end, while a release

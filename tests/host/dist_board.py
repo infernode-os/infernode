@@ -19,6 +19,8 @@
 #     next boot runs.  The start-up program had the lock for good, so no
 #     board's watcher ever dialled, and the kernel had no #d for it to mount
 #     its connection by.
+#  5  one published after that is put under the programs that run, off the
+#     card, and a module of it in the place of the one they have (relink(1))
 import glob, os, shutil, subprocess, sys, threading, time
 
 qemu, img, extra, root, build = sys.argv[1:6]
@@ -111,6 +113,15 @@ if emu:
 	shutil.copytree(rel, srv + "/rel2")
 	open(srv + "/rel2/dis/distmark", "w").write("release2\n")
 	inferno("cd $d; sh /lib/sh/dist $d list $d/rel2 `{sed -n 's,^([a-z]+)$,\\1,p' /lib/dist/parts} > $d/rel2/list; auth/createsignerkey -f $d/keys/signer dist-signer; k='key='^$d^/keys/signer; auth/mkauthinfo -k $k `{cat /dev/user} $d/keys/server; auth/mkauthinfo -k $k board $d/keys/board")
+	# release 3: a module that the watcher's own file server has, made again
+	shutil.copytree(srv + "/rel2", srv + "/rel3")
+	open(srv + "/rel3/dis/distmark", "w").write("release3\n")
+	limbo = next(iter(glob.glob(root + "/*/*/bin/limbo")), None)
+	styx = open(root + "/appl/lib/styx.b").read()
+	at = styx.index("\n{\n", styx.index("\ninit()")) + 3
+	open(srv + "/styx.b", "w").write(styx[:at] + "\tif(sys != nil)\n\t\t;\n" + styx[at:])
+	subprocess.run([limbo, "-I" + root + "/module", "-o", srv + "/rel3/dis/lib/styx.dis", srv + "/styx.b"], check=True)
+	inferno("cd $d; sh /lib/sh/dist $d list $d/rel3 `{sed -n 's,^([a-z]+)$,\\1,p' /lib/dist/parts} > $d/rel3/list")
 	os.mkfifo(srv + "/req")
 	req = os.open(srv + "/req", os.O_RDWR)
 	server = subprocess.Popen([emu, "-c1", "-r" + root, "/dis/sh.dis", "/tests/dist/publish.sh", "/tmp/dist-board", str(port), "a,b"],
@@ -168,6 +179,15 @@ if server:
 	check("a release published and signed by both is put on the card, nobody doing anything", seen.get("two", False), o)
 	o = boot(["cat /dis/distmark", "run /lib/sh/distboot status"])
 	check("and is what the next boot runs", "\nrelease2\n" in o and "\nrunning a 2\n" in o and "\ngood a 2\n" in o and "panic:" not in o, o)
+	def third(waitfor):
+		told("publish 3")
+		seen["runs"] = waitfor(b"release 3 is running")
+		seen["patched"] = waitfor(b"distwatch: release 3: modules replaced")
+	o = boot([], then=third)
+	check("one published while that runs is put under the programs that run", seen.get("runs", False), o)
+	check("and its module in the place of the one they have", seen.get("patched", False) and "/dis/lib/styx.dis: replaced " in o and "panic:" not in o, o)
+	o = boot(["cat /dis/distmark", "run /lib/sh/distboot status"])
+	check("and it is what the next boot runs", "\nrelease3\n" in o and "\nrunning a 3\n" in o and "panic:" not in o, o)
 	server.kill()
 	shutil.rmtree(srv)
 else:

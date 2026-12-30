@@ -24,7 +24,7 @@ for v, extra_, ty, check, val in (("1", "", "int", "", "0"), ("2", why, "int", c
 	s = src.replace("VERSION", "v" + v).replace("\nEXTRA\n", f"\n{extra_}\n").replace("\nSPARE\n", f"\nspare: {ty};\n")
 	s = s.replace("\n\tSPARESET\n", f"\n\tspare = {val};\n").replace("\n\tCHECK\n", f"\n\t{check}\n")
 	open(f"{d}/v{v}/mod.b", "w").write(s)
-	subprocess.run([limbo, "-g", "-I" + root + "/module", "-o", "mod.dis", "mod.b"], cwd=f"{d}/v{v}", check=True)
+	subprocess.run([limbo, "-I" + root + "/module", "-o", "mod.dis", "mod.b"], cwd=f"{d}/v{v}", check=True)
 os.makedirs(d + "/cur")
 open(d + "/cur/keep", "w").close()
 subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "256", f"/dis={root}/dis", f"/lib={root}/lib",

@@ -45,16 +45,25 @@
 #  W  what a release costs: one that changes a file is had with some hundreds of
 #     reads of the store, not one for each block of it again and again (it was
 #     53000: over an hour from a store 80 ms away)
+#  H  a security release under a camera: a machine streams video to a client
+#     that checks every frame, its styx(2) with a flaw that ends the server
+#     of whoever's connection is attacked; the release that mends it is signed
+#     by one key, and nothing changes; by the other too, and the module is
+#     replaced in the servers that run (relink(1)), nobody doing anything: the
+#     same attack on one that was waiting since before breaks nothing, the
+#     stream has not stopped, and the audit log has what was replaced.
+#     G is H interpreted (-c0)
 # The parts run a few at once, each on ports and a directory of its own.
 # An emulator checks two whole trees as it starts, which took more than 40
 # seconds on a loaded CI machine: what waits for a start gives it 120.
 #
-# E, A, T, U, C, L, K, N, B or W runs that alone.  Skips (exit 77) with no emulator.
+# E, A, T, U, C, L, K, N, B, P, W, H or G runs that alone.  Skips (exit 77) with no emulator.
 #
 . "$(dirname "$0")/common.sh"
 [ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
 
 S=$ROOT/tmp/distwatch
+parts=$(sed -n 's/^\([a-z]*\)$/\1/p' "$ROOT/lib/dist/parts")
 pids=
 bad=0
 pass() { echo "PASS: $P: $1"; }
@@ -67,7 +76,7 @@ said() { grep -qE -- "$2" "$D/$1.out"; }
 count() { grep -cE -- "$2" "$D/$1.out"; }
 start() {	# name script args: an emulator of the test's, its pid in $pid
 	name=$1; shift
-	"$EMU" -c1 -r"$ROOT" /dis/sh.dis "$@" > "$D/$name.out" 2>&1 < /dev/null &
+	"$EMU" ${mode:--c1} -r"$ROOT" /dis/sh.dis "$@" > "$D/$name.out" 2>&1 < /dev/null &
 	pid=$!; pids="$pids $pid"
 }
 gone() { kill -9 "$1"; wait "$1" 2>/dev/null; }
@@ -516,18 +525,55 @@ W() {
 	awk '$1 == "read" {n++; if($2 < 20 || $2 > 1000) bad = 1} END {exit bad || n != 2}' "$D/count.out" && pass "each with a few hundred reads" || fail "reads of the store: $(tr '\n' ' ' < "$D/count.out")"
 }
 
+H() {
+	command -v python3 > /dev/null || { echo "SKIP: $P: no python3"; return; }
+	LIMBO=$(ls "$ROOT"/*/*/bin/limbo 2>/dev/null | head -1)
+	[ -x "$LIMBO" ] || { echo "SKIP: $P: no native limbo"; return; }
+	m=${mode:--c1}
+	sed 's/if(count < 0 || count > len f-O)/if(count > len f-O)/' "$ROOT/appl/lib/styx.b" > "$D/styx.b"
+	cmp -s "$D/styx.b" "$ROOT/appl/lib/styx.b" && fail "styx.b has no such check to take out"
+	mkdir "$D/rel1"
+	for d in $parts; do [ $d = dis ] || ln -s "$S/rel1/$d" "$D/rel1/$d"; done
+	cp -r "$S/rel1/dis" "$D/rel1/dis"
+	(cd "$D" && "$LIMBO" -I"$ROOT/module" -o rel1/dis/lib/styx.dis styx.b) || fail "the flawed styx does not compile"
+	h=$(python3 -I -c 'import hashlib,sys; print(hashlib.sha384(open(sys.argv[1],"rb").read()).hexdigest())' "$D/rel1/dis/lib/styx.dis")
+	sed "s,^[0-9a-f]*\(.*\./dis/lib/styx\.dis\)\$,$h\1," "$S/rel1/list" | sed '/^whole$/d' | LC_ALL=C sort > "$D/rel1/list"; echo whole >> "$D/rel1/list"
+	releases 2
+	server a,b
+	machine st "a b"
+	: > "$D/st/audit"
+	start one /tests/dist/watch.sh "#U*$D/st" 2 '' "load std; ndb/cs; listen -A tcp!127.0.0.1!$((port+5)) {vid9p -r $I/clip.y4m}"
+	tell publish 1
+	installed one 1 "a release with a flaw in it"
+	python3 -I "$ROOT/tests/host/relink/stream.py" "$ROOT" ${m#-c} "$I" $((port+5)) "$D/one.out" > "$D/stream.log" 2>&1 & stream=$!
+	until_ 60 test -e "$D/ready" || fail "the stream did not start: $(tail -3 "$D/stream.log")"
+	tell archive 2
+	x=$(count one 'has not signed'); y=$(count one 'styx.dis: replaced')
+	tell sign a 2; tell wake
+	until_ 60 again one 'has not signed' "$x" && [ "$(count one 'styx.dis: replaced')" = "$y" ] && pass "signed by one of the two keys: nothing replaced" || fail "signed by one of the two keys: nothing replaced"
+	tell sign b 2; tell wake
+	installed one 2 "signed by both: installed"
+	until_ 60 again one 'styx.dis: replaced' "$y" && pass "and put in place of the one that runs" || fail "and put in place of the one that runs"
+	touch "$D/patched"
+	wait $stream || bad=1
+	grep -E '^(PASS|FAIL)' "$D/stream.log" | sed "s/: -c.: /: $P: /"
+	grep -qE '^(PASS|FAIL)' "$D/stream.log" || fail "the stream: $(tail -5 "$D/stream.log")"
+	[ "$(grep -c 'dist patched release=2 /dis/lib/styx.dis: replaced' "$D/st/audit")" = 1 ] && pass "and the audit log has what was replaced" || fail "and the audit log has what was replaced"
+	grep -hE '^distwatch: .*modules replaced|^old ' "$D/one.out" | sed 's/^/  /'
+}
+G() { mode=-c0; H; }
+
 if [ -n "$PART" ]; then
 	P=$PART; D=$S/$P; I=/tmp/distwatch/$P
 	mkdir -p "$D"
 	trap 'kill -9 $pids 2>/dev/null' EXIT
 	trap 'exit 1' TERM INT HUP
-	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; B) port=17290;; W) port=17300;; P) port=17310;; esac
+	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; B) port=17290;; W) port=17300;; P) port=17310;; H) port=17320;; G) port=17330;; esac
 	$P
 	exit $bad
 fi
 
 rm -rf "$S"; mkdir -p "$S"
-parts=$(sed -n 's/^\([a-z]*\)$/\1/p' "$ROOT/lib/dist/parts")
 links() { for d in $parts; do ln -s ../rel2/$d "$S/rel$1/$d"; done; }
 for r in 1 2 3 4; do
 	mkdir -p "$S/rel$r/mnt/dist"; : > "$S/rel$r/mnt/dist/.gitkeep"
@@ -548,7 +594,7 @@ h=$(printf '%096d' 0); sed "s,^[0-9a-f]*\(.*\./dis/ls\.dis\)\$,$h\1," "$S/rel2/l
 rc=0
 trap 'kill $jobs 2>/dev/null; exit 1' TERM INT HUP
 # a few at a time: each is several emulators
-for batch in "${1:-E A T}" "U C L W" "K N B P"; do
+for batch in "${1:-E A T}" "U C L W" "K N B P" "H G"; do
 	for p in $batch; do
 		PART=$p with_timeout 400 sh "$0" > "$S/$p.log" 2>&1 &
 		eval "job$p=$!"; jobs="$jobs $!"

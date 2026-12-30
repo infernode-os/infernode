@@ -12,7 +12,8 @@
 load std file2chan
 fn ptr { echo m $1 $2 $3 > /dev/pointer }
 fn click { ptr $1 $2 1; ptr $1 $2 0; sleep 1 }
-fn type { echo -n $1 > /dev/keyboard }
+# keys and clicks come by two files: a click at once is taken before the keys
+fn type { echo -n $1 > /dev/keyboard; sleep 2 }
 fn shot { scap /tmp/$1.img >[2] /dev/null }
 
 distdir=/tmp/st

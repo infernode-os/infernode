@@ -34,7 +34,7 @@ PY
 mkdir -p "$T/new" "$T/on" "$T/stuck"
 cat > "$T/new/steps.sh" <<'M'
 click 300 85; type tcp!h!1; click 275 117; shot half
-click 500 85; type ' bad-code'; click 275 117; sleep 2; shot bad
+click 500 85; type ' bad-code'; click 275 117; sleep 5; shot bad
 echo '	sh /lib/sh/enrol tcp!h!1 abcd-2345' > /chan/snarf
 click 206 117; click 275 117; sleep 3; shot good
 M

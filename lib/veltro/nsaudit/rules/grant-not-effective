@@ -1,0 +1,5 @@
+rule=GRANT_NOT_EFFECTIVE
+	severity=medium
+	require='grant_not_effective'
+	message='A path granted to the agent is not in the name space its tool calls get: the agent has less than was granted, and its tools find nothing there.'
+	fix='check that the path exists where tools9p runs (a mount made after it started, in another name space, is not seen); otherwise remove the grant with unbindpath'

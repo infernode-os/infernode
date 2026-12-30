@@ -903,7 +903,10 @@ init(nil: ref Draw->Context, args: list of string)
 		'm' =>	arg->earg();
 			sys->fprint(stderr, "veltro: -m ignored: the model is the server's (llmsrv -M)\n");
 		'p' =>
-			(nil, pathlist) = sys->tokenize(arg->earg(), ",");
+			# each -p adds to the ones before it
+			(nil, pl) := sys->tokenize(arg->earg(), ",");
+			for(; pl != nil; pl = tl pl)
+				pathlist = hd pl :: pathlist;
 		* =>	usage();
 		}
 	args = arg->argv();

@@ -108,6 +108,28 @@ at
 .BR /tool .
 For hypothetical analysis or CI fixtures, construct a mock directory
 of the same shape.
+.PP
+.B Dir/paths
+is what was granted.  When
+.I dir
+is a live tool mount, each path is also looked for in the name space a
+tool call gets, the
+.B view
+file of
+.IR tools9p 's
+control tree
+.RB ( /mnt/toolctl ).
+One that is not there is marked
+.B "[NOT IN THE TOOLS' NAME SPACE]"
+.RB ( effective=no
+with
+.BR -m )
+and reported by the rule
+.BR GRANT_NOT_EFFECTIVE .
+Where there is no
+.B view
+(a mock directory, or a name space without the control tree) the grants
+are reported as they were given.
 .SH "PATH-DERIVED AUTHORITIES"
 Some authority axes are inferred from
 .B paths

@@ -213,6 +213,7 @@ enum
 	Nocard		= 2,		/* consecutive silent CMD5s = no radio */
 	Ioreadytries	= 10,		/* x100ms: a function to enable */
 	Cmdtimeout	= 5000,		/* ms: the firmware to answer a command */
+	Linkasked	= 10000,	/* ms: ifstats asks the firmware its link's channel, rate and signal at most this often */
 	Intwaitmax	= 5000,		/* ms: the dongle to say anything at all */
 	Jointimeout	= 5000,		/* ms: the firmware to report an association, channel given */
 	Scanjointimeout	= 15000,	/* ms: the same when it must find the channel first -- 5 GHz has
@@ -260,6 +261,11 @@ struct Ctlr
 	QLock	joinlock;	/* one join at a time: joinr has room for one sleeper */
 	int	joinstatus;	/* 1 + the firmware's E_SET_SSID status */
 	long	assocfail;	/* the 802.11 status of the last refused association (E_ASSOC); 0 after a join */
+	QLock	linklock;	/* the link figures below, asked by one ifstats reader at a time */
+	ulong	linkms;		/* when they were last asked, ms; 0: never, or the link has changed */
+	int	linkch;		/* the channel, rate (500 kbit/s units) and signal (dBm) the firmware gave */
+	int	linkrate;
+	int	linkrssi;
 	Lock	rsplock;	/* rsp, handed from rproc to wlcmd */
 	Block	*rsp;		/* the response rproc caught for wlcmd */
 	Block	*scanb;		/* the scan being assembled, one line per network */
@@ -1809,6 +1815,7 @@ linkdown(Ctlr *ctl)
 	if(ctl->edev == nil || ctl->status != Connected)
 		return;
 	ctl->status = Disconnected;
+	ctl->linkms = 0;	/* linkchanged: ifstats asks afresh */
 	linkgone(ctl);
 }
 
@@ -2472,6 +2479,7 @@ static void
 joinfailed(Ctlr *ctl, int wasup, char *why)
 {
 	ctl->status = Disconnected;
+	ctl->linkms = 0;	/* linkchanged: ifstats asks afresh */
 	if(wasup)
 		linkgone(ctl);
 	error(why);
@@ -2536,11 +2544,13 @@ wljoin1(Ctlr *ctl, char *ssid, int chan)
 	 */
 	wasup = ctl->status == Connected;
 	ctl->status = Connecting;
+	ctl->linkms = 0;	/* linkchanged: ifstats asks afresh */
 	memset(ctl->bssid, 0, Eaddrlen);
 	wlsetvar(ctl, "join", params, chan? sizeof params : sizeof params - 4);
 	switch(waitjoin(ctl, chan)){
 	case 0:
 		ctl->status = Connected;
+		ctl->linkms = 0;	/* linkchanged: ifstats asks afresh */
 		ctl->edev->nif.link = 1;
 		/*
 		 * Which station was joined. A supplicant needs it for the
@@ -3473,6 +3483,7 @@ etherbcmctl(Ether *edev, void *a, long n)
 		wlcmd(ctl, 1, 52, nil, 0, nil, 0);
 		linkdown(ctl);
 		ctl->status = Disconnected;
+		ctl->linkms = 0;	/* linkchanged: ifstats asks afresh */
 		break;
 	}
 	poperror();
@@ -3570,9 +3581,32 @@ etherbcmifstat(Ether *edev, void *a, long n, ulong offset)
 	if(ctl->running && ctl->status == Connected){
 		int ch, rate, rssi;
 
-		ch = linkint(ctl, GetChannel, 12, 0);
-		rate = linkint(ctl, GetRate, 4, 0);
-		rssi = linkint(ctl, GetRssi, 12, 0);	/* scb_val: 4 + 6, padded to 12 */
+		/*
+		 * Asked at most every Linkasked, however many read: three
+		 * commands to the firmware on the bus the frames share, each
+		 * waiting up to Cmdtimeout. os/init's Wi-Fi watch reads this
+		 * file twice every ten seconds and ip/wpa in its loops, for
+		 * the status and essid lines alone, so a Zero 2 W's firmware
+		 * was asked six times every ten seconds in the middle of its
+		 * heaviest traffic, and the ones it did not answer were the
+		 * "no answer to cmd 12/29/127" lines, with the link stalled
+		 * beside them (#1778). An unanswered round waits the same
+		 * before the next, rather than adding to a firmware already
+		 * behind. A link that changes is asked afresh (linkchanged).
+		 */
+		qlock(&ctl->linklock);
+		if(ctl->linkms == 0 || TK2MS(MACHP(0)->ticks) - ctl->linkms >= Linkasked){
+			ctl->linkch = linkint(ctl, GetChannel, 12, 0);
+			ctl->linkrate = linkint(ctl, GetRate, 4, 0);
+			ctl->linkrssi = linkint(ctl, GetRssi, 12, 0);	/* scb_val: 4 + 6, padded to 12 */
+			ctl->linkms = TK2MS(MACHP(0)->ticks);
+			if(ctl->linkms == 0)
+				ctl->linkms = 1;
+		}
+		ch = ctl->linkch;
+		rate = ctl->linkrate;
+		rssi = ctl->linkrssi;
+		qunlock(&ctl->linklock);
 		l += snprint(p+l, 512-l, "channel: %d\n", ch > 0? ch : ctl->chanid);
 		if(rate > 0)
 			l += snprint(p+l, 512-l, "rate: %d.%d Mbit/s\n", rate/2, (rate&1)*5);

@@ -2,9 +2,10 @@
 # relink_board.py qemu kernel "qemu's arguments" root builddir
 #
 # tests/host/relink_test.sh's first half on the native kernel (QEMU's virt
-# machine, baremetal_test.sh runs it): tests/relinkdrive.b at the console,
+# machine, baremetal_test.sh runs it): tests/relinkdrive.b,
 # from a card, with the JIT on and off.  The versions of the module are
-# compiled here and put on the card.
+# compiled here and put on the card.  It is run by the user's own profile:
+# once the login is through, nothing can have the control file (lib/sh/profile).
 import os, shutil, subprocess, sys, threading, time, glob
 
 qemu, img, extra, root, build = sys.argv[1:6]
@@ -27,10 +28,15 @@ for v, extra_, ty, check, val in (("1", "", "int", "", "0"), ("2", why, "int", c
 	subprocess.run([limbo, "-I" + root + "/module", "-o", "mod.dis", "mod.b"], cwd=f"{d}/v{v}", check=True)
 os.makedirs(d + "/cur")
 open(d + "/cur/keep", "w").close()
-subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "256", f"/dis={root}/dis", f"/lib={root}/lib",
-	f"/relink={d}"], check=True, stdout=subprocess.DEVNULL)
-
-def boot(lines, secs=600):
+def boot(c, lines, secs=600):
+	open(d + "/profile", "w").write(f"""load std
+echo {c} > /dev/jit
+mkdir /tmp/relink
+for v in v1 v2 v3 v4 v5 cur {{mkdir /tmp/relink/$v; cp /n/dos/relink/$v/* /tmp/relink/$v}}
+/dis/tests/relinkdrive.dis /tmp/relink 8
+""")
+	subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "256", f"/dis={root}/dis", f"/lib={root}/lib",
+		f"/relink={d}", "/usr=", f"/usr/inferno/lib/profile={d}/profile"], check=True, stdout=subprocess.DEVNULL)
 	p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img, "-display", "none", "-serial", "stdio",
 		"-drive", f"file={card},if=none,format=raw,id=sd", "-device", "virtio-blk-device,drive=sd", "-device", "usb-kbd"],
 		stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -59,9 +65,11 @@ def boot(lines, secs=600):
 
 # the control file is opened once a boot: a boot for each mode
 for c in ("1", "0"):
-	out = boot([f"echo {c} > /dev/jit", "mkdir /tmp/relink", "cd /n/dos/relink",
-		"for(v in v1 v2 v3 v4 v5 cur) {mkdir /tmp/relink/$v; cp $v/* /tmp/relink/$v}",
-		"/dis/tests/relinkdrive.dis /tmp/relink 8"])
+	out = boot(c, ["{echo > /dev/relink} >[2=1]"])
+	late = "opened once already" in out
+	print(("PASS" if late else "FAIL") + f": virt: relink: -c{c}: not to be had at the console", flush=True)
+	if not late:
+		rc = 1
 	seen = 0
 	for l in out.splitlines():
 		if l.startswith("PASS: ") or l.startswith("FAIL: "):

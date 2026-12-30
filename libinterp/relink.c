@@ -609,9 +609,11 @@ relink1(Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
 	for(i = 0; i < ns; i++){
 		if(!sg[i].stay){
 			moveseg(&sg[i], om, nm, sg[i].v->nmp, c, nc);
-			/* a built-in it waits in leaves MP the caller's */
-			if(sg[i].builtin)
+			/* a built-in it waits in leaves MP the caller's, and interpreted, PC */
+			if(sg[i].builtin){
 				sg[i].r->MP = sg[i].v->nmp;
+				sg[i].r->PC = sg[i].above->lr;
+			}
 			continue;
 		}
 		if(sg[i].top || sg[i].above->mr == nil)

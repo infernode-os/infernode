@@ -558,7 +558,7 @@ H() {
 	wait $stream || bad=1
 	grep -E '^(PASS|FAIL)' "$D/stream.log" | sed "s/: -c.: /: $P: /"
 	grep -qE '^(PASS|FAIL)' "$D/stream.log" || fail "the stream: $(tail -5 "$D/stream.log")"
-	[ "$(grep -c 'dist patched release=2 /dis/lib/styx.dis: replaced' "$D/st/audit")" = 1 ] && pass "and the audit log has what was replaced" || fail "and the audit log has what was replaced"
+	[ "$(grep -c 'dist patched [0-9a-f]* release=2 /dis/lib/styx.dis: replaced' "$D/st/audit")" = 1 ] && pass "and the audit log has what was replaced" || fail "and the audit log has what was replaced"
 	grep -hE '^distwatch: .*modules replaced|^old ' "$D/one.out" | sed 's/^/  /'
 }
 G() { mode=-c0; H; }
@@ -568,7 +568,7 @@ if [ -n "$PART" ]; then
 	mkdir -p "$D"
 	trap 'kill -9 $pids 2>/dev/null' EXIT
 	trap 'exit 1' TERM INT HUP
-	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; B) port=17290;; W) port=17300;; P) port=17310;; H) port=17320;; G) port=17330;; esac
+	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; B) port=17290;; W) port=17300;; P) port=17310;; H) port=17320;; G) port=17340;; esac
 	$P
 	exit $bad
 fi

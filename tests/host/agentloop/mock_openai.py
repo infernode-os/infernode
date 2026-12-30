@@ -203,6 +203,13 @@ SCENARIOS = {
         {"tools": [tool("write", "/dis/agentloop-probe.txt probe")]},
         {"content": "Write was handled."},
     ],
+    # A gated write, and while it waits the test changes the agent's grants
+    # (grant_audit_test); then a read under them, in the same turn.
+    "grant_midturn": [
+        {"tools": [tool("write", "/dis/agentloop-probe.txt probe")]},
+        {"tools": [tool("read", FIX + "/a.txt")]},
+        {"content": "Read it."},
+    ],
     # The same gated write in an unattended campaign: the driver answers
     # nothing, and the call is denied as no one is there to ask (INFR-442).
     "approval_headless": [

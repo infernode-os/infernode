@@ -296,6 +296,7 @@ Session: adt {
 	approval:	ref Approval;
 	ptext, plog, papprove: list of (int, ref Tmsg.Read);	# parked reads (fid, tm)
 	toolsraw, pathsraw: string;
+	caps:	string;			# what the last nscaps record holds
 	failtool:	string;
 	failcount:	int;
 	failseen:	list of (string, int);	# this turn: a call and its failure, how often
@@ -492,6 +493,21 @@ prov(event, msg: string, payload: array of byte)
 	rc := auditprov->log("veltro", event, msg, payload);
 	if(provrequired && rc != 0)
 		fatal("required provenance write failed");
+}
+
+# The tools and paths the session has now, if they are not those its last
+# nscaps record holds: asked before each turn and before each step's
+# calls, as a grant can be changed while the agent works (tools9p's ctl,
+# whose own record says who changed what).
+newcaps(s: ref Session)
+{
+	if(auditprov == nil && !provrequired)
+		return;
+	ns := s.al->discovernamespace();
+	if(ns == s.caps)
+		return;
+	s.caps = ns;
+	prov("nscaps", sys->sprint("agent=%s", s.llmid), array of byte ns);
 }
 
 # ---- The agent turn (lucibridge's agentturn, as it was) ----
@@ -1537,6 +1553,7 @@ refuse(s: ref Session, step: int, nm, args, why, status: string): string
 
 exectools(s: ref Session, calls: list of (string, string, string), step: int): list of (string, string)
 {
+	newcaps(s);
 	# Pass 1, in order: the call read, say, the gate, a repeat in the batch.
 	results: list of (string, string);	# reversed
 	torun: list of ref Tcall;	# reversed
@@ -1809,6 +1826,7 @@ turn1(s: ref Session, input: string)
 	s.al->dedupreset();	# fresh read-cache per turn
 	s.failseen = nil;
 	s.said = 0;
+	newcaps(s);
 	prov("prompt", sys->sprint("agent=%s", s.llmid), array of byte input);
 
 	# If the tool set changed (via /tool/ctl), reinstall the session's
@@ -2280,6 +2298,7 @@ llmstart(s: ref Session): string
 	if(atype == "")
 		atype = "default";
 	prov("agentstart", sys->sprint("agent=%s agenttype=%s", s.llmid, atype), nil);
+	s.caps = ns;
 	prov("nscaps", sys->sprint("agent=%s", s.llmid), array of byte ns);
 	prov("sysprompt", sys->sprint("agent=%s", s.llmid), array of byte sysprompt);
 	# Straight to the log, not by an event: this is the serving process,
@@ -2308,7 +2327,7 @@ newsession(owner: int): ref Session
 	al->setverbose(verbose);
 	al->settoolmount(toolmount);
 	s := ref Session(nextsid++, al, "", nil, "", "", "", 0, maxsteps, 1,
-		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
+		"", 1, "", "", "idle", 0, 0, nil, nil, nil, nil, "", "", "", "", 0, nil, 0, 0, 0, 0, "", 0, nil, nil,
 		-1, 0, chan[1] of int, -1, Hop(0, ""), Hop(0, ""), owner);
 	s.persona = defpersona;
 	# A session keeps a todo list, plans and memory of its own (#1403):

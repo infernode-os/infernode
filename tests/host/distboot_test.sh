@@ -32,7 +32,7 @@
 #     the other copy, or the tree shipped again
 #  C  the same as L on a FAT card, as a board has it (dossrv(4))
 #  N  a file system where a file cannot be put in another's place under what
-#     is bound from it (kfs): installed for the next restart, and booted
+#     is bound from it (gefs): installed for the next restart, and booted
 #     then, the release before it kept to fall back to; and a card with no
 #     room for a second copy
 #  R  a tree that cannot be read whole: not installed
@@ -229,11 +229,12 @@ for c in ${1:-1 0}; do
 		live C
 
 		# a file system where a file put in another's place is not that one for who has it bound
-		dd if=/dev/zero of="$S/kfs.img" bs=1048576 count=300 2>/dev/null
-		out=$(emu "load std; mkdir -p $I/k; mount -c {disk/kfs -r -n N$c $I/kfs.img} $I/k; mkdir $I/k/st; > $I/k/st/on; disk/kfscmd -n N$c sync")
-		card="load std; bind $I/shipped /dis; mount -c {disk/kfs -n N$c $I/kfs.img} $I/k; fn b {run /tests/dist/boot.sh $I/k/st done \$*; disk/kfscmd -n N$c sync}; b"
+		dd if=/dev/zero of="$S/gefs.img" bs=1048576 count=0 seek=700 2>/dev/null
+		out=$(emu "load std; mkdir -p $I/k $I/ka; disk/gefs -r \`{cat /dev/user} $I/gefs.img; disk/gefs -M main:$I/k -M adm:$I/ka $I/gefs.img; mkdir $I/k/st; > $I/k/st/on; echo halt > $I/ka/ctl")
+		halt="echo halt > $I/ka/ctl"
+		card="load std; bind $I/shipped /dis; disk/gefs -M main:$I/k -M adm:$I/ka $I/gefs.img; fn b {run /tests/dist/boot.sh $I/k/st done \$*; $halt}; b"
 		out=$(emu "$card $I/rel1 1")
-		check "N: on kfs, the tree shipped, not a copy" '^running the tree shipped$'
+		check "N: on gefs, the tree shipped, not a copy" '^running the tree shipped$'
 		check "N: release 1 for the next restart" '^release 1 starts at the next restart$'
 		out=$(emu "$card")
 		check "N: and booted then" '^mark release1$'
@@ -242,7 +243,7 @@ for c in ${1:-1 0}; do
 		out=$(emu "$card $I/rel2 2")
 		out=$(emu "$card")
 		check "N: the next in the other copy" '^running b 2$'
-		out=$(emu "$card; echo x >> $I/k/st/b/dis/date.dis; disk/kfscmd -n N$c sync")
+		out=$(emu "$card"); emu "load std; disk/gefs -M main:$I/k -M adm:$I/ka $I/gefs.img; echo x >> $I/k/st/b/dis/date.dis; $halt" >/dev/null
 		check "N: booted again, the newer of two good" '^running b 2$'
 		check "N: the one before it kept" '^good a 1$'
 		out=$(emu "$card $I/rel2 2")

@@ -426,7 +426,7 @@ LOADS = [
 	cp /tmp/soak/sd-write/x /n/dos/soak.tmp >[2] /tmp/soak/sd-write/err; cmp /tmp/soak/sd-write/x /n/dos/soak.tmp > /tmp/soak/sd-write/out >[2=1] || bad sd-write verify
 	rm -f /n/dos/soak.tmp /tmp/soak/sd-write/x
 	tick sd-write; sleep $sdwevery''', needs=['dd', 'budget:sd']),
-    L('tls', 'TLS to openssl s_server on the Jetson, verified against the run\'s CA, every 2 min', core=True, board=r'''
+    L('tls', 'TLS 1.3 to httpd(8) in the emulator on the Jetson (CNSA 2.0 core both ends), verified against the run\'s CA, every 2 min', core=True, board=r'''
 	# sh -c, not @{}: @ does not fork the name space, and the bind leaked over the
 	# loops' /lib/certs (tls-live then failed against the run's CA alone, 2026-11-07)
 	sh -c 'bind /tmp/soak/certs /lib/certs; tlsperf -n 1 https://'^$jetson^':'^$tlsport^'/ > /tmp/soak/tls/out >[2] /tmp/soak/tls/err'
@@ -603,7 +603,7 @@ class Run:
         # opens to the LAN for it (2026-12-11). It was 8443, the only port open
         # then; but 8443 is the TAK web API's (nerva3), and from 2026-12-04 a
         # hosted emulator held it, so every run skipped the tls load.
-        self.tlsport = 8444
+        self.tlsport = 8445	# 8444 was openssl s_server's (see tlsserver); the firewall opens both to the LAN
         self.lat = []
         self.churnres = []
         # intensity: the profile, raised to 'stress' in the areas named
@@ -715,7 +715,7 @@ class Run:
         r['clock'] = (abs(bt - time.time()) < 300, 'board clock %s' % (time.strftime('%Y-%m-%d %H:%M', time.gmtime(bt)) if m else '?'))
         r['internet'] = (subprocess.run(['ping', '-c1', '-W2', '1.1.1.1'], capture_output=True).returncode == 0, 'Jetson reaches 1.1.1.1')
         r['tlsserver'] = (getattr(self, 'tlsup', False) and ':%d ' % self.tlsport in subprocess.run(['ss', '-ltn'], capture_output=True, text=True).stdout,
-                          'openssl s_server on %s:%d' % (self.jetson, self.tlsport))
+                          'httpd(8) over TLS in the emulator on %s:%d' % (self.jetson, self.tlsport))
         r['gpiojig'] = (getattr(self, 'gpiopairs', None) is not None, 'loopback jig fitted' if getattr(self, 'gpiopairs', None) else 'no loopback jig')
         r['opt:vmstress'] = (self.a.vmstress or 'vm' in self.a.stress, '--vmstress or --stress vm')
         r['opt:fuzz'] = (self.iv['fuzz_every'] > 0, '--stress fuzz or --profile stress')
@@ -781,19 +781,43 @@ class Run:
         self.gpiopairs = fitted or None
 
     def tlsserver(self):
-        """the shared test server: ~/soak/tls holds one CA and one server certificate
-        (made once, valid 10 years); the server is started if nothing listens on the
-        port, detached so that it outlives this run and serves the others"""
-        d = os.path.join(SOAKHOME, 'tls'); os.makedirs(d, exist_ok=True)
+        """the shared test server: InferNode's own httpd(8) over TLS 1.3, in the
+        hosted emulator on the Jetson, with one CA and one server certificate in
+        ~/soak/tls-cnsa (made once, valid 10 years), both P-384 signed with
+        SHA-384. The server is started if nothing listens on the port, detached
+        so that it outlives this run and serves the others.
+
+        It was openssl s_server (~/soak/tls, port 8444, a P-256 certificate
+        under an RSA-2048 CA). Since the tree's TLS speaks CNSA 2.0's core alone
+        (legacy(2): SecP384r1MLKEM1024, AES-256-GCM-SHA384, P-384 and RSA-3072
+        signatures), and the Jetson's OpenSSL 3.0.2 has no ML-KEM, every
+        handshake failed: 544 in the Zero's soak of 2026-12-29, none of them the
+        board's. The tree's own server speaks what the board speaks and tests
+        both ends."""
+        d = os.path.join(SOAKHOME, 'tls-cnsa'); os.makedirs(os.path.join(d, 'www'), exist_ok=True)
+        os.makedirs(os.path.join(d, 'certs'), exist_ok=True)
+        root = os.path.normpath(TREE)
+        emu = os.path.join(root, 'emu', 'Linux', 'o.emu')
+        if not os.access(emu, os.X_OK):
+            self.log('TLS server: no emulator at %s; tls not run' % emu)
+            self.tlsup = False
+            return
         def o(*args):
             subprocess.run(['openssl'] + list(args), cwd=d, capture_output=True, check=True)
-        if not os.path.exists(os.path.join(d, 'ca.der')):
-            open(os.path.join(d, 'san.ext'), 'w').write('subjectAltName=IP:%s\n' % self.jetson)
-            o('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.pem', '-days', '3650', '-subj', '/CN=SoakCA')
-            o('ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', 'srv.key')
+        def srvcert():
+            open(os.path.join(d, 'san.ext'), 'w').write(
+                'subjectAltName=IP:%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\n' % self.jetson)
             o('req', '-new', '-key', 'srv.key', '-subj', '/CN=%s' % self.jetson, '-out', 'srv.csr')
-            o('x509', '-req', '-in', 'srv.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '3650', '-extfile', 'san.ext', '-out', 'srv.pem')
-            o('x509', '-in', 'ca.pem', '-outform', 'der', '-out', 'ca.der')
+            o('x509', '-req', '-sha384', '-in', 'srv.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial',
+              '-days', '3650', '-extfile', 'san.ext', '-out', 'srv.pem')
+        if not os.path.exists(os.path.join(d, 'certs', 'ca.der')):
+            o('req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:secp384r1', '-sha384', '-nodes',
+              '-keyout', 'ca.key', '-out', 'ca.pem', '-days', '3650', '-subj', '/CN=SoakCNSACA',
+              '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
+            o('ecparam', '-name', 'secp384r1', '-genkey', '-noout', '-out', 'srv.key')
+            srvcert()
+            o('x509', '-in', 'ca.pem', '-outform', 'der', '-out', os.path.join('certs', 'ca.der'))
+        open(os.path.join(d, 'www', 'index.html'), 'w').write('soak TLS (CNSA 2.0 core)\n')
         #
         # The server's certificate names the Jetson's address, and that
         # moves with its DHCP lease: made at .151, it was still .151 after
@@ -805,44 +829,53 @@ class Run:
         san = subprocess.run(['openssl', 'x509', '-in', os.path.join(d, 'srv.pem'), '-noout', '-ext', 'subjectAltName'],
                              capture_output=True, text=True).stdout
         if 'IP Address:%s' % self.jetson not in san:
-            open(os.path.join(d, 'san.ext'), 'w').write('subjectAltName=IP:%s\n' % self.jetson)
-            o('req', '-new', '-key', 'srv.key', '-subj', '/CN=%s' % self.jetson, '-out', 'srv.csr')
-            o('x509', '-req', '-in', 'srv.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '3650', '-extfile', 'san.ext', '-out', 'srv.pem')
+            srvcert()
             for l in subprocess.run(['ss', '-ltnpH'], capture_output=True, text=True).stdout.splitlines():
-                m = re.search(r'\("openssl",pid=(\d+)', l)
+                m = re.search(r'\("o\.emu",pid=(\d+)', l)
                 if ':%d ' % self.tlsport in l and m:
                     os.kill(int(m.group(1)), signal.SIGTERM)
                     time.sleep(1)
             self.log('TLS certificate made again for %s (it named another address)' % self.jetson)
+        u = lambda f: "'#U*%s'" % os.path.join(d, f)
         listening = ':%d ' % self.tlsport in subprocess.run(['ss', '-ltn'], capture_output=True, text=True).stdout
         if not listening:
-            subprocess.Popen(['setsid', 'openssl', 's_server', '-accept', str(self.tlsport), '-cert', 'srv.pem', '-key', 'srv.key', '-www', '-quiet'],
-                             cwd=d, stdout=open(os.path.join(d, 's_server.log'), 'a'), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-            time.sleep(1)
-            self.log('TLS server started on %s:%d (shared; it stays up for other runs)' % (self.jetson, self.tlsport))
+            # httpd(8) returns once it listens; the sleep keeps the emulator up
+            cmd = "svc/httpd/httpd -c %s -k %s -a 'tcp!*!%d' -l %s %s; sleep 2000000000" % (
+                u('srv.pem'), u('srv.key'), self.tlsport, u('httpd.log'), u('www'))
+            subprocess.Popen(['setsid', emu, '-c1', '-r' + root, '/dis/sh.dis', '-c', cmd],
+                             cwd=d, stdout=open(os.path.join(d, 'emu.log'), 'a'), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            for _ in range(20):
+                time.sleep(1)
+                if ':%d ' % self.tlsport in subprocess.run(['ss', '-ltn'], capture_output=True, text=True).stdout:
+                    break
+            self.log('TLS server started on %s:%d: httpd(8) in the emulator (shared; it stays up for other runs)' % (self.jetson, self.tlsport))
         else:
             self.log('TLS server already up on :%d (shared)' % self.tlsport)
         #
         # Whatever is listening must be the run's server: on 2026-11-21 a
         # hosted emulator's export held 8443, reset every handshake, and
         # the load counted 87 failures that were the port's, not the
-        # board's. A handshake from here, verified against the run's CA,
-        # says whether it is.
+        # board's. A handshake from here, by the tree's own client in the
+        # emulator and verified against the run's CA (the board's check,
+        # as the board makes it), says whether it is.
         #
-        chk = subprocess.run(['openssl', 's_client', '-connect', '%s:%d' % (self.jetson, self.tlsport),
-                              '-CAfile', os.path.join(d, 'ca.pem'), '-verify_ip', self.jetson, '-verify_return_error', '-brief'],
-                             input='', capture_output=True, text=True, timeout=15)
-        if chk.returncode != 0:
+        try:
+            chk = subprocess.run([emu, '-c1', '-r' + root, '/dis/sh.dis', '-c',
+                                  "bind %s /lib/certs; tlsperf -n 1 https://%s:%d/" % (u('certs'), self.jetson, self.tlsport)],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60).stdout
+        except subprocess.TimeoutExpired:
+            chk = 'timed out'
+        if 'HTTP 200' not in chk:
             who = subprocess.run(['ss', '-ltnp'], capture_output=True, text=True).stdout
             who = [l for l in who.splitlines() if ':%d ' % self.tlsport in l]
-            self.log('TLS port %d is held by something that is not the run\'s server (%s); tls not run'
-                     % (self.tlsport, (who[0].split('users:')[-1] if who else 'unknown').strip()))
+            self.log('TLS port %d is held by something that is not the run\'s server (%s; %s); tls not run'
+                     % (self.tlsport, (who[0].split('users:')[-1] if who else 'unknown').strip(), chk.strip().splitlines()[-1:] ))
             self.tlsup = False
             return
         self.tlsup = True
         if self.cons:
             self.cons.sh(['mkdir -p /tmp/soak/certs'])
-            self.cons.put('/tmp/soak/certs/ca.der', open(os.path.join(d, 'ca.der'), 'rb').read())
+            self.cons.put('/tmp/soak/certs/ca.der', open(os.path.join(d, 'certs', 'ca.der'), 'rb').read())
 
     def soakd(self, loads):
         # loads that must stay in VM 0 get a script of their own when the rest go elsewhere

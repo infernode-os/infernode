@@ -27,6 +27,10 @@ include "dis.m"; dism: Dis;
 
 Relink: module { init: fn(nil: ref Draw->Context, args: list of string); };
 
+IBEQB: con 87;
+IBGEC: con 110;
+IBNEL: con 129;
+IBEQL: con 134;
 ICALL: con 4;
 ICASE: con 14;
 ICASEC: con 144;
@@ -233,6 +237,11 @@ eq(a, b: array of byte): int
 	return 1;
 }
 
+branch(op: int): int
+{
+	return op == IJMP || op == ICALL || op == ISPAWN || op >= IBEQB && op <= IBGEC || op >= IBNEL && op <= IBEQL;
+}
+
 inst(m: ref Mv, i: ref Dis->Inst): string
 {
 	s := string i.op + " ";
@@ -258,7 +267,8 @@ inst(m: ref Mv, i: ref Dis->Inst): string
 	* => if(i.op != IMFRAME && i.op != IMCALL && i.op != IMSPAWN || (i.addr&Dis->ARM) != Dis->AXIMM)
 			s += sys->sprint(",%d:%d", i.addr&Dis->ARM, i.mid);
 	}
-	if((i.addr&7) == Dis->AIMM)
+	# an array's index is a number too, and no place in the code
+	if((i.addr&7) == Dis->AIMM && branch(i.op))
 		s += ",pc " + fnat(m, i.dst);
 	else
 		s += "," + operand(m, i.addr&7, i.dst);

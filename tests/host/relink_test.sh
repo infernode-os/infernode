@@ -51,6 +51,35 @@ one() {
 	cmp -s "$D/old/styx.b" "$D/new/styx.b" && { echo "FAIL: -c$c: styx.b has no such check to take out"; rc=1; }
 	for v in old new; do (cd "$D/$v" && "$LIMBO" -I"$ROOT/module" -o styx.dis styx.b) || rc=1; done
 	with_timeout 100 python3 tests/host/relink/stream.py "$ROOT" $c $T $(freeport) || rc=1
+
+	# an instruction more in the first function moves every one after it: none
+	# of those is another for it (a constant index was read as a place in the
+	# code, and servers waiting in unchanged functions kept the old module);
+	# an index that is another is a change
+	mkdir -p "$D/m1" "$D/m2" "$D/m3"
+	awk '/^init\(\)/{f=1} {print} f && /^{/{print "\tif(sys != nil)\n\t\t;"; f=0}' appl/lib/styx.b > "$D/m1/styx.b"
+	idx() { printf 'implement M;\nM: module { a: fn(): int; ix: fn(b: array of byte): int; };\nx: int;\na(): int\n{\n%s\treturn x;\n}\nix(b: array of byte): int\n{\n\treturn int b[%s];\n}\n' "$1" "$2"; }
+	idx '' 2 > "$D/m2/m.b"
+	idx '	if(x == 0)
+		x = 1;
+' 3 > "$D/m3/m.b"
+	cp dis/lib/styx.dis "$D/was.dis"
+	(cd "$D/m1" && "$LIMBO" -I"$ROOT/module" -o styx.dis styx.b) && (cd "$D/m2" && "$LIMBO" -o m.dis m.b) && (cd "$D/m3" && "$LIMBO" -o m.dis m.b) || rc=1
+	cat > "$D/m.sh" <<M
+load std
+mkdir -p /tmp/run /tmp/q; memfs /tmp/q
+echo $T/m3/m.dis $T/m2/m.dis | relink -n
+bind $T/m1/styx.dis /dis/lib/styx.dis
+relink /tmp/run/relink <>[0=3] &
+sleep 1; echo /dis/lib/styx.dis $T/was.dis > /tmp/run/relink; cat /tmp/run/relink
+echo halt > /dev/sysctl
+M
+	printf 'load std\nsh %s/m.sh <>[3] /dev/relink\n' $T > "$D/n.sh"
+	with_timeout 60 "$EMU" -c$c -r"$ROOT" /dis/sh.dis $T/n.sh < /dev/null > "$D/m.out" 2>&1
+	grep -q 'styx.dis: replaced 1, .*left in the old 0;' "$D/m.out" && echo "PASS: -c$c: code only moved is the same code: a server waiting in it goes on in the new" ||
+		{ echo "FAIL: -c$c: a server waiting in code that was only moved"; tail -5 "$D/m.out"; rc=1; }
+	if grep -q '^v ' "$D/m.out" && ! grep -q '^c ' "$D/m.out"; then echo "PASS: -c$c: another constant index is another function"
+	else echo "FAIL: -c$c: another constant index taken for the same"; tail -8 "$D/m.out"; rc=1; fi
 	rm -rf "$D"
 }
 case "$1" in

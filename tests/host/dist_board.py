@@ -21,7 +21,7 @@
 #     its connection by.
 #  5  one published after that is put under the programs that run, off the
 #     card, and a module of it in the place of the one they have (relink(1))
-import glob, os, shutil, subprocess, sys, threading, time
+import glob, os, re, shutil, subprocess, sys, threading, time
 
 qemu, img, extra, root, build = sys.argv[1:6]
 card, rel = build + "/dist-card.img", build + "/dist-rel"
@@ -186,7 +186,7 @@ if server:
 	# the copy to fall back to is made first, and every file of a release is hashed three times on an emulated card
 	o = boot([], 3600, then=third)
 	check("one published while that runs is put under the programs that run", seen.get("runs", False), o)
-	check("and its module in the place of the one they have", seen.get("patched", False) and "/dis/lib/styx.dis: replaced " in o and "panic:" not in o, o)
+	check("and its module in the place of the one they have", seen.get("patched", False) and re.search(r"/dis/lib/styx\.dis: replaced .*left in the old 0;", o) and "panic:" not in o, o)
 	o = boot(["cat /dis/distmark", "run /lib/sh/distboot status"])
 	check("and it is what the next boot runs", "\nrelease3\n" in o and "\nrunning a 3\n" in o and "panic:" not in o, o)
 	server.kill()

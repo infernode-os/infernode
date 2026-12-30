@@ -6,6 +6,7 @@
 load std
 distdir=$1
 rel=$2; port=$3
+rm -f $rel/ready $rel/go	# of a run before this, on another file system
 run /lib/sh/distboot start
 run /lib/sh/core
 run /lib/sh/distboot done

@@ -57,7 +57,7 @@ init(nil: ref Draw->Context, args: list of string)
 
 	sys->create(ready, Sys->OWRITE, 8r666);
 	for(i := 0; sys->stat(go).t0 < 0; i++) {
-		if(i == 600) {
+		if(i == 6000) {	# ten minutes: a FAT card on a busy machine
 			sys->print("distview: no release came\n");
 			raise "fail:timeout";
 		}

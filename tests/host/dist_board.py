@@ -183,7 +183,8 @@ if server:
 		told("publish 3")
 		seen["runs"] = waitfor(b"release 3 is running")
 		seen["patched"] = waitfor(b"distwatch: release 3: modules replaced")
-	o = boot([], then=third)
+	# the copy to fall back to is made first, and every file of a release is hashed three times on an emulated card
+	o = boot([], 3600, then=third)
 	check("one published while that runs is put under the programs that run", seen.get("runs", False), o)
 	check("and its module in the place of the one they have", seen.get("patched", False) and "/dis/lib/styx.dis: replaced " in o and "panic:" not in o, o)
 	o = boot(["cat /dis/distmark", "run /lib/sh/distboot status"])

@@ -92,9 +92,9 @@ open(build + "/dist-rootpath", "w").write("local\n")
 
 # The server, its two signers and the certificates, all made for the test
 emu = next(iter(glob.glob(root + "/emu/*/o.emu")), None)
-srv, port, server = os.path.abspath(build) + "/dist-srv", 17330, None
+srv, port, server = root + "/tmp/dist-board", 17330, None	# in the tree: a key's name does not begin with a #
 def inferno(script):
-	subprocess.run([emu, "-c1", "-r" + root, "/dis/sh.dis", "-c", "load std; d='#U*" + srv + "'; " + script + "; echo halt > /dev/sysctl"],
+	subprocess.run([emu, "-c1", "-r" + root, "/dis/sh.dis", "-c", "load std; d=/tmp/dist-board; " + script + "; echo halt > /dev/sysctl"],
 		stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
 def told(l=None):	# a line of publish.sh's, and its answer
 	want = "did " + l + "\n" if l else "ready\n"
@@ -110,10 +110,10 @@ if emu:
 	os.makedirs(srv + "/keys")
 	shutil.copytree(rel, srv + "/rel2")
 	open(srv + "/rel2/dis/distmark", "w").write("release2\n")
-	inferno("cd $d; sh /lib/sh/dist $d list $d/rel2 `{sed -n 's,^([a-z]+)$,\\1,p' /lib/dist/parts} > $d/rel2/list; auth/createsignerkey -f $d/keys/signer dist-signer; k='key=./keys/signer'; auth/mkauthinfo -k $k `{cat /dev/user} $d/keys/server; auth/mkauthinfo -k $k board $d/keys/board")
+	inferno("cd $d; sh /lib/sh/dist $d list $d/rel2 `{sed -n 's,^([a-z]+)$,\\1,p' /lib/dist/parts} > $d/rel2/list; auth/createsignerkey -f $d/keys/signer dist-signer; k='key='^$d^/keys/signer; auth/mkauthinfo -k $k `{cat /dev/user} $d/keys/server; auth/mkauthinfo -k $k board $d/keys/board")
 	os.mkfifo(srv + "/req")
 	req = os.open(srv + "/req", os.O_RDWR)
-	server = subprocess.Popen([emu, "-c1", "-r" + root, "/dis/sh.dis", "/tests/dist/publish.sh", "#U*" + srv, str(port), "a,b"],
+	server = subprocess.Popen([emu, "-c1", "-r" + root, "/dis/sh.dis", "/tests/dist/publish.sh", "/tmp/dist-board", str(port), "a,b"],
 		stdin=subprocess.DEVNULL, stdout=open(srv + "/out", "w"), stderr=subprocess.STDOUT)
 	told()
 	st = build + "/dist-st"

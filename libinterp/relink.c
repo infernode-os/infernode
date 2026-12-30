@@ -40,7 +40,7 @@
  * (comp-*.c's macmcal): where it does not, a call waiting in a built-in
  * finishes in the old module.
  */
-#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__)
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(__riscv)
 enum { Retbylr = 1 };
 #else
 enum { Retbylr = 0 };

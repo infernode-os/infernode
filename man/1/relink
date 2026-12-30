@@ -84,8 +84,6 @@ it prints each request and opens nothing.
 A call that is waiting inside a function the new version changed
 finishes in the old version; a program whose own main module changed is
 restarted to have the new one.
-On RISC-V a compiled program waiting in a system call finishes its
-calls in the old module.
 On the native kernel only the Dis VM that
 .I relink
 runs in is changed.

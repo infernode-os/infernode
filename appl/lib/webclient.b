@@ -1085,7 +1085,11 @@ buildrequest(method: string, u: ref ParsedUrl, host: string,
 		path += "?" + u.query;
 
 	req := method + " " + path + " HTTP/1.1\r\n";
-	req += "Host: " + host + "\r\n";
+	# the port too, unless it is the scheme's own (RFC 9110, 7.2)
+	hostport := host;
+	if(u.port != nil && !(u.scheme == Url->HTTP && u.port == "80") && !(u.scheme == Url->HTTPS && u.port == "443"))
+		hostport += ":" + u.port;
+	req += "Host: " + hostport + "\r\n";
 	ua := "Infernode/1.0";
 	for(h := hdrs; h != nil; h = tl h)
 		if(str->tolower((hd h).name) == "user-agent")

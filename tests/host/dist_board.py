@@ -20,12 +20,16 @@
 #     board's watcher ever dialled, and the kernel had no #d for it to mount
 #     its connection by.
 #  5  one published after that is put under the programs that run, off the
-#     card, and a module of it in the place of the one they have (relink(1))
+#     card, and a module of it in the place of the one they have (relink(1)):
+#     styx(2) with a flaw, under a video server whose every frame a client
+#     here checks and which it attacks before and after (relink/stream.py)
 import glob, os, re, shutil, subprocess, sys, threading, time
 
 qemu, img, extra, root, build = sys.argv[1:6]
 card, rel = build + "/dist-card.img", build + "/dist-rel"
 rc = 0
+video, size = 17335, "160x120@10"
+stream = [sys.executable, root + "/tests/host/relink/stream.py"]
 
 def check(what, ok, out=""):
 	global rc
@@ -39,12 +43,14 @@ def check(what, ok, out=""):
 def boot(lines, secs=1200, then=None):
 	p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img, "-display", "none", "-serial", "stdio",
 		"-drive", f"file={card},if=none,format=raw,id=sd", "-device", "virtio-blk-device,drive=sd",
-		"-netdev", "user,id=n0", "-device", "virtio-net-device,netdev=n0", "-device", "usb-kbd"],
+		"-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{video}-:{video}", "-device", "virtio-net-device,netdev=n0", "-device", "usb-kbd"],
 		stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 	buf = bytearray()
 	def reader():
-		while d := p.stdout.read1(4096):
-			buf.extend(d)
+		with open(build + "/dist-console", "wb", 0) as f:
+			while d := p.stdout.read1(4096):
+				buf.extend(d)
+				f.write(d)
 	threading.Thread(target=reader, daemon=True).start()
 	def waitfor(what):
 		end = time.time() + secs
@@ -91,6 +97,7 @@ shutil.rmtree(build + "/dist-st/a/dis/lib/crypt")
 shutil.rmtree(build + "/dist-st/a/dis/ndb")
 shutil.rmtree(build + "/dist-st/a/lib/ndb")
 open(build + "/dist-st/a/dis/gone.dis", "w").write("not in the release")
+subprocess.run(stream + ["clip", build + "/dist-clip.y4m", size], check=True)
 open(build + "/dist-rootpath", "w").write("local\n")
 
 # The server, its two signers and the certificates, all made for the test
@@ -113,16 +120,17 @@ if emu:
 	os.makedirs(srv + "/keys")
 	shutil.copytree(rel, srv + "/rel2")
 	open(srv + "/rel2/dis/distmark", "w").write("release2\n")
-	inferno("cd $d; sh /lib/sh/dist $d list $d/rel2 `{sed -n 's,^([a-z]+)$,\\1,p' /lib/dist/parts} > $d/rel2/list; auth/createsignerkey -f $d/keys/signer dist-signer; k='key='^$d^/keys/signer; auth/mkauthinfo -k $k `{cat /dev/user} $d/keys/server; auth/mkauthinfo -k $k board $d/keys/board")
-	# release 3: a module that the watcher's own file server has, made again
+	inferno("cd $d; auth/createsignerkey -f $d/keys/signer dist-signer; k='key='^$d^/keys/signer; auth/mkauthinfo -k $k `{cat /dev/user} $d/keys/server; auth/mkauthinfo -k $k board $d/keys/board")
+	# release 2 has a flaw in a module that every file server has, release 3 has not
 	shutil.copytree(srv + "/rel2", srv + "/rel3")
 	open(srv + "/rel3/dis/distmark", "w").write("release3\n")
 	limbo = next(iter(glob.glob(root + "/*/*/bin/limbo")), None)
 	styx = open(root + "/appl/lib/styx.b").read()
-	at = styx.index("\n{\n", styx.index("\ninit()")) + 3
-	open(srv + "/styx.b", "w").write(styx[:at] + "\tif(sys != nil)\n\t\t;\n" + styx[at:])
-	subprocess.run([limbo, "-I" + root + "/module", "-o", srv + "/rel3/dis/lib/styx.dis", srv + "/styx.b"], check=True)
-	inferno("cd $d; sh /lib/sh/dist $d list $d/rel3 `{sed -n 's,^([a-z]+)$,\\1,p' /lib/dist/parts} > $d/rel3/list")
+	good = "if(count < 0 || count > len f-O)"
+	assert good in styx
+	open(srv + "/styx.b", "w").write(styx.replace(good, "if(count > len f-O)"))
+	subprocess.run([limbo, "-I" + root + "/module", "-o", srv + "/rel2/dis/lib/styx.dis", srv + "/styx.b"], check=True)
+	inferno("cd $d; for r in 2 3 {sh /lib/sh/dist $d list $d/rel^$r `{sed -n 's,^([a-z]+)$,\\1,p' /lib/dist/parts} > $d/rel^$r^/list}")
 	os.mkfifo(srv + "/req")
 	req = os.open(srv + "/req", os.O_RDWR)
 	server = subprocess.Popen([emu, "-c1", "-r" + root, "/dis/sh.dis", "/tests/dist/publish.sh", "/tmp/dist-board", str(port), "a,b"],
@@ -137,7 +145,7 @@ if emu:
 open(build + "/dist-skip", "w").close()
 subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "256"] + [f"/{d}={root}/{d}" for d in
 	("dis", "lib", "fonts", "icons", "acme", "xenith")] + ["/usr=", "/usr/inferno/dist=" + build + "/dist-st",
-	"/rel1=" + rel, "/rootpath=" + build + "/dist-rootpath", "/skiplogon=" + build + "/dist-skip"], check=True, stdout=subprocess.DEVNULL)
+	"/rel1=" + rel, "/clip.y4m=" + build + "/dist-clip.y4m", "/rootpath=" + build + "/dist-rootpath", "/skiplogon=" + build + "/dist-skip"], check=True, stdout=subprocess.DEVNULL)
 
 t = time.time()
 o = boot(["run /lib/sh/distboot status", "run /lib/sh/distboot install /n/dos/rel1 1"])
@@ -181,11 +189,24 @@ if server:
 	o = boot(["cat /dis/distmark", "run /lib/sh/distboot status"])
 	check("and is what the next boot runs", "\nrelease2\n" in o and "\nrunning a 2\n" in o and "\ngood a 2\n" in o and "panic:" not in o, o)
 	def third(waitfor):
+		cam = subprocess.Popen(stream + [root, "1", "/tmp/dist-board", f"127.0.0.1:{video}", build + "/dist-console", size, "5"],
+			stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+		while cam.poll() is None and not os.path.exists(srv + "/ready"):
+			time.sleep(.2)
 		told("publish 3")
 		seen["runs"] = waitfor(b"release 3 is running")
 		seen["patched"] = waitfor(b"distwatch: release 3: modules replaced")
+		time.sleep(1)
+		open(srv + "/patched", "w").close()
+		seen["cam"] = cam.communicate()[0]
 	# the copy to fall back to is made first, and every file of a release is hashed three times on an emulated card
-	o = boot([], 3600, then=third)
+	# the clip in memory: a camera is not read off the card, and three servers of it left the card no time for anything else;
+	# few frames of it held, as programs have 32 MB on this board
+	o = boot(["cp /n/dos/clip.y4m /tmp/clip.y4m", "listen -A 'tcp!*!%d' {vid9p -w 5 -r /tmp/clip.y4m}" % video], 3600, then=third)
+	for l in seen.get("cam", "").splitlines():
+		if l[:4] in ("PASS", "FAIL"):
+			check("a camera's server: " + l.split(": ", 2)[2], l[:4] == "PASS", o)
+	check("a camera's stream through it", "no frame waited" in seen.get("cam", ""), seen.get("cam", "") + o)
 	check("one published while that runs is put under the programs that run", seen.get("runs", False), o)
 	check("and its module in the place of the one they have", seen.get("patched", False) and re.search(r"/dis/lib/styx\.dis: replaced .*left in the old 0;", o) and "panic:" not in o, o)
 	o = boot(["cat /dis/distmark", "run /lib/sh/distboot status"])

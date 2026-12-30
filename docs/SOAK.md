@@ -69,7 +69,7 @@ Before this fix every load ticked unconditionally, so failed iterations counted 
 
 **I2C needs a device.** The i2c load runs only if a device acknowledges at `--i2c-addr` (0x50 by default) on i2c1. A bus with nothing on it is absent hardware, skipped with that reason. A real test needs a device fitted, such as a 24Cxx EEPROM at 0x50. The Pi 5's header buses have none: infernode-63 found nothing acknowledging from 3 to 119.
 
-**The TLS server** is shared: one CA and one certificate in `~/soak/tls`, and one `openssl s_server` on the Jetson's port 8444, started by whichever run needs it first and left up for the others. The Jetson's firewall opens 8444 to the LAN for it alone (8443 is the TAK web API's), so per-board ports would fail.
+**The TLS server** is shared: one CA and one server certificate in `~/soak/tls-cnsa`, both P-384 signed with SHA-384, and one httpd(8) serving TLS 1.3 from the hosted emulator (the tree's `emu/Linux/o.emu`) on the Jetson's port 8445, started by whichever run needs it first and left up for the others. The run checks it with the tree's own client (`tlsperf` in the emulator, against the run's CA) before the load is run. It was `openssl s_server` on 8444 (`~/soak/tls`, a P-256 certificate under an RSA-2048 CA); since the tree's TLS speaks CNSA 2.0's core alone (legacy(2)) and the Jetson's OpenSSL 3.0.2 has no ML-KEM, every handshake failed (544 in the Zero's soak of 2026-12-29, none of them the board's). The Jetson's firewall opens 8444 and 8445 to the LAN for these alone (8443 is the TAK web API's), so per-board ports would fail.
 
 **Where the loads run.** The network sink and source, and the samplers, stay in VM 0. On a board with several VMs, the stress loops run in VM 1, once a probe shows that VM 1 sees `/tmp/soak`, `/n/dos` and `/net`. In VM 0 the loops share its interpreter with the sink. That cut a Pi 4's inbound rate from about 920 to about 150 Mbit/s on every kernel since 10-29 (infernode-e5's bisection, 2026-11-08). The old soaks' push rates therefore measured their own loops, not the network. The VM is recorded as `loopsvm`, and `--loops-vm` overrides it.
 
@@ -85,7 +85,7 @@ Core loads run on every board. Gated loads run where their resource exists.
 | **proc** | – (core) | soak.py | process churn (spawn, exit, kill of its own children only) | no stuck processes |
 | **net-in / net-out** | wired (core) | soak.py, extras, soak5 | 64 MB in and out every 10 min; rate logged | no failure; rate within its band |
 | **net-frag** | wired + a fragment-carrying path (probed) | ethernet battery | fragmented echoes every hour | ≥ host baseline (measured host-to-host on the same path, since the path may lose fragments) |
-| **tls** | wired + Jetson TLS server (core) | soak5 (made local) | handshake + 64 KB read and write against `openssl s_server` on the Jetson, every 2 min; TLS 1.2 and 1.3, P-256 and X25519; verified with a test CA; needs no clock and no internet | every handshake and read |
+| **tls** | wired + Jetson TLS server (core) | soak5 (made local) | handshake and a GET against httpd(8) in the emulator on the Jetson, every 2 min; TLS 1.3 with the CNSA 2.0 core at both ends (SecP384r1MLKEM1024, AES-256-GCM-SHA384, ECDSA P-384); verified with the run's P-384 CA; needs no internet | every handshake and read |
 | **tls-live** | internet + a set clock (gated) | soak5 | the current `tls_live_test` against example.com and cloudflare.com, every 10 min | flagged, not judged: the internet is not ours |
 | **rng** | – (core) | soak5 | `/dev/random` at 4 MB/min; two reads never equal | never equal |
 | **rsa** | – (core) | soak5 | `auth/rsagen -b 1024` every minute | no error |
@@ -236,5 +236,5 @@ The runner's first runs found the inbound TCP resets that #1110 fixes.
 
 ## Open questions
 
-- What should the TLS server be: OpenSSL `s_server` on the Jetson, or the tree's own TLS server in emu, which would test both ends?
+- ~~What should the TLS server be: OpenSSL `s_server` on the Jetson, or the tree's own TLS server in emu, which would test both ends?~~ The tree's own, since 2026-12-30: OpenSSL 3.0.2 cannot speak the CNSA core.
 - Which of today's ad-hoc probes become loads: `bootloop.py` (boot counts per run), `flood.py` (console flood as a load, `--flood`)?

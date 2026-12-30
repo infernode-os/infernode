@@ -574,7 +574,7 @@ if [ -n "$PART" ]; then
 	exit $bad
 fi
 
-rm -rf "$S"; mkdir -p "$S"
+rm -rf "$S"; mkdir -p "$S" "$ROOT/mnt/audit"	# a fresh clone has no such mount point
 links() { for d in $parts; do ln -s ../rel2/$d "$S/rel$1/$d"; done; }
 for r in 1 2 3 4; do
 	mkdir -p "$S/rel$r/mnt/dist"; : > "$S/rel$r/mnt/dist/.gitkeep"

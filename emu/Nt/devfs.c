@@ -214,6 +214,7 @@ static	int		fsomode(int);
 static	int		fsdirset(char*, int, WIN32_FIND_DATA*, char*, Chan*, int isdir);
 static 	int		fsdirsize(WIN32_FIND_DATA*, char*, Chan*);
 static	void		fssettime(char*, ulong, ulong);
+static	void		fssetlength(char*, uvlong);
 static	long		unixtime(FILETIME);
 static	FILETIME	wintime(ulong);
 static	void		secinit(void);
@@ -1111,6 +1112,19 @@ fswstat(Chan *c, uchar *buf, int n)
 	|| dir.mtime != ~0 && unixtime(data.ftLastWriteTime) != dir.mtime)
 		fssettime(path, dir.atime, dir.mtime);
 
+	/*
+	 * the length, as devfs-posix.c has it: it was agreed to and not
+	 * done, so a program that cut a file was told it had
+	 */
+	if(dir.length != ~(uvlong)0
+	&& dir.length != (((uvlong)data.nFileSizeHigh<<32) | ((uvlong)data.nFileSizeLow & 0xFFFFFFFF))){
+		if(fsisroot(c) || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+			error(Eperm);
+		if(FS(c)->checksec)
+			seccheck(path, WMODE, FS(c)->srv);
+		fssetlength(path, dir.length);
+	}
+
 	attr = data.dwFileAttributes;
 	if(dir.mode & 0222)
 		attr &= ~FILE_ATTRIBUTE_READONLY;
@@ -1877,6 +1891,37 @@ fssettime(char *path, ulong at, ulong mt)
 		SetLastError(e);
 		oserror();
 	}
+	CloseHandle(h);
+}
+
+/*
+ * the length of the file at path, by a handle of its own: the one a
+ * program has open may be to read only, and keeps its offset
+ */
+static void
+fssetlength(char *path, uvlong length)
+{
+	HANDLE h;
+	DWORD e;
+	wchar_t *wpath;
+
+	if(length >> 63)
+		error(Ebadarg);
+	wpath = fswiden(path);
+	h = CreateFile(wpath, GENERIC_WRITE,
+		FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, 0,
+		OPEN_EXISTING, 0, 0);
+	free(wpath);
+	if(h == INVALID_HANDLE_VALUE)
+		oserror();
+	if(waserror()){
+		CloseHandle(h);
+		nexterror();
+	}
+	fslseek(h, length);
+	if(!SetEndOfFile(h))
+		oserror();
+	poperror();
 	CloseHandle(h);
 }
 

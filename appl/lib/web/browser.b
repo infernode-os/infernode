@@ -783,6 +783,7 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 		unlock(s);
 		endframes(fl);
 		left(old, s.pg);
+		frameerror(s, url + ": " + err);
 		event(s, "error " + err);
 		return;
 	}

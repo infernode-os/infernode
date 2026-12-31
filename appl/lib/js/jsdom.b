@@ -60,7 +60,7 @@ Fetched: adt {
 
 Prelude: con "/lib/js/dom.js";
 # parts of it, each put where it has a line that is "// " and its name
-Preludeparts := array[] of {"custom.js", "url.js", "urlpattern.js", "streams.js", "fetch.js", "events.js", "observable.js", "scheduler.js", "xpath.js", "geometry.js", "cssrules.js", "canvas.js", "svg.js", "smil.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "observers.js", "typedom.js", "animate.js", "worker.js", "keys.js", "edit.js", "drag.js", "internals.js", "partial.js", "sanitizer.js", "csp.js", "trusted.js", "frames.js", "framerun.js", "perf.js", "clone.js", "idb.js", "subtle.js", "xml.js", "modules.js", "idl.js"};
+Preludeparts := array[] of {"custom.js", "url.js", "urlpattern.js", "streams.js", "fetch.js", "events.js", "observable.js", "scheduler.js", "xpath.js", "geometry.js", "cssrules.js", "canvas.js", "svg.js", "smil.js", "forms.js", "tables.js", "media.js", "popover.js", "interest.js", "observers.js", "typedom.js", "animate.js", "worker.js", "keys.js", "edit.js", "drag.js", "touch.js", "internals.js", "partial.js", "sanitizer.js", "csp.js", "trusted.js", "frames.js", "framerun.js", "perf.js", "clone.js", "idb.js", "subtle.js", "xml.js", "modules.js", "idl.js"};
 
 Intlsrc: con "/lib/js/intl.js";
 
@@ -298,6 +298,12 @@ page1(h: ref Js->Host): string
 			ev.reply <-= hook("event", array[] of {strv("press"), num(real ev.node), num(real ev.x), num(real ev.y), undef});
 		Wheel =>
 			ev.reply <-= hook("event", array[] of {strv("wheel"), num(real ev.node), num(real ev.x), num(real ev.y), strv(string ev.dx + " " + string ev.dy)});
+		Touch =>
+			hookint = 0;
+			hook("event", array[] of {strv("touch"), num(real ev.node), num(real ev.x), num(real ev.y), strv(fingerhow[ev.how] + " " + string ev.id)});
+			ev.reply <-= hookint;
+		Button =>
+			ev.reply <-= hook("event", array[] of {strv("button"), num(real ev.node), num(real ev.x), num(real ev.y), strv(string ev.how + " " + string ev.button)});
 		Input =>
 			ev.reply <-= hook("event", array[] of {strv("input"), num(real ev.node), undef, undef, undef});
 		Submit =>
@@ -516,6 +522,14 @@ unframed(e: ref Event): ref Event
 			if(ok)
 				ok = (ev.node = m.ours(ev.node)) != 0;
 		Press =>
+			reply = ev.reply;
+			if(ok && ev.node > 0)
+				ok = (ev.node = m.ours(ev.node)) != 0;
+		Touch =>
+			reply = ev.reply;
+			if(ok && ev.node > 0)
+				ok = (ev.node = m.ours(ev.node)) != 0;
+		Button =>
 			reply = ev.reply;
 			if(ok && ev.node > 0)
 				ok = (ev.node = m.ours(ev.node)) != 0;
@@ -1087,6 +1101,9 @@ rejections()
 # One task: the hook called with the host's lock held, then its
 # microtasks; what it asked of the host is done once the lock is let
 # go.  Its result, as a truth value.
+fingerhow := array[] of {"start", "move", "end", "cancel", "clicked"};
+hookint: int;	# what the last hook gave, if a number
+
 hook(name: string, args: array of V): int
 {
 	h := pgh;
@@ -1102,7 +1119,12 @@ hook(name: string, args: array of V): int
 		f := getv(objv(pghooks), intern(name));
 		lastnative = "hook " + name;
 		if(f.t == Tobj)
-			r = truthy(call(f, objv(pghooks), args));
+{
+			v := call(f, objv(pghooks), args);
+			r = truthy(v);
+			if(v.t == Tnum)
+				hookint = int v.n;
+		}
 		runjobs();
 		rejections();
 		if(pgd.gen != gen) {
@@ -1514,6 +1536,7 @@ domnatives(): int
 	method(o, "shadowroots", 0, dn_shadowroots);
 	method(o, "select", 3, dn_select);
 	method(o, "parse", 3, dn_parse);
+	method(o, "fragment", 5, dn_fragment);
 	method(o, "parsedoc", 2, dn_parsedoc);
 	method(o, "charset", 0, dn_charset);
 	method(o, "encquery", 1, dn_encquery);
@@ -1873,8 +1896,8 @@ dn_create(nil: V, a, n: int, nil: V, nil: int): V
 		typeerr("no such kind of node");
 	ns := toint32(arg(a, n, 2));
 	x := pgd.create(kind, jsarg(a, n, 1), ns);
-	if(kind == Dom->Document)
-		pgd.nodes[x].name = "#document-fragment";
+	if(kind == Dom->Document && pgd.nodes[x].name != "#document")
+		pgd.nodes[x].name = "#document-fragment";	# (what is in it has no root: style.b's docroot)
 	return inum(x);
 }
 
@@ -1954,6 +1977,9 @@ dn_descendants(nil: V, a, n: int, nil: V, nil: int): V
 			if(what == "" || pgd.attr(m, "id") != what)
 				continue;
 			return inum(m);
+		"ids" =>	# (every one, where a page has several)
+			if(what == "" || pgd.attr(m, "id") != what)
+				continue;
 		"nameattr" =>
 			if(pgd.attr(m, "name") != what)
 				continue;
@@ -2114,19 +2140,33 @@ dn_parse(nil: V, a, n: int, nil: V, nil: int): V
 			v[2] = inum(copynode(src, b));
 		return objv(arrayof(v));
 	}
-	body := src.find(1, Dom->Tbody);
+	return kidsof(src, src.find(1, Dom->Tbody));
+}
+
+# copies of what node x of src has in it, an array of the top ones
+kidsof(src: ref Dom->Doc, x: int): V
+{
 	r: list of int;
 	k := 0;
-	if(body != 0) {
-		for(c := src.nodes[body].first; c != 0; c = src.nodes[c].next) {
+	if(x != 0)
+		for(c := src.nodes[x].first; c != 0; c = src.nodes[c].next) {
 			r = copynode(src, c) :: r;
 			k++;
 		}
-	}
 	v := array[k] of V;
 	for(; r != nil; r = tl r)
 		v[--k] = inum(hd r);
 	return objv(arrayof(v));
+}
+
+# markup as the content of an element: its name, namespace, html.m's
+# flags and its encoding attribute
+dn_fragment(nil: V, a, n: int, nil: V, nil: int): V
+{
+	src := pgh.fragment(pgh.id, jsarg(a, n, 0), jsarg(a, n, 1), toint32(arg(a, n, 2)), toint32(arg(a, n, 3)), jsarg(a, n, 4));
+	if(src == nil)
+		return objv(arrayof(array[0] of V));
+	return kidsof(src, src.nodes[1].first);
 }
 
 # a whole document, HTML or XML, read from markup: its node, not in the
@@ -2165,7 +2205,7 @@ dn_parsedoc(nil: V, a, n: int, nil: V, nil: int): V
 	src := pgh.parse(pgh.id, s, whole);
 	if(src == nil)
 		typeerr("the document cannot be read");
-	return objv(arrayof(array[] of {inum(copynode(src, 1)), bool(src.quirks == 1)}));
+	return objv(arrayof(array[] of {inum(copynode(src, 1)), bool(src.quirks == 1), inum(src.quirks)}));
 }
 
 # whether HTML has an entity of the name s

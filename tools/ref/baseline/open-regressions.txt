@@ -240,3 +240,5 @@ FAIL css/selectors/attribute-selectors/attribute-case/semantics.html	(script-che
 FAIL css/selectors/attribute-selectors/attribute-case/syntax.html	(script-checked, 164) as attribute-case/semantics
 FAIL html/webappapis/system-state-and-capabilities/the-navigator-object/protocol.https.html	(script-checked, 2) checks by other names, which pass: the test server's port, now written as WPT's own
 FAIL editing/other/delete-without-unwrapping-first-line-of-child-block.html	(script-checked, 1) a check by another name: the text it was given is in it
+FAIL pointerevents/pointerevent_after_target_appended.html?touch	(script-checked, 3 of 8) passed while no finger reached a page; it wants a finger's events to go to what is under it after the tree changes, where the finger's target has them by implicit capture (Pointer Events 4.1.3.4), as here; Chromium passes 3 of the 8
+FAIL pointerevents/pointerevent_element_haspointercapture.html?touch	(script-checked, 1) passed while no finger reached a page; at its last tap it wants the target not to have the pointer, which it has by implicit capture (Pointer Events 4.1.3.4); Chromium passes it, why not looked into

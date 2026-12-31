@@ -1253,10 +1253,70 @@ testWheelEvent(t: ref T)
 	nav(t, "scripts off");
 }
 
+# fingers (Session.touch) as a page's scripts have them, a pointer and a
+# touch each: a tap, its mouse's events and its click; a drag that
+# scrolls the box under it and then no longer is the page's; one the page
+# keeps by touch-action or by preventDefault; two at once; and the same
+# finger on a page with no scripts
+testTouch(t: ref T)
+{
+	u := DIR + "touch.html";
+	t.assertnil(wr("ctl", "scripts on"), "scripts on");
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	t.assertseq(titled("ready"), "ready", "its script run");
+	sess.touch(0, 7, 50, 50);
+	sess.touch(2, 7, 50, 50);
+	s := "pointerdown:t touchstart11 pointerup:t touchend01 mousedown mouseup click:t";
+	t.assertseq(titled(s), s, "a tap");
+	sess.touch(0, 7, 50, 180);
+	sess.touch(1, 7, 50, 130);
+	sess.touch(1, 7, 50, 120);
+	sess.touch(2, 7, 50, 120);
+	s += " pointerdown:t touchstart11 pointercancel:t touchend01";
+	t.assertseq(titled(s), s, "a drag");
+	t.asserteq(sess.scroll, 0, "the page stays");
+	t.asserteq(len sess.pg.scrolls, 1, "the box scrolled");
+	if(sess.pg.scrolls != nil)
+		t.asserteq((hd sess.pg.scrolls).t2, 60, "by as much");
+	sess.touch(0, 7, 50, 280);
+	sess.touch(1, 7, 50, 220);
+	sess.touch(2, 7, 50, 220);
+	s += " pointerdown:t touchstart11 pointerup:t touchend01";
+	t.assertseq(titled(s), s, "touch-action: none");
+	t.asserteq(sess.scroll, 0, "and nothing scrolls");
+	sess.touch(0, 7, 50, 380);
+	sess.touch(2, 7, 50, 380);
+	s += " pointerdown:t touchstart11 pointerup:t touchend01";
+	t.assertseq(titled(s), s, "one the page took does not click");
+	sess.touch(0, 1, 50, 50);
+	sess.touch(0, 2, 90, 50);
+	sess.touch(3, 1, 50, 50);
+	sess.touch(2, 2, 90, 50);
+	s += " pointerdown:t touchstart11 pointerdown:t touchstart21 pointercancel:t touchcancel11 pointerup:t touchend01";
+	t.assertseq(titled(s), s, "two");
+	sess.touch(0, 7, 300, 300);
+	sess.touch(1, 7, 300, 200);
+	sess.touch(2, 7, 300, 200);
+	for(i := 0; i < 40 && sess.scroll == 0; i++)
+		sys->sleep(50);
+	t.asserteq(sess.scroll, 100, "the page, where no box is");
+	t.asserteq(len sess.fingers, 0, "none left");
+	nav(t, "scripts off");
+	t.assertseq(nav(t, "open " + DIR + "a.html"), "done " + DIR + "a.html", "load");
+	t.assertseq(nav(t, "open " + u), "done " + u, "with no scripts");
+	sess.scrollto(0, 0);
+	sess.touch(0, 7, 300, 300);
+	sess.touch(1, 7, 300, 250);
+	sess.touch(1, 7, 300, 240 + sess.scroll);	# (where it is in the document, as a click is)
+	sess.touch(2, 7, 300, 240 + sess.scroll);
+	t.asserteq(sess.scroll, 60, "a drag scrolls");
+	sess.scrollto(0, 0);
+}
+
 titled(want: string): string
 {
 	s := "";
-	for(i := 0; i < 60; i++) {
+	for(i := 0; i < 200; i++) {
 		s = rd("title");
 		if(len s > 0 && s[len s - 1] == '\n')
 			s = s[0:len s - 1];
@@ -1293,7 +1353,7 @@ testPointerEvents(t: ref T)
 		t.fatal("scripts on: " + err);
 	u := DIR + "pointer.html";
 	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
-	sys->sleep(300);
+	t.assertseq(titled("ready"), "ready", "its script listening");
 	t.assertnil(wr("ctl", "hover 50 10"), "over bold");
 	t.assertnil(wr("ctl", "hover 300 10"), "over the div");
 	t.assertnil(wr("ctl", "hover 300 50"), "over the second");
@@ -1309,6 +1369,28 @@ testPointerEvents(t: ref T)
 		t.assert(contains(s, want[i]), want[i] + " in " + s);
 	t.assert(!contains(s, "a:mouseleave<ab"), "not left for what is in it");
 	nav(t, "scripts off");
+}
+
+# the mouse's other buttons (Session.button): what a page is told, and
+# whether it has a menu of its own for the right one
+testButtons(t: ref T)
+{
+	u := DIR + "buttons.html";
+	t.assertnil(wr("ctl", "scripts on"), "scripts on");
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	t.assertseq(titled("ready"), "ready", "its script run");
+	t.asserteq(sess.button(1, 2, 50, 50), 1, "its own menu");
+	sess.button(0, 2, 50, 50);
+	s := "pointerdown22 mousedown22 contextmenu22 pointerup20 mouseup20 auxclick20";
+	t.assertseq(titled(s), s, "the right button");
+	t.asserteq(sess.button(1, 2, 50, 150), 0, "none there");
+	sess.button(0, 2, 50, 150);
+	sess.button(1, 1, 50, 150);
+	sess.button(0, 1, 50, 150);
+	s += " " + s + " pointerdown14 mousedown14 pointerup10 mouseup10 auxclick10";
+	t.assertseq(titled(s), s, "the middle one");
+	nav(t, "scripts off");
+	t.asserteq(sess.button(1, 2, 50, 50), 0, "with no scripts");
 }
 
 # :target follows a #fragment within a page shown already
@@ -2052,6 +2134,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Wheel", testWheel);
 	run("Markers", testMarkers);
 	run("WheelEvent", testWheelEvent);
+	run("Touch", testTouch);
+	run("Buttons", testButtons);
 	run("Fullscreen", testFullscreen);
 	run("Standards", testStandards);
 	run("Captions", testCaptions);

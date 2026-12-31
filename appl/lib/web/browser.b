@@ -130,7 +130,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, nil, chan[1] of int, nil, 0, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0), 0, nil, nil, 0, "", 0, 0, nil, nil, 0, nil, nil, nil, nil, 0, nil, nil, nil, nil);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, nil, chan[1] of int, nil, 0, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0), 0, nil, nil, 0, "", 0, 0, nil, nil, 0, nil, nil, nil, nil, 0, nil, nil, nil, nil, nil);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -932,9 +932,9 @@ fetchpics(s: ref Session, g: int, pg: ref Pg, urls: list of string)
 # be, and no decoder can be loaded.  Counted in fetching already
 askpics(r: ref Realm, urls: list of string)
 {
-	for(n := 0; n < 500 && r.g == r.s.gen; n++)
+	for(n := 0; n < 500 && r.g == r.s.gen && (h := helperof(r)) != nil; n++)
 		alt {
-		r.reqs <-= ref Req.Pics(urls) =>
+		h.reqs <-= ref Req.Pics(r, urls) =>
 			return;
 		* =>
 			sys->sleep(10);
@@ -5342,8 +5342,10 @@ Req: adt {
 		node:	int;
 		url, ctype:	string;
 		body:	array of byte;
-	Sheets =>	# those the page is owed (Pg.bring)
+	Sheets =>	# those the page of realm who is owed (Pg.bring)
+		who:	ref Realm;
 	Pics =>	# images to fetch (askpics)
+		who:	ref Realm;
 		urls:	list of string;
 	Quit =>
 	}
@@ -5635,6 +5637,7 @@ startrealm(s: ref Session, g: int, pg: ref Pg)
 	r := newrealm(s, g, pg);
 	r.canvases = chan of ref Canvasreq;
 	r.top = r;
+	pg.later = 1;
 	realms = r :: realms;
 	unlockrealms();
 	# The page may have been left since it was shown.  Whoever left it
@@ -5996,7 +5999,7 @@ runjs(r: ref Realm): string
 	h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url), realmtree(r.pid),
 		hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
 		hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, hbbox, hcanvas,
-		hworker, r.parent != nil, jsshared, hmaysend, hhistory, hidna, hframe);
+		hworker, r.parent != nil, jsshared, hmaysend, hhistory, hidna, hframe, hfragment);
 	return pjs->page(h);
 }
 
@@ -6208,6 +6211,7 @@ dropealm(r: ref Realm)
 			r.done <-= 1;
 		return;
 	}
+	(r.pg.later, r.pg.owed) = (0, nil);	# (nobody is left to bring them)
 	alt {
 	r.reqs <-= ref Req.Quit =>
 		;
@@ -6492,9 +6496,9 @@ realmhelper(r: ref Realm)
 				}
 			}
 		Sheets =>
-			spawn bringsheets(r, r.pg);
+			spawn bringsheets(rq.who, rq.who.pg);
 		Pics =>
-			spawn latepics(s, r.g, r.pg, rq.urls);
+			spawn latepics(rq.who.s, rq.who.g, rq.who.pg, rq.urls);
 		Loaded =>
 			event(s, "loaded " + r.pg.url);
 		Navigate =>
@@ -6683,25 +6687,72 @@ laidout(r: ref Realm)
 	}
 	r.laidout = d.gen;
 	r.styled = d.gen;
+	owing(r);
 	if(r.s != nil && r.pg == r.s.pg) {
 		holdview(r.s);
 		resnap(r);
 	}
-	if(r.imaging) {
-		# images the page's scripts put in after its own were sent
-		# for (JSTOR's logo, in a header its script makes)
-		us: list of string;
-		{
-			us = unsent(r.pg, claim(r, r.pg.wanted()));
-		} exception e {
-		"*" =>
-			sys->fprint(sys->fildes(2), "charon: images after a script: %s\n", e);
-		}
-		if(us != nil) {
-			r.s.fetching++;	# (counted from here: load waits for it)
-			spawn askpics(r, us);
-		}
+	if(r.imaging)
+		wantpics(r);
+}
+
+# images the page's scripts put in after its own were sent for (JSTOR's
+# logo, in a header its script makes)
+wantpics(r: ref Realm)
+{
+	us: list of string;
+	{
+		us = unsent(r.pg, claim(r, r.pg.wanted()));
+	} exception e {
+	"*" =>
+		sys->fprint(sys->fildes(2), "charon: images after a script: %s\n", e);
 	}
+	if(us != nil) {
+		r.s.fetching++;	# (counted from here: load waits for it)
+		spawn askpics(r, us);
+	}
+}
+
+# the images a script put in a frame, asked for as soon as one is asked
+# about: nothing else looks at the frame until it is next drawn
+framepics(r: ref Realm)
+{
+	if(standin(r.s) != r)
+		return;
+	r.imaging = 1;
+	r.pg.lazy = 1 + hiddenframe(r.s);
+	if(r.pg.doc.gen != r.laidout)
+		laidout(r);
+	else
+		wantpics(r);
+}
+
+# whether the frame s is of is in what is display: none
+hiddenframe(s: ref Session): int
+{
+	p := s.parent;
+	if(p == nil || (r := realmof(p)) == nil || r.pg == nil)
+		return 0;
+	styled(r);
+	d := r.pg.doc;
+	c := r.pg.computed;
+	for(n := s.pnode; c != nil && n > 1 && n < len c.st && n < d.n; n = d.nodes[n].parent)
+		if(c.st[n] != nil && c.st[n].display == Style->Dnone)
+			return 1;
+	return 0;
+}
+
+# the realm whose helper (realmhelper) does what r, or a stand-in for a
+# frame's, asks of the network
+helperof(r: ref Realm): ref Realm
+{
+	s := r.s;
+	for(i := 0; i < 2*MAXDEPTH && s != nil; i++) {
+		if((h := realmof(s)) != nil)
+			return h;
+		s = s.parent;
+	}
+	return nil;
 }
 
 # the document's computed styles as it now is (the lock held)
@@ -6721,6 +6772,7 @@ styled(r: ref Realm)
 		sys->fprint(sys->fildes(2), "charon: styling after a script: %s\n", e);
 	}
 	r.styled = d.gen;
+	owing(r);
 }
 
 # The Host functions: they run on the realm's thread, in its namespace.
@@ -7188,8 +7240,13 @@ owing(r: ref Realm): int
 		return 0;
 	if(!pg.bringing) {
 		pg.bringing = 1;
+		h := helperof(r);
+		if(h == nil) {
+			pg.bringing = 0;
+			return 1;
+		}
 		alt {
-		r.reqs <-= ref Req.Sheets =>
+		h.reqs <-= ref Req.Sheets(r) =>
 			;
 		* =>
 			pg.bringing = 0;	# (asked again)
@@ -7245,6 +7302,7 @@ himage(id, n: int): (int, int, int)
 					return natural(pic, b.dens);
 				return (2, 0, 0);
 			}
+			framepics(r);
 			return (0, 0, 0);
 		}
 	d := r.pg.doc;
@@ -7264,6 +7322,8 @@ himage(id, n: int): (int, int, int)
 	}
 	if(failed)
 		return (2, 0, 0);
+	framepics(r);
+
 	return (0, 0, 0);
 }
 
@@ -8158,6 +8218,11 @@ hcomputed(id, n: int, prop: string): string
 		if(k1 < 0)
 			return "0";
 		return string r.pg.mixes(prop[len "\u0000mixes ":k0], prop[k0+1:k1], prop[k1+1:]);
+	}
+	if(prefix(prop, "\u0000had ")) {
+		if(!member(u := prop[5:], r.pg.had))
+			r.pg.had = u :: r.pg.had;
+		return "";
 	}
 	if(len prop > 4 && prop[0:4] == "\u0000px ") {	# a length of n's in pixels (svg.js), "" what is none
 		styled(r);
@@ -9384,7 +9449,7 @@ matchsels(r: ref Realm, n: int, a: array of ref Css->Sel, scope: int): int
 	if(d.nodes[n].kind != Dom->Element)
 		return 0;
 	for(i := 0; i < len a; i++)
-		if(style->match(d, n, a[i], r.pg.env, scope))
+		if(a[i].pseudo == nil && style->match(d, n, a[i], r.pg.env, scope))	# (a pseudo-element is no element)
 			return 1;
 	return 0;
 }
@@ -9452,6 +9517,16 @@ hparse(id: int, markup: string, whole: int): ref Doc
 		if(d.nodes[i] != nil && d.hasattr(i, "\u0000form"))
 			d.delattr(i, "\u0000form");
 	return d;
+}
+
+# markup as the content of an element of that name (html.m's parsefragment)
+hfragment(id: int, markup, name: string, ns, flags: int, enc: string): ref Doc
+{
+	r := realmbyid(id);
+	url := "";
+	if(r != nil)
+		url = r.pg.url;
+	return html->parsefragment(markup, url, name, ns, flags, enc);
 }
 
 hviewport(id: int): (int, int, int, int)
@@ -9635,6 +9710,115 @@ userscrolls(st: ref Style->St): int
 		st.overflowy == Style->Oauto || st.overflowy == Style->Oscroll);
 }
 
+Slop: con 15;	# CSS px a finger may stray and still tap
+
+Session.touch(s: self ref Session, how, id, x, y: int)
+{
+	(vx, vy) := (x - s.scrollx, y - s.scroll);
+	f: ref Finger;
+	rest: list of ref Finger;
+	for(l := s.fingers; l != nil; l = tl l)
+		if((hd l).id == id)
+			f = hd l;
+		else
+			rest = hd l :: rest;
+	if(how == 0) {
+		c := s;
+		(cx, cy) := (x, y);
+		for(i := 0; i < MAXDEPTH; i++) {
+			(fr, fx, fy) := inframe(c, cx, cy);
+			if(fr == nil)
+				break;
+			c.keyf = fr.s;
+			(c, cx, cy) = (fr.s, fx, fy);
+		}
+		n := elementat(c, c.nodeat(cx, cy));
+		f = ref Finger(id, c, n, cx - c.scrollx - vx, cy - c.scroll - vy, vx, vy, vx, vy, 0);
+		s.fingers = f :: rest;
+	}
+	if(f == nil)
+		return;
+	if(how == 2 || how == 3)
+		s.fingers = rest;
+	c := f.s;
+	slop := pxof(Slop);
+	if(vx - f.x > slop || f.x - vx > slop || vy - f.y > slop || f.y - vy > slop)
+		f.strayed = 1;
+	(cx, cy) := (vx + f.dx + c.scrollx, vy + f.dy + c.scroll);
+	act := 0;
+	if(hears(c) != nil) {
+		n := f.node;
+		if(how == 1 || how == 2)
+			n = elementat(c, c.nodeat(cx, cy));
+		reply := chan[1] of int;
+		act = ask(c, ref Event.Touch(n, cx, cy, how, id, reply), reply);
+	} else if(rest == nil)
+		case how {
+		1 =>
+			if(f.strayed)
+				act = 12;
+		2 =>
+			act = !f.strayed && f.lx == f.x && f.ly == f.y;
+		}
+	case how {
+	1 =>
+		if((act & 12) == 0) {
+			if(hears(c) != nil && !f.strayed)
+				return;
+			if(f.lx != f.x || f.ly != f.y)	# (scrolling, and this way it may not)
+				(f.lx, f.ly) = (vx, vy);
+			return;
+		}
+		(dx, dy) := (0, 0);
+		if(act & 4)
+			dx = f.lx - vx;
+		if(act & 8)
+			dy = f.ly - vy;
+		(f.lx, f.ly) = (vx, vy);
+		if(dx == 0 && dy == 0)
+			return;
+		# what it came down on is what scrolls, wherever it is now
+		for(;;) {
+			if(wheeled(c, f.node, f.x + f.dx + c.scrollx, f.y + f.dy + c.scroll, dx, dy) || panned(c, dx, dy) || c == s)
+				break;
+			f.node = c.pnode;	# (a frame at its end: what it is in)
+			c = c.parent;
+		}
+	2 =>
+		if(act & 1) {
+			c.hover(cx, cy);
+			c.press(cx, cy);
+			c.clickat(cx, cy);
+			c.press(-1, -1);
+			if(hears(c) != nil) {
+				reply := chan[1] of int;
+				ask(c, ref Event.Touch(0, 0, 0, 4, id, reply), reply);
+			}
+		}
+	}
+}
+
+Session.button(s: self ref Session, how, button, x, y: int): int
+{
+	(fr, fx, fy) := inframe(s, x, y);
+	if(fr != nil)
+		return fr.s.button(how, button, fx, fy);
+	if(hears(s) == nil)
+		return 0;
+	reply := chan[1] of int;
+	return ask(s, ref Event.Button(elementat(s, s.nodeat(x, y)), x, y, how, button, reply), reply);
+}
+
+elementat(s: ref Session, n: int): int
+{
+	if(s.pg == nil)
+		return 0;
+	d := s.pg.doc;
+	while(n > 0 && n < d.n && d.nodes[n].kind != Dom->Element)
+		n = d.nodes[n].parent;
+	return n;
+}
+
 Session.wheel(s: self ref Session, x, y, dx, dy: int): int
 {
 	(fr, fx, fy) := inframe(s, x, y);
@@ -9655,6 +9839,12 @@ Session.wheel(s: self ref Session, x, y, dx, dy: int): int
 		} else
 			spawn askfor(s, ref Event.Wheel(m, x, y, dx, dy, reply), reply);
 	}
+	return wheeled(s, n, x, y, dx, dy);
+}
+
+# what is at node n scrolled by dx, dy: 1, or 0 if it is for the page
+wheeled(s: ref Session, n, x, y, dx, dy: int): int
+{
 	if(!trylock(s, 200))
 		return 0;
 	pg := s.pg;

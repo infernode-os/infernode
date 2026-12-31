@@ -159,8 +159,12 @@ init(nil: ref Draw->Context, args: list of string)
 		}
 	args = arg->argv();
 	arg = nil;
+	missing := args;
+	bad := 0;
 
 	while((file := getdir())!=nil){
+		if(missing != nil)
+			missing = others(file.name, missing);
 		if(!file.skip){
 			if((args == nil || matched(file.name, args)) && !(keep && exists(file.name))){
 				if(verbose)
@@ -169,6 +173,7 @@ init(nil: ref Draw->Context, args: list of string)
 				ofile = sys->create(file.name, Sys->OWRITE, 8r666);
 				if(ofile==nil){
 					fprint(stderr, "gettar: cannot create %s: %r\n",file.name);
+					bad = 1;
 					file.skip = 1;
 				}
 			}else
@@ -207,6 +212,12 @@ init(nil: ref Draw->Context, args: list of string)
 				fprint(stderr,"gettar: cannot set mode/mtime %s %#o %ud: %r\n",file.name, file.mode, file.mtime);
 		}
 	}
+	for(; missing != nil; missing = tl missing){
+		fprint(stderr, "gettar: %s: not in the archive\n", hd missing);
+		bad = 1;
+	}
+	if(bad)
+		raise "fail:errors";
 }
 
 checkdir(name: string)
@@ -250,6 +261,16 @@ matched(n: string, names: list of string): int
 			return 1;
 	}
 	return 0;
+}
+
+# the names asked for that s is not one of
+others(s: string, names: list of string): list of string
+{
+	l: list of string;
+	for(; names != nil; names = tl names)
+		if(!prefix(hd names, s))
+			l = hd names :: l;
+	return l;
 }
 
 prefix(p: string, s: string): int

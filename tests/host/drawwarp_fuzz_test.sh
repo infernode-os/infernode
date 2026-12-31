@@ -13,14 +13,18 @@
 # bounds, the upscale flag on any matrix; then the same through windows
 # on a screen, covered, saved, warped onto and from one another; and
 # blue windows on a red screen warped into an image and onto themselves,
-# which must give nothing red (a window is read only inside the window).
+# which must give nothing red (a window is read only inside the window);
+# and windows again on screens of any channel format, as a client may make
+# (-x), which grinds memdraw's own reading and writing of pixels.
 #
 # It found, in the code as 9front has it: a destination whose clip does
 # not meet it drawn outside its pixels (rectclip's result unread), and
 # an inverted rectangle's negative width given to memmove; and undefined
 # shifts and multiplies, made defined; and a clear window read from its
 # screen's image, all of it (memlaffinewarp gave memaffinewarp the screen
-# with nothing to say which part was the window).
+# with nothing to say which part was the window).  With any screen: a
+# pixel of one, two or three bytes read as four, and written back so, past
+# the image at its last pixel (draw.c's readbyte and writebyte, #1357).
 #
 # DRAWWARP_FUZZ_N sets the warps a seed (default 100000; layers a tenth),
 # DRAWWARP_FUZZ_SEEDS the seeds (default 1 2 3).  Needs clang.
@@ -66,12 +70,12 @@ clang -fsanitize=address,undefined "$W"/*.o "$P/lib/libmemdraw.a" "$P/lib/libdra
 N=${DRAWWARP_FUZZ_N:-100000}
 rc=0
 for s in ${DRAWWARP_FUZZ_SEEDS:-1 2 3}; do
-	for mode in plain layers; do
-		if [ $mode = plain ]; then
-			out=$("$W/fuzz" -n "$N" -s "$s" 2>&1)
-		else
-			out=$("$W/fuzz" -l -n $((N/10)) -s "$s" 2>&1)
-		fi
+	for mode in plain layers anyscreen; do
+		case $mode in
+		plain)	out=$("$W/fuzz" -n "$N" -s "$s" 2>&1) ;;
+		layers)	out=$("$W/fuzz" -l -n $((N/10)) -s "$s" 2>&1) ;;
+		anyscreen)	out=$("$W/fuzz" -l -x -n $((N/5)) -s "$s" 2>&1) ;;
+		esac
 		st=$?
 		if [ $st = 0 ] && ! echo "$out" | grep -q 'runtime error\|ERROR: AddressSanitizer'; then
 			echo "PASS: seed $s, $mode: $(echo "$out" | tail -1)"

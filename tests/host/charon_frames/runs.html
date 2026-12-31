@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>a frame with scripts</title>
+<script>
+var said = [], n = 0, errors = [];
+let inner = 'let';
+const fixed = 'const';
+function counted() { return ++n; }
+function later(ms) { setTimeout(() => { waslate = 1; }, ms); }
+var typeofmine = typeof mine, thisis = this === window, sloppy = (function () { return this; })() === window;
+var where = location.href, parents = parent !== window && parent === top, missing, early, constant, fetched, clicked;
+leaked = 'here';
+try { nobodyhasthis; } catch (e) { missing = e.name; }
+try { below; } catch (e) { early = e.name; }
+let below = 1;
+try { fixed = 1; } catch (e) { constant = e.name; }
+var evaled = eval('var seven = 7; seven') + ' ' + (0, eval)('var inframe = "inframe"; window.inframe') + ' ' + Function('return seven')();
+onerror = (message) => { errors.push(message); return true; };
+onload = () => said.push('load');
+addEventListener('message', (e) => e.source.postMessage('answer to ' + e.data + ' from ' + (e.source === parent ? 'page' : 'nobody'), e.origin));
+</script>
+<script src="/runs.js?deferred" defer></script>
+<body>
+<button id=b onclick="clicked = this.id + (event.type === 'click' ? '' : '?')">b</button>
+<script>
+document.addEventListener('DOMContentLoaded', () => said.push('DOMContentLoaded'));
+document.write('<p id=w>written</p>');
+function lets() { return inner + ' ' + fixed; }
+const x = new XMLHttpRequest();
+x.open('GET', 'one', false);
+x.send();
+fetched = x.responseText.includes('one') ? 'one' : x.status;
+said.push('parsed');
+</script>
+<script src="/runs.js?external"></script>
+<script>throw new Error('its own');</script>

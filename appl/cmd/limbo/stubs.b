@@ -19,6 +19,8 @@ emit(globals: ref Decl)
 			}
 		}
 	}
+	if(errors)	# found by usetype: a type in error has no name to print
+		return;
 	if(emitstub){
 		adtstub(globals);
 		modstub(globals);

@@ -55,11 +55,15 @@ init(nil: ref Draw->Context, argv: list of string)
 	else
 		now = daytime->now();
 	if (nflag)
-		sys->print("%d\n", now);
+		s := string now;
 	else if (uflag)
-		sys->print("%s\n", daytime->text(daytime->gmt(now)));
+		s = daytime->text(daytime->gmt(now));
 	else
-		sys->print("%s\n", daytime->text(daytime->local(now)));
+		s = daytime->text(daytime->local(now));
+	if (sys->print("%s\n", s) < 0) {
+		sys->fprint(sys->fildes(2), "date: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 isnumeric(s: string): int

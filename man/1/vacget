@@ -84,7 +84,7 @@ an archive is stored as it is, readable for ever by whoever has the store.
 .BI -b " blocksize"
 Use blocks with
 .I blocksize
-bytes instead of the default 8192 byte blocks.  Only for vacput.
+bytes, from 512 to 57344, instead of the default 8192 byte blocks.  Only for vacput.
 .TP
 .BI -n " name"
 Use
@@ -122,3 +122,12 @@ Only for vacput.
 .IR ventikeys (8)
 .SH BUGS
 These tools need more testing.
+.PP
+.I Vacput
+of releases up to 0.12.1 kept only the last block of some files of over 1.3
+megabytes (a file of
+.I n
+blocks, where
+.IR n \-1
+is a multiple of 170, at the default block size) and said nothing.
+Such a file cannot be read back from an archive it made.

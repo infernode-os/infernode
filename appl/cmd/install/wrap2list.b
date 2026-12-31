@@ -166,6 +166,7 @@ addfiles(b: ref Bufio->Iobuf)
 		if(l != nil)
 			flist.add(hd l);
 	}
+	ckread(b);
 }
 
 subtractfiles(b: ref Bufio->Iobuf)
@@ -177,6 +178,15 @@ subtractfiles(b: ref Bufio->Iobuf)
 			s = s[0:len s-1];
 		if(s != nil)
 			flist.subtract(s);
+	}
+	ckread(b);
+}
+
+ckread(b: ref Bufio->Iobuf)
+{
+	if(b.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "wrap2list: read error: %r\n");
+		raise "fail:read error";
 	}
 }
 

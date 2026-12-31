@@ -8,10 +8,17 @@ static int	freeup(Font*);
 
 static Rune	norunes[1];	/* not L"": a wchar_t need not be a Rune */
 
+/*
+ * Up to max characters of *ss or *rr put in the font's cache, their places
+ * in cp.  Returns how many are there; *used is how many were taken from the
+ * text, which is more when the font has no glyph for some and nothing to
+ * show in their place (loadchar gave 0): those are stepped over.  A caller
+ * with a length counts *used against it, not what is returned.
+ */
 int
-cachechars(Font *f, char **ss, Rune **rr, ushort *cp, int max, int *wp, char **subfontname)
+cachechars(Font *f, char **ss, Rune **rr, ushort *cp, int max, int *wp, char **subfontname, int *used)
 {
-	int i, th, sh, h, ld, w, rw, wid, nc;
+	int i, n, th, sh, h, ld, w, rw, wid, nc;
 	char *sp;
 	Rune r, *rp, vr;
 	ulong a;
@@ -31,8 +38,11 @@ cachechars(Font *f, char **ss, Rune **rr, ushort *cp, int max, int *wp, char **s
 	 * one Rune for a hidden entry's every character, and its text
 	 * unterminated), and *rp past the max-th was a read past its end
 	 * (AddressSanitizer: stack-buffer-overflow, 4 bytes past a Rune).
+	 * It is the characters taken that are counted, not those cached: one
+	 * stepped over was not counted, and the loop went on past the end.
 	 */
-	for(i=0; i<max && (*sp || *rp); sp+=w, rp+=rw){
+	i = 0;
+	for(n=0; n<max && (*sp || *rp); sp+=w, rp+=rw, n++){
 		if(ss){
 			r = *(uchar*)sp;
 			if(r < Runeself)
@@ -107,6 +117,7 @@ cachechars(Font *f, char **ss, Rune **rr, ushort *cp, int max, int *wp, char **s
 	else
 		*rr = rp;
 	*wp = wid;
+	*used = n;
 	return i;
 }
 

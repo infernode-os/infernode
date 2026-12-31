@@ -177,7 +177,7 @@ vectors(const char *file)
 	FILE *fp;
 	int nf, set, k, lineno, n[8], i, j, nkat[2], pkl, skl, ctl, at[4];
 	uchar *d, *z, *ek, *ct, *K, *badct, *badK;
-	uchar *pk, *sk, *c, *b, ss[32], ss2[32], m[32], seed[64], g[64], g2[64], h[32];
+	uchar *pk, *sk, *c, *b, ss[32], ss2[32], m[32], seed[64], g[64], g2[64], h[32], h2[32];
 
 	fp = fopen(file, "r");
 	if(fp == nil){
@@ -252,6 +252,44 @@ vectors(const char *file)
 		check(memcmp(ss, g2, 32) == 0, "encaps's secret is not G(m || H(ek))[0:32]", set, lineno);
 		check(decaps(set, ss2, c, sk) == 0 && memcmp(ss, ss2, 32) == 0, "own ciphertext does not decapsulate", set, lineno);
 
+		/*
+		 * a ciphertext changed by one bit, anywhere, gives J(z || c') and
+		 * not the secret.  A low bit of a coefficient of u or v changed
+		 * still decrypts to m, so only the comparison with the
+		 * re-encryption refuses it: every byte of it must be compared
+		 * (the first and the last bytes among them).
+		 */
+		for(i = 0; i < ctl; i += (i < 2 || i >= ctl - 2) ? 1 : 61){
+			for(j = 0; j < 8; j += (i == 0 || i == ctl - 1) ? 1 : 7){
+				b = malloc(32 + ctl);
+				memmove(b, z, 32);
+				memmove(b + 32, c, ctl);
+				b[32 + i] ^= 1 << j;
+				shake256(b, 32 + ctl, h2, 32);
+				memset(ss2, 0, 32);
+				check(decaps(set, ss2, b + 32, sk) == 0 && memcmp(ss2, h2, 32) == 0 && memcmp(ss2, ss, 32) != 0,
+					"own ciphertext with one bit changed does not give J(z || c)", set, lineno);
+				free(b);
+			}
+			if(i > 1 && i < ctl - 2 && i + 61 >= ctl - 2)
+				i = ctl - 2 - 61;
+		}
+
+		/*
+		 * FIPS 203 7.2: coefficients just below q are a key.  3328 and
+		 * 3327 in every place, each way round: a check that reads a
+		 * coefficient's bits from the wrong place refuses these.
+		 */
+		for(i = 0; i < 4; i++){
+			b = malloc(pkl);
+			memmove(b, ek, pkl);
+			for(j = 0; j < 256*k; j++)
+				setcoef(b, j, i == 0 ? 3328 : i == 1 ? 3327 : (j + i) % 2 ? 3328 : 3327);
+			check(checkek(set, b) == 0 && encaps(set, c, ss2, b) == 0,
+				"an encapsulation key of coefficients just below q is refused", set, lineno);
+			free(b);
+		}
+
 		/* FIPS 203 7.2: an encapsulation key with a coefficient >= q */
 		at[0] = 0; at[1] = 1; at[2] = 255; at[3] = 256*k - 1;
 		for(i = 0; i < nelem(badcoef); i++)
@@ -268,10 +306,12 @@ vectors(const char *file)
 			}
 
 		/* FIPS 203 7.3: a decapsulation key whose H(ek) is not its ek's */
-		for(i = 0; i < 2; i++){
+		for(i = 0; i < 6; i++){
+			static const int where[] = { 7, 0, -1, 5, 0, 31 };	/* in ek (three), then in H(ek) */
 			b = malloc(skl);
 			memmove(b, sk, skl);
-			b[384*k + (i ? pkl + 5 : 7)] ^= 0x10;
+			j = where[i] < 0 ? pkl - 1 : where[i];
+			b[384*k + (i >= 3 ? pkl : 0) + j] ^= 0x10;
 			memset(ss, 0xA5, 32);
 			check(decaps(set, ss, ct, b) == -1 && checkdk(set, b) == -1,
 				"a decapsulation key with ek or H(ek) changed is accepted", set, lineno);

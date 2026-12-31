@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>the scripts of a page's frames, run as the page's own are</title>
+<pre id=out></pre>
+<div id=box></div>
+<script>
+// OTHER is another site's address (site.py puts it here)
+const lines = [];
+const ok = (is, what, got) => lines.push((is ? 'PASS: ' : 'FAIL: ') + what + (is || got === undefined ? '' : ': got ' + got));
+const eq = (a, b, what) => ok(a === b, what, a === b ? '' : String(a) + ', want ' + String(b));
+const loaded = (f) => new Promise((done) => { f.addEventListener('load', () => done(), {once: true}); setTimeout(() => done('late'), 8000); });
+const threw = (f) => { try { f(); return 'nothing'; } catch (e) { return e.name; } };
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+async function frame(set) {
+	const f = document.createElement('iframe');
+	f.width = 200; f.height = 100;
+	for (const k in set)
+		f.setAttribute(k, set[k]);
+	const l = loaded(f);
+	box.append(f);
+	await l;
+	return f;
+}
+var mine = 'the page\'s';
+const errors = [];
+addEventListener('error', (e) => errors.push(e.message));
+
+(async () => {
+	let f = await frame({src: '/runs'}), w = f.contentWindow;
+	eq(w.said.join(), 'parsed,external,deferred,DOMContentLoaded,load', 'a frame\'s scripts run in their order, and its events come');
+	eq(w.counted(), 1, 'its functions are called by the page');
+	eq(w.counted(), 2, '... with its own variables');
+	eq(w.n, 2, '... seen on its window');
+	eq(w.hidden, undefined, 'its let is not a property of its window');
+	eq(w.lets(), 'let const', '... and is its later scripts\'');
+	eq(w.typeofmine, 'undefined', 'the page\'s variables are not its own');
+	eq(mine + typeof said, 'the page\'sundefined', '... nor its the page\'s');
+	eq(w.leaked, 'here', 'what it assigns undeclared is its window\'s');
+	eq(typeof leaked, 'undefined', '... and not the page\'s');
+	ok(w.thisis && w.sloppy, 'this is its window, at its scripts\' top and in a sloppy function');
+	eq(w.where, new URL('/runs', location).href, 'its location is its own');
+	eq(w.parents, true, 'its parent is the page');
+	eq(w.evaled, '7 inframe 7', 'eval, direct and not, and Function are of its global');
+	eq(w.constant, 'TypeError', 'its const is one');
+	eq(w.early, 'ReferenceError', 'a let is not there before its declaration');
+	eq(w.missing, 'ReferenceError', 'a name nobody has is an error');
+	eq(w.fetched, 'one', 'what it fetches is by its own address');
+	eq(w.document.getElementById('w').textContent, 'written', 'what document.write says goes where its script is');
+	w.document.getElementById('b').click();
+	eq(w.clicked, 'b', 'a handler\'s attribute is run with its names');
+	eq(w.errors.join(), 'Uncaught Error: its own', 'its faults are told to it');
+	eq(errors.length, 0, '... and not to the page');
+
+	const got = new Promise((done) => addEventListener('message', done, {once: true}));
+	w.postMessage('ask', '*');
+	const m = await got;
+	eq(m.data, 'answer to ask from page', 'a message goes there and its answer back');
+	ok(m.source === w && m.origin === location.origin, '... each with its window and origin');
+
+	const s = w.document.createElement('script');
+	s.textContent = 'var added = typeof counted';
+	w.document.body.append(s);
+	eq(w.added, 'function', 'a script put in it runs there');
+
+	w.setTimeout('ticked = 1', 0);
+	w.later(200);
+	await wait(50);
+	eq(w.ticked, 1, 'a timer\'s string is its code');
+	f.remove();
+	await wait(300);
+	eq(w.waslate, undefined, 'its timers end with it');
+
+	f = await frame({srcdoc: '<script>var x = document.URL<\/script>'});
+	eq(f.contentWindow.x, 'about:srcdoc', 'a srcdoc\'s scripts run');
+	f = await frame({});
+	f.contentDocument.write('<body><script>var y = parent.mine<\/script>');
+	const written = loaded(f);
+	f.contentDocument.close();
+	eq(f.contentWindow.y, mine, 'and those of a page a script wrote');
+	await written;
+	const l = loaded(f);
+	f.src = '/runs';
+	await l;
+	eq(f.contentWindow.y, undefined, 'a frame gone elsewhere has a new global');
+	eq(f.contentWindow.counted(), 1, '... with that page\'s');
+
+	f = await frame({src: '/runs', sandbox: 'allow-same-origin'});
+	eq(f.contentWindow.said, undefined, 'a sandbox that does not allow scripts has none run');
+	eq(f.contentDocument.getElementById('b').textContent, 'b', '... though its document is had');
+	f = await frame({src: '/runscsp'});
+	eq(f.contentWindow.said, undefined, 'nor has a page with a policy of its own');
+	window.reached = 0;
+	f = await frame({src: OTHER + '/runsup'});
+	eq(threw(() => f.contentWindow.document), 'SecurityError', 'another site\'s frame is not reached');
+	f = await frame({src: 'data:text/html,<script>parent.reached = 1<\/script>'});
+	f = await frame({src: '/runsup', sandbox: 'allow-scripts'});
+	f = await frame({src: '/hop?' + OTHER + '/runsup'});
+	eq(window.reached, 0, '... and its scripts, a data: page\'s, a sandboxed one\'s and one\'s sent there do not run');
+	f = await frame({src: '/runsup'});
+	eq(window.reached, 1, 'the page\'s own site\'s does');
+})().catch((e) => ok(false, 'the tests ended', e + '\n' + e.stack)).finally(() => {
+	lines.push('END');
+	out.textContent = lines.join('\n');
+});
+</script>

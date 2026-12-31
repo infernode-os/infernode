@@ -65,6 +65,11 @@ Glyph: adt {
 	bits:   array of byte;  # packed bits, MSB first, ceil(bbw/8) bytes/row × bbh rows
 };
 
+# The most a subfont's table can hold: a glyph's place in the strip is
+# 16 bits, its top and bottom 8.
+MAXW: con 65535;
+MAXH: con 255;
+
 # Global font metrics set by parsebdf
 fontascent:  int;
 fontdescent: int;
@@ -142,6 +147,11 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:metrics";
 	}
 
+	if(height > MAXH) {
+		sys->fprint(stderr, "bdf2subfont: height %d is more than a subfont's %d\n", height, MAXH);
+		raise "fail:toobig";
+	}
+
 	n := end - start + 1;   # number of code points in this block
 
 	# Count glyphs actually found in range (diagnostic only)
@@ -169,6 +179,11 @@ init(nil: ref Draw->Context, args: list of string)
 			xpos[i+1] = xpos[i];
 	}
 	stripw := xpos[n];
+	if(stripw > MAXW) {
+		sys->fprint(stderr, "bdf2subfont: the glyphs are %d pixels wide together, and a subfont's at most %d: use a smaller range\n",
+			stripw, MAXW);
+		raise "fail:toobig";
+	}
 	if(stripw <= 0)
 		stripw = 1;   # image must have non-zero width
 
@@ -283,8 +298,13 @@ parsebdf(inp: ref Iobuf, start, end: int): array of ref Glyph
 
 	for(;;) {
 		s := inp.gets('\n');
-		if(s == nil)
+		if(s == nil){
+			if(inp.flush() == Bufio->ERROR){
+				sys->fprint(sys->fildes(2), "bdf2subfont: read error: %r\n");
+				raise "fail:read error";
+			}
 			break;
+		}
 
 		s = trimright(s);
 		if(len s == 0)
@@ -335,6 +355,10 @@ parsebdf(inp: ref Iobuf, start, end: int): array of ref Glyph
 					cur.bbh = int f[1];
 					cur.bbx = int f[2];
 					cur.bby = int f[3];
+					if(cur.bbw < 0 || cur.bbh < 0 || cur.bbw > MAXW || cur.bbh > MAXH) {
+						sys->fprint(stderr, "bdf2subfont: glyph %d: bad BBX %s\n", cur.enc, rest);
+						raise "fail:format";
+					}
 					if(cur.bbw > 0 && cur.bbh > 0) {
 						gbpr   := (cur.bbw + 7) / 8;
 						cur.bits = array[cur.bbh * gbpr] of { * => byte 0 };

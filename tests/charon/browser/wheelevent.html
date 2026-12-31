@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<title>wheel events</title>
+<style>html{scroll-snap-type:y mandatory} body{margin:0;height:3000px} #a,#b{height:100px} #t{position:absolute;top:400px;height:300px;width:9px;scroll-snap-align:start} #o{position:absolute;top:0;height:9px;width:9px;scroll-snap-align:start}</style>
+<div id=a></div><div id=b></div><div id=o></div><div id=t></div>
+<a id=l href=#t style="position:absolute;top:210px;left:0;width:50px;height:20px;background:lime"></a>
+<script>
+const said = [];
+const say = (s) => document.title = (said.push(s), said.join(' '));
+a.addEventListener('wheel', (e) => { say('a' + e.deltaY + e.cancelable); e.preventDefault(); });
+addEventListener('wheel', (e) => { e.preventDefault(); say('w' + e.deltaY + e.defaultPrevented); });
+document.title = 'ready';
+addEventListener('hashchange', () => say(location.hash));
+</script>

@@ -1,5 +1,6 @@
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 static void encode(uchar*, u32int*, ulong);
 
@@ -13,6 +14,7 @@ extern void _sha1block(uchar*, ulong, u32int*);
 SHA1state*
 sha1(uchar *p, ulong len, uchar *digest, SHA1state *s)
 {
+	DITON;
 	uchar buf[128];
 	u32int x[16];
 	int i;
@@ -52,11 +54,12 @@ sha1(uchar *p, ulong len, uchar *digest, SHA1state *s)
 		i = 64 - s->blen;
 		if(len < i)
 			i = len;
-		if(i != 0)
+		if(i != 0){	/* (p may be nil otherwise) */
 			memmove(s->buf + s->blen, p, i);
+			p += i;
+		}
 		len -= i;
 		s->blen += i;
-		p += i;
 		if(s->blen == 64){
 			_sha1block(s->buf, s->blen, s->state);
 			s->len += s->blen;

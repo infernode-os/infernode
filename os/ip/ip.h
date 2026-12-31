@@ -258,7 +258,7 @@ struct Ipifc
 
 	uchar	mac[MAClen];	/* MAC address */
 
-	Iplifc	*lifc;		/* logical interfaces on this physical one */
+	Iplifc	*lifc;		/* logical interfaces on this physical one; changed under rwl and routelock both, read under either */
 
 	ulong	in, out;	/* message statistics */
 	ulong	inerr, outerr;	/* ... */
@@ -559,6 +559,7 @@ extern void	v4addroute(Fs *f, char *tag, uchar *a, uchar *mask, uchar *gate, int
 extern void	v6addroute(Fs *f, char *tag, uchar *a, uchar *mask, uchar *gate, int type);
 extern void	v4delroute(Fs *f, uchar *a, uchar *mask, int dolock);
 extern void	v6delroute(Fs *f, uchar *a, uchar *mask, int dolock);
+extern RWlock	routelock;	/* taken after an Ipifc's rwl; nobody holding it waits for one */
 extern Route*	v4lookup(Fs *f, uchar *a, Conv *c);
 extern Route*	v6lookup(Fs *f, uchar *a, Conv *c);
 extern long	routeread(Fs *f, char*, ulong, int);
@@ -656,6 +657,7 @@ extern Medium	tripmedium;
 extern Medium*	ipfindmedium(char *name);
 extern void	addipmedium(Medium *med);
 extern int	ipforme(Fs*, uchar *addr);
+extern int	ipself(Fs*, uchar *addr);
 extern int	iptentative(Fs*, uchar *addr);
 extern int	ipisbm(uchar *);
 extern int	ipismulticast(uchar *);

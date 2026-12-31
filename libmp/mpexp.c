@@ -1,4 +1,5 @@
 #include "os.h"
+#include <dit.h>
 #include <mp.h>
 #include "dat.h"
 
@@ -20,7 +21,14 @@
 //    one such product, with no division (it was mpmod, whose time is
 //    the base's and the modulus's: DSA's nonce is a base, k^(q-2));
 //  - R^2 mod m is made by doubling and squaring under the same masks
-//    (it was a division by the modulus).
+//    (it was a division by the modulus);
+//  - the work is done modulo c*m, c 64 bits of no pattern, and only
+//    the result brought below m.  Diffie-Hellman's primes (RFC 3526,
+//    RFC 7919) begin and end with 64 ones, so modulo m itself 1 and the
+//    first powers of 2 are, in Montgomery form, numbers with a limb of
+//    0 or nearly; and a Cortex-A53 multiplies by a number whose upper
+//    half is 0 a cycle faster.  On a Raspberry Pi Zero 2 W the time told
+//    how many of the exponent's windows were 0.
 //
 // What may branch is public: the lengths of all three, and a base that
 // is negative or longer than the modulus, which is reduced with mpmod.
@@ -78,6 +86,11 @@ bitmask(limb bit)
 	return barrier((limb)0 - bit);
 }
 
+// the product; tests/host/mpexp counts what it is given
+#ifndef MUL
+#define	MUL(a, b)	((dlimb)(a)*(b))
+#endif
+
 typedef struct Mont Mont;
 struct Mont {
 	int	n;	// limbs
@@ -106,16 +119,16 @@ montmul(Mont *M, limb *r, limb *a, limb *b)
 		t[j] = 0;
 	for(i = 0; i < n; i++){
 		bi = b[i];
-		p = (dlimb)a[0]*bi + t[0];
+		p = MUL(a[0], bi) + t[0];
 		c1 = (limb)(p >> Lbits);
 		lo = (limb)p;
 		q = lo*M->minv;
-		p = (dlimb)q*m[0] + lo;
+		p = MUL(q, m[0]) + lo;
 		c2 = (limb)(p >> Lbits);
 		for(j = 1; j < n; j++){
-			p = (dlimb)a[j]*bi + t[j] + c1;
+			p = MUL(a[j], bi) + t[j] + c1;
 			c1 = (limb)(p >> Lbits);
-			p = (dlimb)q*m[j] + (limb)p + c2;
+			p = MUL(q, m[j]) + (limb)p + c2;
 			c2 = (limb)(p >> Lbits);
 			t[j-1] = (limb)p;
 		}
@@ -274,14 +287,25 @@ montsub(Mont *M, limb *r, limb *a, limb *b)
 	}
 }
 
+// -1/m mod 2^Lbits
+static void
+montinv(Mont *M)
+{
+	limb inv;
+	int i;
+
+	// by Newton's iteration; m*m = 1 mod 8
+	inv = M->m[0];
+	for(i = 3; i < Lbits; i *= 2)
+		inv *= 2 - M->m[0]*inv;
+	M->minv = 0 - inv;
+}
+
 // the modulus (odd, more than 1, normalized) in n limbs, which may be
 // more than it needs, and -1/m mod 2^Lbits
 static void
 montinit(Mont *M, mpint *m, int n, limb *mem)
 {
-	limb inv;
-	int i;
-
 	M->n = n;
 	M->nm = ((vlong)m->top*Dbits + Lbits-1)/Lbits;
 	if(M->nm > n)
@@ -292,15 +316,40 @@ montinit(Mont *M, mpint *m, int n, limb *mem)
 	M->t = mem + n;
 	M->u = M->t + n+1;
 	tolimbs(m, M->m, n);
-	// by Newton's iteration; m*m = 1 mod 8
-	inv = M->m[0];
-	for(i = 3; i < Lbits; i *= 2)
-		inv *= 2 - M->m[0]*inv;
-	M->minv = 0 - inv;
+	montinv(M);
+}
+
+// M's modulus made c times what it is, which its limbs have room for.
+// nm stays: 2^(Lbits*(nm-1)) is less than the greater modulus too
+static void
+montscale(Mont *M, limb c)
+{
+	limb h;
+	dlimb p;
+	int i;
+
+	h = 0;
+	for(i = 0; i < M->n; i++){
+		p = (dlimb)M->m[i]*c + h;
+		M->m[i] = (limb)p;
+		h = (limb)(p >> Lbits);
+	}
+	montinv(M);
 }
 
 enum {
 	Montlimbs=	2,	// limbs montinit takes beside 3 for each of the modulus's
+	Nscale=	64/Lbits,
+};
+
+// odd, their product c in expwork's c*m: 64 bits, as many as the ones
+// that Diffie-Hellman's primes begin and end with
+static limb scale[Nscale] = {
+#if defined(__SIZEOF_INT128__) && !defined(MPEXP32)
+	0x9e3779b97f4a7c15ULL
+#else
+	0x9e3779b9, 0x7f4a7c15
+#endif
 };
 
 // rr = R^2 mod m, R = 2^(Lbits*n), with no division by m.
@@ -382,17 +431,18 @@ montexp(Mont *M, limb *acc, limb *x, limb *one, mpint *e, int nbits, int w, limb
 static int
 expwork(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 {
-	Mont M;
+	Mont M, N;
 	mpint *tb;
 	limb *mem, *tab, *acc, *x, *rr, *one;
-	int n, w, nent, nbits, i, r;
+	int n, nm, w, nent, nbits, i, r;
 	ulong nmem;
 
 	if(m->top == 1 && m->p[0] == 1){
 		mpassign(mpzero, res);
 		return 0;
 	}
-	n = (mpsignif(m) + Lbits-1)/Lbits;
+	nm = (mpsignif(m) + Lbits-1)/Lbits;
+	n = nm+Nscale;	// c*m
 	// the table's size is an int's worth, asked first
 	mpsizebits(0, (vlong)2*n*Lbits + Dbits, "mpexp");
 
@@ -404,7 +454,7 @@ expwork(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 	// a raise for want of memory leaves nothing of this function's
 	// behind (libmp has no handler to free it): room in the result,
 	// then the base reduced if it must be, then the limbs.
-	mpreserve(res, n*Lbits);
+	mpreserve(res, nm*Lbits);
 	tb = nil;
 	if(b->sign < 0 || (vlong)b->top*Dbits > (vlong)n*Lbits){
 		tb = mptrynew(mpsizebits((vlong)b->top+2, 0, "mpexp"));
@@ -414,14 +464,17 @@ expwork(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 		}
 		b = tb;
 	}
-	nmem = (ulong)n*(nent+7) + Montlimbs;
+	nmem = (ulong)n*(nent+10) + 2*Montlimbs;
 	mem = mallocz(sizeof(limb)*nmem, 1);
 	if(mem == nil){
 		mpfree(tb);
 		sysfatal("mpexp: no memory");
 	}
 	montinit(&M, m, n, mem);
-	rr = mem + 3*n + Montlimbs;
+	for(i = 0; i < Nscale; i++)
+		montscale(&M, scale[i]);
+	montinit(&N, m, n, mem + 3*n + Montlimbs);
+	rr = mem + 2*(3*n + Montlimbs);
 	one = rr + n;
 	x = one + n;
 	acc = x + n;
@@ -431,19 +484,19 @@ expwork(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 	for(i = 0; i < n; i++)
 		acc[i] = 0;
 	acc[0] = 1;
-	montmul(&M, one, rr, acc);		// R mod m
+	montmul(&M, one, rr, acc);		// R mod c*m
 	tolimbs(b, x, n);
-	montmul(&M, x, x, rr);			// bR mod m, whatever b below R
+	montmul(&M, x, x, rr);			// bR mod c*m, whatever b below R
 	mpfree(tb);
 
 	r = montexp(&M, acc, x, one, e, nbits, w, tab, x, stop);
 	if(r == 0){
-		// out of Montgomery form
+		// out of Montgomery form, and below m
 		for(i = 0; i < n; i++)
 			x[i] = 0;
 		x[0] = 1;
-		montmul(&M, acc, acc, x);
-		fromlimbs(acc, n, res);
+		montmul(&N, acc, acc, x);
+		fromlimbs(acc, nm, res);
 	}
 
 	wipe(mem, nmem);
@@ -498,6 +551,7 @@ static int	crtwork(mpint*, mpint*, mpint*, mpint*, mpint*, mpint*, mpint*);
 int
 mpexpcrt(mpint *x, mpint *p, mpint *q, mpint *kp, mpint *kq, mpint *c2, mpint *res)
 {
+	DITON;
 	int (*volatile f)(mpint*, mpint*, mpint*, mpint*, mpint*, mpint*, mpint*) = crtwork;
 	int r;
 
@@ -629,6 +683,7 @@ static void	muladdwork(mpint*, mpint*, mpint*, mpint*, mpint*);
 void
 mpmuladdmod(mpint *a, mpint *b, mpint *c, mpint *m, mpint *res)
 {
+	DITON;
 	void (*volatile f)(mpint*, mpint*, mpint*, mpint*, mpint*) = muladdwork;
 
 	f(a, b, c, m, res);
@@ -831,6 +886,7 @@ Nomem:
 int
 mpexpstop(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 {
+	DITON;
 	// a negative base took the general path, whose time is the
 	// exponent's: it is reduced and keeps the exponent's protection
 	if(m != nil && m->sign > 0 && m->top > 0 && (m->p[0] & 1) != 0
@@ -843,5 +899,6 @@ mpexpstop(mpint *b, mpint *e, mpint *m, mpint *res, int (*stop)(void))
 void
 mpexp(mpint *b, mpint *e, mpint *m, mpint *res)
 {
+	DITON;
 	mpexpstop(b, e, m, res, nil);
 }

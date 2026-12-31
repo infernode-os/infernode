@@ -544,12 +544,12 @@ s_cmd(t: ref Text, cp: ref Cmd): int
 		op = sel[0].q1;
 		if(--n>0)
 			continue;
-		nrp++;
-		orp := rp;
-		rp = array[nrp] of Rangeset;
-		rp[0: ] = orp[0:nrp-1];
-		rp[nrp-1] = copysel(sel);
-		orp = nil;
+		if(nrp == len rp){	# twice as large: a copy for each match froze a large file
+			orp := rp;
+			rp = array[2*nrp+16] of Rangeset;
+			rp[0: ] = orp;
+		}
+		rp[nrp++] = copysel(sel);
 	}
 	rbuf = stralloc(BUFSIZE);
 	buf = allocstring(0);
@@ -927,12 +927,12 @@ looper(f: ref File, cp: ref Cmd, xy: int)
 			}
 		}
 		op = sel[0].q1;
-		nrp++;
-		orp := rp;
-		rp = array[nrp] of Range;
-		rp[0: ] = orp[0: nrp-1];
-		rp[nrp-1] = tr;
-		orp = nil;
+		if(nrp == len rp){	# twice as large: a copy for each match froze a large file
+			orp := rp;
+			rp = array[2*nrp+16] of Range;
+			rp[0: ] = orp;
+		}
+		rp[nrp++] = tr;
 	}
 	loopcmd(f, cp.cmd, rp, nrp);
 	rp = nil;
@@ -967,12 +967,12 @@ linelooper(f: ref File, cp: ref Cmd)
 		if(linesel.q1 > linesel.q0)
 			if(linesel.q0>=a3.r.q1 && linesel.q1>a3.r.q1){
 				a3.r = linesel;
-				nrp++;
-				orp := rp;
-				rp = array[nrp] of Range;
-				rp[0: ] = orp[0: nrp-1];
-				rp[nrp-1] = linesel;
-				orp = nil;
+				if(nrp == len rp){	# twice as large: a copy for each match froze a large file
+					orp := rp;
+					rp = array[2*nrp+16] of Range;
+					rp[0: ] = orp;
+				}
+				rp[nrp++] = linesel;
 				continue;
 			}
 		break;

@@ -286,6 +286,9 @@ serve(flags: int, addrc: chan of string)
 	(lok, nc) := sys->listen(c);
 	if(lok < 0)
 		return;
+	# its own descriptors: 0 was the test's too, which so held the
+	# connection open once logind had hung up
+	sys->pctl(Sys->FORKFD, nil);
 	dfd := sys->open(nc.dir+"/data", Sys->ORDWR);
 	if(dfd == nil)
 		return;
@@ -499,11 +502,16 @@ testIdle(t: ref T)
 {
 	sys->remove("/keydb/loginfail");
 	base := loginds();
-	logindargs = "-i" :: "2" :: "-n" :: string (base+2) :: nil;
+	# the two are given a minute, so that they are still there when the
+	# third begins however slow the machine: at two seconds and then at
+	# six, macOS CI on an Intel Mac had them hung up on before it did
+	logindargs = "-i" :: "60" :: "-n" :: string (base+2) :: nil;
 	a1 := logind(t);
 	a2 := logind(t);
 	a3 := logind(t);
 	a4 := logind(t);
+	logindargs = "-i" :: "2" :: "-n" :: string (base+2) :: nil;
+	a5 := logind(t);
 	logindargs = nil;
 
 	# two clients that connect and then say nothing more
@@ -517,17 +525,23 @@ testIdle(t: ref T)
 	(c3, e3) := begin(a3, User, Aesgcm, nil);
 	t.assert(c3 == nil && contains(e3, "busy"), "a third login while two wait is told the service is busy: " + e3);
 
-	# and the two are hung up on when they have said nothing for two seconds
+	# one of them goes; a client that says nothing for its two seconds is
+	# hung up on
+	c1 = nil;
+	for(i := 0; i < 300 && loginds() > base+1; i++)
+		sys->sleep(100);
+	(c5, e5) := begin(a5, User, Aesgcm, nil);
+	if(c5 == nil)
+		t.fatal("a login once one has gone: " + e5);
 	t0 := sys->millisec();
-	(b, e) := getbytes(c1.c.dfd);
+	(b, e) := getbytes(c5.c.dfd);
 	ms := sys->millisec() - t0;
 	t.assert(b == nil && e != "no answer", sys->sprint("a client that says nothing is hung up on (%s, after %d ms)", e, ms));
-	t.assert(ms < 6000, "within a few seconds, not five minutes");
-	(b, e) = getbytes(c2.c.dfd);
-	t.assert(b == nil && e != "no answer", "and the other: " + e);
+	t.assert(ms < 12000, "within a few seconds, not five minutes");
 
-	# after which there is room again
-	for(i := 0; i < 50 && loginds() > base; i++)
+	# after which, the other gone too, there is room again
+	c2 = nil;
+	for(i = 0; i < 300 && loginds() > base; i++)
 		sys->sleep(100);
 	t.asserteq(loginds(), base, "their loginds are gone");
 	sys->remove("/keydb/loginfail");

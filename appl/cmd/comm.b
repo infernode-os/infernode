@@ -86,7 +86,10 @@ init(nil: ref Draw->Context, args: list of string)
 wr(str: string, n: int)
 {
 	if(cols & (1<<(n-1)))
-		sys->print("%s%s", ldr[n-1], str);
+		if(sys->print("%s%s", ldr[n-1], str) < 0){
+			sys->fprint(sys->fildes(2), "comm: write error: %r\n");
+			raise "fail:write error";
+		}
 }
 
 copy(ibuf: ref Iobuf, lbuf: string, n: int)
@@ -101,6 +104,10 @@ copy(ibuf: ref Iobuf, lbuf: string, n: int)
 getline(b: ref Iobuf): string
 {
 	s := b.gets('\n');
+	if(s == nil && b.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "comm: read error: %r\n");
+		raise "fail:read error";
+	}
 	if(s != nil && s[len s-1] != '\n')
 		s[len s] = '\n';
 	return s;

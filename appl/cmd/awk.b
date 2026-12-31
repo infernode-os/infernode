@@ -3976,7 +3976,10 @@ builtin(id: int, args: list of ref Node): Val
 		name := tostr(eval(hd args));
 		for(l := outputs; l != nil; l = tl l)
 			if((hd l).name == name) {
-				(hd l).b.flush();
+				if((hd l).b.flush() < 0 && (hd l).kind != RPIPE) {
+					lost();
+					return mknum(-1.0);
+				}
 				return mknum(0.0);
 			}
 		return mknum(-1.0);
@@ -4353,8 +4356,8 @@ closestream(name: string): int
 
 closeout(o: ref Out): int
 {
-	if(o.b.flush() < 0)
-		;
+	if(o.b.flush() < 0 && o.kind != RPIPE)
+		lost();
 	if(o.kind == RNONE)
 		return 0;
 	o.b.close();
@@ -4366,14 +4369,27 @@ closeout(o: ref Out): int
 
 flushall()
 {
-	stdout.flush();
+	if(stdout.flush() < 0)
+		lost();
 	for(l := outputs; l != nil; l = tl l)
-		(hd l).b.flush();
+		if((hd l).b.flush() < 0 && (hd l).kind != RPIPE)
+			lost();
+}
+
+# output that could not be written, to a file or the standard output:
+# the program goes on, and awk fails at its end
+nlost := 0;
+
+lost()
+{
+	if(nlost++ == 0)
+		sys->fprint(stderr, "awk: write error: %r\n");
 }
 
 closeall()
 {
-	stdout.flush();
+	if(stdout.flush() < 0)
+		lost();
 	for(l := outputs; l != nil; l = tl l)
 		closeout(hd l);
 	outputs = nil;
@@ -4413,8 +4429,17 @@ print(x: ref Node.Print)
 		o.b.flush();
 }
 
-# the next record from i, or nil
+# the next record from i, or nil at its end; a file that cannot be read has
+# not ended, and what it held is not to be passed off as less
 readrec(i: ref In): (string, int)
+{
+	(s, ok) := nextrec(i);
+	if(!ok && i.b != nil && i.b.flush() == Bufio->ERROR)
+		fatal(sys->sprint("error reading %s: %r", i.name));
+	return (s, ok);
+}
+
+nextrec(i: ref In): (string, int)
 {
 	if(i.b == nil)
 		return (nil, 0);
@@ -4865,6 +4890,8 @@ Opts:
 	closeall();
 	if(exitcode != 0)
 		raise "fail:" + string exitcode;
+	if(nlost)
+		raise "fail:write error";
 }
 
 closequiet()
@@ -4906,5 +4933,7 @@ readprog(f: string): string
 	s := "";
 	while((t := b.gets('\n')) != nil)
 		s += t;
+	if(b.flush() == Bufio->ERROR)
+		fatal(sys->sprint("error reading %s: %r", f));
 	return s;
 }

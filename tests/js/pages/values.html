@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html><head><title>loading</title>
+<style>
+body { margin: 0; font: 16px "Go Mono", monospace }
+#box { width: 200px; height: 50px }
+#p::before { content: "ab"; display: block; width: 50%; height: 10px }
+#sizer { width: 32px; height: 32px }
+</style></head><body>
+<!-- images as a page's scripts see them, computed values and animations
+     part way, selectors, dataset, events made; js_dom_test.sh -->
+<p>a paragraph, for there to be something painted</p>
+<div id="box"></div>
+<div id="p" style="width: 100px"></div>
+<textarea id="ta" style="field-sizing: content; padding: 0; border: 0">abcdefghij</textarea>
+<script>
+const $ = (id) => document.getElementById(id), box = $('box'), results = [];
+let fails = 0;
+function check(what, got, want) {
+	const ok = JSON.stringify(got) === JSON.stringify(want);
+	results.push(ok);
+	if (!ok) {
+		fails++;
+		console.log('FAIL ' + what + ': ' + JSON.stringify(got) + ', not ' + JSON.stringify(want));
+	}
+}
+const thrown = (f) => { try { f(); } catch (e) { return e.name; } return ''; };
+const comp = (p, v) => { box.style.cssText = `${p}: ${v}`; const s = getComputedStyle(box).getPropertyValue(p); box.style.cssText = ''; return s; };
+const said = (p, v) => { box.style.cssText = `${p}: ${v}`; const s = box.style.getPropertyValue(p); box.style.cssText = ''; return s; };
+const pic = (w, h) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="red"/></svg>`);
+(async () => {
+	check('computed', [comp('opacity', 'calc(50% * 1.2)'), comp('scale', '50%'), comp('transform', 'translate(1px, 2px) scale(2)')], ['0.6', '0.5', 'matrix(2, 0, 0, 2, 1, 2)']);
+	check('grid', [said('grid', 'auto-flow / 10px 20px'), said('grid-template', '"a b" 10px / 1fr 2fr')], ['none / 10px 20px', '"a b" 10px / 1fr 2fr']);
+	box.style.cssText = 'color: red; all: initial; width: 5px';
+	check('all takes what is before it', [box.style.color, box.style.width], ['initial', '5px']);
+	box.style.cssText = '';
+	check("a pseudo-element's", [getComputedStyle($('p'), '::before').width, getComputedStyle($('p'), 'before').width, getComputedStyle($('p'), '::nothing').width], ['50px', '100px', '']);
+	check('selectors', ['::column:hover', '::column::before', '::before::column'].map((s) => thrown(() => document.querySelector(s))), ['SyntaxError', 'SyntaxError', '']);
+	box.style.marginLeft = '20px';
+	const a = box.animate([{marginLeft: '0px'}, {marginLeft: '10px'}], {duration: 100, composite: 'accumulate'});
+	a.pause();
+	a.currentTime = 50;
+	check('an animation adding up', getComputedStyle(box).marginLeft, '25px');
+	a.cancel();
+	box.style.cssText = '';
+	const f = box.animate({transform: ['skewX(0deg)', 'skewX(40deg)']}, {duration: 100});
+	f.pause();
+	f.currentTime = 50;
+	check('part way through a list', getComputedStyle(box).transform, 'matrix(1, 0, 0.36397, 1, 0, 0)');
+	f.cancel();
+	box.dataset.fooBar = 1;
+	check('dataset', [box.getAttribute('data-foo-bar'), box.dataset['foo-bar'], thrown(() => { box.dataset['a-b'] = 1; }), box.dataset instanceof DOMStringMap], ['1', null, 'SyntaxError', true]);
+	const e = new ToggleEvent('x', {oldState: 'open', newState: 'closed', cancelable: true});
+	check('an event made', [e.oldState, e.newState, e.cancelable, e.isTrusted, thrown(() => new ToggleEvent())], ['open', 'closed', true, false, 'TypeError']);
+	check('a control as wide as its text', $('ta').getBoundingClientRect().width > 70, true);
+	const i = new Image();
+	check('no image yet', [i.complete, i.naturalWidth, i.currentSrc], [true, 0, '']);
+	i.src = pic(30, 20);
+	check('one coming', i.complete, false);
+	await i.decode();
+	check('come', [i.complete, i.naturalWidth, i.naturalHeight], [true, 30, 20]);
+	check('one that is none', await (i.src = 'data:image/png,x', i.decode()).catch((x) => x.name), 'EncodingError');
+	const j = new Image();
+	j.srcset = pic(30, 20) + ' 2x';
+	await j.decode();
+	check('one of twice the density', [j.naturalWidth, j.naturalHeight], [15, 10]);
+	const k = new Image();
+	k.sizes = '10px';
+	k.srcset = pic(10, 10) + ' 10w, ' + pic(99, 99) + ' 99w';
+	await k.decode();
+	check('chosen by its width', k.currentSrc === pic(10, 10), true);
+	await (async () => {
+		// what is scrolled, and what that drives
+		const frame = () => new Promise((r) => requestAnimationFrame(r));
+		const made = (html) => { const d = document.createElement('div'); d.innerHTML = html; document.body.append(d); return d.firstElementChild; };
+		const g = made('<div style="display:grid;height:300px"><div style="overflow:scroll;height:100%"><p style="height:900px;margin:0"></p></div></div>');
+		check('a row no taller than its grid', g.firstElementChild.offsetHeight, 300);
+		const z = made('<div style="zoom:2;position:relative"><p style="position:absolute;top:10px;left:5px;width:20px;height:30px;margin:0"></p></div>').firstElementChild;
+		check('its own pixels, zoomed', [z.offsetTop, z.offsetLeft, z.offsetWidth, z.offsetHeight], [10, 5, 20, 30]);
+		made('<style>@keyframes going { from { opacity: 0.5 } to { opacity: 1 } }' +
+			'#sc { overflow: scroll; height: 100px; width: 100px } #tr { height: 20px; margin: 300px 0; timeline-trigger: --tr view() contain; animation: going 9s both; animation-trigger: --tr play-forwards reset }</style>');
+		const sc = made('<div id=sc><div id=tr></div></div>'), a = sc.firstElementChild.getAnimations()[0];
+		check('awaiting its trigger', [a.playState, a.currentTime, getComputedStyle(sc.firstElementChild).opacity], ['paused', 0, '0.5']);
+		sc.scrollTop = 260;
+		await frame(), await frame();
+		check('tripped', a.playState, 'running');
+		sc.scrollTop = 0;
+		await frame(), await frame();
+		check('and out of its range', [a.playState, a.currentTime], ['paused', 0]);
+		const two = made('<p style="margin:0">x</p>'), by = (p) => two.animate(p, {timeline: new ScrollTimeline({source: sc})});
+		const both = [by({opacity: [0, 1]}), by({left: ['0px', '10px']})];
+		sc.scrollTop = 260;
+		await frame(), await frame();
+		check('two that one scroller drives', both.map((x) => Math.round(x.overallProgress * 100)), [50, 50]);
+		const seen = [], o = two.animate({color: 'red'}, 10);
+		o.onfinish = () => seen.push('finish');
+		o.oncancel = () => seen.push('cancel');
+		await o.ready;
+		(o.finish(), o.cancel());
+		requestAnimationFrame(() => { Promise.resolve().then(() => seen.push('microtask')); });
+		requestAnimationFrame(() => seen.push('frame'));
+		await frame(), await frame();
+		check('no maximum below nothing', getComputedStyle(made('<p style="max-width:-1%;max-height:-1px"></p>')).maxWidth, 'none');
+		check('told in order', seen, ['finish', 'cancel', 'microtask', 'frame']);
+	})();
+	await (async () => {	// what a script asks of the document
+		const d = document.createElement('div');
+		d.hidden = 'UNTIL-FOUND';
+		const was = [d.getAttribute('hidden'), d.hidden];
+		d.hidden = 0;
+		check('hidden', [...was, d.hidden, d.hasAttribute('hidden')], ['until-found', 'until-found', false, false]);
+		check('when it was changed', /^\d\d\/\d\d\/\d{4} \d\d:\d\d:\d\d$/.test(document.lastModified), true);
+		d.append('a', 'b', document.createElement('i'), 'c');
+		check('the text beside it', [d.firstChild.wholeText, d.lastChild.wholeText], ['ab', 'c']);
+		check('nodes as an array goes through them', [d.childNodes[Symbol.iterator] === [].values, [...d.childNodes].length], [true, 4]);
+		d.title = '<&>"';
+		check('markup', d.cloneNode().outerHTML, '<div title="&lt;&amp;&gt;&quot;"></div>');
+		const x = new DOMParser().parseFromString('<a:b xmlns:a="u:"><a:C id="t"/></a:b>', 'text/xml');
+		check('by its name without its prefix', [x.querySelector('C').id, x.querySelector('c')], ['t', null]);
+		check('the window stays as it is', [Reflect.setPrototypeOf(window, {}), Reflect.preventExtensions(window), String(Object.getPrototypeOf(Window.prototype))],
+			[false, false, '[object WindowProperties]']);
+		d.innerHTML = '<form><select><option></option></select></form>';
+		const f = d.firstChild;
+		check("an option's form", f.querySelector('option').form === f, true);
+		await new Promise((r) => setTimeout(r, 50));
+		check('when it was painted', performance.getEntriesByType('paint').map((p) => p.name), ['first-paint', 'first-contentful-paint']);
+	})();
+	await (async () => {	// a canvas as a JPEG file
+		const c = document.createElement('canvas');
+		(c.width = 40, c.height = 30);
+		const g = c.getContext('2d');
+		(g.fillStyle = '#f00', g.fillRect(0, 0, 20, 30));
+		(g.fillStyle = 'rgb(0 255 0 / 0.5)', g.fillRect(20, 0, 20, 30));
+		const b = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.95)), u = new Uint8Array(await b.arrayBuffer());
+		check('a JPEG', [b.type, u[0], u[1], c.toDataURL('image/jpeg').slice(0, 23), c.toDataURL('image/jpg').slice(0, 22)],
+			['image/jpeg', 255, 216, 'data:image/jpeg;base64,', 'data:image/png;base64,']);
+		const i = new Image();
+		i.src = c.toDataURL('IMAGE/JPEG', 1);
+		await i.decode();
+		g.clearRect(0, 0, 40, 30);
+		g.drawImage(i, 0, 0);
+		const near = (x, want) => [...g.getImageData(x, 15, 1, 1).data].every((v, k) => Math.abs(v - want[k]) < 9);
+		check('its colours, over black', [i.naturalWidth, near(8, [255, 0, 0, 255]), near(32, [0, 128, 0, 255])], [40, true, true]);
+	})();
+	await (async () => {	// what observes sizes and what shows is told of each change
+		const s = document.createElement('div'), d = document.createElement('div'), sizes = [], seen = [];
+		s.style.cssText = 'width: 100px; height: 50px; overflow: hidden; margin-left: 8px';
+		s.innerHTML = '<div style="height: 80px"></div>';
+		d.style.cssText = 'width: 30px; height: 20px; padding: 2px; writing-mode: vertical-rl';
+		s.append(d);
+		document.body.prepend(s);
+		const turn = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(ok))));
+		const ro = new ResizeObserver((l) => { for (const e of l) sizes.push([e.contentRect.width, e.contentRect.x, e.contentBoxSize[0].inlineSize, e.borderBoxSize[0].blockSize]); });
+		const io = new IntersectionObserver((l) => { for (const e of l) seen.push([e.isIntersecting, e.intersectionRatio, e.rootBounds.height]); }, {root: s, threshold: [0, 0.5], rootMargin: '0px 0px 10%'});
+		ro.observe(d);
+		io.observe(d);
+		await turn();
+		d.style.width = '40px';
+		s.scrollTop = 47;
+		await turn();
+		s.scrollTop = 0;
+		await turn();
+		check('sizes told of', sizes, [[30, 2, 20, 34], [40, 2, 20, 44]]);
+		check('what shows told of', seen, [[false, 0, 55], [true, 22 / 24, 55], [false, 0, 55]]);
+		ro.disconnect();
+		io.disconnect();
+		s.remove();
+		check("a margin's", [new IntersectionObserver(() => 0, {rootMargin: '1in 5%'}).rootMargin, thrown(() => new IntersectionObserver(() => 0, {rootMargin: '1em'}))], ['96px 5% 96px 5%', 'SyntaxError']);
+		const was = window.onresize, f = () => 1;
+		document.body.onresize = f;
+		check("the body's handlers the window's", window.onresize === f, true);
+		window.onresize = was;
+		const every = Uint8Array.from({length: 256}, (x, k) => k), text = '\0é😀';
+		check('bytes', [atob(btoa(String.fromCharCode(...every))) === String.fromCharCode(...every), thrown(() => btoa('Ā')), await new Blob([text, every]).slice(1, 9).text(),
+			new Uint8Array(await new Blob(['a', every]).arrayBuffer())[256]], [true, 'InvalidCharacterError', 'é😀\0\x01', 255]);
+	})();
+})().catch((e) => { fails++; console.log('FAIL threw ' + e + '\n' + (e && e.stack)); }).then(() => {
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+});
+</script></body></html>

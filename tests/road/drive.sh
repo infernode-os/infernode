@@ -36,6 +36,8 @@ cat /mnt/road/marks > $d/marks.a
 for c in 'center 99 0' 'width 5' 'bogus' 'unmark nosuch' 'follow sideways' 'units furlongs' {
 	sh -c 'echo '^$"c^' > /mnt/road/ctl' >[2] $d/err.^`{echo $c | sed 's/ .*//'}
 }
+# taken, this width had the map draw its grid for ever
+sh -c 'echo width 100000000000 > /mnt/road/ctl' >[2] $d/err.wide
 
 echo center -33.8600 151.2100 > /mnt/road/ctl
 cat /mnt/road/view > $d/view.b

@@ -15,7 +15,9 @@
  *    P + P and P + -P all go through the same instructions), so no branch
  *    depends on a point.
  *  - Scalar multiplication is a fixed 4-bit window over every bit of the
- *    scalar, its table entry chosen by scanning all 16 entries under masks.
+ *    scalar, its table entry chosen by scanning all the entries under masks.
+ *  - No digit is 0 and the identity is never added or doubled (recode):
+ *    some cores multiply by a 0 limb faster (Cortex-A53).
  *  - Inversion is Fermat's (a^(m-2)), its exponent public.
  *  - Every mask made from a bit goes through bitmask(), whose barrier hides
  *    from the compiler that it is 0 or all ones: clang otherwise turns a
@@ -32,11 +34,13 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 #include "uint128.h"
 
 enum {
 	MAXLIMB = 6,	/* 384 bits */
 	WBITS = 4,	/* window width */
+	NODD = 1<<(WBITS-1),	/* odd digits of one sign: 1, 3 ... 15 */
 };
 
 typedef u64int limb;
@@ -401,14 +405,6 @@ struct Pt {
 	felem	z;
 };
 
-static void
-ptidentity(const Curve *C, Pt *r)
-{
-	fzero(r->x, C->p.n);
-	mone(&C->p, r->y);
-	fzero(r->z, C->p.n);
-}
-
 /*
  * r = a + b, complete (RCB16 Algorithm 4, a = -3); bm is b in the
  * Montgomery domain.  r may be a or b.
@@ -515,9 +511,69 @@ ptdouble(const Curve *C, Pt *r, const Pt *a, const limb *bm)
 	fcopy(r->z, Z3, F->n);
 }
 
+/*
+ * k as 2*nbytes signed digits, every one odd: digit i, from the least
+ * significant, is 2u - 15, u the four bits of the result at that place.
+ * They add up to
+ *	2U - (16^(2*nbytes) - 1), so for an odd k  U = (k + 16^(2*nbytes) - 1)/2
+ * which is k >> 1 with the top bit set.  An even k is taken as the
+ * order less k, and all ones returned: the product is to be negated.
+ *
+ * The digits were k's own.  A 0 digit added the identity, (0:1:0), and
+ * the sum was the identity until the first that was not: the same
+ * instructions, but multiplying zeros.  On a Cortex-A53 (Raspberry Pi 3,
+ * Zero 2 W) that is faster, and the time of a product told how many
+ * digits of the scalar were 0 and how many of them led: a P-384 product
+ * by 1 took 4.4% less than one by a random number.  Now no digit is 0
+ * and every product begins with a multiple of the point.
+ */
+static limb
+recode(const Curve *C, uchar *u, const uchar *k)
+{
+	felem a, b;
+	limb even;
+	int i, n;
+
+	n = C->q.n;
+	bytestof(a, k, n);
+	freduce(&C->q, a, a);	/* k < 2^(8 nbytes) < 2q */
+	fsubb(b, C->q.m, a, n);
+	even = bitmask((a[0] & 1) ^ 1);
+	fselect(a, even, b, a, n);
+	for(i = 0; i < n-1; i++)
+		a[i] = a[i]>>1 | a[i+1]<<63;
+	a[n-1] = a[n-1]>>1 | (limb)1<<63;
+	ftobytes(u, a, n);
+	secureZero(a, sizeof a);
+	secureZero(b, sizeof b);
+	return even;
+}
+
+/* the sign of the digit 2u - 15 (all ones if it is negative), and in *w which odd multiple: (|digit|-1)/2 */
+static limb
+digit(int u, int *w)
+{
+	limb neg;
+
+	neg = bitmask((u >> 3 & 1) ^ 1);
+	*w = (u ^ (int)(neg & 0xF)) & 7;
+	return neg;
+}
+
+/* y = -y where mask is all ones */
+static void
+fnegate(const Mont *M, limb *y, limb mask)
+{
+	felem z, t;
+
+	fzero(z, M->n);
+	msub(M, t, z, y);
+	fselect(y, mask, t, y, M->n);
+}
+
 /* r = tab[w], reading every entry */
 static void
-ptselect(const Curve *C, Pt *r, const Pt tab[1<<WBITS], int w)
+ptselect(const Curve *C, Pt *r, const Pt tab[NODD], int w)
 {
 	limb mask, d;
 	int i, j, n;
@@ -526,7 +582,7 @@ ptselect(const Curve *C, Pt *r, const Pt tab[1<<WBITS], int w)
 	fzero(r->x, n);
 	fzero(r->y, n);
 	fzero(r->z, n);
-	for(i = 0; i < (1<<WBITS); i++){
+	for(i = 0; i < NODD; i++){
 		d = (limb)(i ^ w);
 		mask = bitmask((d - 1) >> 63);	/* all ones iff d == 0 */
 		for(j = 0; j < n; j++){
@@ -538,35 +594,45 @@ ptselect(const Curve *C, Pt *r, const Pt tab[1<<WBITS], int w)
 }
 
 /*
- * r = k * a, k nbytes big-endian: a fixed 4-bit window, all
- * 2*nbytes digits of k, each one's multiple of a added (the identity's for
- * a 0 digit) after four doublings.
+ * r = k * a, k nbytes big-endian: a fixed 4-bit window, all 2*nbytes
+ * digits of k (recode), each one's multiple of a added after four
+ * doublings.  tab is a, 3a, 5a ... 15a.
  */
 static void
 ptmul(const Curve *C, Pt *r, const uchar *k, const Pt *a)
 {
-	Pt tab[1<<WBITS], acc, t;
+	Pt tab[NODD], acc, t;
 	felem bm;
+	uchar u[48];
+	limb neg, even;
 	int i, j, w;
 
 	mto(&C->p, bm, C->b);
-	ptidentity(C, &tab[0]);
-	tab[1] = *a;
-	for(i = 2; i < (1<<WBITS); i++){
-		if(i & 1)
-			ptadd(C, &tab[i], &tab[i-1], a, bm);
-		else
-			ptdouble(C, &tab[i], &tab[i/2], bm);
-	}
-	ptidentity(C, &acc);
+	/*
+	 * a's Z is 1, whose limbs are mostly 0, and the other entries' are
+	 * not: a scaled by its own y is the same point with none that is
+	 * unlike theirs
+	 */
+	mmul(&C->p, tab[0].x, a->x, a->y);
+	mmul(&C->p, tab[0].y, a->y, a->y);
+	mmul(&C->p, tab[0].z, a->z, a->y);
+	ptdouble(C, &t, &tab[0], bm);
+	for(i = 1; i < NODD; i++)
+		ptadd(C, &tab[i], &tab[i-1], &t, bm);
+	even = recode(C, u, k);
 	for(i = 0; i < 2*C->nbytes; i++){
-		if(i != 0)
-			for(j = 0; j < WBITS; j++)
-				ptdouble(C, &acc, &acc, bm);
-		w = (k[i/2] >> (i & 1 ? 0 : 4)) & 0xF;
+		neg = digit((u[i/2] >> (i & 1 ? 0 : 4)) & 0xF, &w);
 		ptselect(C, &t, tab, w);
+		if(i == 0){
+			acc = t;	/* the first digit's u has the top bit set: positive */
+			continue;
+		}
+		fnegate(&C->p, t.y, neg);
+		for(j = 0; j < WBITS; j++)
+			ptdouble(C, &acc, &acc, bm);
 		ptadd(C, &acc, &acc, &t, bm);
 	}
+	fnegate(&C->p, acc.y, even);
 	*r = acc;
 	/*
 	 * multiples of the point by the scalar's digits: cleared by
@@ -577,18 +643,19 @@ ptmul(const Curve *C, Pt *r, const uchar *k, const Pt *a)
 	secureZero(tab, sizeof tab);
 	secureZero(&t, sizeof t);
 	secureZero(&acc, sizeof acc);
+	secureZero(u, sizeof u);
 }
 
 /*
  * r = k * G, k nbytes big-endian: the base point's multiples are
  * constants, so nearly all the doublings of ptmul are done already.
- * k is 2*nbytes four-bit digits, k = sum d[i] 16^i, and table t of
- * eccbase.h holds d * 16^(COMBD*t) * G for each digit d but 0.  Taking
+ * k is 2*nbytes odd digits (recode), k = sum d[i] 16^i, and table t of
+ * eccbase.h holds d * 16^(COMBD*t) * G for d = 1, 3 ... 15.  Taking
  * the digits COMBD apart together,
  *	k = sum over j < COMBD of 16^j * (sum over t of d[COMBD*t + j] * 16^(COMBD*t) * G)
  * which is, from the top j down, four doublings and then one addition
- * for each table: 28 doublings and 96 additions for P-384, where ptmul
- * has 380 and 110.  (The method is Lim and Lee's comb, with windows
+ * for each table: 28 doublings and 95 additions for P-384, where ptmul
+ * has 381 and 102.  (The method is Lim and Lee's comb, with windows
  * for teeth; crypto-notes' note 000002 is where the measurements that
  * chose it are.)  Key generation and signing are this, and
  * verification's half that is on the base point; they were ptmul on
@@ -597,11 +664,12 @@ ptmul(const Curve *C, Pt *r, const uchar *k, const Pt *a)
  * is verified in two thirds (x86-64).
  *
  * As in ptmul every digit's entry is read whatever the digit, each
- * addition is the complete one, and a 0 digit adds the identity.
+ * addition is the complete one, and the first digit's entry is what the
+ * sum begins with.
  */
 enum { COMBD = 8 };
 
-/* r = the table's entry for digit w (1..15), or the identity for 0 */
+/* r = the table's entry w, (2w+1) times its point: (x : y : 1) */
 static void
 gselect(const Curve *C, Pt *r, const limb *tab, int w, const limb *one)
 {
@@ -611,7 +679,7 @@ gselect(const Curve *C, Pt *r, const limb *tab, int w, const limb *one)
 	n = C->p.n;
 	fzero(r->x, n);
 	fzero(r->y, n);
-	for(i = 1; i < 16; i++){
+	for(i = 0; i < NODD; i++){
 		d = (limb)(i ^ w);
 		mask = bitmask((d - 1) >> 63);	/* all ones iff d == 0 */
 		for(j = 0; j < n; j++){
@@ -620,13 +688,7 @@ gselect(const Curve *C, Pt *r, const limb *tab, int w, const limb *one)
 		}
 		tab += 2*n;
 	}
-	/* w == 0: (0 : 1 : 0); otherwise (x : y : 1) */
-	d = (limb)w;
-	mask = bitmask((d - 1) >> 63);
-	for(j = 0; j < n; j++){
-		r->y[j] |= one[j] & mask;
-		r->z[j] = one[j] & ~mask;
-	}
+	fcopy(r->z, one, n);
 }
 
 static void
@@ -634,13 +696,15 @@ ptbasemul(const Curve *C, Pt *r, const uchar *k)
 {
 	Pt acc, t;
 	felem bm, one;
+	uchar u[48];
+	limb neg, even;
 	int i, j, q, n, ntab, w;
 
 	n = C->p.n;
 	ntab = 2*C->nbytes / COMBD;
 	mto(&C->p, bm, C->b);
 	mone(&C->p, one);
-	ptidentity(C, &acc);
+	even = recode(C, u, k);
 	for(j = COMBD-1; j >= 0; j--){
 		if(j != COMBD-1)
 			for(i = 0; i < 4; i++)
@@ -648,14 +712,20 @@ ptbasemul(const Curve *C, Pt *r, const uchar *k)
 		for(q = 0; q < ntab; q++){
 			/* digit COMBD*q + j, counted from the least significant */
 			i = COMBD*q + j;
-			w = (k[C->nbytes-1 - i/2] >> (i & 1 ? 4 : 0)) & 0xF;
-			gselect(C, &t, C->gtab + q*15*2*n, w, one);
-			ptadd(C, &acc, &acc, &t, bm);
+			neg = digit((u[C->nbytes-1 - i/2] >> (i & 1 ? 4 : 0)) & 0xF, &w);
+			gselect(C, &t, C->gtab + q*NODD*2*n, w, one);
+			fnegate(&C->p, t.y, neg);
+			if(j == COMBD-1 && q == 0)
+				acc = t;
+			else
+				ptadd(C, &acc, &acc, &t, bm);
 		}
 	}
+	fnegate(&C->p, acc.y, even);
 	*r = acc;
 	secureZero(&t, sizeof t);
 	secureZero(&acc, sizeof acc);
+	secureZero(u, sizeof u);
 }
 
 /*
@@ -806,7 +876,7 @@ ecdsasignrnd(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, i
 	const Mont *Q;
 	Noncestate ns;
 	uchar k[48], xb[48], hb[48];
-	felem e, d, r, s, km, t;
+	felem e, d, r, s, km, t, du, u;
 	Pt R;
 	int i, rv;
 
@@ -824,7 +894,6 @@ ecdsasignrnd(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, i
 	ftobytes(xb, d, Q->n);
 	ftobytes(hb, e, Q->n);
 	noncestart(&ns, noncehlen(8*C->nbytes), xb, C->nbytes, hb, C->nbytes, (uchar*)rnd, nrnd);
-	mto(Q, d, d);
 	mto(Q, e, e);
 	rv = -1;
 	for(i = 0; i < 100; i++){
@@ -845,11 +914,21 @@ ecdsasignrnd(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, i
 			continue;
 		ftobytes(sig, r, Q->n);
 
-		/* s = k^-1 (e + r d) mod n */
+		/*
+		 * s = k^-1 (e + r d) mod n, r d as r (d-u) + r u, where u is
+		 * k^-1's limbs: a key with limbs of 0, as it is or in the
+		 * Montgomery domain (1/2 is), is multiplied faster on a
+		 * Cortex-A53, and d-u and u are like any other number
+		 */
 		mto(Q, km, km);
 		minv(Q, km, km);
 		mto(Q, t, r);
-		mmul(Q, t, t, d);
+		msub(Q, du, d, km);
+		mto(Q, du, du);
+		mmul(Q, du, du, t);
+		mto(Q, u, km);
+		mmul(Q, u, u, t);
+		madd(Q, t, du, u);
 		madd(Q, t, t, e);
 		mmul(Q, s, km, t);
 		mfrom(Q, s, s);
@@ -865,6 +944,8 @@ ecdsasignrnd(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash, i
 	secureZero(hb, sizeof hb);
 	secureZero(km, sizeof km);
 	secureZero(d, sizeof d);
+	secureZero(du, sizeof du);
+	secureZero(u, sizeof u);
 	secureZero(t, sizeof t);
 	secureZero(&R, sizeof R);
 	return rv;
@@ -971,18 +1052,21 @@ ecdsasignclear(const Curve *C, uchar *sig, const uchar *priv, const uchar *hash,
 int
 p256_keygen(uchar priv[32], ECpoint *pub)
 {
+	DITON;
 	return keygenclear(&P256, priv, pub->x, pub->y);
 }
 
 int
 p256_ecdh(uchar shared[32], uchar priv[32], ECpoint *peerpub)
 {
+	DITON;
 	return ecdhclear(&P256, shared, priv, peerpub->x, peerpub->y);
 }
 
 int
 p256_ecdsa_sign(uchar sig[64], uchar priv[32], uchar *hash, int hashlen)
 {
+	DITON;
 	return ecdsasignclear(&P256, sig, priv, hash, hashlen);
 }
 
@@ -995,18 +1079,21 @@ p256_ecdsa_verify(uchar sig[64], ECpoint *pub, uchar *hash, int hashlen)
 int
 p384_keygen(uchar priv[48], ECpoint384 *pub)
 {
+	DITON;
 	return keygenclear(&P384, priv, pub->x, pub->y);
 }
 
 int
 p384_ecdh(uchar shared[48], uchar priv[48], ECpoint384 *peerpub)
 {
+	DITON;
 	return ecdhclear(&P384, shared, priv, peerpub->x, peerpub->y);
 }
 
 int
 p384_ecdsa_sign(uchar sig[96], uchar priv[48], uchar *hash, int hashlen)
 {
+	DITON;
 	return ecdsasignclear(&P384, sig, priv, hash, hashlen);
 }
 

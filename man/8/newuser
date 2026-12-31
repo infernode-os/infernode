@@ -34,6 +34,12 @@ and what it saved,
 .BR Downloads ;
 the agent's saved conversations,
 .BR veltro/sessions ;
+API keys left in files,
+.BR lib/veltro-keys ;
+photographs and rescued text,
+.B camera
+and
+.BR xenith.rescue ;
 or the mark that the skeleton's owner unlocks with a face or
 fingerprint,
 .BR lib/biounlock .

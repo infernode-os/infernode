@@ -452,8 +452,11 @@ builtin_getlines(ctxt: ref Context, argv: list of ref Listnode, nil: int) : stri
 					s = stdin.gets(seps[0]);
 				else
 					s = stdin.gett(seps);
-				if (s == nil)
+				if (s == nil) {
+					if (stdin.flush() == Bufio->ERROR)
+						ctxt.fail("read error", sys->sprint("getlines: read error: %r"));
 					break;
+				}
 				# make sure we don't lose the last unterminated line
 				lastc := s[len s - 1];
 				if (lastc == seps[0])

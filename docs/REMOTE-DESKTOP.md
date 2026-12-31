@@ -415,9 +415,18 @@ only other way is a new signer and new certificates for everyone.
   It therefore has no raw card, GPIO pins or kernel sysctl. The loaded
   listener key has no backing path in the session, and the server's
   `/mnt/factotum` and `/tmp/factotum` credential oracles are masked.
-- **The viewer delegates devices, not credentials.** `cpu` exports only
-  `/dev` by default. `-e` is an explicit capability grant; do not use
-  `-e /` with a node you would not trust with your keyring and host mounts.
+- **The viewer delegates devices, not credentials, and few of them.** By
+  default `cpu` lends its console and, when nothing is drawing on the
+  viewer's screen, that screen with its pointer and keyboard (3a). From a
+  window of your desktop, or while another node has the screen, a session
+  has the console alone. `sysctl`, `kbdin`, the snarf buffer, the host's
+  terminal and everything else are not lent (lenddev(2)). Start nothing of
+  your own on a screen a node has: it would see it.
+- **`-e` is an explicit capability grant.** The tree in 3b binds all of
+  `/dev`, so that node has the whole screen, the keyboard, the snarf buffer
+  and `/dev/sysctl`: use 3b only with a node you trust as much as the
+  viewer. Do not use `-e /` with a node you would not trust with your
+  keyring and host mounts.
 - **User identities are the process boundary.** The node retains `/prog`
   because shells need it to wait for children. Its ordinary owner permissions
   therefore apply: two certificates with the same Inferno user name are not
@@ -425,15 +434,8 @@ only other way is a new signer and new certificates for everyone.
   certificate names, as in section 5.
 - **One host cannot lock others out** by opening many connections: each
   address may hold at most four handshakes in progress (`listen -P`).
-- **Known exposure: a node reaches more of the viewer than this page
-  implies.** The `/dev` a default session lends includes the viewer's whole
-  screen, its keyboard, `kbdin`, its snarf buffer, its host terminal and
-  `/dev/sysctl`: tested, a node copied the viewer's screen, read some of its
-  keystrokes and halted it. Until
-  [#1356](https://github.com/infernode-os/infernode/issues/1356) narrows
-  what is lent, `cpu` only to nodes you trust as much as the viewer.
-  [REMOTE-SESSIONS-THREAT-MODEL.md](REMOTE-SESSIONS-THREAT-MODEL.md) has the
-  details.
+- **What a node can and cannot do to the viewer** is in
+  [REMOTE-SESSIONS-THREAT-MODEL.md](REMOTE-SESSIONS-THREAT-MODEL.md).
 
 ---
 

@@ -1117,6 +1117,22 @@ kdirfwstat(int fd, Dir *dir)
 	return r < 0? r: 0;
 }
 
+/*
+ * A name a directory can have for something in it.  These come from
+ * whoever serves the directory, and programs put them after its own name
+ * to reach the file: "..", or a name with a slash, reaches one outside it
+ * (rm -r of a mounted directory removed files beside it), and "" and "."
+ * are the directory again, for ever.
+ */
+static int
+isentry(char *s)
+{
+	return s[0] != 0 && strcmp(s, ".") != 0 && strcmp(s, "..") != 0 && strchr(s, '/') == nil;
+}
+
+/*
+ * the entries of buf, but those with no name for a file; 0 if that is all of them
+ */
 static long
 dirpackage(uchar *buf, long ts, Dir **d)
 {
@@ -1159,8 +1175,14 @@ dirpackage(uchar *buf, long ts, Dir **d)
 			*d = nil;
 			error("bad directory entry");
 		}
+		if(!isentry((*d)[nn].name))
+			continue;
 		nn++;
 		s += m;
+	}
+	if(nn == 0){
+		free(*d);
+		*d = nil;
 	}
 
 	return nn;
@@ -1170,7 +1192,7 @@ long
 kdirread(int fd, Dir **d)
 {
 	uchar *buf;
-	long ts;
+	long n, ts;
 
 	*d = nil;
 	if(waserror())
@@ -1182,9 +1204,11 @@ kdirread(int fd, Dir **d)
 		free(buf);
 		nexterror();
 	}
-	ts = kread(fd, buf, DIRREADLIM);
-	if(ts >= 0)
-		ts = dirpackage(buf, ts, d);
+	do{
+		n = ts = kread(fd, buf, DIRREADLIM);
+		if(n > 0)
+			ts = dirpackage(buf, n, d);
+	}while(n > 0 && ts == 0);	/* 0 is the end of the directory */
 	poperror();
 	free(buf);
 	poperror();

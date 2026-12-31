@@ -191,15 +191,64 @@ tagname(tag: int): string
 	return tagnames[tag];
 }
 
+ndocs := 0;
+
+seedof(): int
+{
+	if(sys == nil)
+		sys = load Sys Sys->PATH;
+	return sys->millisec() * 16r10001 ^ ++ndocs * 16r1E3779B1;
+}
+
 Doc.new(url: string): ref Doc
 {
-	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil, nil);
+	d := ref Doc(array[256] of ref Node, 1, 0, 0, url, 0, nil, nil, nil, nil, nil, -1, nil, 0, nil, nil, seedof(), 0, 0, nil, nil, nil);
 	d.create(Document, "#document", HTML);
 	return d;
 }
 
+Doc.encquery(d: self ref Doc, url: string): string
+{
+	if(d.enc == nil)
+		return url;
+	for(q := 0; q < len url && url[q] != '?'; q++)
+		if(url[q] == '#')
+			return url;
+	for(e := q; e < len url && url[e] != '#' && url[e] < 16r80; e++)
+		;
+	if(e >= len url || url[e] == '#')
+		return url;
+	for(c := 0; c < len url && url[c] != ':'; c++)
+		;
+	case url[0:c] {
+	"http" or "https" or "ftp" or "file" => ;
+	* =>
+		return url;
+	}
+	if(sys == nil)	# (each program's own copy of this module)
+		sys = load Sys Sys->PATH;
+	s := url[0:e];
+	for(; e < len url && url[e] != '#'; e++) {
+		c = url[e];
+		if(c < 16r80)
+			s[len s] = c;
+		else if(c >= len d.enc || d.enc[c] == 0)
+			s += "%26%23" + string c + "%3B";
+		else if(d.enc[c] < 256)
+			s += sys->sprint("%%%.2X", d.enc[c]);
+		else
+			s += sys->sprint("%%%.2X%%%.2X", d.enc[c] >> 8, d.enc[c] & 16rFF);
+	}
+	return s + url[e:];
+}
+
 Doc.create(d: self ref Doc, kind: int, name: string, ns: int): int
 {
+	if(ns == SVG)
+		case name {
+		"set" or "animate" or "animateTransform" or "animateMotion" or "animateColor" =>
+			d.anims = 1;
+		}
 	if(d.n >= len d.nodes) {
 		a := array[2*len d.nodes] of ref Node;
 		a[0:] = d.nodes[0:d.n];
@@ -220,6 +269,11 @@ Doc.create(d: self ref Doc, kind: int, name: string, ns: int): int
 	d.gen++;
 	d.n++;
 	return n;
+}
+
+restyle(d: ref Doc, n: int)
+{
+	changed(d, n);
 }
 
 # Note that n's subtree may style differently (n and what is under it).
@@ -282,7 +336,7 @@ compact(d: ref Doc): int
 	# a script appends them one by one, changed as a whole
 	nk := array[d.n] of {* => 0};
 	for(kl := d.kids; kl != nil; kl = tl kl)
-		if((p := (hd kl).t0) < len nk && nk[p]++ == Kidsmax)
+		if((hd kl).t1 >= 0 && (p := (hd kl).t0) < len nk && nk[p]++ == Kidsmax)
 			d.changed = p :: d.changed;
 	seen := array[d.n] of byte;
 	for(l := d.changed; l != nil; l = tl l)
@@ -303,7 +357,7 @@ compact(d: ref Doc): int
 	kr: list of (int, int);
 	for(kl = d.kids; kl != nil; kl = tl kl) {
 		(p, at) := hd kl;
-		dup := p < len seen && (seen[p] != byte 0 || under(d, seen, p));
+		dup := p < len seen && (seen[p] != byte 0 || under(d, seen, p));	# (all p's are styled again)
 		for(o := kr; o != nil && !dup; o = tl o)
 			dup = (hd o).t0 == p && (hd o).t1 == at;
 		if(!dup) {
@@ -353,6 +407,21 @@ isauto(v: string): int
 
 changedfrom(d: ref Doc, n: int)
 {
+	if(d.nodes[n].tag == Tsource && (p := d.nodes[n].parent) != 0)
+		changed(d, p);	# (a <picture>'s <img> has its <source>'s size)
+	if(d.shadows == nil && d.nodes[n].parent != 0) {
+		# those siblings as far as the rules look at them (at < 0:
+		# n itself is what changed, not its parent's children)
+		changed(d, n);
+		if(d.nchanged < 0 || !intree(d, n) || d.kids != nil && (hd d.kids).t1 == -n)
+			return;
+		if(++d.nchanged > Changedmax && compact(d) > Changedmax*3/4) {
+			overflow(d);
+			return;
+		}
+		d.kids = (d.nodes[n].parent, -n) :: d.kids;
+		return;
+	}
 	k := 0;
 	for(s := n; s != 0; s = d.nodes[s].next)
 		if(++k > 50) {
@@ -366,6 +435,12 @@ changedfrom(d: ref Doc, n: int)
 	# earlier siblings (style->restyle's sibchanges)
 	if(d.nodes[n].prev != 0 && d.nodes[n].parent != 0)
 		kidschanged(d, d.nodes[n].parent, n);
+}
+
+statechanged(d: ref Doc, n: int)
+{
+	d.gen++;
+	changedfrom(d, n);
 }
 
 Doc.attachshadow(d: self ref Doc, host, root: int)
@@ -388,6 +463,7 @@ Doc.adopt(d: self ref Doc, root: int, sheets: array of string)
 	if(len sheets > 0)
 		r = (root, sheets) :: r;
 	d.adopted = r;
+	d.sheets++;
 	d.gen++;
 	if(root > 0 && root < d.n)
 		d.nodes[root].mgen = d.gen;
@@ -547,6 +623,8 @@ assigned(d: ref Doc, f: ref Flat, s: int): list of int
 			host = (hd l).t0;
 	if(host == 0)
 		return nil;
+	if(d.hasattr(root, "\u0000manual"))	# (what slot.assign() gave it: lib/js/dom.js)
+		return given(d, host, s);
 	name := d.attr(s, "name");
 	# s takes a name only if it is the first slot with it
 	for(c := d.nodes[root].first; c != 0; c = within(d, c, root))
@@ -569,12 +647,46 @@ assigned(d: ref Doc, f: ref Flat, s: int): list of int
 	return rev(r);
 }
 
+given(d: ref Doc, host, s: int): list of int
+{
+	r: list of int;
+	(nil, l) := sys->tokenize(d.attr(s, "\u0000assigned"), " ");
+	for(; l != nil; l = tl l) {
+		c := int hd l;
+		if(c > 1 && c < d.n && d.nodes[c].parent == host)
+			r = c :: r;
+	}
+	return rev(r);
+}
+
 rev(l: list of int): list of int
 {
 	r: list of int;
 	for(; l != nil; l = tl l)
 		r = hd l :: r;
 	return r;
+}
+
+# whether n is an element that gives the document a style sheet
+sheetel(nd: ref Node): int
+{
+	return nd.tag == Tstyle || nd.tag == Tlink || nd.ns == SVG && nd.name == "style";
+}
+
+# a change at n, or (whole) of all that is in it: may a sheet be another for it?
+sheetat(d: ref Doc, n, whole: int)
+{
+	for(a := n; a != 0; a = d.nodes[a].parent)
+		if(sheetel(d.nodes[a])) {
+			d.sheets++;
+			return;
+		}
+	if(whole)
+		for(k := nextnode(d, n, n); k != 0; k = nextnode(d, k, n))
+			if(sheetel(d.nodes[k])) {
+				d.sheets++;
+				return;
+			}
 }
 
 Doc.append(d: self ref Doc, parent, child: int)
@@ -618,6 +730,7 @@ Doc.insert(d: self ref Doc, parent, child, before: int)
 		b.prev = child;
 	}
 	changed(d, child);	# (now in the tree, if parent is)
+	sheetat(d, child, 1);
 	kidschanged(d, parent, child);
 	d.gen++;
 	p.mgen = d.gen;
@@ -631,6 +744,7 @@ Doc.remove(d: self ref Doc, child: int)
 		return;
 	kidschanged(d, c.parent, c.next);
 	changed(d, child);	# (out of the tree: its styles go)
+	sheetat(d, child, 1);
 	if(c.prev == 0 && c.next == 0)
 		changedfrom(d, c.parent);	# (:empty now)
 	p := d.nodes[c.parent];
@@ -649,8 +763,74 @@ Doc.remove(d: self ref Doc, child: int)
 	c.mgen = d.gen;
 }
 
+# what the page gives an attribute an animation has changed, changed;
+# whether there is one
+setunder(d: ref Doc, n: int, name: string, had: int, val: string): int
+{
+	r: list of (int, string, int, string);
+	found := 0;
+	for(l := d.under; l != nil; l = tl l) {
+		(m, k, nil, nil) := hd l;
+		if(m == n && k == name) {
+			r = (n, name, had, val) :: r;
+			found = 1;
+		} else
+			r = hd l :: r;
+	}
+	if(!found)
+		return 0;
+	d.under = r;
+	if(sheetel(d.nodes[n]))
+		d.sheets++;
+	d.gen++;
+	d.nodes[n].mgen = d.gen;
+	changedfrom(d, n);
+	return 1;
+}
+
+Doc.own(d: self ref Doc, n: int, name: string): (int, string)
+{
+	for(l := d.under; l != nil; l = tl l) {
+		(m, k, had, v) := hd l;
+		if(m == n && k == name)
+			return (had, v);
+	}
+	for(a := d.nodes[n].attrs; a != nil; a = tl a)
+		if((hd a).t0 == name)
+			return (1, (hd a).t1);
+	return (0, nil);
+}
+
+Doc.overlay(d: self ref Doc, vals: list of (int, string, string))
+{
+	new: list of (int, string, int, string);
+	for(l := vals; l != nil; l = tl l) {
+		(n, k, nil) := hd l;
+		(had, v) := d.own(n, k);
+		new = (n, k, had, v) :: new;
+	}
+	old := d.under;
+	d.under = nil;
+	for(; old != nil; old = tl old) {
+		(n, k, had, v) := hd old;
+		for(l = vals; l != nil; l = tl l)
+			if((hd l).t0 == n && (hd l).t1 == k)
+				break;
+		if(l == nil)
+			if(had)
+				d.setattr(n, k, v);
+			else
+				d.delattr(n, k);
+	}
+	for(l = vals; l != nil; l = tl l)
+		d.setattr((hd l).t0, (hd l).t1, (hd l).t2);
+	d.under = new;
+}
+
 Doc.setattr(d: self ref Doc, n: int, name, val: string)
 {
+	if(d.under != nil && setunder(d, n, name, 1, val))
+		return;
 	nd := d.nodes[n];
 	# the value it has already: nothing changes (scripts set the same
 	# class or attribute again and again; each was a restyle, of the
@@ -675,6 +855,8 @@ Doc.setattr(d: self ref Doc, n: int, name, val: string)
 		r = (name, val) :: r;
 	for(nd.attrs = nil; r != nil; r = tl r)
 		nd.attrs = hd r :: nd.attrs;
+	if(sheetel(nd))
+		d.sheets++;
 	d.gen++;
 	nd.mgen = d.gen;
 	changedfrom(d, n);
@@ -682,6 +864,8 @@ Doc.setattr(d: self ref Doc, n: int, name, val: string)
 
 Doc.delattr(d: self ref Doc, n: int, name: string)
 {
+	if(d.under != nil && setunder(d, n, name, 0, nil))
+		return;
 	nd := d.nodes[n];
 	for(l := nd.attrs; l != nil && (hd l).t0 != name; l = tl l)
 		;
@@ -693,6 +877,8 @@ Doc.delattr(d: self ref Doc, n: int, name: string)
 			r = hd l :: r;
 	for(nd.attrs = nil; r != nil; r = tl r)
 		nd.attrs = hd r :: nd.attrs;
+	if(sheetel(nd))
+		d.sheets++;
 	d.gen++;
 	nd.mgen = d.gen;
 	changedfrom(d, n);
@@ -702,6 +888,7 @@ Doc.settext(d: self ref Doc, n: int, s: string)
 {
 	old := d.nodes[n].text;
 	d.nodes[n].text = s;
+	sheetat(d, n, 0);
 	d.gen++;
 	d.nodes[n].mgen = d.gen;
 	p := d.nodes[n].parent;
@@ -712,8 +899,8 @@ Doc.settext(d: self ref Doc, n: int, s: string)
 	# the element of dir=auto whose direction it may give: its :dir()
 	# and that of what it holds (dir-selector-auto-direction-change-001)
 	for(a := p; a != 0 && d.nodes[a].kind == Element; a = d.nodes[a].parent)
-		if(d.hasattr(a, "dir")) {
-			if(isauto(d.attr(a, "dir")))
+		if(d.hasattr(a, "dir") || d.nodes[a].tag == Tbdi) {
+			if(d.nodes[a].tag == Tbdi || isauto(d.attr(a, "dir")))
 				changedfrom(d, a);
 			break;
 		}

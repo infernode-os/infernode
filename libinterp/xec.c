@@ -79,11 +79,11 @@ OP(cvtsw){ W(d) = SH(s); }
 OP(cvtwf){ F(d) = W(s); }
 OP(addb) { B(d) = B(m) + B(s); }
 OP(addw) { W(d) = CW(W(m) + W(s)); }
-OP(addl) { V(d) = V(m) + V(s); }
+OP(addl) { V(d) = UV(m) + UV(s); }
 OP(addf) { F(d) = F(m) + F(s); }
 OP(subb) { B(d) = B(m) - B(s); }
 OP(subw) { W(d) = CW(W(m) - W(s)); }
-OP(subl) { V(d) = V(m) - V(s); }
+OP(subl) { V(d) = UV(m) - UV(s); }
 OP(subf) { F(d) = F(m) - F(s); }
 OP(divb) { if(B(s) == 0) error(exZdiv); B(d) = B(m) / B(s); }
 OP(divw) { if(W(s) == 0) error(exZdiv); W(d) = CW((vlong)(int)W(m) / (vlong)(int)W(s)); }
@@ -99,7 +99,7 @@ OP(modw) { if(W(s) == 0) error(exZdiv); W(d) = CW((vlong)(int)W(m) % (vlong)(int
 OP(modl) { if(V(s) == 0) error(exZdiv); if(V(s) == -1) V(d) = 0; else V(d) = V(m) % V(s); }
 OP(mulb) { B(d) = B(m) * B(s); }
 OP(mulw) { W(d) = CW((UWORD)W(m) * (UWORD)W(s)); }
-OP(mull) { V(d) = V(m) * V(s); }
+OP(mull) { V(d) = UV(m) * UV(s); }
 OP(mulf) { F(d) = F(m) * F(s); }
 OP(andb) { B(d) = B(m) & B(s); }
 OP(andw) { W(d) = CW(W(m) & W(s)); }

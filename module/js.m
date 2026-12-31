@@ -116,7 +116,7 @@ Js: module
 		match:	ref fn(id, n: int, sel: string, scope: int): int;	# scope: what :scope is, 0 the root
 		select:	ref fn(id, root: int, sel: string, all: int): (int, list of int);
 		# markup parsed as the body of a document of its own
-		parse:	ref fn(id: int, markup: string, whole: int): ref Dom->Doc;	# whole: a document, not a body's content
+		parse:	ref fn(id: int, markup: string, whole: int): ref Dom->Doc;	# whole: a document (2: XML, 3: HTML that runs no scripts), not a body's content (4: of such a document)
 		viewport:	ref fn(id: int): (int, int, int, int);	# width, height, scroll x, scroll y
 		# element n's scroll container: where it is scrolled to, its
 		# client and scroll sizes (x, y, cw, ch, sw, sh); with set, scrolled
@@ -124,7 +124,7 @@ Js: module
 		elscroll:	ref fn(id, n, x, y, set: int): (int, int, int, int, int, int);
 		# called unlocked
 		navigate:	ref fn(id: int, url: string, replace: int, method, ctype: string, body: array of byte);	# method "GET" or "POST" (a form's, with its body)
-		scroll:	ref fn(id, x, y: int);
+		scroll:	ref fn(id, x, y: int);	# (this one with the lock held: the view is there when it returns)
 		console:	ref fn(id: int, s: string);	# console output, a line at a time
 		loaded:	ref fn(id: int);	# the document's scripts run and the window's load event dispatched
 		# called with the lock held: element n has the focus (0: none), for :focus and :focus-within
@@ -134,6 +134,31 @@ Js: module
 		# height in CSS px).  An img's complete, naturalWidth and
 		# naturalHeight, and when its load or error event is due.
 		image:	ref fn(id, n: int): (int, int, int);
+		# called with the lock held: where text is drawn, sel naming it
+		# as "node from to ..." (an element with nothing in it, "node 0
+		# 0"): x, y, width and height of each piece of a line, page
+		# coordinates.  With show, it is the page's selection, drawn as
+		# one from now on
+		textrects:	ref fn(id: int, sel: string, show: int): array of int;
+		# called with the lock held: the element at a point of the page (0 none)
+		nodeat:	ref fn(id, x, y: int): int;
+		# called with the lock held: element n's border boxes, an
+		# inline one's a line each, as box has them: x, y, width, height
+		rects:	ref fn(id, n: int): array of int;
+		# svg element n's bounding box in its own units, x, y, width
+		# and height; nil if it is not drawn
+		bbox:	ref fn(id, n: int): array of real;
+		# called with the lock held: something of the bitmaps its
+		# canvases draw on, by the browser, which has them, says what
+		# may be read of them, and has the page's fonts and pictures.
+		# (0: it may not be), then what the operation gives: numbers,
+		# strings, bytes (browser.b's canvasop)
+		canvas:	ref fn(id: int, op: string, a: array of real, s: string, d: array of byte): (int, array of real, array of string, array of byte);
+		# the page's workers, each a realm: "new", one for the script at
+		# s, its number (0: it may not); "post", s to worker n of this
+		# one's, or to what made it (0), an Event.Message there; "end"
+		worker:	ref fn(id: int, op: string, n: int, s: string): int;
+		inworker:	int;	# this realm is a worker's
 		# The scripts every page's realm starts with, compiled: made
 		# by the first realm given it (the host makes it empty, once,
 		# and gives the same one to every page's realm), and used by
@@ -145,6 +170,31 @@ Js: module
 		# sent: nil, or why the host refuses it (a session whose posts
 		# wait for approval).  nil function: all are sent.
 		maysend:	ref fn(id: int, method, url: string): string;
+		# The session's history, called unlocked.  op "": where in it the
+		# page is, of how many, and the state it left there.  "push" and
+		# "replace": an entry of this document at url with state, n the
+		# realm's count of what it has said; "go": n entries on (0: the
+		# page again); "manual" and "auto": whether the view stays where
+		# it is as entries of the document are gone between
+		history:	ref fn(id: int, op, url, state: string, n: int): (int, int, string);
+		# a host's name as the DNS has it (idna(2)), nil if none has it:
+		# the host's, whose tables are read once and not by each realm,
+		# which cannot load what reads them
+		idna:	ref fn(host: string): string;
+		# A frame of the page's, element n, and its document: of the
+		# page's own origin alone, and whether it is is the host's to
+		# say, each time it is asked.  "load": the page it has loaded,
+		# (1, its document, its address, type, charset and mode a
+		# line each), or (0, nil, why not).  "open": the frame's
+		# number, which the functions above then take in the page's
+		# place, held as the page is until "done", and its document as
+		# it is; arg "blank", made with nothing in it if the frame
+		# shows no page yet ("new" as the string).  "go": sent to arg,
+		# or by POST to its first line, with its second as type and
+		# the rest as body.
+		# "blank": given such a page in the place of the one it has.
+		# "done": all of them let go, n nothing.
+		frame:	ref fn(id, n: int, op, arg: string): (int, ref Dom->Doc, string);
 	};
 
 	Shared: adt {
@@ -157,6 +207,7 @@ Js: module
 		# rest of the system has nothing left; 3, there is almost
 		# none: such a realm ends at its next allocation.
 		lowmem:	int;
+		memfree:	big;	# the bytes left of it when last looked at; 0 before
 	};
 
 	# The code of scripts the session's pages ran, kept for its later
@@ -210,6 +261,7 @@ Js: module
 		ints:	array of int;
 		strs:	array of string;
 		reals:	array of real;
+		hash:	array of int;	# of its atoms, the first of strs
 	};
 
 	Event: adt {
@@ -217,6 +269,16 @@ Js: module
 		Click =>		# button 1 on node n; the reply is 1 if a handler prevented the default action
 			node:	int;
 			x, y:	int;	# page coordinates
+			only:	int;	# 1: the click alone, its button's going down and up told before, or none (a label's control)
+			reply:	chan of int;
+		Press =>		# button 1 went down on node n; came up (node 0, x < 0), with no click
+			node:	int;
+			x, y:	int;	# page coordinates
+			reply:	chan of int;
+		Wheel =>		# scrolled with the wheel over node n, by dx, dy; reply as Click
+			node:	int;
+			x, y:	int;	# page coordinates
+			dx, dy:	int;
 			reply:	chan of int;
 		Input =>		# a form control's value was changed by the user (the document has the new value)
 			node:	int;
@@ -227,10 +289,24 @@ Js: module
 			reply:	chan of int;
 		Key =>		# a key typed into node n (0: the document)
 			node:	int;
-			key:	int;
+			key:	int;	# a character, or a rune of the keyboard's
+			how:	int;	# what is held: 1 shift, 2 control, 4 alt, 8 meta; 16 it only goes down, 32 only comes up
 			reply:	chan of int;
+		Move =>		# the pointer moved, with no button held, to node n (0: off the page)
+			node:	int;
+			x, y:	int;	# page coordinates
 		Resize =>
 		Scroll =>
+			node:	int;	# what scrolled (0: the page)
+		History =>	# Back or Fwd came to another entry of this document
+			url, state:	string;
+			pos, length:	int;	# which entry of the session's it is, of how many
+			seq:	int;	# the last the realm had said of its own then
+		Message =>		# from a worker of this realm's, or (0) what made this one
+			from:	int;
+			data:	string;
+		Frame =>		# the frame that is element node has loaded, or failed to
+			node:	int;
 		Quit =>
 		}
 	};

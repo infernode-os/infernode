@@ -1,0 +1,93 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>what a page's scripts reach of its frames</title>
+<pre id=out></pre>
+<div id=box></div>
+<script>
+// OTHER is another site's address (site.py puts it here)
+const lines = [];
+const ok = (is, what, got) => lines.push((is ? 'PASS: ' : 'FAIL: ') + what + (is || got === undefined ? '' : ': got ' + got));
+const eq = (a, b, what) => ok(a === b, what, a === b ? '' : String(a) + ', want ' + String(b));
+const loaded = (f) => new Promise((done) => { f.addEventListener('load', () => done(), {once: true}); setTimeout(() => done('late'), 8000); });
+const threw = (f) => { try { f(); return 'nothing'; } catch (e) { return e.name; } };
+async function frame(set) {
+	const f = document.createElement('iframe');
+	f.width = 200; f.height = 100; f.style.border = 0;
+	for (const k in set)
+		f.setAttribute(k, set[k]);
+	const l = loaded(f);
+	box.append(f);
+	if (set.src || set.srcdoc)
+		ok(await l === undefined, 'a frame with ' + JSON.stringify(set).slice(0, 60) + ' says it has loaded');
+	return f;
+}
+const reaches = (f) => f.contentDocument !== null;
+
+(async () => {
+	let f = await frame({src: '/one'});
+	eq(f.contentDocument && f.contentDocument.body.firstElementChild.textContent, 'one', 'a frame of the page\'s own origin has its document read');
+	eq(f.contentDocument.URL, new URL('/one', location).href, '... with its address');
+	eq(f.contentDocument.defaultView, f.contentWindow, '... and its window');
+	eq(f.contentWindow.innerWidth, 200, '... as wide as its box');
+	eq(f.contentWindow.getComputedStyle(f.contentDocument.body).backgroundColor, 'rgb(0, 255, 0)', '... and its styles');
+	const d = f.contentDocument, e = d.createElement('div');
+	e.style.cssText = 'width: 50%; height: 30px';
+	d.body.append(e);
+	eq(e.getBoundingClientRect().width, 100, 'what a script puts in it is laid out there');
+	f.width = 120;
+	eq(e.offsetWidth, 60, '... and again when the frame is made narrower');
+	eq(f.contentWindow.matchMedia('(max-width: 130px)').matches, true, '... by whose width its media queries go');
+	const kept = f.contentDocument;
+	let l = loaded(f);
+	f.src = OTHER + '/two';
+	await l;
+	ok(!reaches(f), 'once it has gone to another site there is no document');
+	eq(threw(() => f.contentWindow.document), 'SecurityError', '... nor by its window');
+	eq(threw(() => f.contentWindow.location.href), 'SecurityError', '... nor its address');
+	eq(kept.body.firstElementChild.textContent, 'one', '... and the one kept is what it was');
+	kept.body.append('x');
+	eq(kept.defaultView, null, '... in no window');
+	eq(kept.body.getBoundingClientRect().width, 0, '... and laid out nowhere');
+	l = loaded(f);
+	f.src = '/two';
+	await l;
+	eq(f.contentDocument && f.contentDocument.body.textContent, 'two', 'come back, it has one again');
+	f.remove();
+	eq(f.contentDocument, null, 'a frame taken out has none');
+	eq(f.contentWindow, null, '... and no window');
+
+	ok(!reaches(await frame({src: OTHER + '/one'})), 'another site\'s frame has none');
+	ok(!reaches(await frame({src: '/hop?' + OTHER + '/one'})), 'nor one sent there by the page\'s own site');
+	ok(reaches(await frame({src: '/hop?/one'})), 'one sent within the site has');
+	ok(!reaches(await frame({src: '/one', sandbox: ''})), 'a sandboxed one has none');
+	ok(!reaches(await frame({src: '/one', sandbox: 'allow-scripts'})), 'nor one that says something else');
+	ok(reaches(await frame({src: '/one', sandbox: 'allow-same-origin'})), 'one whose sandbox allows it has');
+	ok(!reaches(await frame({src: 'data:text/html,<p>data'})), 'a data: page is of no origin');
+	f = await frame({srcdoc: '<p id=p>said'});
+	eq(reaches(f) && f.contentDocument.getElementById('p').textContent, 'said', 'a srcdoc is the page\'s own');
+	eq(f.contentDocument.URL, 'about:srcdoc', '... by that address');
+	eq(f.contentDocument.baseURI, location.href, '... and its base the page\'s');
+	ok(!reaches(await frame({srcdoc: '<p>said', sandbox: ''})), 'but not in a sandbox');
+
+	f = document.createElement('iframe');
+	f.style.cssText = 'position: absolute; left: 300px; top: 200px; width: 80px; height: 80px; border: 0';
+	let told = 0;
+	f.onload = () => told++;
+	box.append(f);
+	eq(told, 1, 'an empty frame has loaded as it is put in');
+	eq(f.contentDocument.compatMode, 'BackCompat', '... in quirks mode');
+	f.contentDocument.body.innerHTML = '<div id=q style="height: 100%; background: #f0f">';
+	eq(f.contentWindow.getComputedStyle(f.contentDocument.getElementById('q')).backgroundColor, 'rgb(255, 0, 255)', '... with styles in the task that made it');
+	const w = f.contentDocument;
+	l = loaded(f);
+	w.open();
+	w.write('<!doctype html><title>written</title><body style="margin:0;background:#f0f"><p>wr');
+	w.write('itten');
+	w.close();
+	await l;
+	eq(w.title + ' ' + w.body.textContent + ' ' + w.compatMode, 'written written CSS1Compat', 'document.write writes it');
+	eq(window[document.querySelectorAll('iframe').length - 1], f.contentWindow, 'window[n] is its window');
+	eq(f.contentWindow.parent, window, 'whose parent is this one');
+	out.textContent = lines.join('\n') + '\nEND';
+})().catch((e) => { out.textContent = lines.join('\n') + '\nFAIL: ' + e + ' ' + e.stack + '\nEND'; });
+</script>

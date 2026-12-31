@@ -158,9 +158,19 @@ wm(ctlio: ref Sys->FileIO,
 				}
 				break;
 			}
+			# one that has only opened the file has no process to
+			# answer it: its request held the window manager for good
+			if(c.stop == nil){
+				alt{
+				wc <-= (0, "not connected") => ;
+				* => ;
+				}
+				break;
+			}
 			req <-= (c, data, wc);
 		}else if(c != nil){
-			req <-= (c, nil, nil);
+			if(c.stop != nil)
+				req <-= (c, nil, nil);
 			delclient(clients, c);
 		}
 	<-stopc =>
@@ -751,10 +761,11 @@ wsys(): ref Sys->FD
 
 wsysserve(tc: chan of ref Tmsg, srv: ref Styxserver, navops: chan of ref Navop)
 {
+Serve:
 	while((m := <-tc) != nil) {
 		pick tm := m {
 		Readerror =>
-			break;
+			break Serve;	# a break alone leaves only the pick
 		Open =>
 			c := srv.open(tm);
 			if(c != nil && int (c.path & big 16rFF) == Qwwin)

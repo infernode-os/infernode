@@ -1422,8 +1422,8 @@ term	: idatom
 	{
 #		$$ = fnfinishdef($<node>3, $4);
 #		$$ = mkdeclname($1, $$.left.decl);
-		yyerror("urt unk");
-		$$ = nil;
+		yyerror("syntax error: a function has no value here");
+		$$ = mkn(Onothing, nil, nil); $$.src = $1;
 	}
 	| term '.' Lid
 	{

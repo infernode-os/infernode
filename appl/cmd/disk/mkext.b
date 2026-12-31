@@ -81,8 +81,13 @@ init(nil: ref Draw->Context, args: list of string)
 	bin = bufio->fopen(sys->fildes(0), Sys->OREAD);
 	if(bin == nil)
 		error(sys->sprint("can't access standard input: %r"));
+	missing := args;
 	while((p := bin.gets('\n')) != nil){
 		if(p == "end of archive\n"){
+			for(; missing != nil; missing = tl missing){
+				warn(hd missing+": not in the archive");
+				bad = 1;
+			}
 			fprint(stderr, "done\n");
 			if(bad)
 				quit("errors");
@@ -121,6 +126,7 @@ init(nil: ref Draw->Context, args: list of string)
 		if(name == "/")
 			continue;
 		if(args != nil){
+			missing = others(name, missing);
 			if(!selected(name, args)){
 				if(bytes != big 0)
 					seekpast(bytes);
@@ -190,6 +196,16 @@ selected(s: string, args: list of string): int
 	return 0;
 }
 
+# the names asked for that s is not one of
+others(s: string, names: list of string): list of string
+{
+	l: list of string;
+	for(; names != nil; names = tl names)
+		if(!fileprefix(hd names, s))
+			l = hd names :: l;
+	return l;
+}
+
 mkdirs(basedir, name: string)
 {
 	(nil, names) := sys->tokenize(name, "/");
@@ -214,6 +230,7 @@ mkdir(name: string, mode: int, mtime: int, uid: string, gid: string)
 		(i, d) = sys->stat(name);
 		if(i < 0 || !(d.mode & Sys->DMDIR)){
 			warn(sys->sprint("can't make directory %s: %r", name));
+			bad = 1;
 			return;
 		}
 	}else{
@@ -262,6 +279,7 @@ extract(name: string, mode: int, mtime: int, uid: string, gid: string, bytes: bi
 		if(!fflag || sys->remove(name) == -1 ||
 		    (sfd = create(name, Sys->OWRITE, mode)) == nil) {
 			warn(sys->sprint("can't make file %s: %r", name));
+			bad = 1;
 			seekpast(bytes);
 			return;
 		}
@@ -269,6 +287,7 @@ extract(name: string, mode: int, mtime: int, uid: string, gid: string, bytes: bi
 	b := bufio->fopen(sfd, Bufio->OWRITE);
 	if (b == nil) {
 		warn(sys->sprint("can't open file %s for bufio : %r", name));
+		bad = 1;
 		seekpast(bytes);
 		return;
 	}
@@ -280,8 +299,10 @@ extract(name: string, mode: int, mtime: int, uid: string, gid: string, bytes: bi
 		n = bin.read(buf, n);
 		if(n <= 0)
 			error(sys->sprint("premature eof reading %s", name));
-		if(b.write(buf, n) != n)
+		if(b.write(buf, n) != n){
 			warn(sys->sprint("error writing %s: %r", name));
+			bad = 1;
+		}
 	}
 
 	(i, nil) := sys->fstat(b.fd);
@@ -299,8 +320,10 @@ extract(name: string, mode: int, mtime: int, uid: string, gid: string, bytes: bi
 		d.gid = gid;
 	}
 	d.mode = mode;
-	if(b.flush() == Bufio->ERROR)
+	if(b.flush() == Bufio->ERROR){
 		warn(sys->sprint("error writing %s: %r", name));
+		bad = 1;
+	}
 	if(sys->fwstat(b.fd, d) < 0)
 		warn(sys->sprint("can't set modes for %s: %r", name));
 	if(uflag){
@@ -362,6 +385,8 @@ parent(name : string) : string
 			slash = i;
 	if (slash > 0)
 		return name[0:slash];
+	if (slash < 0)
+		return ".";
 	return "/";
 }
 

@@ -134,6 +134,8 @@ scanw(w: ref Wrap->Wrapped, i: int, files: list of string, where: int, pkg: stri
 			}
 		}
 	}
+	if(w.u[i].bmd5.flush() == Bufio->ERROR)
+		fatal(sys->sprint("error reading md5 file: %r"));
 }
 
 Stat: adt{

@@ -11,7 +11,6 @@ auhdr auplay
 auplay auplay
 raw2iaf auplay
 wav2iaf auplay
-avr avr
 basename basename
 bind bind
 mount bind
@@ -43,7 +42,6 @@ echo echo
 emu emu
 env env
 fc fc
-filename filename
 fmt fmt
 md/fmt md
 fortune fortune
@@ -76,10 +74,8 @@ grid-register grid-register
 register grid-register
 gunzip gzip
 gzip gzip
-keyboard keyboard
 broke kill
 kill kill
-lc lc
 limbo limbo
 dial listen
 listen listen
@@ -104,7 +100,6 @@ pi math-misc
 powers math-misc
 primes math-misc
 sieve math-misc
-mathcalc mathcalc
 mc mc
 mdb mdb
 mk mk
@@ -128,7 +123,6 @@ read read
 rm rm
 runas runas
 sendmail sendmail
-session session
 builtin sh
 exit sh
 load sh
@@ -288,3 +282,13 @@ apply nn
 avg nn
 loss nn
 nn nn
+about wm-misc
+clock wm-misc
+coffee wm-misc
+colors wm-misc
+memory wm-misc
+rt wm-misc
+task wm-misc
+tetris wm-misc
+view wm-misc
+wm-misc wm-misc

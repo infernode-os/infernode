@@ -465,7 +465,7 @@ def main():
 	ap.add_argument("--emu")
 	a = ap.parse_args()
 
-	emu = a.emu or os.environ.get("EMU") or os.path.join(ROOT, "emu", "Linux", "o.emu")
+	emu = a.emu or os.environ.get("EMU") or os.path.join(ROOT, "emu", "MacOSX" if sys.platform == "darwin" else "Linux", "o.emu")
 	if not os.access(emu, os.X_OK):
 		print("awkfuzz: SKIP: no emulator at %s" % emu)
 		return 77

@@ -23,6 +23,7 @@ OFILES=${CFILES:%.c=%.$O}
 
 HFILES=\
 	../include/libsec.h\
+	../include/dit.h\
 	../include/mp.h\
 	../libmp/os.h\
 	uint128.h\

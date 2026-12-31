@@ -342,6 +342,20 @@ testInputEnds(t: ref T)
 	<-sc;
 }
 
+# a port nothing has, and the next with it, below those the host gives to
+# connections going out (32768 and up on Linux: one of them had it)
+freeport(p: int): int
+{
+	for(p = 20000 + p % 12000; p < 32700; p++){
+		(ok, c) := sys->announce(sys->sprint("tcp!127.0.0.1!%d", p));
+		(ok1, c1) := sys->announce(sys->sprint("tcp!127.0.0.1!%d", p+1));
+		c.cfd = c1.cfd = nil;
+		if(ok >= 0 && ok1 >= 0)
+			break;
+	}
+	return p;
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -371,7 +385,7 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	buf := array[32] of byte;
 	n := sys->read(sys->open("/dev/time", Sys->OREAD), buf, len buf);
-	port = 20000 + int (big string buf[0:n] % big 20000);
+	port = freeport(int (big string buf[0:n] % big 12000));
 	listener = dial->announce(sys->sprint("tcp!127.0.0.1!%d", port));
 	if(listener == nil){
 		sys->fprint(sys->fildes(2), "cannot announce: %r\n");

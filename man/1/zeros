@@ -24,7 +24,7 @@ The
 option requests that each block be the same, but randomly
 generated. The
 .IR -v value
-option sets the value of each byte (default 0).
+option sets the value of each byte, in hexadecimal (default 0).
 Typically
 .IR zeros
 has a specialised use:

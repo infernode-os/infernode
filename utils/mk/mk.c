@@ -1,6 +1,7 @@
 #include	"mk.h"
 
 int runerrs;
+int anyerrs;		/* runerrs in any of the targets, with -k */
 
 void
 mk(char *target)
@@ -36,6 +37,7 @@ mk(char *target)
 	assert("target didn't get done", runerrs || (node->flags&MADE));
 	if(did == 0)
 		Bprint(&bout, "mk: '%s' is up to date\n", node->name);
+	anyerrs += runerrs;
 }
 
 void
@@ -186,12 +188,14 @@ update(int fake, Node *node)
 static int
 pcmp(char *prog, char *p, char *q)
 {
-	char buf[3*NAMEBLOCK];
+	char *buf;
 	int pid;
 
 	Bflush(&bout);
+	buf = (char *)Malloc(strlen(prog)+strlen(p)+strlen(q)+8);
 	sprint(buf, "%s '%s' '%s'\n", prog, p, q);
 	pid = pipecmd(buf, 0, 0);
+	free(buf);
 	while(waitup(-3, &pid) >= 0)
 		;
 	return(pid? 2:1);
@@ -200,17 +204,15 @@ pcmp(char *prog, char *p, char *q)
 int
 outofdate(Node *node, Arc *arc, int eval)
 {
-	char buf[3*NAMEBLOCK], *str;
+	char *str;
 	Symtab *sym;
 	int ret;
 
-	str = 0;
 	if(arc->prog){
-		sprint(buf, "%s%c%s", node->name, 0377, arc->n->name);
-		sym = symlook(buf, S_OUTOFDATE, 0);
+		str = (char *)Malloc(strlen(node->name)+strlen(arc->n->name)+UTFmax+1);
+		sprint(str, "%s%c%s", node->name, 0377, arc->n->name);
+		sym = symlook(str, S_OUTOFDATE, 0);
 		if(sym == 0 || eval){
-			if(sym == 0)
-				str = strdup(buf);
 			ret = pcmp(arc->prog, node->name, arc->n->name);
 			if(sym)
 				sym->value = (void *)ret;
@@ -218,6 +220,8 @@ outofdate(Node *node, Arc *arc, int eval)
 				symlook(str, S_OUTOFDATE, (void *)ret);
 		} else
 			ret = (int)sym->value;
+		if(sym)		/* else str is the table's */
+			free(str);
 		return(ret-1);
 	} else if(strchr(arc->n->name, '(') && arc->n->time == 0)  /* missing archive member */
 		return 1;

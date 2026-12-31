@@ -15,6 +15,10 @@
 #   - random operands: the Montgomery path against the general path
 #   - both limb widths: 64 (where the compiler has a 128-bit product) and
 #     32 (MPEXP32: MSVC, 32-bit hosts)
+#   - the multiplier given as many numbers with an upper half of 0
+#     whatever the exponent (MUL counted), modulo RFC 3526's 2048-bit
+#     prime: a Cortex-A53 multiplies by one faster, and 1 and the first
+#     powers of 2 were such numbers in Montgomery form
 #   - timing, the Montgomery path against the general one
 #   - mpmuladdmod, (a*b + c) mod m, against libmp's product, sum and
 #     division: odd moduli (Montgomery), even ones and operands longer
@@ -69,6 +73,14 @@ for limbs in 64 32; do
 	else
 		cat "$TMP/out"
 		echo "FAIL: mptest, $limbs-bit limbs"
+		fails=$((fails+1))
+	fi
+	if $CC $CFLAGS $def -DSMALLOPS $INC -o "$TMP/mptest-ops" "$D/mptest.c" $SRCS 2>"$TMP/cc.log" && "$TMP/mptest-ops" operands >"$TMP/out" 2>&1; then
+		sed 's/^/    /' "$TMP/out"
+		echo "PASS: $limbs-bit limbs: the operands do not tell the exponent"
+	else
+		cat "$TMP/cc.log" "$TMP/out"
+		echo "FAIL: mptest operands, $limbs-bit limbs"
 		fails=$((fails+1))
 	fi
 done

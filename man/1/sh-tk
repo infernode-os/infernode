@@ -23,7 +23,7 @@ tk, chan, send, recv, alt \- loadable tk module for sh.
 .I winid title
 .br
 .B tk namechan
-.I chan
+.I winid chan
 [
 .I name
 ]
@@ -41,12 +41,11 @@ tk, chan, send, recv, alt \- loadable tk module for sh.
 ]
 .B }
 .br
-.B ${tk onscreen
+.B tk onscreen
 .I winid
 [
 .I how
 ]
-.B }
 .br
 .B ${tk
 .I winid tkcmd

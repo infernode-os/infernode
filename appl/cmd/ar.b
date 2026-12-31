@@ -116,6 +116,7 @@ bout: ref Iobuf;
 stderr: ref Sys->FD;
 parts: array of ref Arfile;
 arlen := big 0;	# length of the archive being read; 0 if not known
+failed := 0;
 refused := 0;
 
 comfun: ref fn(a: string, f: array of ref File);
@@ -187,6 +188,8 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail: file not found";
 	if(refused)
 		raise "fail:refused";
+	if(failed)
+		raise "fail:errors";
 }
 
 #
@@ -221,8 +224,10 @@ rcmd(arname: string, files: array of ref File)
 			f.found = 1;
 			dfd := sys->open(f.name, Sys->OREAD);
 			if(dfd == nil){
-				if(len files > 0)
+				if(len files > 0){
 					sys->fprint(stderr, "ar: cannot open %s: %r\n", f.name);
+					failed = 1;
+				}
 				ap.copy(bar, mem);
 				continue;
 			}
@@ -252,8 +257,10 @@ rcmd(arname: string, files: array of ref File)
 		if(dfd != nil){
 			mesg('a', f.name);
 			parts[0].insert(Armember.new(f.trimmed, dfd));
-		}else
+		}else{
 			sys->fprint(stderr, "ar: cannot open %s: %r\n", f.name);
+			failed = 1;
+		}
 	}
 	if(bar == nil && !cflag)
 		install(arname, parts, 1);	# issue 'creating' msg
@@ -297,6 +304,7 @@ xcmd(arname: string, files: array of ref File)
 			fd := sys->create(f.name, Sys->OWRITE, mem.mode & 8r777);
 			if(fd == nil){
 				sys->fprint(stderr, "ar: cannot create %s: %r\n", f.name);
+				failed = 1;
 				mem.skip(bar);
 			}else{
 				mesg('x', f.name);
@@ -396,8 +404,10 @@ qcmd(arname: string, files: array of ref File)
 				mem.write(fd);
 				mem = nil;
 			}
-		}else
+		}else{
 			sys->fprint(stderr, "ar: cannot open %s: %r\n", f.name);
+			failed = 1;
+		}
 	}
 }
 

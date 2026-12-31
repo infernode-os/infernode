@@ -24,6 +24,20 @@ function test(name, f) { console.log('group ' + name); try { f(); } catch (e) { 
 
 test('basics', () => {
 	check('nodeType', document.nodeType, 9);
+	{
+		// put in at the end while the page is still read: in the order they were
+		const l = [1, 2, 3].map((k) => { const e = document.createElement('i'); e.id = 'ap' + k; return document.body.appendChild(e); });
+		check('appended while loading', [...document.body.children].filter((e) => /^ap/.test(e.id)).map((e) => e.id), ['ap1', 'ap2', 'ap3']);
+		l[1].setAttribute('hidden', 'until-found');
+		let m = 0;
+		l[1].addEventListener('beforematch', () => m++);
+		const h = location.href;
+		location.hash = '#ap2';
+		check('hidden until found, shown for its fragment', [l[1].hasAttribute('hidden'), m], [false, 1]);
+		history.replaceState(null, '', h);
+		for (const e of l)
+			e.remove();
+	}
 	check('documentElement', document.documentElement.tagName, 'HTML');
 	check('head', document.head.localName, 'head');
 	check('body', document.body.nodeName, 'BODY');
@@ -56,6 +70,9 @@ test('traversal', () => {
 test('selectors', () => {
 	check('qsa', document.querySelectorAll('p.x').length, 2);
 	check('qsa y', document.querySelectorAll('.x.y').length, 1);
+	check('qsa *', document.querySelectorAll('*').length > 5 && document.querySelector('*') === document.documentElement, true);
+	check('qsa > *', document.querySelectorAll('html > *').length, 2);
+	check('ns', document.createElementNS('urn:x', 'select').namespaceURI, 'urn:x');
 	check('qs descendant', document.querySelector('#main > span').textContent, 'three');
 	check('getElementsByClassName', document.getElementsByClassName('x').length, 2);
 	check('getElementsByTagName', document.getElementsByTagName('p').length, 2);
@@ -160,12 +177,12 @@ test('style', () => {
 	check('camel', box.style.backgroundColor, 'blue');
 	box.style.removeProperty('color');
 	check('removed', box.style.color, '');
-	// nothing animates: a page testing for it must hear no, or it waits
-	// for an animationend that never comes (Microsoft's sign-in did)
-	check('no animation', box.style.animationName, undefined);
-	check('no prefixed animation', box.style.WebkitAnimation, undefined);
-	check('no transition', 'transition' in box.style, false);
-	check('supports no animation', CSS.supports('animation-name', 'x'), false);
+	// animations are run, and told of: a page testing for them hears yes,
+	// and its animationend comes (web.html; Microsoft's sign-in waits for it)
+	check('animation', box.style.animationName, '');
+	check('prefixed animation', box.style.WebkitAnimation, '');
+	check('transition', 'transition' in box.style, true);
+	check('supports animation', CSS.supports('animation-name', 'x'), true);
 	// nor does a touch come: a page testing for one must hear no, or it
 	// lays itself out for a phone (python.org's Modernizr made it touch,
 	// and its navigation a menu off the page)
@@ -177,7 +194,7 @@ test('style', () => {
 	box.style.transition = 'opacity 1s';
 	check('set transition reads back', box.style.transition, 'opacity 1s');
 	box.style.cssText = '';
-	check('cleared', box.hasAttribute('style'), false);
+	check('cleared', box.getAttribute('style'), '');
 	check('computed display', getComputedStyle(document.querySelector('template')).display !== undefined, true);
 });
 test('style sheets', () => {
@@ -560,7 +577,9 @@ test('window', () => {
 	check('localStorage keys', Object.keys(localStorage).includes('dom-test-kept'), true);
 	// URLs parsed and resolved: 145 of them, awkward ones, the same as
 	// before percent-encoding went to the host (N.pct) and a base was
-	// parsed once for the addresses resolved against it
+	// parsed once for the addresses resolved against it, and as Node has
+	// them but for a ^ in a path (escaped by the URL Standard now) and a
+	// path against a mailto: base (refused by it)
 	(function () {
 		var ins = ['a b', ' /x y?q r#f g ', 'http://Ex.COM/a/../b/./c?x=1 2#é', '//h/p', '?q', '#f', '', 'mailto:a b@c', 'data:text/plain,a b\u00e9', 'http://u s:p w@h:8080/p',
 		 '\t/a\nb\r', 'http://h/\ud83d\ude00/\ud83dx/\ude00', 'HTTP://h\\a\\b', 'file:///C:/a b', 'x:/a b', 'x://h o/p', 'http://h/%7e%2e/%2E%2e/z', '../../..', 'a/./b/../c/', 'http://[::1]:80/', 'http://h/{a}^`|"<>', 'http://h/?{a}^`|"<>\'', 'http://h/#{a}^`|"<>', '\u0000\u001f/z\u007f', 'http://ex.com:/', 'javascript:alert(1 + 2)', 'blob:http://h/x y', ' ', 'http://h/a b?c d#e f'];
@@ -569,8 +588,8 @@ test('window', () => {
 		function add(s) { for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; out.push(s); }
 		for (var b of bases) for (var x of ins) { try { var u = b === undefined ? new URL(x) : new URL(x, b); add(u.href + ' ' + u.pathname + ' ' + u.search + ' ' + u.hash + ' ' + u.host + ' ' + u.username + ' ' + u.password + ' ' + u.origin); } catch (e) { add('ERR'); } }
 		var a = document.createElement('a'); for (var x of ins) { a.href = x; add(a.href); }
-		check('urls', h + ' ' + out.length, '172641836 145');
-		check('url surrogates', out[11].split(' ')[0], 'http://h/%F0%9F%98%80/%EF%BF%BD%78/%EF%BF%BD');
+		check('urls', h + ' ' + out.length, '-1954367255 145');
+		check('url surrogates', out[11].split(' ')[0], 'http://h/%F0%9F%98%80/%EF%BF%BDx/%EF%BF%BD');
 	})();
 	document.cookie = 'a=1';
 	document.cookie = 'b=2; path=/';
@@ -608,6 +627,15 @@ test('geometry', () => {
 	check('a span has width', sp.offsetWidth > 20, true);
 	check('a span has height', sp.offsetHeight > 10, true);
 	check('and a rect', sp.getBoundingClientRect().width === sp.offsetWidth, true);
+	{
+		// a face the page has not drawn with is there to a script that is the first to want it
+		const fw = document.createElement('span');
+		fw.style.cssText = 'position:absolute;white-space:nowrap;font:italic 700 100px sans-serif';
+		fw.textContent = 'input-button';
+		document.body.append(fw);
+		check('a face first wanted by a script', Math.abs(fw.offsetWidth - 588) < 4 || fw.offsetWidth, true);
+		fw.remove();
+	}
 	d.remove();
 	p.remove();
 	st.remove();
@@ -653,6 +681,209 @@ test('timers and promises', () => {
 	const id = setInterval(() => { window.ticks = (window.ticks || 0) + 1; if (window.ticks === 3) clearInterval(id); }, 10);
 	requestAnimationFrame((t) => { window.raf = typeof t; });
 });
+test('ranges and the selection', () => {
+	const d = document.createElement('div');
+	document.body.append(d);
+	d.innerHTML = 'one<b>two</b>three';
+	const [a, b, c] = d.childNodes, r = document.createRange();
+	r.setStart(a, 1);
+	r.setEnd(c, 2);
+	check('range text', r.toString(), 'netwoth');
+	check('range ancestor', r.commonAncestorContainer === d && !r.collapsed, true);
+	check('range compares', [r.comparePoint(a, 0), r.comparePoint(b, 0), r.comparePoint(c, 3), r.intersectsNode(b)], [-1, 0, 1, true]);
+	check('range rect', r.getBoundingClientRect().width > 0 && r.getClientRects().length, 3);
+	const s = getSelection();
+	s.removeAllRanges();
+	s.addRange(r);
+	check('selection', [s.rangeCount, s.type, s.toString(), s.containsNode(b), s.containsNode(a), s.containsNode(a, true)], [1, 'Range', 'netwoth', true, false, true]);
+	s.setBaseAndExtent(c, 2, a, 1);
+	check('selection backward', [s.direction, s.anchorOffset, s.focusNode === a, s.toString()], ['backward', 2, true, 'netwoth']);
+	s.collapse(a, 1);
+	check('selection collapsed', [s.isCollapsed, s.type], [true, 'Caret']);
+	s.removeAllRanges();
+	check('selection gone', [s.rangeCount, s.anchorNode], [0, null]);
+	const o = document.createElement('div');
+	o.append(r.cloneContents());
+	check('cloneContents', [o.innerHTML, d.innerHTML], ['ne<b>two</b>th', 'one<b>two</b>three']);
+	o.replaceChildren(r.extractContents());
+	check('extractContents', [o.innerHTML, d.innerHTML, r.collapsed], ['ne<b>two</b>th', 'oree', true]);
+	const u = document.createElement('u');
+	r.insertNode(u);
+	check('insertNode', d.innerHTML, 'o<u></u>ree');
+	r.selectNode(u);
+	check('selectNode', [r.startContainer === d, r.startOffset, r.endOffset], [true, 1, 2]);
+	let e = '';
+	try { r.setStart(a, 99); } catch (x) { e = x.name; }
+	check('range past the end', e, 'IndexSizeError');
+	d.remove();
+});
+test('modal dialogs', () => {
+	const g = document.createElement('dialog');
+	let e = '';
+	try { g.showModal(); } catch (x) { e = x.name; }
+	check('showModal out of the document', e, 'InvalidStateError');
+	document.body.append(g);
+	g.showModal();
+	check('modal', [g.open, g.matches(':modal'), getComputedStyle(g).position], [true, true, 'fixed']);
+	g.close('v');
+	check('closed', [g.open, g.matches(':modal'), g.returnValue], [false, false, 'v']);
+	g.show();
+	check('not modal', [g.open, g.matches(':modal')], [true, false]);
+	g.remove();
+});
+// geometry: boxes where they are, what is at a point, what scrolls
+test('geometry', () => {
+	const h = document.createElement('div');
+	h.style.cssText = 'position:absolute;left:3000px;top:4000px;width:300px;height:200px';
+	h.innerHTML = '<div id=gsc style="box-sizing:border-box;width:120px;height:80px;border:5px solid;padding:3px;overflow:auto">' +
+		'<div style="width:400px;height:300px"></div><b id=gin style="display:block;width:20px;height:10px;margin-left:200px"></b></div>' +
+		'<div id=gov style="position:absolute;left:10px;top:10px;width:30px;height:30px"></div>' +
+		'<p id=gsp style="font:10px/20px monospace;width:3ch;margin:0">ab <i id=gi>cd ef</i></p>';
+	document.body.append(h);
+	const $ = (i) => document.getElementById(i);
+	const sc = $('gsc');
+	check('client sizes', [sc.offsetWidth, sc.offsetHeight, sc.clientLeft, sc.clientTop], [120, 80, 5, 5]);
+	check('scroll sizes', [sc.scrollWidth, sc.scrollHeight], [406, 316]);
+	check('a rect a line', $('gi').getClientRects().length, 2);
+	check('none for none', document.createElement('i').getClientRects().length, 0);
+	h.scrollIntoView();
+	const r = h.getBoundingClientRect();
+	check('scrolled into view', [Math.round(r.top) >= 0 && r.bottom <= innerHeight + 1, r.left >= 0 && r.right <= innerWidth + 1, scrollX > 0, scrollY > 0], [true, true, true, true]);
+	const at = (x, y) => document.elementFromPoint(r.left + x, r.top + y);
+	check('elementFromPoint', [at(20, 20) === $('gov'), at(100, 60) !== $('gov'), at(290, 190) === h], [true, true, true]);
+	check('elementsFromPoint', document.elementsFromPoint(r.left + 20, r.top + 20).slice(0, 1).map((e) => e.id), ['gov']);
+	check('outside the window', document.elementFromPoint(-1, 5), null);
+	$('gin').scrollIntoView({block: 'nearest', inline: 'nearest'});
+	check('a scroller scrolled', [sc.scrollLeft > 0, sc.scrollTop > 0], [true, true]);
+	h.remove();
+	scrollTo(0, 0);
+	check('back', [scrollX, scrollY], [0, 0]);
+});
+// what getComputedStyle gives, as CSSOM has it
+test('computed values', () => {
+	const e = document.createElement('div');
+	e.style.cssText = 'width:200px;margin:1em 10%;font:20px/1.5 serif;color:#f008;transform:rotate(90deg);' +
+		'background:url(x.png) no-repeat right 10px top;border:2px dashed;box-shadow:1px 2px 3px red;display:grid;' +
+		'grid-template-columns:[a] 50px [b c] 1fr;box-decoration-break:clone';
+	const o = document.createElement('div');
+	o.style.width = '500px';
+	o.append(e);
+	document.body.append(o);
+	const c = getComputedStyle(e);
+	check('used margin', [c.marginTop, c.marginLeft], ['20px', '50px']);
+	check('line height', c.lineHeight, '30px');
+	check('colour with alpha', c.color, 'rgba(255, 0, 0, 0.533)');
+	check('transform', c.transform, 'matrix(0, 1, -1, 0, 0, 0)');
+	check('background position', c.backgroundPosition, 'calc(100% - 10px) 0%');
+	check('shorthand', c.borderTop, '2px dashed rgba(255, 0, 0, 0.533)');
+	check('shadow', c.boxShadow, 'rgb(255, 0, 0) 1px 2px 3px 0px');
+	check('used tracks', c.gridTemplateColumns, '[a] 50px [b c] 150px');
+	check('clone', c.boxDecorationBreak, 'clone');
+	check('by name and by number', [c.getPropertyValue('width'), c.length > 200, typeof c[0]], ['200px', true, 'string']);
+	const st = document.createElement('style');
+	st.textContent = '#cvb::before{content:"x";color:rgb(1,2,3)}';
+	document.head.append(st);
+	e.id = 'cvb';
+	check('a pseudo-element', [getComputedStyle(e, '::before').color, getComputedStyle(e, '::before').content, getComputedStyle(e, '::after').content], ['rgb(1, 2, 3)', '"x"', 'none']);
+	st.remove();
+	o.remove();
+});
+// scroll snapping, scroll-margin and scroll-padding, and how far a
+// scroller scrolls: each as Chromium has it
+test('scroll snapping', () => {
+	const st = document.createElement('style');
+	st.textContent = '.sns{width:300px;height:120px;overflow-x:scroll;scroll-snap-type:x mandatory;white-space:nowrap;font-size:0}' +
+		'.sns div{display:inline-block;width:200px;height:100px;scroll-snap-align:center;margin:0 20px}' +
+		'.snf{display:flex;scroll-padding:0 10px}.snf div{flex:none;scroll-snap-align:start;scroll-margin:5px}' +
+		'.sxt{width:100px;height:50px;overflow:hidden;padding:3px 5px 7px 11px}' +
+		'.sxt .k{width:200px;height:80px;margin:10px 20px 30px 40px}.sxf{display:flex}.sxf .k{flex:none}.sxg{display:grid}.sxr{direction:rtl}';
+	document.head.append(st);
+	const o = document.createElement('div');
+	o.innerHTML = '<div class=sns><div></div><div></div><div></div></div><div class="sns snf"><div></div><div></div><div></div></div>' +
+		'<div class=sxt><div class=k></div></div><div class="sxt sxf"><div class=k></div></div><div class="sxt sxg"><div class=k></div></div>' +
+		'<div class="sxt sxr"><div class=k></div></div><div class=sxt><div><div class=k></div></div></div>';
+	document.body.append(o);
+	const [a, b, ...x] = o.children;
+	check('at rest', [a.scrollLeft, b.scrollLeft], [0, 5]);
+	a.scrollLeft = b.scrollLeft = 190;
+	check('snapped', [a.scrollLeft, b.scrollLeft], [210, 245]);
+	a.scrollLeft = b.scrollLeft = 1000;
+	check('snapped to the last', [a.scrollLeft, b.scrollLeft], [420, 420]);
+	a.children[1].scrollIntoView();
+	b.children[1].scrollIntoView();
+	check('shown', [a.scrollLeft, b.scrollLeft], [210, 245]);
+	const g = getComputedStyle(b), k = getComputedStyle(b.children[1]);
+	check('computed', [g.scrollSnapType, k.scrollSnapAlign, g.scrollPadding, k.scrollMargin, g.scrollPaddingLeft],
+		['x mandatory', 'start', '0px 10px', '5px', '10px']);
+	check('how far', x.map((e) => [e.scrollWidth, e.scrollHeight].join()), ['276,130', '276,130', '276,130', '276,130', '251,130']);
+	o.remove();
+	st.remove();
+	scrollTo(0, 0);
+});
+test('content-visibility', () => {
+	const o = document.createElement('div');
+	o.innerHTML = '<div style="content-visibility:hidden"><p>unseen</p></div><div style="content-visibility:auto">seen</div><span style="content-visibility:hidden">inline</span>';
+	document.body.append(o);
+	const [h, a, s] = o.children;
+	check('hidden is empty, and not of an inline', [h.offsetHeight, s.offsetWidth > 0], [0, true]);
+	h.style.contentVisibility = 'visible';
+	check('shown again', [h.offsetHeight > 0, getComputedStyle(a).contentVisibility], [true, 'auto']);
+	o.remove();
+});
+// boxes in columns are where the columns show them
+test('columns', () => {
+	const o = document.createElement('div');
+	o.style.cssText = 'columns:2;column-gap:20px;width:220px;height:50px;column-fill:auto;position:absolute;left:0;top:0';
+	o.innerHTML = '<div style="height:50px"></div><div style="height:30px"></div><div style="height:40px"></div>';
+	document.body.append(o);
+	const at = (e) => Array.from(e.getClientRects(), (r) => [r.left, r.top, r.width, r.height].join());
+	check('in columns', Array.from(o.children, at), [['0,0,100,50'], ['120,0,100,30'], ['120,30,100,20', '240,0,100,20']]);
+	check('and their extent', [o.scrollWidth, o.scrollHeight], [340, 50]);
+	o.remove();
+});
+test('a grid past its box', () => {
+	const o = document.createElement('div');
+	o.style.cssText = 'display:grid;position:absolute;left:100px;top:0;width:100px';
+	o.innerHTML = '<div style="width:140px;height:5px"></div>';
+	document.body.append(o);
+	const at = (v) => { o.style.justifyContent = v; return o.firstChild.getBoundingClientRect().left; };
+	check('over both edges, or its start', ['center', 'end', 'safe center', 'start', 'space-around'].map(at), [80, 60, 100, 100, 100]);
+	o.remove();
+});
+// a script's scroll is told to the scroller, and its end; the view is not
+// a page's to take with nobody's click (web_browser_test's Fullscreen has one)
+test('scroll events and fullscreen', () => {
+	window.told = [];
+	const o = document.createElement('div');
+	o.style.cssText = 'width:50px;height:50px;overflow:hidden';
+	o.innerHTML = '<div style="height:500px"></div>';
+	document.body.append(o);
+	for (const t of ['scroll', 'scrollend'])
+		o.addEventListener(t, () => told.push(t));
+	o.scrollTop = 40;
+	// (with no click or key before it: refused)
+	o.addEventListener('fullscreenerror', () => told.push('error'));
+	o.requestFullscreen().catch((e) => told.push(e.name));
+});
+// an element of mixed case (SVG's) found by a type selector; what the
+// images properties compute to; a filter from the attribute and from CSS
+test('svg names, images and filters', () => {
+	const h = document.createElement('div');
+	h.innerHTML = '<svg><filter id="f"><feFlood flood-color="red"/></filter><g filter="url(#f)"></g></svg><img style="object-view-box: inset(10%); filter: blur(2px) drop-shadow(1px 2px 3px red)">';
+	document.body.append(h);
+	check('querySelector of mixed case', h.querySelector('feFlood').localName, 'feFlood');
+	const c = getComputedStyle(h.lastChild);
+	check('object-view-box and filter', [c.objectViewBox, c.filter], ['inset(10%)', 'blur(2px) drop-shadow(rgb(255, 0, 0) 1px 2px 3px)']);
+	h.remove();
+});
+// an image made from a Blob's URL while the page loads, in no document
+test('a blob image', () => {
+	const i = new Image();
+	window.blobimage = 'waiting';
+	i.onload = () => window.blobimage = i.naturalWidth + 'x' + i.naturalHeight;
+	i.onerror = () => window.blobimage = 'error';
+	i.src = URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"/>'], {type: 'image/svg+xml'}));
+});
 // a promise rejected with nothing to tell of it is told to the window;
 // one that is handled, then or by the end of the task, is not
 test('unhandled rejections', () => {
@@ -670,21 +901,67 @@ test('unhandled rejections', () => {
 	Promise.resolve().then(() => late.catch(() => {}));
 	new Promise((ok, no) => setTimeout(() => no({mine: 'timer'}), 20));
 });
+test('typed style values', () => {
+	const e = document.createElement('div');
+	e.style.cssText = 'width: 10px; display: flex';
+	document.body.append(e);
+	const m = e.computedStyleMap(), w = m.get('width');
+	check('computedStyleMap', [w.value, w.unit, String(w), m.get('display').value, m.get('display') instanceof CSSKeywordValue], [10, 'px', '10px', 'flex', true]);
+	const b = document.createElement('button');
+	document.body.append(b);
+	b.focus();
+	e.focus();
+	check('focus on what takes none', document.activeElement === b, true);
+	e.remove();
+	b.remove();
+});
+test('an SVG transform list', () => {
+	const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+	g.setAttribute('transform', 'translate(3 4) scale(2)');
+	const l = g.transform.baseVal, m = l.consolidate().matrix;
+	check('consolidated', [m.a, m.d, m.e, m.f, l.numberOfItems], [2, 2, 3, 4, 1]);
+});
 document.addEventListener('DOMContentLoaded', () => {
+	document.images[0].addEventListener('load', () => window.imgfirst = document.readyState === 'interactive');
 	check('DOMContentLoaded readyState', document.readyState, 'interactive');
 	check('later script ran', window.later, true);
 });
 window.addEventListener('load', () => {
+	check('a hidden image is fetched', document.images[1].naturalWidth, 9);
+	check('images by the load event', [document.images[0].complete, document.images[0].naturalWidth, window.imgfirst], [true, 7, true]);
 	check('load readyState', document.readyState, 'complete');
+	{
+		// a highlight of a StaticRange: painting it told of the Range its
+		// text was found with, which painted it again, for ever
+		const h = document.createElement('div');
+		h.innerHTML = '<p>abc def</p><input value="hello"><textarea>one two</textarea>';
+		document.body.append(h);
+		const t = h.firstChild.firstChild, [i, a] = [h.children[1], h.children[2]];
+		CSS.highlights.set('mine', new Highlight(new StaticRange({startContainer: t, startOffset: 1, endContainer: t, endOffset: 3})));
+		check('highlights', [CSS.highlights.size, CSS.highlights.has('mine'), CSS.highlights.get('mine').size], [1, true, 1]);
+		i.setSelectionRange(1, 3, 'backward');
+		a.focus();
+		a.setRangeText('1', 0, 3, 'end');
+		check('text control selection', [i.selectionStart, i.selectionEnd, i.selectionDirection, a.value, a.selectionStart], [1, 3, 'backward', '1 two', 1]);
+		// (all, then what comes after it: the font size was the one before)
+		h.style.cssText = 'font-size: 20px';
+		a.style.cssText = 'all: unset; font-size: 2em; caret-shape: block';
+		check('all and what follows it', [getComputedStyle(a).fontSize, getComputedStyle(a).getPropertyValue('caret-shape')], ['40px', 'block']);
+		setTimeout(() => { CSS.highlights.clear(); h.remove(); }, 100);
+	}
 	setTimeout(() => {
 		check('order', window.order, ['sync', 'micro', 'qm', 'timeout']);
 		check('interval', window.ticks, 3);
 		check('raf', window.raf, 'number');
+		check('told of scrolling and fullscreen', [told.filter((t) => /^scroll/.test(t)), told.filter((t) => !/^scroll/.test(t)), document.fullscreenElement],
+			[['scroll', 'scrollend'], ['error', 'TypeError'], null]);
 		check('unhandled rejections', window.rejections.slice().sort(), ['async true true', 'bare true true', 'timer true true']);
+		check('an image from a blob', window.blobimage, '7x5');
 		document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
 		console.log(document.title);
 	}, 200);
 });
 </script>
+<div><img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='5'/%3E"><img alt="" style="display: none" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='5'/%3E"></div>
 <script>window.later = true;</script>
 </body></html>

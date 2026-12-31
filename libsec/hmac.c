@@ -1,5 +1,6 @@
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 /*
  * rfc2104
@@ -104,29 +105,34 @@ hmac_x(uchar *p, ulong len, uchar *key, ulong klen, uchar *digest, DigestState *
 DigestState*
 hmac_sha1(uchar *p, ulong len, uchar *key, ulong klen, uchar *digest, DigestState *s)
 {
+	DITON;
 	return hmac_x(p, len, key, klen, digest, s, sha1, SHA1dlen, SHA256bsize);
 }
 
 DigestState*
 hmac_md5(uchar *p, ulong len, uchar *key, ulong klen, uchar *digest, DigestState *s)
 {
+	DITON;
 	return hmac_x(p, len, key, klen, digest, s, md5, MD5dlen, SHA256bsize);
 }
 
 DigestState*
 hmac_sha256(uchar *p, ulong len, uchar *key, ulong klen, uchar *digest, DigestState *s)
 {
+	DITON;
 	return hmac_x(p, len, key, klen, digest, s, sha256, SHA256dlen, SHA256bsize);
 }
 
 DigestState*
 hmac_sha384(uchar *p, ulong len, uchar *key, ulong klen, uchar *digest, DigestState *s)
 {
+	DITON;
 	return hmac_x(p, len, key, klen, digest, s, sha384, SHA384dlen, SHA512bsize);
 }
 
 DigestState*
 hmac_sha512(uchar *p, ulong len, uchar *key, ulong klen, uchar *digest, DigestState *s)
 {
+	DITON;
 	return hmac_x(p, len, key, klen, digest, s, sha512, SHA512dlen, SHA512bsize);
 }

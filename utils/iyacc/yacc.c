@@ -42,6 +42,7 @@ enum
 
 	NAMESIZE	= 50,
 	NTYPES		= 63,
+	NLEVELS		= 63,		/* what PLEVEL holds */
 	ISIZE		= 400,
 
 	PRIVATE		= 0xE000,	/* unicode private use */
@@ -345,6 +346,7 @@ void	cleantmp(void);
 void	intr(void);
 void	setup(int, char**);
 void	finact(void);
+void	memroom(void);
 int	defin(int, char*);
 void	defout(int);
 char*	cstash(char*);
@@ -520,7 +522,7 @@ char*
 writem(int *pp)
 {
 	int i,*p;
-	static char sarr[ISIZE];
+	static char sarr[ISIZE+2*NAMESIZE];	/* and a name, each " in it two */
 	char* q;
 
 	for(p=pp; *p>0; p++)
@@ -616,10 +618,13 @@ summary(void)
 void
 error(char *s, ...)
 {
+	va_list arg;
 
 	nerrors++;
 	fprint(2, "\n fatal error:");
-	fprint(2, s, (&s)[1]);
+	va_start(arg, s);
+	vfprint(2, s, arg);
+	va_end(arg);
 	fprint(2, ", %s:%d\n", infile, lineno);
 	if(!fatfl)
 		return;
@@ -1291,7 +1296,8 @@ setup(int argc, char *argv[])
 	case LEFT:
 	case BINARY:
 	case RIGHT:
-		i++;
+		if(++i > NLEVELS)
+			error("too many precedence levels, limit %d", NLEVELS);
 
 	case TERM:
 		/* nonzero means new prec. and assoc. */
@@ -1403,6 +1409,7 @@ setup(int argc, char *argv[])
 				error("illegal rule: missing semicolon or | ?");
 		/* read rule body */
 		t = gettok();
+		memroom();
 
 	more_rule:
 		while(t == IDENTIFIER) {
@@ -1410,6 +1417,7 @@ setup(int argc, char *argv[])
 			if(*mem < NTBASE)
 				levprd[nprod] = toklev[*mem];
 			mem++;
+			memroom();
 			t = gettok();
 		}
 		if(t == PREC) {
@@ -1458,6 +1466,7 @@ setup(int argc, char *argv[])
 				/* make the action appear in the original rule */
 				*mem++ = j;
 
+				memroom();
 				/* get some more of the rule */
 				goto more_rule;
 			}
@@ -1501,6 +1510,16 @@ setup(int argc, char *argv[])
 			Bputrune(ftable, c);
 	}
 	Bterm(finput);
+}
+
+/*
+ * room for what a turn of setup's loops adds to a rule
+ */
+void
+memroom(void)
+{
+	if(mem+10 >= &mem0[MEMSIZE])
+		error("grammar too big, limit %d", MEMSIZE);
 }
 
 /*
@@ -1598,7 +1617,7 @@ void
 defout(int last)
 {
 	int i, c;
-	char sar[NAMESIZE+10];
+	char sar[2*NAMESIZE+10];	/* each " in it two */
 
 	for(i=ndefout; i<=ntokens; i++) {
 		/* non-literals */
@@ -1690,7 +1709,8 @@ begin:
 				numbval = i;
 				return TYPENAME;
 			}
-		ntypes++;
+		if(++ntypes >= NTYPES)
+			error("too many types, limit %d", NTYPES-1);
 		numbval = ntypes;
 		typeset[numbval] = cstash(tokname);
 		return TYPENAME;
@@ -2108,8 +2128,13 @@ lcopy:
 void
 openup(char *stem, int dflag, int vflag, int ytab, char *ytabc)
 {
-	char buf[256];
+	char *buf;
 
+	if(stem == 0 || ytab && ytabc == 0)
+		error("missing file name");
+	buf = malloc(strlen(stem)+20);
+	if(buf == 0)
+		error("no memory");
 	if(vflag) {
 		sprint(buf, "%s.%s", stem, FILEU);
 		foutput = Bopen(buf, OWRITE);
@@ -2130,7 +2155,7 @@ openup(char *stem, int dflag, int vflag, int ytab, char *ytabc)
 	if(ytab == 0)
 		sprint(buf, "%s.%s", stem, OFILE);
 	else
-		strcpy(buf, ytabc);
+		buf = ytabc;
 	ftable = Bopen(buf, OWRITE);
 	if(ftable == 0)
 		error("cannot open table file %s", buf);

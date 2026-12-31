@@ -104,7 +104,7 @@ partitiongeometry(d: ref Disk): int
 		}
 	}
 
-	if(h == -1)
+	if(h == -1 || s == 0)	# sectors count from 1: a table made without CHS
 		return -1;
 
 	d.h = h+1;	# heads count from 0

@@ -550,7 +550,7 @@ efold(Node *n)
 
 	left = n->left;
 	right = n->right;
-	if(left == nil)
+	if(left == nil || n->ty == nil)		/* no type: not checked, as an argument of a function not declared */
 		return n;
 
 	if(right == nil){
@@ -793,8 +793,15 @@ foldcast(Node *n, Node *left)
 		switch(n->ty->kind){
 		case Tint:
 		case Tbyte:
+			/* as cvtcw has it: "12x" is 12, and what does not fit the nearest int */
+			left->val = strtol(left->decl->sym->name, nil, 10);
+			if(left->val > 0x7FFFFFFF)
+				left->val = 0x7FFFFFFF;
+			if(left->val < -(Long)0x7FFFFFFF - 1)
+				left->val = -(Long)0x7FFFFFFF - 1;
+			break;
 		case Tbig:
-			left->val = strtoi(left->decl->sym->name, 10);
+			left->val = strtoll(left->decl->sym->name, nil, 10);
 			break;
 		case Treal:
 			left->rval = strtod(left->decl->sym->name, nil);
@@ -1400,7 +1407,7 @@ expconv(Fmt *f)
 	*p = 0;
 	if(f->r == 'V')
 		*p++ = '\'';
-	p = eprint(p, buf+sizeof(buf)-1, n);
+	p = eprint(p, buf+sizeof(buf)-2, n);	/* room for the ' and the NUL */
 	if(f->r == 'V')
 		*p++ = '\'';
 	*p = 0;

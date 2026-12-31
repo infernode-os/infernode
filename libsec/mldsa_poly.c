@@ -269,56 +269,23 @@ mldsa_poly_uniform_gamma1(int32 r[MLDSA_N], const uchar seed[64],
 	shake256_absorb(&s, nbuf, 2);
 	shake256_finalize(&s);
 
-	if(gamma1_bits == 17){
-		/* 18-bit encoding: 4 coefficients per 9 bytes */
-		len = MLDSA_N * 18 / 8;	/* 576 bytes */
-		shake256_squeeze(&s, buf, len);
-		for(i = 0; i < MLDSA_N/4; i++){
-			u32int t0, t1, t2, t3;
-			t0  = (u32int)buf[9*i+0];
-			t0 |= (u32int)buf[9*i+1] << 8;
-			t0 |= (u32int)buf[9*i+2] << 16;
-			t0 &= 0x3FFFF;
+	/* 20-bit encoding: 4 coefficients per 10 bytes */
+	len = MLDSA_N * 20 / 8;	/* 640 bytes */
+	shake256_squeeze(&s, buf, len);
+	for(i = 0; i < MLDSA_N/2; i++){
+		u32int t0, t1;
+		t0  = (u32int)buf[5*i+0];
+		t0 |= (u32int)buf[5*i+1] << 8;
+		t0 |= (u32int)buf[5*i+2] << 16;
+		t0 &= 0xFFFFF;
 
-			t1  = (u32int)buf[9*i+2] >> 2;
-			t1 |= (u32int)buf[9*i+3] << 6;
-			t1 |= (u32int)buf[9*i+4] << 14;
-			t1 &= 0x3FFFF;
+		t1  = (u32int)buf[5*i+2] >> 4;
+		t1 |= (u32int)buf[5*i+3] << 4;
+		t1 |= (u32int)buf[5*i+4] << 12;
+		t1 &= 0xFFFFF;
 
-			t2  = (u32int)buf[9*i+4] >> 4;
-			t2 |= (u32int)buf[9*i+5] << 4;
-			t2 |= (u32int)buf[9*i+6] << 12;
-			t2 &= 0x3FFFF;
-
-			t3  = (u32int)buf[9*i+6] >> 6;
-			t3 |= (u32int)buf[9*i+7] << 2;
-			t3 |= (u32int)buf[9*i+8] << 10;
-			t3 &= 0x3FFFF;
-
-			r[4*i+0] = (1 << 17) - (int32)t0;
-			r[4*i+1] = (1 << 17) - (int32)t1;
-			r[4*i+2] = (1 << 17) - (int32)t2;
-			r[4*i+3] = (1 << 17) - (int32)t3;
-		}
-	} else {
-		/* gamma1_bits == 19: 20-bit encoding: 4 coefficients per 10 bytes */
-		len = MLDSA_N * 20 / 8;	/* 640 bytes */
-		shake256_squeeze(&s, buf, len);
-		for(i = 0; i < MLDSA_N/2; i++){
-			u32int t0, t1;
-			t0  = (u32int)buf[5*i+0];
-			t0 |= (u32int)buf[5*i+1] << 8;
-			t0 |= (u32int)buf[5*i+2] << 16;
-			t0 &= 0xFFFFF;
-
-			t1  = (u32int)buf[5*i+2] >> 4;
-			t1 |= (u32int)buf[5*i+3] << 4;
-			t1 |= (u32int)buf[5*i+4] << 12;
-			t1 &= 0xFFFFF;
-
-			r[2*i+0] = (1 << 19) - (int32)t0;
-			r[2*i+1] = (1 << 19) - (int32)t1;
-		}
+		r[2*i+0] = (1 << 19) - (int32)t0;
+		r[2*i+1] = (1 << 19) - (int32)t1;
 	}
 
 	/*

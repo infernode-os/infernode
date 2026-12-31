@@ -1,0 +1,58 @@
+.TH LENDDEV 2
+.SH NAME
+lenddev \- the devices lent to a session on another machine
+.SH SYNOPSIS
+.EX
+include "lenddev.m";
+lenddev := load Lenddev Lenddev->PATH;
+
+mkroot: fn(): (string, string);
+.EE
+.SH DESCRIPTION
+.B Mkroot
+makes the tree that
+.IR cpu (1)
+and
+.IR rcmd (1)
+export to the other machine when they are given none, and returns its name
+and a nil string, or an error in the second string.
+Its
+.B dev
+holds these files of the caller's
+.BR /dev ,
+those that are there, and no others:
+.TP
+.B "cons consctl null"
+the console, a window's if the caller is in a window.
+.TP
+.B "time msec user hostowner sysname random notquiterandom"
+through a read-only export: they cannot be written.
+.TP
+.B "draw pointer cursor keyboard keyboards fingers wmsize"
+the screen, only if the draw device has no client: nothing, in any name
+space, is drawing on it.
+.PP
+A device not named here, such as
+.BR sysctl ,
+.BR kbdin ,
+.B snarf
+or
+.BR audio ,
+is not lent; a session that needs one is given a tree that has it, with
+.B -e
+to
+.IR cpu .
+.PP
+The tree is in a
+.IR memfs (4)
+mounted on
+.BR /tmp ,
+and goes when the name space does.
+The caller must have forked its name space first.
+.SH SOURCE
+.B /appl/lib/lenddev.b
+.SH SEE ALSO
+.IR cpu (1),
+.IR rcmd (1),
+.IR sys-export (2),
+.IR rstyxd (8)

@@ -27,6 +27,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 typedef DigestState* Hmac(uchar*, ulong, uchar*, ulong, uchar*, DigestState*);
 
@@ -85,6 +86,7 @@ update(Noncestate *s, int sep, uchar *x, int nx, uchar *h1, int nh, uchar *extra
 void
 noncestart(Noncestate *s, int hlen, uchar *x, int nx, uchar *h1, int nh, uchar *extra, int nextra)
 {
+	DITON;
 	memset(s, 0, sizeof *s);
 	s->hlen = hlen;
 	memset(s->v, 0x01, hlen);
@@ -102,6 +104,7 @@ noncestart(Noncestate *s, int hlen, uchar *x, int nx, uchar *h1, int nh, uchar *
 void
 noncenext(Noncestate *s, uchar *t, int n)
 {
+	DITON;
 	Hmac *h;
 	int m;
 

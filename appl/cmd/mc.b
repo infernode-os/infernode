@@ -45,9 +45,11 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	a := array[1024] of (string, int);
 	n := 0;
 	maxwidth := 0;
+	err := "";
 	for(; argv!=nil; argv=tl argv){
 		if((bin:=bufio->open(hd argv, OREAD)) == nil){
 			fprint(fildes(2), "mc: can't open %s: %r\n", hd argv);
+			err = "fail:errors";
 			continue;
 		}
 		while((s:=bin.gets('\n')) != nil){
@@ -61,9 +63,15 @@ init(ctxt: ref Draw->Context, argv: list of string)
 				maxwidth = a[n].t1;
 			n++;
 		}
+		if(bin.flush() == Bufio->ERROR){
+			fprint(fildes(2), "mc: error reading %s: %r\n", hd argv);
+			err = "fail:errors";
+		}
 		bin.close();
 	}
 	outcols(a[:n], maxwidth);
+	if(err != nil)
+		raise err;
 }
 
 outcols(words: array of (string, int), maxwidth: int)
@@ -93,7 +101,10 @@ outcols(words: array of (string, int), maxwidth: int)
 		}
 		bout.putc('\n');
 	}
-	bout.close();
+	if(bout.flush() == bufio->ERROR){
+		sys->fprint(sys->fildes(2), "mc: write error: %r\n");
+		raise "fail:write error";
+	}
 }
 
 wordsize(s: string): int

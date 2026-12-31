@@ -75,6 +75,7 @@ include "web/style.m";
 include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
+include "animimage.m";
 include "web/page.m";
 include "web/browser.m";
 	browser: Browser;
@@ -277,8 +278,8 @@ init(nil: ref Draw->Context, args: list of string)
 		# (in pieces: a heap cut up by what the page freed has no
 		# one block of that size, and this program broke asking)
 		hold: list of array of byte;
-		for(k := 0; (c < x - x/big 8 + big (1<<20) || k < 32) && k < 1<<20; k++) {
-			a := grab(32<<10);
+		for(k := 0; (c < x - x/big 8 + big (1<<20) || k < 1024) && k < 1<<20; k++) {
+			a := grab(1<<10);	# (32K was refused one run in six, 4K with the page's styles larger: no hole that size left)
 			if(a == nil)
 				break;
 			hold = a :: hold;

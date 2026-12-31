@@ -115,7 +115,7 @@ wots_chain(uchar *out, const uchar *in, int n,
 	int i;
 
 	memmove(out, in, n);
-	for(i = start; i < start + steps; i++){
+	for(i = start; i < start + steps; i++){	/* public: steps is a digit of the value signed, which who verifies works out */
 		slhdsa_adrs_set_hash(adrs, i);
 		slhdsa_F(out, n, pkseed, seedlen, adrs, out, n);
 	}
@@ -155,7 +155,6 @@ slhdsa_wots_pkgen(uchar *pk, int n,
 	/* Generate each chain's public value */
 	slhdsa_adrs_copy(skadrs, adrs);
 	slhdsa_adrs_set_type(skadrs, 5);	/* WOTS_PRF */
-	slhdsa_adrs_set_keypair(skadrs, 0);
 
 	/* Copy keypair address from input ADRS */
 	memmove(skadrs + 20, adrs + 20, 4);
@@ -172,7 +171,6 @@ slhdsa_wots_pkgen(uchar *pk, int n,
 	/* Compress: pk = T_l(PK.seed, ADRS, tmp0 || ... || tmp_{len-1}) */
 	slhdsa_adrs_copy(pkadrs, adrs);
 	slhdsa_adrs_set_type(pkadrs, 1);	/* WOTS_PK */
-	slhdsa_adrs_set_keypair(pkadrs, 0);
 	memmove(pkadrs + 20, adrs + 20, 4);
 
 	slhdsa_Tl(pk, n, pkseed, seedlen, pkadrs, tmp, len * n);
@@ -211,7 +209,6 @@ slhdsa_wots_sign(uchar *sig, int n,
 
 	slhdsa_adrs_copy(skadrs, adrs);
 	slhdsa_adrs_set_type(skadrs, 5);	/* WOTS_PRF */
-	slhdsa_adrs_set_keypair(skadrs, 0);
 	memmove(skadrs + 20, adrs + 20, 4);
 
 	for(i = 0; i < len; i++){
@@ -266,7 +263,6 @@ slhdsa_wots_pk_from_sig(uchar *pk, int n,
 	/* Compress */
 	slhdsa_adrs_copy(pkadrs, adrs);
 	slhdsa_adrs_set_type(pkadrs, 1);	/* WOTS_PK */
-	slhdsa_adrs_set_keypair(pkadrs, 0);
 	memmove(pkadrs + 20, adrs + 20, 4);
 
 	slhdsa_Tl(pk, n, pkseed, seedlen, pkadrs, tmp, len * n);

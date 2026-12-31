@@ -7,6 +7,7 @@ and answers by the first label of the name asked:
   good*      an A record, 192.0.2.1
   bigttl     an A record with the largest TTL a reply can carry
   rcode6     no records, response code 6
+  nodata     no records and no SOA, from the domain's own server (authoritative)
   shorta     an A record whose data is two bytes long
   overrun    an MX record whose data length is shorter than its fields
   otherq     first a reply to a different question, then the real one
@@ -89,6 +90,9 @@ def main():
             s.sendto(a_reply(qid, question, labels, GOOD, ttl=0x7FFFFFFF), peer)
         elif first == "rcode6":
             s.sendto(header(qid, 6, 0) + question, peer)
+        elif first == "nodata":
+            h = struct.pack("!HHHHHH", qid, 0x8580, 1, 0, 0, 0)
+            s.sendto(h + question, peer)
         elif first == "shorta":
             s.sendto(header(qid, 0, 1) + question + rr(name(labels), 1, 60, GOOD[:2]), peer)
         elif first == "overrun":

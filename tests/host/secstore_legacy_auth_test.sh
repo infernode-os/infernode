@@ -63,7 +63,7 @@ if grep -q secstore6 "$ROOT/tmp/secstore_legacy/legacyuser/PAK" || [ "$PAKLINES"
     exit 1
 fi
 echo "PASS: the legacy account is not moved"
-if ! echo "$P1_OUT" | grep -q "not quantum-resistant"; then
+if ! echo "$P1_OUT" | grep -q "InferNode 0.12.1 once"; then
     echo "FAIL: factotum did not say why the account is refused"
     exit 1
 fi

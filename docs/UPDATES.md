@@ -200,7 +200,8 @@ shipped: a machine is given them, or takes no releases.
   dist release 43 vac:<sha384 vac root>
   ```
   The archive has the release's `dis` and `list`, its files and their SHA-384
-  hashes as dist(8) writes them, so the score covers both. The log is append-only, each line chained to the ones before, so what was
+  hashes as dist(8) writes them, so the score covers both. One archived
+  without its `list` is refused, until it is published again with one. The log is append-only, each line chained to the ones before, so what was
   once signed cannot be dropped, and a machine shown another history refuses
   it. Each key has a log of its own, and **every key a machine trusts must
   have signed for the same newest release**: one key is one signature, and
@@ -252,7 +253,8 @@ shipped: a machine is given them, or takes no releases.
      has it. A port some other program has is passed over for the next, of three made
      from the key; with none to be had the console says that nothing is watched for.
      `listen` hangs up on callers that show no key, and has few at a time; the others run from the copy it runs, and wait in a
-     read for it to end.
+     read for it to end. One that starts while it is still starting (the file
+     `starting`) waits to see which copy that is, two minutes at most.
    - **Rollback** is the owner installing an earlier release by hand, or
      every signer signing for it again.
 
@@ -433,7 +435,7 @@ last, the releases are copies of the built `/dis` archived in a real
 | Whoever can put a file in a release | Two blocks with one SHA-1 | SHA-384 scores | **Done** (`venti_roundtrip_test.sh`, `venti_verify_test.b`) |
 | Anyone | Replays an old signed release | Each key's log must hold what was last seen of it | **Done** (`distwatch_test.sh`). At a machine's first sight of a key, nothing from before its application was built |
 | The file server | Withholds updates | It can. `dist status` says when each key last signed | **Done** (`distwatch_test.sh`) |
-| Another program or user of the host | Takes the port the machine's emulators agree by, or calls it without end, and updates stop | It has not the key, and is passed over or hung up on; with all three ports taken the console says so. One that calls without end while a second emulator starts can have that one think the port a stranger's, and both update | **Done** (`distwatch_test.sh` L); the last accepted |
+| Another program or user of the host | Takes the port the machine's emulators agree by, or calls it without end, and updates stop | It has not the key, and is passed over or hung up on; with all three ports taken the console says so. One that calls without end while a second emulator starts can have that one think the port a stranger's. Then two have the copies at once, and may both change them: a copy can be left under the other release's name, or the one that is running emptied, so that programs do not start until a restart, when each copy is held to its list. Neither ever holds what was not signed for, or shipped | **Done** (`distwatch_test.sh` L); the last accepted |
 | A store, or anything on the path | Refuses parts of a release, saying so or not | Not installed unless the tree is the list signed with it | **Done** (`distwatch_test.sh` A, `vacfs_gone_test.sh`) |
 | The file server | A log edited, another key's, none, one without end; a line no signature covers; a store without the release | Refused, saying why, the machine left as it was; the next true log is taken | **Done** (`distwatch_test.sh`, `auditverify_test.b`) |
 | Whoever has one key of several | Releases alone, or replaces the others with their own | Every key must sign a release, and a change of keys needs as many signatures (section 5a) | **Done** (`distwatch_test.sh`) |

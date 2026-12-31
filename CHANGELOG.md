@@ -6,6 +6,37 @@ All notable changes to InferNode are documented in this file.
 
 ### Security
 
+- **A file opened into a variable another process reads could be freed
+  twice.** `g = sys->open(...)` gives the builtin the variable itself as
+  the place for its result. `open`, `create` and `fildes` destroyed the
+  old value before taking it out of the variable, `pipe` did the same to
+  the caller's array, and `dial`, `announce` and `listen` to the
+  Connection's two files. Dropping the last reference to a file closes
+  it with the VM let go, so another process of the program that copied
+  the variable just then held a reference to a cell freed a moment
+  later: a `ref Sys->FD` that named whatever was allocated there next,
+  and a second free when the copy was dropped (`panic: alloc:D2B`). Any
+  program could do it to its own emulator, a confined one too. The old
+  value is now taken out first, as the Draw builtins do, in the hosted
+  and the native kernel (the native one by reading: not run);
+  `Loader->newmod` does the same for the module it replaces.
+  `tests/sysret_race_test.b`.
+- **A `cpu` session lends the node few of the viewer's devices.** `cpu`
+  and `rcmd` exported all of `/dev` by default: a node could copy the
+  viewer's screen, read keys typed to other programs, read the snarf
+  buffer and halt the machine through `/dev/sysctl`. A default session now
+  has the console, a few files to be read, and the screen with its pointer
+  and keyboard only while nothing else is drawing on it. A graphical
+  program run from a window of a desktop needs `-e`, as
+  `docs/REMOTE-DESKTOP.md` 3b has it; so does one that used another
+  device, such as `/dev/audio` or `/dev/snarf` (#1356).
+- **Asking for a lease, a native machine answers for no address but its
+  own.** Until DHCP answered it replied to pings and reset connections sent
+  to its neighbours' addresses (#1237).
+- **Text in a font without a glyph for it is not measured past its end.**
+  `libdraw` read on past the runes, over the kernel's stack on a board's
+  login screen (#1488); and `libmemdraw` read and wrote up to three bytes
+  past an image of less than four bytes a pixel (#1357).
 - **An agent's name space holds what it was given and nothing under
   it.** A confined agent's, tool call's or subagent's name space was
   made by hiding: every mount of the name space it began from stayed in
@@ -137,8 +168,10 @@ All notable changes to InferNode are documented in this file.
     or signer of the ChaCha20 suite is refused: update it. An account
     whose secret is of the old form (SHA-256) is refused: set it again
     with `changelogin` (or `passwd` with the old password). A secstore
-    account at version 3 or 1 is refused: make it again on the server; one
-    at version 4 is still moved at its next unlock. An httpd
+    account at version 3 or 1 (made by InferNode 0.10 or older, and not
+    unlocked since with 0.11 or 0.12) is refused and left as it is:
+    unlock it once with 0.12.1, which moves it; one at version 4 is still
+    moved at its next unlock. An httpd
     `pbkdf2-sha256` password line is left out: make it again with
     `svc/httpd/passwd`.
   - **Found by running two nodes, boards and the exceptions in the
@@ -299,6 +332,42 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **Upgrading from 0.12.1 is tested, and three things that went wrong are
+  mended.** The keys, settings and audit log of a 0.12.1 home open as they
+  are, and go back to 0.12.1 (`docs/UPGRADING.md`).
+  `tests/host/upgrade_test.sh` makes a home with the published 0.12.1
+  package, for Linux or macOS, and starts this version on it; a release's
+  Linux packages and `InferNode.app` are not published if it fails. It
+  found:
+  - A key 0.12.1 took and this version refuses (one with a control
+    character) was left out when the keys were next saved: gone. It is now
+    kept, encrypted, in the account's file `factotum.refused`, at the login
+    screen and in factotum, and if it cannot be nothing is saved.
+  - An edited `lib/profile`, which this version runs at login and 0.12.1
+    never did, ended by halting InferNode as the file first seeded there
+    does: the login screen never came. It is set aside as `profile.old.*`,
+    saying so.
+  - `snapd`'s first snapshot waited for good reading the theme's `event`
+    file, so a machine with snapshots turned on had none. In releases since
+    0.10.1; check `/usr/inferno/snapshots/log`.
+- **An account of 0.10 is told what to do.** The refusal said to make the
+  account again on the server, which would have lost the keys in it. It
+  says to unlock it once with 0.12.1.
+- **A remote LLM refused for its key file says why** at boot.
+- **gefs on a file of the host's survives the host's power being cut.**
+  Its commits depend on the disk being flushed between their steps, and
+  only a disk under `#S` was: on a host's file every flush did nothing,
+  so a power cut or a host's crash could leave its blocks written in any
+  order. (The emulator being killed did no harm.) It now has the host
+  sync the file, and goes read only if that fails. A wstat that changes
+  nothing, which is how a program asks for a sync, empties the drive's own
+  cache on macOS and iOS (`F_FULLFSYNC`) and flushes the file on Windows,
+  where it did nothing; neither of those has been run.
+  `tests/host/gefs_hostsync_test.sh`.
+- **Typing at a board's serial console while it prints does not stop
+  it.** A character typed is echoed on the screen from an interrupt, and
+  it waited there up to half a second for the print it had interrupted to
+  finish. The text is left for that print to draw.
 - **A board's screen has the whole font.** The kernel carries one font,
   cut down to Latin-1, under the name of the system's; it came before the
   card's, so on a board every program lost what Latin-1 has not: the

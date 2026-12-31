@@ -13,6 +13,7 @@ OFILES=\
 HFILES=\
 	../include/mp.h\
 	../include/libsec.h\
+	../include/dit.h\
 	../libinterp/keyringif.h\
 	../include/interp.h\
 	keys.h\

@@ -114,6 +114,7 @@ Fs: adt {
 	nread:	int;
 	nwritten: int;
 	ctl:	ref Sys->FD;	# the device's ctl, for flushes
+	cansync: int;		# no ctl: a wstat of fd that changes nothing flushes it
 };
 
 fs: ref Fs;
@@ -207,6 +208,7 @@ init(nil: ref Draw->Context, argv: list of string)
 			return;
 		}
 		if(!fs.rdonly){
+			flushinit();
 			normlogs();
 			migrateusers();
 			syncfs();
@@ -266,16 +268,35 @@ initfs(cachemb, rdonly: int, dev: string)
 }
 
 #
+# Called with the disk open, before anything is written to it. A disk
+# with no ctl, a host's file or another file server's, is flushed by a
+# wstat that changes nothing (stat(5)), which is an fsync on the host:
+# without it a power cut leaves what the host happened to have written,
+# in any order. A server that refuses such a wstat cannot be asked, and
+# that is said, once; its disk is used all the same.
+#
+flushinit()
+{
+	if(fs.ctl != nil)
+		return;
+	fs.cansync = sys->fwstat(fs.fd, sys->nulldir) >= 0;
+	if(!fs.cansync)
+		sys->fprint(sys->fildes(2), "gefs: %s cannot be flushed (%r): a power cut may damage it\n", fs.dev);
+}
+
+#
 # The commit barriers: what was written must be on the medium, not in a
-# drive's cache. A disk that has nothing to flush (an SD card, a file)
-# has nothing to say, and that is not an error. A flush that fails is a
-# disk that cannot keep its order, and the file system goes read only.
+# drive's cache or the host's. A flush that fails is a disk that cannot
+# keep its order, and the file system goes read only.
 #
 devflush()
 {
 	if(wjfd != nil)
 		sys->write(wjfd, array[] of {byte 'F'}, 1);
-	if(fs.ctl != nil && sys->fprint(fs.ctl, "flush") < 0)
+	if(fs.ctl != nil){
+		if(sys->fprint(fs.ctl, "flush") < 0)
+			broke(sys->sprint("flush %s: %r", fs.dev));
+	}else if(fs.cansync && sys->fwstat(fs.fd, sys->nulldir) < 0)
 		broke(sys->sprint("flush %s: %r", fs.dev));
 }
 

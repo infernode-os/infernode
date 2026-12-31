@@ -73,7 +73,7 @@ lsproc(f: chan of ref Sys->FD, opts: list of Option, c: Entrychan, errorc: chan 
 		s := sys->sprint("%s %c %d %s %s %bud %s %s\n",
 			modes(dir.mode), dir.dtype, dir.dev,
 			dir.uid, dir.gid, dir.length,
-			daytime->filet(now, dir.mtime), p);
+			daytime->filet(now, t), p);
 		if(mflag)
 			s = "[" + dir.muid + "] " + s;
 		sys->fprint(fd, "%s", s);

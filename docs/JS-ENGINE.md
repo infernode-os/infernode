@@ -579,6 +579,8 @@ small separate fix should profiles of Limbo programs justify it.
 | `appl/cmd/js.b` | js(1): files, `-e`, modules, a read-eval-print loop; `-t` timings, `-P` a profile, `-g n` collection stress, `-L n` lazy compilation from n characters |
 | `appl/lib/js/jsdom.b` | A web page's realm (`Js->page`): confinement, the DOM's natives over Charon's `Dom->Doc`, the event loop, fetching through webfs |
 | `lib/js/dom.js` | The DOM and the window in JavaScript over those natives: nodes, elements and the HTML element classes, events, selectors, forms, style and style sheets, geometry, URL, fetch and XMLHttpRequest (with CORS), timers, storage, cookies, observers, custom elements, import maps |
+| `lib/js/canvas.js` | Its part for `<canvas>`, put in at its `// canvas.js` line when it is read: the 2D context and OffscreenCanvas, their calls written as SVG elements and drawn by the browser on bitmaps it keeps (`web/canvas.b`, `readsvg.b`'s `drawon`) |
+| `lib/js/worker.js` | Another part, at `// worker.js`: `Worker`, MessagePorts, and what goes between a page's realm and its workers' written as text and made again. A worker is a realm of its own (browser.b's `hworker`): the same engine and scripts, no document, the page's origin's name space, no lock of the session's |
 | `lib/js/intl.js` | Intl, run before the DOM prelude: number, date, plural, relative-time and list formats, collation, segmentation; English words, a few locales' separators, no time zone database |
 | `appl/lib/web/originfs.b` | originfs(4): the origin filter a page's realm sees as `/mnt/web` |
 | `appl/cmd/jsfs.b` | jsfs(4): realms as files at `/mnt/js` (clone, ctl, status, console, eval, profile) |
@@ -602,13 +604,25 @@ not its body, and the function is parsed and compiled when first
 called.  Every name it mentions that is bound outside is taken as
 captured.
 
-### Conformance (test262, 2026-10-11)
+### Conformance (test262, 2026-12-25)
 
-- Parsing (`test/language`, `test/annexB/language`): all tests pass.
-- Running `test/language`: 98.3% (18652 of 18968; the early-error tests
-  are counted by the parser's run), the same with every function
-  compiled lazily (`-L 0`).
-- Running `test/built-ins`: 99.1% (17625 of 17791).
+`tools/ref/test262.py` runs test262 at the commit
+`tools/ref/test262-commit` pins, and CI holds it to
+`tools/ref/baseline/test262-fails.txt.gz`
+(`.github/workflows/test262.yml`).
+
+| tests | passed | failed | skipped |
+|---|---|---|---|
+| parse `language` | 23461 | 2 | 524 |
+| parse `annexB` | 1074 | 0 | 0 |
+| run `language` | 18818 (98.6%) | 262 | 4907 |
+| run `built-ins` | 17816 (99.4%) | 117 | 6075 |
+| run `annexB` | 893 (84.3%) | 167 | 14 |
+| run `staging` | 1309 (89.5%) | 153 | 25 |
+| run `intl402` | 589 (45.9%) | 695 | 2152 |
+
+- The early-error tests are counted by the parser's run.  With every
+  function compiled lazily (`-L 0`) the results are the same.
 - `t262 -g 16` runs them with a collection every sixteen allocations,
   which is how the collector's missing roots were found.
 

@@ -45,6 +45,8 @@ if {ftest -f $distdir/on} {
 					} {status ''}
 				}
 			}
+			# started, for those that wait to see what this runs (dist's await)
+			if {~ $_dist ''} {rm -f $distdir/starting}
 		}
 	} {~ $1 watch} {
 		if {ftest -f $distdir/from} {

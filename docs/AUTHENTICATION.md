@@ -421,11 +421,9 @@ flowchart TB
         sync[/"sync request"/]
         save{"backend?"}
         ssave["secstoresave()"]
-        ksave["savekeyfile()"]
         cache["cached SSL/PAK conn<br/>TTL 300 s"]
     end
     SS[("secstored")]
-    KF[("local keyfile")]
 
     ctl --> keys
     keys --> dirty
@@ -434,27 +432,19 @@ flowchart TB
     dirty --> persist
     persist --> save
     save -- "secstore configured" --> ssave
-    save -- "-f keyfile only" --> ksave
     ssave --> cache
     cache -- alive --> SS
     cache -- expired<br/>→ fresh PAK --> SS
-    ksave --> KF
 
     classDef store fill:#fef3c7,stroke:#a16207
     classDef proc fill:#dbeafe,stroke:#1e40af
-    class SS,KF store
-    class ctl,keys,persist,ssave,ksave,cache proc
+    class SS store
+    class ctl,keys,persist,ssave,cache proc
 ```
 
-Two persistence backends are supported:
-
-- **Secstore-backed** (`-S addr` or `secstore` ctl command). Default for the
-  desktop. Keys persist across emu restarts, and across hosts that point at
-  the same secstored.
-- **Keyfile-backed** (`-f path -p pass`). A local AES-256-GCM-encrypted file
-  with the same `FKEY1\n` magic. Used in non-secstore deployments and tests.
-
-If both are configured, secstore wins (`dosave():1484`).
+Keys are saved to secstore and nowhere else (`-S addr` or the `secstore` ctl
+command). They persist across emu restarts, and across hosts that point at
+the same secstored.
 
 ### 5.5 Connection caching
 
@@ -489,8 +479,7 @@ save-back after a successful unlock. It accepts a literal password on a single
 line; the password is hashed in-place and the line is overwritten with zeroes.
 
 `sync` is a durability barrier, not merely a request. Its write returns an
-error when no persistence backend is configured or when the encrypted
-keyfile/secstore save fails. A caller provisioning another device can therefore
+error when no secstore is configured or when the save to it fails. A caller provisioning another device can therefore
 commit its local candidate first and refuse to alter the device unless the
 candidate is recoverable after restart.
 

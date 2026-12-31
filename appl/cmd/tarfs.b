@@ -158,7 +158,10 @@ Serve:
 			}
 			f := files[int c.path];
 			n := m.count;
-			if(m.offset + big n > f.length)
+			# compared first: far past the end the difference does not fit an int
+			if(m.offset >= f.length)
+				n = 0;
+			else if(big n > f.length - m.offset)
 				n = int (f.length - m.offset);
 			if(n <= 0){
 				srv.reply(ref Rmsg.Read(m.tag, nil));

@@ -37,6 +37,8 @@ include "bufio.m";
 include "imagefile.m";
 include "jpeg.m";
 include "math.m";
+include "icc.m";
+	icc: Icc;
 
 Huff: adt
 {
@@ -109,6 +111,8 @@ init(iomod: Bufio)
 	if(kn == nil)
 		mkkn();
 	draw = load Draw Draw->PATH;
+	if(icc == nil)
+		icc = load Icc Icc->PATH;	# (nil: a picture of inks is shown with no profile)
 	bufio = iomod;
 	idctlimit = array[1024] of byte;
 	for(i := 0; i < 1024; i++) {
@@ -1209,6 +1213,10 @@ output(dc: ref Dec): (ref Rawimage, string)
 			rgb = 1;
 	} else if(dc.adobe && dc.transform != 0)
 		ycck = 1;
+	inks: ref Icc->Ink;
+	black: array of byte;
+	if(nf == 4 && icc != nil && (inks = icc->inks(icc->profile(dc.d))) != nil)
+		black = array[X*Y] of byte;
 	rows := array[nf] of array of int;
 	for(i = 0; i < nf; i++)
 		rows[i] = array[X + 8*dc.hmax + 8] of int;
@@ -1256,12 +1264,18 @@ output(dc: ref Dec): (ref Rawimage, string)
 					yl = r2[x];
 				}
 				k := r3[x];
+				if(inks != nil) {
+					(r[o+x], g[o+x], b[o+x], black[o+x]) = (byte c, byte m, byte yl, byte k);
+					continue;
+				}
 				r[o+x] = byte muldiv255(c, k);
 				g[o+x] = byte muldiv255(m, k);
 				b[o+x] = byte muldiv255(yl, k);
 			}
 		}
 	}
+	if(inks != nil)
+		icc->inkrgb(inks, r, g, b, black);
 	return (img, nil);
 }
 

@@ -588,7 +588,7 @@ efold(n: ref Node): ref Node
 
 	left = n.left;
 	right = n.right;
-	if(left == nil)
+	if(left == nil || n.ty == nil)		# no type: not checked, as an argument of a function not declared
 		return n;
 
 	if(right == nil){
@@ -801,7 +801,8 @@ foldcast(n, left: ref Node): ref Node
 	Tstring =>
 		case n.ty.kind{
 		Tint or
-		Tbyte or
+		Tbyte =>
+			left.c = ref Const(big int left.decl.sym.name, 0.);
 		Tbig =>
 			left.c = ref Const(big left.decl.sym.name, 0.);
 		Treal =>

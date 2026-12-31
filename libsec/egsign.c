@@ -1,6 +1,7 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 
 /*
  * An ElGamal signature: r = alpha^k mod p, s = (m - x*r)/k mod p-1,
@@ -126,6 +127,7 @@ egsignrnd(EGpriv *priv, mpint *m, uchar *rnd, int nrnd)
 EGsig*
 egsign(EGpriv *priv, mpint *m)
 {
+	DITON;
 	uchar rnd[Rndlen];
 	EGsig *sig;
 

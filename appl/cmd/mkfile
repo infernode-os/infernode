@@ -247,14 +247,9 @@ TARG=\
 	zeros.dis\
 	audiotone.dis\
 	bioget.dis\
-	gateprobe.dis\
 	jitbench.dis\
 	jitbench2.dis\
 	vmstress.dis\
-	jitbug.dis\
-	jitbug2.dis\
-	jitcrash.dis\
-	jitshift.dis\
 	jittest.dis\
 	mermaid_test.dis\
 	test9p.dis\
@@ -382,6 +377,7 @@ SYSMODULES=\
 	memfs.m\
 	mickey.m\
 	legacy.m\
+	lenddev.m\
 
 DISBIN=$ROOT/dis
 

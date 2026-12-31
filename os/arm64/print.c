@@ -84,7 +84,10 @@ errfmt(Fmt *f)
  * (via its own machinery); this is the platform half, and there is
  * nothing to switch yet because the UART write below is unbuffered.
  */
+int	panicked;	/* the console draws at once, whoever has it: fbcons.c */
+
 void
 setpanic(void)
 {
+	panicked = 1;
 }

@@ -4,6 +4,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 static u32int
 le32(const uchar *p)
@@ -15,6 +16,7 @@ le32(const uchar *p)
 void
 setupPoly1305(Poly1305state *s, uchar key[32])
 {
+	DITON;
 	memset(s, 0, sizeof(*s));
 
 	/* r = key[0..15] with clamping (26-bit limbs) */
@@ -86,6 +88,7 @@ static void (*volatile block_fn)(Poly1305state*, const uchar*, int) = poly1305_b
 void
 poly1305_update(Poly1305state *s, uchar *msg, int len)
 {
+	DITON;
 	int want, ran;
 
 	ran = 0;
@@ -193,6 +196,7 @@ finish_work(uchar tag[16], Poly1305state *s)
 void
 poly1305_finish(uchar tag[16], Poly1305state *s)
 {
+	DITON;
 	void (*volatile f)(uchar*, Poly1305state*) = finish_work;
 
 	f(tag, s);

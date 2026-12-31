@@ -486,6 +486,10 @@ readline(): int
 	line = "";
 	for(i:=0;; i++) {
 		c := fi.getc();
+		if(c == Bufio->ERROR){
+			sys->fprint(sys->fildes(2), "units: read error: %r\n");
+			raise "fail:read error";
+		}
 		if(c < 0)
 			return i == 0;		# the last line may have no newline
 		if(c == '\n')

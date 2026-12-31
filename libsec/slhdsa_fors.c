@@ -65,7 +65,6 @@ fors_leaf(uchar *out, int n,
 
 	slhdsa_adrs_copy(skadrs, adrs);
 	slhdsa_adrs_set_type(skadrs, 6);	/* FORS_PRF */
-	slhdsa_adrs_set_keypair(skadrs, 0);
 	memmove(skadrs + 20, adrs + 20, 4);
 	slhdsa_adrs_set_height(skadrs, 0);
 	slhdsa_adrs_set_index(skadrs, idx);
@@ -147,8 +146,7 @@ slhdsa_fors_sign(uchar *sig, int n,
 		/* Output secret value at index */
 		slhdsa_adrs_copy(skadrs, adrs);
 		slhdsa_adrs_set_type(skadrs, 6);	/* FORS_PRF */
-		slhdsa_adrs_set_keypair(skadrs, 0);
-		memmove(skadrs + 20, adrs + 20, 4);
+			memmove(skadrs + 20, adrs + 20, 4);
 		slhdsa_adrs_set_height(skadrs, 0);
 		slhdsa_adrs_set_index(skadrs, base + idx);
 
@@ -255,7 +253,6 @@ slhdsa_fors_pk_from_sig(uchar *pk, int n,
 	/* Compress k roots into pk */
 	slhdsa_adrs_copy(pkadrs, adrs);
 	slhdsa_adrs_set_type(pkadrs, 4);	/* FORS_ROOTS */
-	slhdsa_adrs_set_keypair(pkadrs, 0);
 	memmove(pkadrs + 20, adrs + 20, 4);
 
 	slhdsa_Tl(pk, n, pkseed, seedlen, pkadrs, roots, k * n);

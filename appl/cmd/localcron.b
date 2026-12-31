@@ -151,6 +151,13 @@ readjobs(file: string, user: ref User): list of ref Job
 	r: list of ref Job;
 	for(; jobs != nil; jobs = tl jobs)
 		r = hd jobs :: r;
+	if(b.flush() == Bufio->ERROR){
+		# the last line may be half a command: keep to the jobs there
+		# were, and look again
+		sys->fprint(sys->fildes(2), "localcron: error reading %s: %r\n", file);
+		user.lastqid = Qid(big -1, -1, -1);
+		return user.jobs;
+	}
 	return r;
 }
 

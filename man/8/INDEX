@@ -17,7 +17,6 @@ dist dist
 distboot dist
 dns dns
 dnsquery dns
-format format
 getauthinfo getauthinfo
 echo httpd
 httpd httpd
@@ -57,3 +56,5 @@ timesync timesync
 sdgsrv sdgsrv
 ventikeys ventikeys
 volumes volumes
+ftl ftl
+format prep

@@ -7,7 +7,9 @@
 # on a word copy them with Ctrl-C, Ctrl-A selects the page, Ctrl-V in a
 # text field types the snarf buffer, and the drag's selection is drawn
 # (light blue over the text, by pixel); Tab from the page goes to the
-# field, and + zooms the page (by pixel) and 0 puts it back.  Charon had no selection: a
+# field, and + zooms the page (by pixel) and 0 puts it back; a list :hover shows, the wheel over a
+# box that scrolls, Right on a page wider than the window (by pixel).
+# Charon had no selection: a
 # drag did nothing and Ctrl-C copied nothing.  Tk sends button 1's press
 # again with each motion while it is held, which restarted the drag.
 #
@@ -119,6 +121,33 @@ PY
 else
 	echo "FAIL: no screen captured"; fail=1
 fi
+m=$(sed -n 's/^R menu //p' "$W/log"); o=$(sed -n 's/^R menuoff //p' "$W/log")
+if [ "${m:-0}" = 1 ] && [ "${o:-1}" = 0 ]; then
+	echo "PASS: the pointer over an item shows what its :hover does, and off it not"
+else
+	echo "FAIL: :hover: '$m' lines of the submenu over its item, '$o' off it"; fail=1
+fi
+
+# blue pixels on a screen (the first 60 rows, 200 wide, of what is in
+# each of browser/wheel.html's two boxes, the first of which scrolls; browser/wide.html's square, 100 wide at the page's left)
+blue() {
+	python3 - "$ROOT/tools" "$1" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from p9img2png import load
+rgb = load(sys.argv[2]).rgb
+print(sum(1 for i in range(0, len(rgb) - 2, 3) if rgb[i] == 0 and rgb[i+1] == 0 and rgb[i+2] == 255))
+PY
+}
+if [ -f "$W/wide1.img" ]; then
+	a=$(blue "$W/wheel0.img"); b=$(blue "$W/wheel1.img")
+	if [ "$a" = 24000 ] && [ "$b" = 12000 ]; then echo "PASS: the wheel scrolls the box under it"; else echo "FAIL: the wheel over a box: $a blue pixels, then $b"; fail=1; fi
+	a=$(blue "$W/wide0.img"); b=$(blue "$W/wide1.img")
+	if [ "$a" = 10000 ] && [ "$b" = 2000 ]; then echo "PASS: Right goes across a wide page"; else echo "FAIL: Right on a wide page: $a blue pixels, then $b"; fail=1; fi
+else
+	echo "FAIL: the wheel and a wide page: no screens captured"; fail=1
+fi
+
 # the hand is 161 bits of mask; the arrow is no cursor of Charon's
 if [ -n "$preload" ]; then
 	calls() {

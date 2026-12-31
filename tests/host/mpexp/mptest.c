@@ -18,6 +18,10 @@
  *
  * mpexp.c is included, so its static functions are reachable.
  */
+static long smallops;	/* numbers a product was given whose upper half is 0 */
+#ifdef SMALLOPS
+#define	MUL(a, b)	(smallops += ((limb)(a) >> Lbits/2 == 0) + ((limb)(b) >> Lbits/2 == 0), (dlimb)(a)*(b))
+#endif
 #include "../../../libmp/mpexp.c"
 #include <stdio.h>
 #include <stdlib.h>
@@ -370,6 +374,73 @@ ctbase(int bits)
 	return 0;
 }
 
+/* RFC 3526's 2048-bit prime: 64 ones, the bits of pi, 64 ones */
+static char dhprime[] =
+	"FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74"
+	"020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437"
+	"4FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED"
+	"EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF05"
+	"98DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB"
+	"9ED529077096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B"
+	"E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF695581718"
+	"3995497CEA956AE515D2261898FA051015728E5A8AACAA68FFFFFFFFFFFFFFFF";
+
+/*
+ * The multiplier is given as many small numbers whatever the exponent: a
+ * Cortex-A53 multiplies by one faster.  The generator 2 and a random base.
+ */
+static int
+operands(void)
+{
+	mpint *b, *e, *m, *r;
+	uchar buf[256];
+	long n0;
+	int i, g, k;
+
+	for(i = 0; i < 256; i++){
+		sscanf(dhprime+2*i, "%2x", &k);
+		buf[i] = k;
+	}
+	m = betomp(buf, 256, nil);
+	r = mpnew(0);
+	for(g = 0; g < 2; g++){
+		b = g == 0 ? itomp(2, nil) : mprand(2047, gen, nil);
+		n0 = 0;
+		for(i = 0; i < 14; i++){
+			e = mprand(2048, gen, nil);
+			e->p[e->top-1] |= (mpdigit)1 << (Dbits-1);
+			switch(i){
+			case 0: break;	/* what the others are held to */
+			case 1: for(k = 0; k < e->top; k++) e->p[k] = 0; e->p[0] = 1; break;
+			case 2: for(k = 0; k < e->top-1; k++) e->p[k] = 0; break;
+			case 3: for(k = 0; k < e->top; k++) e->p[k] = ~(mpdigit)0; break;
+			case 4: for(k = 0; k < e->top/2; k++) e->p[k] = 0; break;
+			case 5: for(k = e->top/2; k < e->top; k++) e->p[k] = 0; break;
+			case 6: for(k = 0; k < e->top; k++) e->p[k] &= e->p[(k+1) % e->top]; break;
+			default: for(k = 0; k < e->top; k++) if(k % 7 < i-6) e->p[k] = 0; break;
+			}
+			smallops = 0;
+			mpexp(b, e, m, r);
+			if(i == 0)
+				n0 = smallops;
+			/*
+			 * a random limb's upper half is 0 once in 2^32 (2^16 with 32-bit
+			 * limbs); and a result of 1 comes out of Montgomery form with one
+			 * product by small numbers
+			 */
+			else if(labs(smallops - n0) > (Lbits == 64 ? 1200 : 6000)){
+				printf("FAIL: base %s, exponent %d: %ld small numbers multiplied, %ld for a random one\n",
+					g == 0 ? "2" : "random", i, smallops, n0);
+				fails++;
+			}
+			mpfree(e);
+		}
+		printf("base %s: %ld small numbers multiplied\n", g == 0 ? "2" : "random", n0);
+		mpfree(b);
+	}
+	return fails != 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -381,8 +452,10 @@ main(int argc, char **argv)
 		return ctbase(atoi(argv[2]));
 	if(argc == 3 && strcmp(argv[1], "ctslow") == 0)
 		return ct(atoi(argv[2]), 1);
+	if(argc == 2 && strcmp(argv[1], "operands") == 0)
+		return operands();
 	if(argc != 2){
-		fprintf(stderr, "usage: mptest vectors.txt | mptest ct|ctslow|ctbase bits\n");
+		fprintf(stderr, "usage: mptest vectors.txt | mptest operands (built -DSMALLOPS) | mptest ct|ctslow|ctbase bits\n");
 		return 2;
 	}
 	n = vectors(argv[1]);

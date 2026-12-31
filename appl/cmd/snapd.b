@@ -56,6 +56,9 @@ SNAPDIR: con "/usr/inferno/snapshots";
 # own backup domain); the store stays out (outside these trees by
 # construction).
 DEFTREES: con "/usr /lib/lucifer/theme /lib/veltro";
+# Not a file to archive: a read of it waits for the next change of
+# theme (themefs), and the first snapshot waited there for good.
+SKIP: con "/lib/lucifer/theme/event\n";
 DAYMS: con 24 * 60 * 60 * 1000;
 MAXDATA: con big 8589934592;	# keep in sync with the profile's ventisrv args
 WARNPCT: con 80;
@@ -127,8 +130,10 @@ init(nil: ref Draw->Context, args: list of string)
 
 snapshot(): string
 {
-	capacitycheck();
-	score := vacput();
+	full := capacitycheck();
+	(score, err) := vacput();
+	if(err != nil)
+		return status("snapshot failed: " + err);
 	if(score == nil || score == "")
 		return status("snapshot failed: vacput produced no score");
 
@@ -148,35 +153,39 @@ snapshot(): string
 
 	if(audit != nil)
 		audit->log("snapd", "snapshot", "trees=" + jointrees(",") + " score=" + score);
-	return status("ok " + stamp() + " " + score);
+	if(full != nil)
+		full = "; warning: " + full;
+	return status("ok " + stamp() + " " + score + full);
 }
 
 # run vacput with stdout captured to a scratch file; returns
-# "vac:<score>" or nil. Completion is signalled on a channel — no
+# "vac:<score>" and why it failed, if it did. Completion is signalled on a channel — no
 # reliance on pipe-EOF across fd groups (which proved leak-prone).
-vacput(): string
+vacput(): (string, string)
 {
 	cmd := load Command "/dis/vacput.dis";
-	if(cmd == nil) {
-		status(sprint("cannot load vacput: %r"));
-		return nil;
-	}
+	if(cmd == nil)
+		return (nil, sprint("cannot load vacput: %r"));
 	outpath := SNAPDIR + "/.vacput.out";
 	ofd := sys->create(outpath, Sys->OWRITE, 8r600);
-	if(ofd == nil) {
-		status(sprint("cannot create %s: %r", outpath));
-		return nil;
-	}
+	if(ofd == nil)
+		return (nil, sprint("cannot create %s: %r", outpath));
 	if(restrictfd(ofd, 8r600) != nil) {
 		ofd = nil;
 		sys->remove(outpath);
-		status("cannot restrict vacput output file");
-		return nil;
+		return (nil, "cannot restrict vacput output file");
 	}
-	donec := chan of int;
-	spawn vacputproc(cmd, ofd, donec);
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		return (nil, sprint("cannot make a pipe: %r"));
+	skip := array of byte SKIP;
+	sys->write(p[1], skip, len skip);
+	p[1] = nil;
+	donec := chan of string;
+	spawn vacputproc(cmd, p[0], ofd, donec);
+	p[0] = nil;
 	ofd = nil;
-	<-donec;
+	err := <-donec;
 
 	out := "";
 	rfd := sys->open(outpath, Sys->OREAD);
@@ -190,44 +199,55 @@ vacput(): string
 		}
 	}
 	sys->remove(outpath);
+	if(err != nil)
+		return (nil, err);
 	# vacput prints "vac:<96 hex>" (a SHA-384 score) on its last line
 	(nil, lines) := sys->tokenize(out, "\n");
 	for(; lines != nil; lines = tl lines)
 		if(len hd lines > 4 && (hd lines)[0:4] == "vac:")
-			return hd lines;
-	return nil;
+			return (hd lines, nil);
+	return (nil, nil);
 }
 
-vacputproc(cmd: Command, ofd: ref Sys->FD, donec: chan of int)
+vacputproc(cmd: Command, ifd, ofd: ref Sys->FD, donec: chan of string)
 {
-	sys->pctl(Sys->NEWFD, ofd.fd :: 2 :: nil);
+	sys->pctl(Sys->NEWFD, ifd.fd :: ofd.fd :: 2 :: nil);
 	sys->dup(ofd.fd, 1);
 	ofd = nil;
+	sys->dup(ifd.fd, 0);
+	ifd = nil;
+	err: string;
 	{
-		cmd->init(nil, "vacput" :: "-a" :: addr :: revtrees());
-	} exception {
+		cmd->init(nil, "vacput" :: "-x" :: "-a" :: addr :: revtrees());
+	} exception e {
+	"fail:*" =>
+		err = e[len "fail:":];
+	"*" =>
+		err = "vacput: " + e;
 	* =>
-		;
+		err = "vacput: exception";
 	}
-	donec <-= 1;
+	donec <-= err;
 }
 
-capacitycheck()
+# a warning if the store is nearly full
+capacitycheck(): string
 {
 	store := getenv("ventistore");
 	if(store == "")
-		return;
+		return nil;
 	(ok, d) := sys->stat(store + "/data");
 	if(ok < 0)
-		return;
+		return nil;
 	pct := int (d.length * big 100 / maxdata);
 	if(pct >= WARNPCT) {
 		msg := sprint("store at %d%% of capacity (%bd of %bd bytes)", pct, d.length, maxdata);
-		status("warning: " + msg);
 		if(audit != nil)
 			audit->log("snapd", "capacity", sprint("pct=%d bytes=%bd max=%bd", pct, d.length, maxdata));
 		sys->fprint(stderr, "snapd: %s\n", msg);
+		return msg;
 	}
+	return nil;
 }
 
 status(s: string): string

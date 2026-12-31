@@ -462,6 +462,14 @@ translate(in, out, dbg: string)
 		print("times: parse=%d type=%d: gen=%d write=%d symbols=%d\n",
 			parset, checkt, gent, writet, symt);
 
+	if(bout != nil && bout.flush() == Bufio->ERROR){
+		fprint(stderr, "can't write %s: %r\n", out);
+		errors++;
+	}
+	if(bsym != nil && bsym.flush() == Bufio->ERROR){
+		fprint(stderr, "can't write %s: %r\n", dbg);
+		errors++;
+	}
 	if(bout != nil)
 		bout.close();
 	if(bsym != nil)
@@ -2880,8 +2888,8 @@ yyval.node = yys[yyp+1].yyv.node;
 {
 #		$$ = fnfinishdef($<node>3, $4);
 #		$$ = mkdeclname($1, $$.left.decl);
-		yyerror("urt unk");
-		yyval.node = nil;
+		yyerror("syntax error: a function has no value here");
+		yyval.node = mkn(Onothing, nil, nil); yyval.node.src = yys[yypt-3].yyv.tok.src;
 	}
 242=>
 #line	1428	"limbo.y"

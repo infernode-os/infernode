@@ -100,6 +100,8 @@ newstrrow(): int
 		n := 2 * nstr;
 		if(n > Maxrows)
 			throwerr(RangeError, "out of memory: too many strings");
+		if(n >= Lowmemrows)
+			roomfor(big n * big 48);
 		# (all made before any is taken, as objgrow's)
 		flat := array[n] of string; flat[0:] = sflat;
 		left := array[n] of int; left[0:] = sleft;
@@ -270,6 +272,35 @@ intern(s: string): int
 		atomhash = nh;
 	}
 	return a;
+}
+
+# strings that are not atoms yet made so, in order, their hashes known
+internall(l: array of string, h: array of int)
+{
+	nb := len atomhash;
+	while(natom + len h > 2 * nb)
+		nb *= 2;
+	if(nb != len atomhash) {
+		nh := array[nb] of list of int;
+		for(i := 0; i < natom; i++)
+			if(atomsym[i] == byte 0) {
+				k := strhash(atomstr[i]) % nb;
+				nh[k] = i :: nh[k];
+			}
+		atomhash = nh;
+	}
+	for(j := 0; j < len h; j++) {
+		s := l[j];
+		a := newatom(s, 0);
+		satom[atomsh[a]] = a;
+		if(len s > 0 && s[0] >= '0' && s[0] <= '9') {
+			(isidx, ix) := canonidx(s);
+			if(isidx)
+				atomidx[a] = ix;
+		}
+		b := h[j] % nb;
+		atomhash[b] = a :: atomhash[b];
+	}
 }
 
 newsymbol(desc: string, hasdesc: int): int
@@ -513,11 +544,26 @@ lowmemcheck()
 	raise Lowmem;
 }
 
+# n bytes more, for a table grown: more than is left of the heap would
+# be refused, to whatever program asked next
+roomfor(n: big)
+{
+	if(pgshared == nil || pgshared.memfree <= big 0)
+		return;
+	if(n > pgshared.memfree - big (32*1024*1024))
+		raise Lowmem;
+	pgshared.memfree -= n;	# (till the host looks again: two tables can grow in one of its hundred ms)
+}
+
 objgrow()
 {
 	n := 2 * len okind;
 	if(n > Maxrows)
 		throwerr(RangeError, "out of memory: too many objects");
+	# (the tables twice as long are eleven words a row more, half of it
+	# at once)
+	if(n >= Lowmemrows)
+		roomfor(big n * big 48);
 	# all of them made before any is taken: refused memory half way, some
 	# were twice as long as the others, and an index good in one was out
 	# of bounds in the next
@@ -600,6 +646,7 @@ Data: adt {
 	Env =>
 		scope:	ref Scope;	# the names, for eval and with; nil for a function's plain closure env
 		withobj:	int;	# a with statement's object, or -1
+		lex:	int;	# a second global's environment (jsglobal.b): its let, const and class names; or -1
 	Map =>
 		keys:	array of V;	# Tempty: deleted
 		vals:	array of V;
@@ -858,6 +905,8 @@ addelem(h, i: int, v: V): int
 	if(i - n > 16 + n / 8)
 		return 0;
 	if(e == nil || i >= len e) {
+		if(i >= 64*1024)
+			roomfor(big i * big 48);
 		ne := array[2 * i + 8] of V;
 		if(e != nil)
 			ne[0:] = e[0:n];
@@ -1200,7 +1249,10 @@ mergeidx(a, b: array of int): array of int
 
 # ---- the collector ----
 
+Markpiece: con 4096;
 markstk: array of int;
+markmore: list of array of int;	# full pieces under it
+markspare: array of int;
 nmark := 0;
 ncollect := 0;
 
@@ -1243,9 +1295,13 @@ marko(h: int)
 		return;
 	omark[h] = byte 1;
 	if(nmark == len markstk) {
-		a := array[2 * nmark] of int;
-		a[0:] = markstk;
-		markstk = a;
+		# in pieces, not one array doubled: a long array's elements all
+		# wait here, and the collector runs when there is least room
+		markmore = markstk :: markmore;
+		if((markstk = markspare) == nil)
+			markstk = array[Markpiece] of int;
+		markspare = nil;
+		nmark = 0;
 	}
 	markstk[nmark++] = h;
 }
@@ -1259,7 +1315,7 @@ collect()
 	for(h = 0; h < nstr; h++)
 		smark[h] = byte 0;
 	if(markstk == nil)
-		markstk = array[4096] of int;
+		markstk = array[Markpiece] of int;
 	nmark = 0;
 	# roots
 	for(i := 0; i < natom; i++)
@@ -1274,6 +1330,12 @@ collect()
 	weaks: list of int;
 	while(nmark > 0) {
 		h = markstk[--nmark];
+		if(nmark == 0 && markmore != nil) {
+			markspare = markstk;
+			markstk = hd markmore;
+			markmore = tl markmore;
+			nmark = len markstk;
+		}
 		if(oproto[h] >= 0)
 			marko(oproto[h]);
 		s := oslots[h];
@@ -1373,6 +1435,7 @@ markdata(d: ref Data)
 			marko(-2 - x.withobj);	# eval's vars
 		else
 			marko(x.withobj);
+		marko(x.lex);
 	Map =>
 		for(i := 0; i < x.n; i++) {
 			markv(x.keys[i]);

@@ -547,6 +547,17 @@ keysarray(h: int, strs: int): int
 {
 	ks := ownkeys(h);
 	r := newarray(0);
+	if(h == missobj && strs) {
+		# (those it is asked for by name: notfound)
+		sp0 := sp;
+		push(objv(r));
+		if((l := call(missfn, undef, array[] of {undef})).t == Tobj) {
+			push(l);
+			for(j := 0; j < onelem[l.x]; j++)
+				arrpush(r, oelems[l.x][j]);
+		}
+		sp = sp0;
+	}
 	for(i := 0; i < len ks; i++) {
 		k := ks[i];
 		if(isprivkey(k))
@@ -982,6 +993,36 @@ functioninit()
 	defown(p, intern("arguments"), Aacc|Aconf, thrower);
 }
 
+# A host's say on code made from strings (HostGetCodeForEval,
+# HostEnsureCanCompileStrings): called with 0 and what eval was given, it
+# answers with the source, or undefined if that is no source; with 1 and an
+# argument of a function's constructor, the source it stands for, or
+# undefined; with 2, a function's source, and whether each part of it was
+# such an argument.  What it refuses, it throws for.
+evalhook := V(Tundef, 0, 0.0);
+
+hookasked(op: int, x, y: V): V
+{
+	a := sp;
+	vs[a] = inum(op);
+	vs[a+1] = x;
+	vs[a+2] = y;
+	sp += 3;
+	v := callv(evalhook, undef, a, 3, undef);
+	sp = a;
+	return v;
+}
+
+codearg(x: V): string
+{
+	if(x.t == Tobj && evalhook.t != Tundef) {
+		v := hookasked(1, x, undef);
+		if(v.t == Tstr)
+			return tostring(v);
+	}
+	return tostring(x);
+}
+
 # new Function(p1, ..., body): kind 0 normal, 1 generator, 2 async, 3 async generator
 dynamicfunction(a, n: int, nt: V, kind: int): V
 {
@@ -989,11 +1030,11 @@ dynamicfunction(a, n: int, nt: V, kind: int): V
 	for(i := 0; i < n - 1; i++) {
 		if(i > 0)
 			params += ",";
-		params += tostring(vs[a+i]);
+		params += codearg(vs[a+i]);
 	}
 	body := "";
 	if(n > 0)
-		body = tostring(vs[a+n-1]);
+		body = codearg(vs[a+n-1]);
 	prefix := "function";
 	case kind {
 	1 => prefix = "function*";
@@ -1001,6 +1042,12 @@ dynamicfunction(a, n: int, nt: V, kind: int): V
 	3 => prefix = "async function*";
 	}
 	src := prefix + " anonymous(" + params + "\n) {\n" + body + "\n}";
+	if(evalhook.t != Tundef) {
+		trusted := 1;
+		for(i = 0; i < n; i++)
+			trusted &= hookasked(1, vs[a+i], undef).t != Tundef;
+		hookasked(2, strv(src), bool(trusted));
+	}
 	# the parts must each parse on their own
 	(nil, perr) := jsparse->parse("(" + prefix + " (" + params + "\n) {})", 0, 0);
 	if(perr != nil)
@@ -1013,14 +1060,19 @@ dynamicfunction(a, n: int, nt: V, kind: int): V
 		throwerr(SyntaxError, err);
 	pick p := prog {
 	Program =>
+		env := -1;
+		if(nframe > 0 && (code.flags & Cframed) && (e := vs[base+Renv]).t == Tobj)
+			env = topenv(e.x);	# (a function of that global's)
+		framedin = env >= 0;
 		c := compilescript(p, "(" + src + ")", 0, 0);
+		framedin = 0;
 		# the script's one expression is the function: take its template
 		if(len c.funcs != 1)
 			throwerr(SyntaxError, "invalid function body");
 		fc := c.funcs[0];
 		fc.src = src;
 		fc.name = "anonymous";
-		h := closure(fc, -1);
+		h := closure(fc, env);
 		defown(h, aname, Aconf, strv("anonymous"));
 		if(nt.t != Tundef) {
 			dflt := ifuncproto;
@@ -1191,6 +1243,36 @@ errtrace(): list of (ref Code, int)
 	return t;
 }
 
+# where the lines of s begin: kept for the last few asked of, as a page
+# that throws, or asks for a stack, does so again and again, and a
+# script is long
+linesof: list of (string, array of int);
+linestarts(s: string): array of int
+{
+	r: list of (string, array of int);
+	k := 0;
+	for(l := linesof; l != nil; l = tl l) {
+		if((hd l).t0 == s)
+			return (hd l).t1;
+		if(++k < 6)
+			r = hd l :: r;
+	}
+	n := 1;
+	for(i := 0; i < len s; i++)
+		if(s[i] == '\n')
+			n++;
+	at := array[n] of {* => 0};
+	n = 1;
+	for(i = 0; i < len s; i++)
+		if(s[i] == '\n')
+			at[n++] = i + 1;
+	linesof = nil;
+	for(; r != nil; r = tl r)
+		linesof = hd r :: linesof;
+	linesof = (s, at) :: linesof;
+	return at;
+}
+
 # "file:line:col" for code's pc
 codeplace(c: ref Code, pc: int): string
 {
@@ -1212,17 +1294,19 @@ codeplace(c: ref Code, pc: int): string
 			hi = mid - 1;
 	}
 	p := c.pos[2 * lo + 1];
-	s := c.whole;
-	line := 1;
-	col := 1;
-	if(p > len s)
-		p = len s;
-	for(i := 0; i < p; i++)
-		if(s[i] == '\n') {
-			line++;
-			col = 1;
-		} else
-			col++;
+	at := linestarts(c.whole);
+	if(p > len c.whole)
+		p = len c.whole;
+	lo = 0;
+	hi = len at - 1;
+	while(lo < hi) {
+		mid := (lo + hi + 1) / 2;
+		if(at[mid] <= p)
+			lo = mid;
+		else
+			hi = mid - 1;
+	}
+	(line, col) := (lo + 1, p - at[lo] + 1);
 	return file + ":" + string line + ":" + string col;
 }
 
@@ -1525,6 +1609,8 @@ globalfnsinit()
 
 global_eval(nil: V, a, n: int, nil: V, nil: int): V
 {
+	if(nframe > 0 && (code.flags & Cframed) && (e := vs[base+Renv]).t == Tobj && arg(a, n, 0).t == Tstr)
+		return runframed(topenv(e.x), str(arg(a, n, 0).x), code.file);
 	return indirecteval(arg(a, n, 0));
 }
 

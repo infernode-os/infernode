@@ -218,7 +218,10 @@ address(md: ref Dat->Mntdir, t : ref Text, lim : Range, ar : Range, a0 : ref Tex
 					q--;
 					break;
 				}
-				n = n*10+(c-'0');
+				if(n > (16r7FFFFFFF-9)/10)	# past any text, not wrapped
+					n = 16r7FFFFFFF;
+				else
+					n = n*10+(c-'0');
 			}
 			if(eval)
 				(eval, r) = number(md, t, r, n, dir, size);
@@ -232,7 +235,10 @@ address(md: ref Dat->Mntdir, t : ref Text, lim : Range, ar : Range, a0 : ref Tex
 					q--;
 					break;
 				}
-				n = n*10+(c-'0');
+				if(n > (16r7FFFFFFF-9)/10)	# past any text, not wrapped
+					n = 16r7FFFFFFF;
+				else
+					n = n*10+(c-'0');
 			}
 			if(eval)
 				(eval, r) = number(md, t, r, n, dir, size);

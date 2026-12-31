@@ -207,6 +207,8 @@ nextline:
 				ad2 = ref Addr.None();
 			* =>
 				if (s != "" && (s[0] == ',' || s[0] == ';')) {
+					if (len s == 1)
+						fatal("no second address: " + linebuf);
 					(s, ad2) = address(s[1:]);
 				}
 				else {
@@ -590,11 +592,11 @@ getline(b: ref Iobuf) : (int, string)
 
 	lnum++;
 
-	while ((c := b.getc()) != bufio->EOF) {
+	while ((c := b.getc()) >= 0) {
 		r := c;
 		if (r == '\\') {
 			w[len w] = r;
-			if ((c = b.getc()) == bufio->EOF)
+			if ((c = b.getc()) < 0)
 				break;
 			r = c;
 		}
@@ -602,6 +604,8 @@ getline(b: ref Iobuf) : (int, string)
 			return (1, w);
 		w[len w] = r;
 	}
+	if (c == bufio->ERROR)
+		fatal(sys->sprint("read error: %r"));
 	return (-1, w);
 }
 
@@ -809,8 +813,10 @@ arout()
 		R =>
 			if ((b := bufio->open(x.filename, bufio->OREAD)) == nil)
 				fatal(sys->sprint("couldn't open '%s'", x.filename));
-			while ((c := b.getc()) != bufio->EOF)
+			while ((c := b.getc()) >= 0)
 				fout.putc(c);
+			if (c == bufio->ERROR)
+				fatal(sys->sprint("error reading %s: %r", x.filename));
 			b.close();
 		* =>
 			fatal("unexpected command on appendlist");
@@ -905,6 +911,8 @@ gline() : (string, int)
 	s := "";
 	for (c := peekc; c >= 0 && c != '\n'; c = infile.getc())
 		s[len s] = c;
+	if (c == bufio->ERROR)
+		fatal(sys->sprint("read error: %r"));
 	if (c < 0)
 		infile = nil;
 	peekc = nextc();
@@ -922,6 +930,8 @@ nextc() : int
 			return bufio->EOF;
 		if ((c := infile.getc()) >= 0)
 			return c;
+		if (c == bufio->ERROR)
+			openerr = sys->sprint("read error: %r");
 		infile = nil;
 	}
 }
@@ -968,7 +978,10 @@ fatal(s: string)
 exits(e: string)
 {
 	for(; bufioflush != nil; bufioflush = tl bufioflush)
-		(hd bufioflush).flush();
+		if((hd bufioflush).flush() == Bufio->ERROR && e == nil){
+			sys->fprint(stderr(), "sed: write error: %r\n");
+			e = "write error";
+		}
 	if (e != nil)
 		raise "fail:" + e;
 	exit;

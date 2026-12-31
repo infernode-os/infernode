@@ -4,7 +4,7 @@
 int
 _stringnwidth(Font *f, char *s, Rune *r, int len)
 {
-	int wid, twid, n, max, l;
+	int wid, twid, n, max, l, used;
 	char *name;
 	enum { Max = 64 };
 	ushort cbuf[Max];
@@ -29,7 +29,22 @@ _stringnwidth(Font *f, char *s, Rune *r, int len)
 		if(len < max)
 			max = len;
 		n = 0;
-		while((l = cachechars(f, sptr, rptr, cbuf, max, &wid, &subfontname)) <= 0){
+		for(;;){
+			l = cachechars(f, sptr, rptr, cbuf, max, &wid, &subfontname, &used);
+			len -= used;
+			if(l > 0)
+				break;
+			/*
+			 * Nothing cached.  Characters stepped over are done
+			 * with, and may have been the last: r is looked at only
+			 * while there is length left.
+			 */
+			if(len <= 0 || (*s == 0 && *r == 0))
+				return twid;
+			if(len < max)
+				max = len;
+			if(used > 0)
+				n = 0;
 			if(++n > 10){
 				if(*r)
 					rune = *r;
@@ -48,13 +63,12 @@ _stringnwidth(Font *f, char *s, Rune *r, int len)
 					if(def && f!=def)
 						f = def;
 					else
-						break;
+						return twid;	/* as string() does; trying again would never end */
 				}
 			}
 		}
 		agefont(f);
 		twid += wid;
-		len -= l;
 	}
 	return twid;
 }

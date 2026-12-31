@@ -258,7 +258,7 @@ file served by
 .br
 .B /libtk/*.c
 .SH SEE ALSO
-.IR intro (9),
+.IR tk-intro (9),
 .IR image (9),
 .IR panel (9),
 .IR tkcmd (1),

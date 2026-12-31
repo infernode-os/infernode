@@ -340,6 +340,9 @@ testNew(t: ref T)
 	if(!editorRunning())
 		t.skip("editor not running");
 	setbody("this should be cleared");
+	gctl("new");	# refused: changes not saved
+	t.assertseq(getbody(), "this should be cleared", "new refused keeps the text");
+	docctl("clean");
 	gctl("new");
 	body := getbody();
 	t.assert(body == "" || body == "\n", "new should clear document body");

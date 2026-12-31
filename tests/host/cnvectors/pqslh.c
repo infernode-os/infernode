@@ -39,6 +39,7 @@ void	genrandom(uchar *p, int n) { USED(p); USED(n); fprintf(stderr, "pqslh: genr
 void	prng(uchar *p, int n) { genrandom(p, n); }
 
 static int slow = 1;
+static int rootcases;
 
 typedef struct P P;
 struct P {
@@ -142,10 +143,27 @@ scheme(P *p, char *op, Tok *a, int na, Tok *r, int hashed)
 			&& a[3].kind == Vnum && a[4].kind == Vnum && ISB(a[5], n)){
 		rv = slhdsa_ht_verify(a[1].p, n, a[0].p, a[2].p, n, a[5].p, a[3].v, a[4].v, p->hp, p->d);
 		vis((rv == 1) == truth(&r[0]), truth(&r[0]) ? "a good hypertree signature refused" : "a changed hypertree signature taken");
+		/* the root is compared whole: one that differs in any one byte is another */
+		if(truth(&r[0]) && rootcases++ < 8){
+			int j, bad;
+
+			bad = 0;
+			memmove(out, a[5].p, n);
+			for(j = 0; j < n; j++){
+				out[j] ^= 1 << (j & 7);
+				if(slhdsa_ht_verify(a[1].p, n, a[0].p, a[2].p, n, out, a[3].v, a[4].v, p->hp, p->d) != 0)
+					bad++;
+				out[j] ^= 1 << (j & 7);
+			}
+			vis(bad == 0, "a hypertree signature taken under a root with one byte changed");
+		}
 	}else if(strcmp(op, "fors_sign") == 0 && na == 4 && a[0].kind == Vbytes && ISB(a[1], n) && ISB(a[2], n) && ISB(a[3], 32)){
 		memmove(adrs, a[3].p, 32);
-		vis(slhdsa_fors_sign(sig, n, a[0].p, a[2].p, n, a[1].p, n, adrs, p->k, p->a) == 0, "fors_sign refused");
-		vsame(sig, p->k*(p->a + 1)*n, &r[0], "fors_sign");
+		/* in a buffer exactly its length, so that a tree too many is ASan's */
+		uchar *fs = malloc(p->k*(p->a + 1)*n);
+		vis(slhdsa_fors_sign(fs, n, a[0].p, a[2].p, n, a[1].p, n, adrs, p->k, p->a) == 0, "fors_sign refused");
+		vsame(fs, p->k*(p->a + 1)*n, &r[0], "fors_sign");
+		free(fs);
 	}else if(strcmp(op, "fors_pkFromSig") == 0 && na == 4 && ISB(a[0], p->k*(p->a + 1)*n) && a[1].kind == Vbytes && ISB(a[2], n) && ISB(a[3], 32)){
 		memmove(adrs, a[3].p, 32);
 		vis(slhdsa_fors_pk_from_sig(out, n, a[0].p, a[1].p, a[2].p, n, adrs, p->k, p->a) == 0, "fors_pkFromSig refused");
@@ -233,6 +251,27 @@ docase(Line *l)
 	scheme(&p, op, a, l->na, l->r, hashed);
 }
 
+/*
+ * What the pieces refuse: a hash wider than their buffers (n is 32 at
+ * most), a tree taller than the stack of nodes, more FORS roots than
+ * the set of 256s has.  Each returns -1 and nothing else.
+ */
+static void
+refusals(void)
+{
+	static uchar big[70*33], seed[33], out[64], adrs[32], md[64], fsig[23*15*32];
+	uchar msg[33];
+
+	memset(msg, 0, sizeof msg);
+	vis(slhdsa_wots_pkgen(out, 33, seed, 33, seed, 33, adrs) == -1, "wots_pkGen takes n of 33");
+	vis(slhdsa_wots_sign(big, 33, msg, seed, 33, seed, 33, adrs) == -1, "wots_sign takes n of 33");
+	vis(slhdsa_wots_pk_from_sig(out, 33, big, msg, seed, 33, adrs) == -1, "wots_pkFromSig takes n of 33");
+	vis(slhdsa_treehash(out, nil, 33, seed, 33, seed, 33, 0, 0, 2, -1) == -1, "treehash takes n of 33");
+	vis(slhdsa_treehash(out, nil, 16, seed, 16, seed, 16, 0, 0, 10, -1) == -1, "treehash takes a tree of height 10");
+	vis(slhdsa_fors_pk_from_sig(out, 32, fsig, md, seed, 32, adrs, 23, 1) == -1, "fors_pkFromSig takes 23 roots of 32 bytes");
+	vis(slhdsa_fors_pk_from_sig(out, 32, fsig, md, seed, 32, adrs, 22, 1) == 0, "fors_pkFromSig refuses 22 roots of 32 bytes");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -263,6 +302,7 @@ main(int argc, char **argv)
 		}
 		fclose(f);
 	}
+	refusals();
 	printf("%d lines, %d not libsec's, %d checks, %d failed\n", vcases, vskipped, vchecks, vfails);
 	return vfails != 0 || vchecks == 0;
 }

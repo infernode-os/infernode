@@ -41,7 +41,7 @@ init(nil: ref Draw->Context, argv: list of string)
 		each = 1;
 		argv = tl argv;
 	}
-	if(argv == nil || (hd argv)[0] == '-'){
+	if(argv == nil || hd argv != nil && (hd argv)[0] == '-'){
 		sys->fprint(stderr, "usage: nn/loss [-e] net [file ...]\n");
 		raise "fail:usage";
 	}
@@ -92,7 +92,14 @@ init(nil: ref Draw->Context, argv: list of string)
 				out.puts(" # " + label);
 			out.puts("\n");
 		}
+		if(f.flush() == Bufio->ERROR){
+			sys->fprint(stderr, "loss: %s: read error: %r\n", hd argv);
+			raise "fail:read";
+		}
 		f.close();
 	}
-	out.flush();
+	if(out.flush() == Bufio->ERROR){
+		sys->fprint(stderr, "loss: write error: %r\n");
+		raise "fail:write";
+	}
 }

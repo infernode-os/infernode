@@ -222,6 +222,8 @@ getc(): int
 	}
 	c = bin.getc();
 	if(c < 0){
+		if(c == Bufio->ERROR)
+			fatal(sprint("read error: %r"));
 		savec = -1;
 		return savec;
 	}
@@ -268,6 +270,10 @@ addfile(f: ref File): int
 #
 includef(file: ref Sym)
 {
+	if(file.name == nil){		# it would be the directory
+		yyerror("can't include a file with no name");
+		return;
+	}
 	linestack[bstack] = (lineno, linepos);
 	bstack++;
 	if(bstack >= MaxInclude)

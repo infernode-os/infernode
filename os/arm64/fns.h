@@ -207,6 +207,7 @@ void	kmain(void);
  * would put console output on the 7in panel.
  */
 void	setpanic(void);
+extern int	panicked;
 extern void	(*screenputs)(char*, int);
 
 /*

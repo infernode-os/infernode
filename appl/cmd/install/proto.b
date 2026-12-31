@@ -58,6 +58,11 @@ rdproto(proto : string, root : string, pcmod : Protocaller) : int
 	file := ref File;
 	file.mode = 0;
 	mkfs(file, -1);
+	if(b.flush() == Bufio->ERROR){
+		cmod->protoerr(FATAL, lineno, sys->sprint("error reading %s: %r", proto));
+		b.close();
+		return -1;
+	}
 	b.close();
 	return 0;
 }
@@ -243,8 +248,16 @@ getname(p: string, lim: int): (string, string)
 		;
 	i := 0;
 	s := "";
-	for(; (c = p[0]) != '\n' && c != ' ' && c != '\t'; p = p[1:])
+	quoted := 0;	# as mkfs reads a name, and mkproto writes one
+	for(; (c = p[0]) != '\n' && (c != ' ' && c != '\t' || quoted); p = p[1:]){
+		if(quoted && c == '\'' && p[1] == '\'')
+			p = p[1:];
+		else if(c == '\''){
+			quoted = !quoted;
+			continue;
+		}
 		s[i++] = c;
+	}
 	if(len s >= lim){
 		cmod->protoerr(WARN, lineno, sys->sprint("name %s too long; truncated", s));
 		s = s[0:lim-1];

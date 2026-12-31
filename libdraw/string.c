@@ -59,7 +59,7 @@ runestringnop(Image *dst, Point pt, Image *src, Point sp, Font *f, Rune *r, int 
 Point
 _string(Image *dst, Point pt, Image *src, Point sp, Font *f, char *s, Rune *r, int len, Rectangle clipr, Image *bg, Point bgp, Drawop op)
 {
-	int m, n, wid, max;
+	int m, n, wid, max, used;
 	ushort cbuf[Max], *c, *ec;
 	uchar *b;
 	char *subfontname;
@@ -77,11 +77,12 @@ _string(Image *dst, Point pt, Image *src, Point sp, Font *f, char *s, Rune *r, i
 		rptr = nil;
 	}else
 		rptr = &r;
-	while((*s || *r) && len){
+	while(len > 0 && (*s || *r)){	/* the length first: runes need not end in 0 */
 		max = Max;
 		if(len < max)
 			max = len;
-		n = cachechars(f, sptr, rptr, cbuf, max, &wid, &subfontname);
+		n = cachechars(f, sptr, rptr, cbuf, max, &wid, &subfontname, &used);
+		len -= used;
 		if(n > 0){
 			m = 47+2*n;
 			if(bg)
@@ -120,7 +121,6 @@ _string(Image *dst, Point pt, Image *src, Point sp, Font *f, char *s, Rune *r, i
 			pt.x += wid;
 			bgp.x += wid;
 			agefont(f);
-			len -= n;
 		}
 		if(subfontname){
 			if(_getsubfont(f->display, subfontname) == 0){

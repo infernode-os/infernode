@@ -167,4 +167,60 @@ else
 	echo "SKIP: no Python cryptography: the old format's own files were not made"
 fi
 
+# One read of the encrypted file fails, each in turn (a shim preloaded into
+# emu: Linux).  bufio gives what it had and then the error, and a piece that
+# was no whole number of blocks was decrypted as though it were: the output
+# was scrambled from there on, and the status success.
+if [ "$(uname -s)" = Linux ] && command -v cc >/dev/null; then
+	cat > "$DIR/shim.c" <<'E2'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+static int nth;
+static int fails(int fd)
+{
+	char l[64], p[4096], *w = getenv("FAILREAD");
+	ssize_t n;
+	snprintf(l, sizeof l, "/proc/self/fd/%d", fd);
+	if(w == NULL || (n = readlink(l, p, sizeof p - 1)) < 0)
+		return 0;
+	p[n] = 0;
+	if(strstr(p, "/enc.ioerr") == NULL || ++nth != atoi(w))
+		return 0;
+	errno = EIO;
+	return 1;
+}
+ssize_t read(int fd, void *b, size_t n)
+{
+	static ssize_t (*r)(int, void*, size_t);
+	if(r == NULL) r = dlsym(RTLD_NEXT, "read");
+	return fails(fd) ? -1 : r(fd, b, n);
+}
+ssize_t pread64(int fd, void *b, size_t n, off64_t o)
+{
+	static ssize_t (*r)(int, void*, size_t, off64_t);
+	if(r == NULL) r = dlsym(RTLD_NEXT, "pread64");
+	return fails(fd) ? -1 : r(fd, b, n, o);
+}
+ssize_t pread(int fd, void *b, size_t n, off_t o) { return pread64(fd, b, n, o); }
+E2
+	if cc -shared -fPIC -o "$DIR/shim.so" "$DIR/shim.c" -ldl; then
+		python3 -c "print('one more line of it\n' * 3000)" > "$DIR/plain.ioerr"
+		OUT=$(echo 'auth/aescbc -e -k sesame < plain.ioerr > enc.ioerr' | emu ioerr)
+		wrong=; refused=0
+		for n in $(seq 1 20); do
+			OUT=$(echo 'if {auth/aescbc -d -k sesame < enc.ioerr > dec.ioerr} {echo ioerr ok} {echo ioerr failed}' |
+				FAILREAD=$n LD_PRELOAD="$DIR/shim.so" emu ioerr)
+			if has '^ioerr failed'; then refused=$((refused+1))
+			elif ! cmp -s "$DIR/plain.ioerr" "$DIR/dec.ioerr"; then wrong="$wrong $n"; fi
+		done
+		if [ -z "$wrong" ] && [ $refused -gt 10 ]; then ok "a read that fails is an error, never scrambled output"
+		else bad "a read that fails: scrambled output with success at read$wrong ($refused refused)"; fi
+	fi
+fi
+
 exit $rc

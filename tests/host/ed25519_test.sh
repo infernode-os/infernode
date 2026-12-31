@@ -30,6 +30,10 @@
 #     nonce made of it are; valgrind reports every branch and every
 #     address that depends on them, and there must be none.  The code
 #     before is reported in ge_scalarmult_base and in libmp.
+#   - on arm64, by the instructions: every product of two limbs is of
+#     32 bits by 32.  As 64-bit numbers they told a Cortex-A53 their
+#     signs: on a Raspberry Pi Zero 2 W a signature's time was its
+#     key's own, a thousand cycles of two million either way
 # The constant-time check needs valgrind (Linux); CI installs it, and
 # a CI run without it fails rather than skips.  EDTEST_CFLAGS adds
 # compiler flags: the code before is run through this with
@@ -90,6 +94,35 @@ for cc in $ccs; do
 		fi
 	done
 done
+
+# fe_mul's hundred products by SMULL, on arm64: a Cortex-A53's 64-bit
+# multiply takes a cycle less when the upper half of a number is 0
+case "$(uname -m)" in
+arm64|aarch64)
+	if command -v objdump >/dev/null 2>&1; then
+		for cc in $ccs; do
+			for opt in -O -O2; do
+				if ! $cc $opt -fno-strict-aliasing -w -Dstatic= $INC -c -o "$TMP/ed.o" "$ROOT/libkeyring/ed25519alg.c" 2>"$TMP/cc.log"; then
+					echo "FAIL: $cc $opt: ed25519alg.c does not compile"
+					head -20 "$TMP/cc.log"
+					rc=1
+					continue
+				fi
+				objdump -d "$TMP/ed.o" | awk '/^[0-9a-f]+ <_?fe_mul>:/ {p=1; next} /^[0-9a-f]+ </ {p=0} p' >"$TMP/dis"
+				long=$(grep -cE '(smull|smaddl)[[:space:]]' "$TMP/dis")
+				wide=$(grep -cE '[[:space:]](mul|madd|msub)[[:space:]]+x' "$TMP/dis")
+				# the one may be the last carry times 19
+				if [ "$long" -ge 100 ] && [ "$wide" -le 1 ]; then
+					echo "PASS: $cc $opt: fe_mul multiplies 32 bits by 32 ($long SMULL)"
+				else
+					echo "FAIL: $cc $opt: fe_mul has $wide 64-bit multiplies and $long of 32 bits by 32"
+					rc=1
+				fi
+			done
+		done
+	fi
+	;;
+esac
 
 # ctgrind
 if ! command -v valgrind >/dev/null 2>&1 || [ ! -f /usr/include/valgrind/memcheck.h ]; then

@@ -30,6 +30,10 @@ init(nil: ref Draw->Context, argv: list of string)
 	iob := bufio->fopen(sys->fildes(0), Sys->OREAD);
 	while((s := iob.gets('\n')) != nil)
 		sys->print("%.10bd %s%s", now(), note, s);
+	if(iob.flush() == Bufio->ERROR){
+		sys->fprint(sys->fildes(2), "timestamp: read error: %r\n");
+		raise "fail:read error";
+	}
 }
 
 now(): big

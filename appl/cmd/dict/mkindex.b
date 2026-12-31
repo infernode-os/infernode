@@ -70,7 +70,7 @@ init(nil: ref Draw->Context, argl: list of string)
 						}
 				if(i == len dicts){
 					err(sprint("unknown dictionary: %s", p));
-					exit;
+					raise "fail:error";
 				}
 			'o' =>
 				startoff = big arg->earg();
@@ -78,12 +78,12 @@ init(nil: ref Draw->Context, argl: list of string)
 	dict = load Dictm dictinfo.modpath;
 	if(dict == nil){
 		err(sprint("can't load module %s: %r", dictinfo.modpath));
-		exit;
+		raise "fail:error";
 	}
 	bdict = bufio->open(dictinfo.path, Sys->OREAD);
 	if(bdict == nil){
 		err("can't open dictionary " + dictinfo.path);
-		exit;
+		raise "fail:error";
 	}
 
 	dict->init(bufio, utils, bdict, bout);
@@ -98,7 +98,10 @@ init(nil: ref Draw->Context, argl: list of string)
 #		linelen = 4;
 #		dict->printentry(e, 'h');
 #	}
-	bout.flush();
+	if(bout.flush() == Bufio->ERROR){
+		err(sprint("write error: %r"));
+		raise "fail:write error";
+	}
 	exit;
 }
 

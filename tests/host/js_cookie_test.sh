@@ -116,9 +116,9 @@ check() {
 		failed=1
 	fi
 }
-check PAGE 'deep=3; plain=1; top=10; root=2 | deep=3; plain=1; js=9; top=10; root=2 | 127.0.0.1' "document.cookie has the page's cookies, longest path first, and a script's own"
-check NEXT 'sent top=10; ho=5; deep=3; root=2; plain=1; js=9' "a cookie a script set is sent with the next request"
-check LATER 'deep=3; plain=1; js=9; short=1; top=10; root=2 | deep=3; plain=1; js=9; short=1; top=10; root=2; late=1 | deep=3; plain=1; js=9; top=10; root=2; late=1' "a cookie a later response set is seen at the next read, and one that has run out is gone"
+check PAGE 'plain=1; deep=3; top=10; root=2 | plain=1; deep=3; js=9; top=10; root=2 | 127.0.0.1' "document.cookie has the page's cookies, longest path first, and a script's own"
+check NEXT 'sent plain=1; deep=3; ho=5; js=9; top=10; root=2' "a cookie a script set is sent with the next request"
+check LATER 'plain=1; deep=3; js=9; short=1; top=10; root=2 | plain=1; deep=3; js=9; short=1; top=10; root=2; late=1 | plain=1; deep=3; js=9; top=10; root=2; late=1' "a cookie a later response set is seen at the next read, and one that has run out is gone"
 [ $failed = 0 ] && { echo "ALL PASS"; exit 0; }
 echo "$out" | tail -20 | sed 's/^/    /'
 exit 1

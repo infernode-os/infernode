@@ -29,6 +29,8 @@ implement Nsaudit;
 #   DIR/meta/xenith              "1" or "0"
 #   DIR/meta/actid               integer
 #   DIR/meta/nodevs              "set" or "unset"
+# Where DIR is a live tool server's, the grants are also looked for in the
+# name space its tool calls get (/mnt/toolctl/view).
 #
 # Manifest format: ndb attribute files at
 #   /lib/veltro/nsaudit/authorities/<tool>
@@ -89,6 +91,11 @@ Caps: adt {
 	shellcmds:    list of string;  # caps.shellcmds — exec allowlist
 	mcproviders:  list of string;  # caps.mcproviders — permitted net peers
 	budget:       list of string;  # /tool/budget — delegatable child tools
+	# A live tool server's name space for a tool call, where it is
+	# mounted ("" for a caps directory that is only files), and the
+	# granted paths that are not in it.
+	view:         string;
+	unreached:    list of string;
 };
 
 # Per-tool manifest entry loaded from the authorities dir.
@@ -180,6 +187,7 @@ init(nil: ref Draw->Context, args: list of string)
 	dir := hd args;
 	args = tl args;
 	caps := parseCaps(dir);
+	liveview(caps);
 	tools := loadTools(caps.tools);
 	inv := buildInventory(caps, tools);
 
@@ -260,6 +268,44 @@ parseCaps(dir: string): ref Caps
 	return c;
 }
 
+# The paths file is what was granted, not what a tool call has: a grant
+# the name space construction dropped was listed here as authority the
+# agent had, and its tools found nothing there.  A live tool server
+# serves the name space a call gets (view, tools9p(8)), so each grant is
+# looked for in it.  A caps directory with no such server beside it is
+# reported as granted, as before.
+liveview(c: ref Caps)
+{
+	ctl := "";
+	if(sys->stat(c.dir + "/view").t0 >= 0)
+		ctl = c.dir;
+	else if(c.dir == "/tool")
+		ctl = "/mnt/toolctl";
+	else if(prefix(c.dir, "/tool."))
+		ctl = "/mnt/toolctl." + c.dir[len "/tool.":];
+	if(ctl == "" || sys->stat(ctl + "/view").t0 < 0)
+		return;
+	if(sys->pctl(Sys->FORKNS, nil) < 0)
+		fatal(sys->sprint("cannot fork the name space: %r"));
+	# Over the control directory itself, in this name space alone: it
+	# has been read, and is there to be mounted on.
+	fd := sys->open(ctl + "/view", Sys->ORDWR);
+	if(fd == nil || sys->mount(fd, nil, ctl, Sys->MREPL, nil) < 0) {
+		sys->fprint(sys->fildes(2),
+			"nsaudit: cannot mount %s/view: %r: the grants were not compared with the tools' name space\n", ctl);
+		return;
+	}
+	c.view = ctl;
+	for(pl := c.paths; pl != nil; pl = tl pl)
+		if(!inview(c, hd pl))
+			c.unreached = appendstr(c.unreached, hd pl);
+}
+
+inview(c: ref Caps, path: string): int
+{
+	return invalidGrantPath(path) == nil && sys->stat(c.view + path).t0 >= 0;
+}
+
 readLines(path: string): list of string
 {
 	b := bufio->open(path, Bufio->OREAD);
@@ -272,6 +318,8 @@ readLines(path: string): list of string
 			continue;
 		out = s :: out;
 	}
+	if(b.flush() == Bufio->ERROR)
+		fatal(sys->sprint("error reading %s: %r", path));
 	# Reverse to preserve file order.
 	r: list of string;
 	for(; out != nil; out = tl out)
@@ -285,6 +333,8 @@ readScalar(path: string): string
 	if(b == nil)
 		return "";
 	line := b.gets('\n');
+	if(b.flush() == Bufio->ERROR)
+		fatal(sys->sprint("error reading %s: %r", path));
 	return trim(line);
 }
 
@@ -497,6 +547,12 @@ buildInventory(caps: ref Caps, tools: list of ref ToolInfo): ref Inventory
 		inv.auths = "spend_ungated" :: inv.auths;
 		inv.sources = ("spend_ungated",
 			"direct spend granted without capability-bound attestation") :: inv.sources;
+	}
+
+	for(ul := caps.unreached; ul != nil; ul = tl ul) {
+		if(!contains(inv.auths, "grant_not_effective"))
+			inv.auths = "grant_not_effective" :: inv.auths;
+		inv.sources = ("grant_not_effective", "via path " + hd ul) :: inv.sources;
 	}
 
 	for(pl3 := caps.paths; pl3 != nil; pl3 = tl pl3) {
@@ -818,7 +874,7 @@ runReport(inv: ref Inventory, rules: list of ref Rule)
 	if(inv.reads_fs != nil) {
 		sys->fprint(stdout, "\nreads_fs\n");
 		for(rl := inv.reads_fs; rl != nil; rl = tl rl)
-			sys->fprint(stdout, "  %s\n", hd rl);
+			sys->fprint(stdout, "  %s%s\n", hd rl, unreachedtag(inv.caps, hd rl));
 	}
 	if(inv.writes_fs != nil) {
 		sys->fprint(stdout, "\nwrites_fs\n");
@@ -833,7 +889,7 @@ runReport(inv: ref Inventory, rules: list of ref Rule)
 				tag = sys->sprint(" [cowfs actid=%d]", inv.caps.actid);
 			else
 				tag = " [DURABLE]";
-			sys->fprint(stdout, "  %s%s\n", p, tag);
+			sys->fprint(stdout, "  %s%s%s\n", p, tag, unreachedtag(inv.caps, p));
 		}
 	}
 
@@ -858,6 +914,13 @@ runReport(inv: ref Inventory, rules: list of ref Rule)
 
 	if(nhigh > 0)
 		raise "fail:high-violations";
+}
+
+unreachedtag(c: ref Caps, path: string): string
+{
+	if(contains(c.unreached, path))
+		return " [NOT IN THE TOOLS' NAME SPACE]";
+	return "";
 }
 
 runReach(inv: ref Inventory, path: string)
@@ -895,6 +958,8 @@ runReach(inv: ref Inventory, path: string)
 	} else {
 		sys->fprint(stdout, "  writes_fs: no\n");
 	}
+	if(inv.caps.view != "" && (reach != "" || writ != "") && !inview(inv.caps, path))
+		sys->fprint(stdout, "  effective: no, a tool call's name space has no such file\n");
 }
 
 # Return the list entry that prefixes path, or "".
@@ -1023,7 +1088,7 @@ runReportMachine(stdout: ref Sys->FD, inv: ref Inventory, rules: list of ref Rul
 		sys->fprint(stdout, "authority=%s\n", hd al);
 
 	for(rl := inv.reads_fs; rl != nil; rl = tl rl)
-		sys->fprint(stdout, "reads_fs=%s\n", mquote(hd rl));
+		sys->fprint(stdout, "reads_fs=%s%s\n", mquote(hd rl), unreachedattr(inv.caps, hd rl));
 
 	for(wl := inv.writes_fs; wl != nil; wl = tl wl) {
 		p := hd wl;
@@ -1034,8 +1099,8 @@ runReportMachine(stdout: ref Sys->FD, inv: ref Inventory, rules: list of ref Rul
 			tag = "proposal";
 		else if(c.actid >= 0 && contains(c.writepaths, p))
 			tag = "cowfs";	# as writes_fs_durable has it: every staged grant
-		sys->fprint(stdout, "writes_fs=%s\treversibility=%s\n",
-			mquote(p), tag);
+		sys->fprint(stdout, "writes_fs=%s\treversibility=%s%s\n",
+			mquote(p), tag, unreachedattr(c, p));
 	}
 
 	findings := evaluateRules(inv, rules);
@@ -1058,6 +1123,13 @@ runReportMachine(stdout: ref Sys->FD, inv: ref Inventory, rules: list of ref Rul
 		raise "fail:high-violations";
 }
 
+unreachedattr(c: ref Caps, path: string): string
+{
+	if(contains(c.unreached, path))
+		return "\teffective=no";
+	return "";
+}
+
 runReachMachine(stdout: ref Sys->FD, inv: ref Inventory, path, reach, writ: string)
 {
 	sys->fprint(stdout, "reach=%s\tdir=%s\n", mquote(path), mquote(inv.caps.dir));
@@ -1078,6 +1150,8 @@ runReachMachine(stdout: ref Sys->FD, inv: ref Inventory, path, reach, writ: stri
 	} else {
 		sys->fprint(stdout, "writes_fs=no\n");
 	}
+	if(inv.caps.view != "" && (reach != "" || writ != "") && !inview(inv.caps, path))
+		sys->fprint(stdout, "effective=no\n");
 }
 
 runDiffMachine(stdout: ref Sys->FD, dirA, dirB: string, invA, invB: ref Inventory)

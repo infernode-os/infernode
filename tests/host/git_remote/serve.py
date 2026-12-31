@@ -188,6 +188,16 @@ def main():
 	check("log has the commit pulled", "from there" in log[1], log[1])
 	check("status has nothing to say", st[1].strip() == "=== ok", st[1])
 
+	# one branch, as most have: the clone's own and origin's are at the
+	# one commit, and git says ACK for each
+	os.mkdir(os.path.join(TMP, "one.git"))
+	git("one.git", "init", "-q", "--bare", "-b", "main")
+	git("w", "push", "-q", os.path.join(TMP, "one.git"), "main~5:refs/heads/main")
+	(r, ) = inferno("cmd/git/clone %sone.git one" % url)
+	git("w", "push", "-q", os.path.join(TMP, "one.git"), "main")
+	(p, ) = inferno("@{pctl forkns; cd one; cmd/git/pull}")
+	check("a pull into a clone of one branch", r[0] and p[0] and tree("one") == tree("w"), p[1])
+
 	write("c", "mine é.txt", "mine\n")
 	(a, c, p, same) = inferno("cmd/git/add c", "cmd/git/commit -m 'from here' c", "@{pctl forkns; cd c; cmd/git/push}", "@{pctl forkns; cd c; cmd/git/push}")
 	check("add, commit and push", a[0] and c[0] and p[0], a[1] + c[1] + p[1])

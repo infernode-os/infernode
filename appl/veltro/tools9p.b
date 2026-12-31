@@ -145,11 +145,13 @@ stderr: ref Sys->FD;
 user: string;
 tools: list of ref ToolInfo;     # active (exposed) tools; mutated by serveloop, read by asyncexec (snapshot-safe)
 alltools: list of ref ToolInfo;  # pre-loaded inactive tools (available for ctl-add)
-extpaths: list of string;  # Legacy untyped path grants (kept for callers)
 
 # Bound namespace paths with per-path permissions.
 # Each entry is "path perm" where perm is "ro" or "rw".
-# Default perm is "rw" for backward compatibility.
+# bindpath's default perm is "rw"; a -p path that names none is "ro".
+# This is the only list of path grants, so that a change made through ctl
+# reaches every one: -p paths with no perm were in a list of their own,
+# and unbindpath of one was reported done with the grant left in force.
 BoundPath: adt {
 	path: string;
 	perm: string;  # "ro" or "rw"
@@ -442,6 +444,7 @@ init(nil: ref Draw->Context, args: list of string)
 	arg->init(args);
 
 	mountpt := "/tool";
+	bare: list of string;	# -p paths that name no permission
 
 	while((o := arg->opt()) != 0)
 		case o {
@@ -475,7 +478,7 @@ init(nil: ref Draw->Context, args: list of string)
 			# back through generic path staging recursively overlays the mount.
 			if(ppath != "/tmp/veltro/scratch") {
 				if(explicitperm == "")
-					extpaths = ppath :: extpaths;
+					bare = ppath :: bare;
 				else if(findboundpath(ppath) == nil)
 					boundpaths = ref BoundPath(ppath, pperm) :: boundpaths;
 			}
@@ -494,6 +497,10 @@ init(nil: ref Draw->Context, args: list of string)
 	args = arg->argv();
 	arg = nil;
 	mountpt_g = mountpt;
+	# read-only, unless another -p of the same path says otherwise
+	for(; bare != nil; bare = tl bare)
+		if(findboundpath(hd bare) == nil)
+			boundpaths = ref BoundPath(hd bare, "ro") :: boundpaths;
 	agl = chan[1] of int;
 	treel = chan[1] of int;
 	if(up == nil) {
@@ -524,6 +531,7 @@ init(nil: ref Draw->Context, args: list of string)
 	manifestgate = chan[1] of int;
 	evpostc = chan[4] of string;
 	answerc = chan[64] of ref Callanswer;
+	changedc = chan[1] of string;	# not held if the server has gone
 	spawn shadowcleanloop();
 
 	# Write agent name file so the UI can display it.
@@ -761,27 +769,35 @@ toolavailable(name: string): int
 	return findtool(name) != nil || findalltool(name) != nil;
 }
 
-# Move a tool from alltools to the active set; return nil on success or error string
-ctladd(name: string): string
+# The tool that "add <name>" makes active, or why there is none; ctladd
+# moves it from alltools to the active set.
+addable(name: string): (ref ToolInfo, string)
 {
 	lname := str->tolower(name);
-	if(findtool(lname) != nil)
-		return nil;  # already active
+	if((active := findtool(lname)) != nil)
+		return (active, nil);  # already active
 	ti := findalltool(lname);
 	if(ti == nil && tablepath(lname) == nil) {
 		# bound into the name space since this server started
 		(fpath, why) := foundtool(lname);
 		if(fpath == nil)
-			return "unknown tool: " + name + " (" + why + ")";
+			return (nil, "unknown tool: " + name + " (" + why + ")");
 		ti = ref ToolInfo(lname, fpath, nil, 0, nil);
 		if((lerr := loadtool(ti)) != nil)
-			return lerr;
+			return (nil, lerr);
 		alltools = ti :: alltools;
 	}
 	if(ti == nil)
-		return "unknown tool: " + name;
+		return (nil, "unknown tool: " + name);
 	if(ti.mod == nil)
-		return "tool module not loaded: " + name;
+		return (nil, "tool module not loaded: " + name);
+	return (ti, nil);
+}
+
+ctladd(ti: ref ToolInfo)
+{
+	if(findtool(ti.name) != nil)
+		return;
 	# A block of qids no tool has had.  The next above the highest in
 	# use was the block of the tool last removed: a fid opened on that
 	# tool's ctl before it went was then a fid on this one, and a write
@@ -796,7 +812,6 @@ ctladd(name: string): string
 	alltools = newlist;
 	tools = ti :: tools;
 	vers++;
-	return nil;
 }
 
 # Move a tool from the active set back to alltools (deactivate)
@@ -914,11 +929,6 @@ validtooltoken(name: string): int
 genpathlist(): string
 {
 	result := "/tmp/veltro/scratch cow";
-	for(ep := extpaths; ep != nil; ep = tl ep) {
-		if(hd ep == "/tmp/veltro/scratch")
-			continue;
-		result += "\n" + hd ep + " " + effectiveperm(hd ep, "ro");
-	}
 	for(p := boundpaths; p != nil; p = tl p) {
 		bp := hd p;
 		if(bp.path != "/tmp/veltro/scratch")
@@ -1009,17 +1019,11 @@ childpathallowed(path: string): int
 	# status surface. It must not act as a lexical parent capability for hidden
 	# proposal/control endpoints when an agent provisions a child task.
 	if(path == "/mnt/msg/draft" || path == "/mnt/msg/flag") {
-		for(ep0 := extpaths; ep0 != nil; ep0 = tl ep0)
-			if(hd ep0 == path)
-				return 1;
 		for(bp0 := boundpaths; bp0 != nil; bp0 = tl bp0)
 			if((hd bp0).path == path)
 				return 1;
 		return 0;
 	}
-	for(ep := extpaths; ep != nil; ep = tl ep)
-		if(grantcovers(hd ep, path))
-			return 1;
 	for(bp := boundpaths; bp != nil; bp = tl bp)
 		if(grantcovers((hd bp).path, path))
 			return 1;
@@ -1116,10 +1120,10 @@ pathperm(path: string): string
 	return perm;
 }
 
-genwritepaths(): list of string
+genwritepaths(bound: list of ref BoundPath): list of string
 {
 	paths: list of string;
-	for(bp := boundpaths; bp != nil; bp = tl bp)
+	for(bp := bound; bp != nil; bp = tl bp)
 		if((hd bp).perm == "rw")
 			paths = (hd bp).path :: paths;
 	return paths;
@@ -1138,9 +1142,6 @@ execpaths(): list of string
 	for(bp := boundpaths; bp != nil; bp = tl bp)
 		if((hd bp).perm == "rw" || iscommand((hd bp).path))
 			paths = (hd bp).path :: paths;
-	for(ep := extpaths; ep != nil; ep = tl ep)
-		if(iscommand(hd ep))
-			paths = addpath(paths, hd ep);
 	return paths;
 }
 
@@ -1163,7 +1164,7 @@ execwritepaths(): list of string
 	# keeps for normal tool operation. Raw shell code can still open those
 	# files for write if the backing filesystem permits it, so stage them
 	# through cowfs as well as explicit rw grants.
-	paths := genwritepaths();
+	paths := genwritepaths(boundpaths);
 	paths = addpath(paths, "/lib/veltro");
 	paths = addpath(paths, "/lib/certs");
 	paths = addpath(paths, "/dis/veltro");
@@ -2105,9 +2106,8 @@ childargs(mpt: string, id: int, toollist: list of string, pathcaps: list of ref 
 			rargs = "-p" :: rargs;
 		}
 	}
-	# Do not inherit parent extpaths wholesale. They are capabilities just like
-	# runtime bindpath grants, and a child should receive only paths named in the
-	# provision request. Tool-required support paths are added by addtoolpaths().
+	# Do not inherit the parent's path grants wholesale: a child should
+	# receive only paths named in the provision request. Tool-required support paths are added by addtoolpaths().
 	# Mount point, activity id, verbose, and program name go first
 	rargs = mpt :: rargs;
 	rargs = "-m" :: rargs;
@@ -3378,7 +3378,7 @@ emitmanifestnow(mpath: string, ready: chan of int)
 	toolnames: list of string = nil;
 	for(t := tools; t != nil; t = tl t)
 		toolnames = (hd t).name :: toolnames;
-	allpaths := extpaths;
+	allpaths: list of string;
 	for(bp := boundpaths; bp != nil; bp = tl bp)
 		if(!strlist_contains(allpaths, (hd bp).path))
 			allpaths = (hd bp).path :: allpaths;
@@ -3388,7 +3388,7 @@ emitmanifestnow(mpath: string, ready: chan of int)
 	for(tl3 := toolnames; tl3 != nil; tl3 = tl tl3)
 		allpaths = addtoolpaths(allpaths, hd tl3);
 	caps := ref NsConstruct->Capabilities(
-		toolnames, allpaths, nil, nil, nil, nil, 0, hasxenith, activityid, genwritepaths()
+		toolnames, allpaths, nil, nil, nil, nil, 0, hasxenith, activityid, genwritepaths(boundpaths)
 	, nil);
 	# Why the first name space could not be made, for the parent that
 	# provisioned this server: told "", it reported the child confined
@@ -3421,6 +3421,13 @@ emitmanifestnow(mpath: string, ready: chan of int)
 # BEFORE calling this — that ordering ensures /tool.N survives restriction.
 applynsrestriction(invokedtool: string): string
 {
+	return restrictwith(invokedtool, boundpaths);
+}
+
+# The same with other bound paths than those in force: a grant change is
+# recorded with what it gives before it is made (checkpath).
+restrictwith(invokedtool: string, bound: list of ref BoundPath): string
+{
 	nsconstruct := load NsConstruct NsConstruct->PATH;
 	if(nsconstruct == nil)
 		return sys->sprint("cannot load nsconstruct: %r");
@@ -3444,17 +3451,17 @@ applynsrestriction(invokedtool: string): string
 		for(cb := childbudget(); cb != nil; cb = tl cb)
 			if(!strlist_contains(toolnames, hd cb))
 				toolnames = hd cb :: toolnames;
-	# Merge extpaths (from -p flags) and boundpaths (from runtime bindpath ctl).
+	# The path grants, from -p and from ctl.
 	# Called per-invocation from asyncexec(), so boundpaths always reflects
 	# the current state — paths bound via the GUI after startup are captured.
 	# Exec is special: it is raw shell authority, so read-only path grants are
 	# not exposed to it. Otherwise shell redirection can mutate a supposedly
 	# read-only tree. Explicit rw grants remain visible and are staged by cowfs.
-	allpaths := extpaths;
+	allpaths: list of string;
 	if(invokedtool == "exec")
 		allpaths = execpaths();
 	else
-		for(bp2 := boundpaths; bp2 != nil; bp2 = tl bp2)
+		for(bp2 := bound; bp2 != nil; bp2 = tl bp2)
 			if(!strlist_contains(allpaths, (hd bp2).path))
 				allpaths = (hd bp2).path :: allpaths;
 	# /mnt/speech is not a path grant: nsconstruct derives it from the say
@@ -3471,7 +3478,7 @@ applynsrestriction(invokedtool: string): string
 	# work was never recorded, required or not.
 	if(invokedtool == "spawn" && sys->stat(Audit->LOGFILE).t0 >= 0)
 		allpaths = addpath(allpaths, Audit->LOGFILE);
-	writepaths := genwritepaths();
+	writepaths := genwritepaths(bound);
 	if(invokedtool == "exec")
 		writepaths = execwritepaths();
 	caps := ref NsConstruct->Capabilities(
@@ -3593,6 +3600,10 @@ Serve:
 			# not if its caller flushed it
 			if(callend(a.cr))
 				srv.reply(a.r);
+			continue;
+		cerr := <-changedc =>
+			endchange(srv, cerr);
+			nextchange(srv);
 			continue;
 		}
 		if(gm == nil)
@@ -3834,94 +3845,12 @@ Serve:
 				# Namespace path management: "bindpath <path>" or "unbindpath <path>"
 				# WARNING: any process with write access to /tool/ctl can escalate
 				# agent capabilities. Restrict ctl file permissions if needed.
-				if(len data > 4 && data[0:4] == "add ") {
-					cerr := ctladd(data[4:]);
-					if(cerr != nil)
-						srv.reply(ref Rmsg.Error(m.tag, cerr));
-					else {
-						srv.reply(ref Rmsg.Write(m.tag, len m.data));
-						postevent(srv, "tools");
-					}
-				} else if(len data > 7 && data[0:7] == "remove ") {
-					ctlremove(data[7:]);
-					srv.reply(ref Rmsg.Write(m.tag, len m.data));
-					postevent(srv, "tools");
-				} else if(len data > 9 && data[0:9] == "bindpath ") {
-					# "bindpath <path> [ro|rw]" — default perm is "rw"
-					rest := data[9:];
-					(bpath, bperm) := splitpathperm(rest);
-					perr := validatepath(bpath);
-					if(perr != nil) {
-						srv.reply(ref Rmsg.Error(m.tag, "invalid path: " + perr));
-						break;
-					}
-					if(!bindpathallowed(bpath)) {
-						srv.reply(ref Rmsg.Error(m.tag, "privileged path not bindable: " + bpath));
-						break;
-					}
-					if(bpath == "/tmp/veltro/scratch") {
-						srv.reply(ref Rmsg.Error(m.tag, "activity scratch is an implicit cow capability"));
-						break;
-					}
-					existing := findboundpath(bpath);
-					if(existing != nil)
-						existing.perm = bperm;  # update perm on re-bind
-					else
-						boundpaths = ref BoundPath(bpath, bperm) :: boundpaths;
-					srv.reply(ref Rmsg.Write(m.tag, len m.data));
-					postevent(srv, "paths");
-				} else if(len data > 11 && data[0:11] == "unbindpath ") {
-					p := data[11:];
-					perr := validatepath(p);
-					if(perr != nil) {
-						srv.reply(ref Rmsg.Error(m.tag, "invalid path: " + perr));
-						break;
-					}
-					nl: list of ref BoundPath;
-					for(bl := boundpaths; bl != nil; bl = tl bl)
-						if((hd bl).path != p)
-							nl = hd bl :: nl;
-					boundpaths = nl;
-					srv.reply(ref Rmsg.Write(m.tag, len m.data));
-					postevent(srv, "paths");
-				} else if(len data > 8 && data[0:8] == "setperm ") {
-					# "setperm <path> <ro|rw>" — change perm on existing bound path
-					rest := data[8:];
-					(spath, sperm) := splitpathperm(rest);
-					perr := validatepath(spath);
-					if(perr != nil) {
-						srv.reply(ref Rmsg.Error(m.tag, "invalid path: " + perr));
-						break;
-					}
-					existing2 := findboundpath(spath);
-					if(existing2 != nil) {
-						existing2.perm = sperm;
-						srv.reply(ref Rmsg.Write(m.tag, len m.data));
-						postevent(srv, "paths");
-					} else {
-						srv.reply(ref Rmsg.Error(m.tag, "path not bound: " + spath));
-					}
-				} else if(len data > 11 && data[0:11] == "budget-add ") {
-					bname := str->tolower(data[11:]);
-					if(!toolavailable(bname)) {
-						srv.reply(ref Rmsg.Error(m.tag, "unknown budget tool: " + bname));
-						break;
-					}
-					if(!strlist_contains(budget, bname))
-						budget = bname :: budget;
-					srv.reply(ref Rmsg.Write(m.tag, len m.data));
-					postevent(srv, "budget");
-				} else if(len data > 14 && data[0:14] == "budget-remove ") {
-					# in lower case, as budget-add keeps it: "Exec"
-					# matched nothing, and the revocation was reported done
-					bname := str->tolower(data[14:]);
-					nbl: list of string;
-					for(bbl := budget; bbl != nil; bbl = tl bbl)
-						if(hd bbl != bname)
-							nbl = hd bbl :: nbl;
-					budget = nbl;
-					srv.reply(ref Rmsg.Write(m.tag, len m.data));
-					postevent(srv, "budget");
+				# A change of what the agent holds is recorded before it is
+				# made (grant changes, below), and answered then.
+				if(isgrantchange(data)) {
+					changes = appendchange(changes, ref Change(data, c.uname,
+						callstart(m.tag, len m.data, nil), nil, nil, nil, nil, nil));
+					nextchange(srv);
 				} else if(len data > 5 && data[0:5] == "lend ") {
 					lend(c, m, srv, data[5:]);
 				} else if(len data > 7 && data[0:7] == "unlend ") {
@@ -4138,6 +4067,290 @@ Serve:
 	}
 	serving = 0;
 	navops <-= nil;  # shut down navigator
+}
+
+#
+# Grant changes, from ctl: add and remove (tools), bindpath, unbindpath
+# and setperm (paths), budget-add and budget-remove (tools a child may be
+# given).  Each is one audit record, source tools9p, event grant, sealed
+# before the change is in force, so that in the chain every call made
+# under a grant comes after it:
+#	tools=/tool activity=0 op=bindpath path=/n/x was=none now=ro
+#		reachable=yes by=user
+# was and now are the grant before and after (none, ro or rw, as
+# /tool/paths gives it; off or on for a tool), and reachable is whether
+# the path is in the name space a tool call gets once the change is made,
+# found by making that name space (nsaudit's GRANT_NOT_EFFECTIVE asks the
+# same of a live server).  Where the install requires auditing a change
+# that cannot be recorded is refused; with no audit sink there is no
+# record and nothing waits.
+#
+# One change at a time, in the order written: each is recorded in a proc
+# of its own, while the server goes on answering, against grants that
+# only the changes before it have changed.
+#
+Change: adt {
+	data:	string;		# as written
+	who:	string;
+	cr:	ref Callreply;
+	op:	string;
+	what:	string;		# the path or tool
+	ti:	ref ToolInfo;	# add
+	bound:	list of ref BoundPath;	# the bound paths once it is made
+	perm:	string;		# paths
+};
+changes: list of ref Change;	# waiting (serve loop only)
+changing: ref Change;		# being recorded
+changedc: chan of string;	# recorded, or why it is refused
+
+CHECKMS: con 5000;	# a path on a machine that does not answer
+
+isgrantchange(data: string): int
+{
+	ops := array[] of {"add ", "remove ", "bindpath ", "unbindpath ",
+		"setperm ", "budget-add ", "budget-remove "};
+	for(i := 0; i < len ops; i++)
+		if(len data > len ops[i] && data[0:len ops[i]] == ops[i])
+			return 1;
+	return 0;
+}
+
+appendchange(l: list of ref Change, c: ref Change): list of ref Change
+{
+	if(l == nil)
+		return c :: nil;
+	return hd l :: appendchange(tl l, c);
+}
+
+nextchange(srv: ref Styxserver)
+{
+	while(changing == nil && changes != nil) {
+		ch := hd changes;
+		changes = tl changes;
+		if((e := parsechange(ch)) != nil) {
+			if(callend(ch.cr))
+				srv.reply(ref Rmsg.Error(ch.cr.tag, e));
+			continue;
+		}
+		changing = ch;
+		required := sys->stat(Audit->ONFILE).t0 >= 0;
+		if(sys->stat(Audit->LOGFILE).t0 >= 0)
+			spawn recordchange(ch, required);
+		else if(required)
+			endchange(srv, unrecorded(sys->sprint("%r"), required));
+		else
+			endchange(srv, nil);
+	}
+}
+
+# Check a change against the grants in force; nothing is changed.
+parsechange(ch: ref Change): string
+{
+	for(i := 0; ch.data[i] != ' '; i++)
+		;
+	ch.op = ch.data[0:i];
+	rest := ch.data[i+1:];
+	case ch.op {
+	"add" =>
+		err: string;
+		(ch.ti, err) = addable(rest);
+		if(err != nil)
+			return err;
+		ch.what = ch.ti.name;
+	"remove" or "budget-remove" =>
+		# in lower case, as they are kept: "Exec" matched nothing, and
+		# the revocation was reported done
+		ch.what = str->tolower(rest);
+	"budget-add" =>
+		ch.what = str->tolower(rest);
+		if(!toolavailable(ch.what))
+			return "unknown budget tool: " + ch.what;
+	"bindpath" or "unbindpath" or "setperm" =>
+		# "bindpath <path> [ro|rw]" — default perm is "rw"
+		ch.what = rest;
+		if(ch.op != "unbindpath")
+			(ch.what, ch.perm) = splitpathperm(rest);
+		if((perr := validatepath(ch.what)) != nil)
+			return "invalid path: " + perr;
+		if(ch.op == "bindpath") {
+			if(!bindpathallowed(ch.what))
+				return "privileged path not bindable: " + ch.what;
+			if(ch.what == "/tmp/veltro/scratch")
+				return "activity scratch is an implicit cow capability";
+		}
+		if(ch.op == "setperm" && findboundpath(ch.what) == nil)
+			return "path not bound: " + ch.what;
+		ch.bound = changebound(ch.what, ch.perm);
+	}
+	return nil;
+}
+
+# The bound paths with path's permission perm, or without it (nil).  A
+# list of its own: the one in force is being read by calls.
+changebound(path, perm: string): list of ref BoundPath
+{
+	nl: list of ref BoundPath;
+	found := 0;
+	for(l := boundpaths; l != nil; l = tl l)
+		if((hd l).path != path)
+			nl = hd l :: nl;
+		else if(perm != nil) {
+			nl = ref BoundPath(path, perm) :: nl;
+			found = 1;
+		}
+	r: list of ref BoundPath;
+	for(; nl != nil; nl = tl nl)
+		r = hd nl :: r;
+	if(perm != nil && !found)
+		r = ref BoundPath(path, perm) :: r;
+	return r;
+}
+
+# Make the change that has been recorded, or refuse it.
+endchange(srv: ref Styxserver, err: string)
+{
+	ch := changing;
+	changing = nil;
+	if(err != nil) {
+		if(callend(ch.cr))
+			srv.reply(ref Rmsg.Error(ch.cr.tag, err));
+		return;
+	}
+	list0 := "paths";
+	case ch.op {
+	"add" =>
+		ctladd(ch.ti);
+		list0 = "tools";
+	"remove" =>
+		ctlremove(ch.what);
+		list0 = "tools";
+	"budget-add" =>
+		if(!strlist_contains(budget, ch.what))
+			budget = ch.what :: budget;
+		list0 = "budget";
+	"budget-remove" =>
+		nbl: list of string;
+		for(bl := budget; bl != nil; bl = tl bl)
+			if(hd bl != ch.what)
+				nbl = hd bl :: nbl;
+		budget = nbl;
+		list0 = "budget";
+	* =>
+		boundpaths = ch.bound;
+	}
+	# made though its writer has gone: it is recorded
+	if(callend(ch.cr))
+		srv.reply(ref Rmsg.Write(ch.cr.tag, ch.cr.count));
+	postevent(srv, list0);
+}
+
+recordchange(ch: ref Change, required: int)
+{
+	audit := load Audit Audit->PATH;
+	if(audit == nil) {
+		changedc <-= unrecorded(sys->sprint("cannot load %s: %r", Audit->PATH), required);
+		return;
+	}
+	audit->init();
+	msg := sys->sprint("tools=%s activity=%d op=%s ", audit->value(mountpt_g), activityid, ch.op);
+	case ch.op {
+	"add" or "remove" =>
+		msg += sys->sprint("tool=%s was=%s now=%s", audit->value(ch.what),
+			onoff(findtool(ch.what) != nil), onoff(ch.op == "add"));
+	"budget-add" or "budget-remove" =>
+		msg += sys->sprint("tool=%s was=%s now=%s", audit->value(ch.what),
+			onoff(strlist_contains(budget, ch.what)), onoff(ch.op == "budget-add"));
+	* =>
+		msg += sys->sprint("path=%s was=%s now=%s reachable=%s", audit->value(ch.what),
+			grantedas(ch.what, boundpaths), grantedas(ch.what, ch.bound), reachable(ch));
+	}
+	msg += " by=" + audit->value(ch.who);
+	err: string;
+	if(audit->log("tools9p", "grant", msg) != 0)
+		err = unrecorded(sys->sprint("%r"), required);
+	changedc <-= err;
+}
+
+unrecorded(why: string, required: int): string
+{
+	sys->fprint(stderr, "tools9p: grant change not recorded: %s\n", why);
+	if(required)
+		return "grant change refused: required audit record not written: " + why;
+	return nil;
+}
+
+onoff(on: int): string
+{
+	if(on)
+		return "on";
+	return "off";
+}
+
+# A path's permission with these bound paths, as /tool/paths has it.
+grantedas(path: string, bound: list of ref BoundPath): string
+{
+	for(; bound != nil; bound = tl bound)
+		if((hd bound).path == path)
+			return effectiveperm(path, (hd bound).perm);
+	return "none";
+}
+
+# Whether the change's path is in the name space a call gets with it made:
+# yes, no, or unknown when that cannot be found out in time.
+reachable(ch: ref Change): string
+{
+	pidc := chan[1] of int;
+	c := chan[2] of string;
+	spawn checkpath(ch.what, ch.bound, pidc, c);
+	pid := <-pidc;
+	tpidc := chan of int;
+	spawn checktimer(tpidc, c);
+	tpid := <-tpidc;
+	r := <-c;
+	if(r == "unknown")
+		killproc(pid, "killgrp");
+	else
+		killproc(tpid, "kill");
+	cleanupchan <-= ref Reclaim(pid, 0, nil);
+	return r;
+}
+
+checktimer(pidc: chan of int, c: chan of string)
+{
+	pidc <-= sys->pctl(0, nil);
+	sys->sleep(CHECKMS);
+	c <-= "unknown";
+}
+
+checkpath(path: string, bound: list of ref BoundPath, pidc: chan of int, c: chan of string)
+{
+	pidc <-= sys->pctl(Sys->NEWPGRP, nil);
+	<-manifestgate;
+	manifestgate <-= 1;
+	err: string;
+	if(sys->pctl(Sys->FORKNS, nil) < 0)
+		err = sys->sprint("cannot fork the name space: %r");
+	if(err == nil)
+		err = isolateenv();
+	if(err == nil && sys->pctl(Sys->NODEVS, nil) < 0)
+		err = sys->sprint("cannot disable device attachment: %r");
+	if(err == nil && mountpt_g != "/tool" && sys->bind(mountpt_g, "/tool", Sys->MREPL) < 0)
+		err = sys->sprint("cannot bind %s: %r", mountpt_g);
+	if(err == nil)
+		err = restrictwith(NSVIEWTOOL, bound);
+	if(err != nil)		# no call would run
+		sys->fprint(stderr, "tools9p: %s: %s\n", path, err);
+	if(err == nil && sys->stat(path).t0 >= 0)
+		c <-= "yes";
+	else
+		c <-= "no";
+}
+
+killproc(pid: int, how: string)
+{
+	fd := sys->open(sys->sprint("/prog/%d/ctl", pid), Sys->OWRITE);
+	if(fd != nil)
+		sys->fprint(fd, "%s", how);
 }
 
 #

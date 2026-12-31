@@ -64,6 +64,7 @@ Road: module
 GPS: con "/mnt/gps/";
 M: con 111320.0;	# metres a degree of latitude, near enough
 Maxtrack: con 5000;
+Maxwidth: con 40000000.0;	# metres: round the earth
 WIDTH: con 520;
 HEIGHT: con 420;
 
@@ -161,6 +162,8 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			width = real hd argv;
 			if(width < 10.0)
 				width = 10.0;
+			if(width > Maxwidth)
+				width = Maxwidth;
 		"-n" =>
 			nautical = 1;
 		* =>
@@ -351,8 +354,8 @@ setwidth(w: real)
 {
 	if(w < 10.0)
 		w = 10.0;
-	if(w > 40000000.0)
-		w = 40000000.0;
+	if(w > Maxwidth)
+		w = Maxwidth;
 	width = w;
 	redraw();
 	changed();
@@ -425,8 +428,13 @@ readfile(f: string): string
 		return nil;
 	s := "";
 	b := array[8192] of byte;
-	while((n := sys->read(fd, b, len b)) > 0)
-		s += string b[0:n];
+	cut := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, b[cut:], len b - cut)) > 0){
+		whole := sys->utfbytes(b, cut + n);
+		s += string b[0:whole];
+		b[0:] = b[whole:cut + n];
+		cut += n - whole;
+	}
 	return s;
 }
 
@@ -900,8 +908,13 @@ loadmap(path: string): string
 		return sys->sprint("%s: %r", path);
 	text := "";
 	buf := array[8192] of byte;
-	while((n := sys->read(fd, buf, len buf)) > 0)
-		text += string buf[0:n];
+	cut := 0;	# bytes of a character that a read's end cut
+	while((n := sys->read(fd, buf[cut:], len buf - cut)) > 0){
+		whole := sys->utfbytes(buf, cut + n);
+		text += string buf[0:whole];
+		buf[0:] = buf[whole:cut + n];
+		cut += n - whole;
+	}
 	cur: ref Line;
 	pts: list of Pt;
 	lno := 0;
@@ -1043,8 +1056,10 @@ ctl(text: string): string
 			hascentre = 1;
 			follow = 0;
 		"width" =>
-			if(n != 2 || !isnum(hd tl f) || real hd tl f < 10.0)
-				return "usage: width metres (10 or more)";
+			if(n != 2 || !isnum(hd tl f) || real hd tl f < 10.0 || real hd tl f > Maxwidth)
+				# far wider, and the grid's next line was the same
+				# number as the last: it drew for ever
+				return "usage: width metres (10 to 40000000)";
 			width = real hd tl f;
 		"units" =>
 			if(n != 2 || hd tl f != "metric" && hd tl f != "nautical")

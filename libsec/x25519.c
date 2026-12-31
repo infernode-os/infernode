@@ -8,6 +8,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 #include "uint128.h"
 
 typedef u128 uint128_t;
@@ -107,12 +108,29 @@ fcontract(uchar *out, const felem in)
 	out[31] = t[4]>>44;
 }
 
+/*
+ * The product is of a+2p and b+2p, limb by limb, which is the same number
+ * mod p.  A Cortex-A53's 64-bit mul takes a cycle less when the upper half
+ * of either number is 0.  A limb has 51 bits, so one in 2^19 is such by
+ * chance, and with the base point 9 the ladder's first steps are on numbers
+ * of one or two limbs: how many were small, up to 26 cycles of 715000, went
+ * with the scalar's top four bits.  With 2p added a limb is 2^52-38 or more,
+ * and less than 2^53.4 (fsub's results are the largest that come here), so
+ * that t[0] is less than 2^113, and c*19 below less than 2^63.
+ */
 static void
-fmul(felem out, const felem a, const felem b)
+fmul(felem out, const felem a0, const felem b0)
 {
 	uint128_t t[5];
+	felem a, b;
 	u64int r0, r1, r2, r3, r4, c;
 	u64int b19_1, b19_2, b19_3, b19_4;
+
+	a[0] = a0[0]+2*(MASK51-18); b[0] = b0[0]+2*(MASK51-18);
+	a[1] = a0[1]+2*MASK51; b[1] = b0[1]+2*MASK51;
+	a[2] = a0[2]+2*MASK51; b[2] = b0[2]+2*MASK51;
+	a[3] = a0[3]+2*MASK51; b[3] = b0[3]+2*MASK51;
+	a[4] = a0[4]+2*MASK51; b[4] = b0[4]+2*MASK51;
 
 	b19_1 = 19*b[1]; b19_2 = 19*b[2]; b19_3 = 19*b[3]; b19_4 = 19*b[4];
 
@@ -339,6 +357,7 @@ enum { Xstack = 2048 };
 void
 x25519(uchar out[32], uchar scalar[32], uchar point[32])
 {
+	DITON;
 	void (*volatile f)(uchar*, uchar*, uchar*) = x25519work;
 
 	f(out, scalar, point);
@@ -350,5 +369,6 @@ static uchar basepoint[32] = {9};
 void
 x25519_base(uchar out[32], uchar scalar[32])
 {
+	DITON;
 	x25519(out, scalar, basepoint);
 }

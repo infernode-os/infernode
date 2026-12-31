@@ -80,6 +80,10 @@ TARG=\
 	oauth.dis\
 	imageremap.dis\
 	icon.dis\
+	icc.dis\
+	idna.dis\
+	unorm.dis\
+	animimage.dis\
 	mickey.dis\
 	touchgest.dis\
 	imgload.dis\
@@ -107,6 +111,7 @@ TARG=\
 	login.dis\
 	lucitheme.dis\
 	matrixlib.dis\
+	lenddev.dis\
 	memfs.dis\
 	menu.dis\
 	menuhit.dis\
@@ -141,6 +146,7 @@ TARG=\
 	readpicfile.dis\
 	readpng.dis\
 	readsvg.dis\
+	svgfilter.dis\
 	readwebp.dis\
 	readxbitmap.dis\
 	regex.dis\
@@ -276,6 +282,10 @@ SYSMODULES=\
 	html.m\
 	imap.m\
 	icon.m\
+	icc.m\
+	idna.m\
+	unorm.m\
+	animimage.m\
 	touchgest.m\
 	imagefile.m\
 	imgload.m\
@@ -298,6 +308,7 @@ SYSMODULES=\
 	matrix.m\
 	matrixlib.m\
 	matrixtk.m\
+	lenddev.m\
 	memfs.m\
 	menu.m\
 	outlinefont.m\
@@ -410,6 +421,7 @@ SYSMODULES=\
 	oauth.m\
 	mickey.m\
 	legacy.m\
+	svgfilter.m\
 
 
 

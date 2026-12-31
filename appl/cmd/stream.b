@@ -64,7 +64,7 @@ init(nil: ref Draw->Context, argv: list of string)
 			fail("stdout");
 		}
 		f1 := eopen(hd argv, Sys->OREAD);
-		spawn stream(f1, f2, bsize, sync);
+		spawn copier(f1, f2, bsize, sync);
 	}
 	if(sync != nil){	# count them back in
 		bad := <-sync;
@@ -84,6 +84,35 @@ stream(source: ref Sys->FD, sink: ref Sys->FD, bufsize: int, sync: chan of int)
 	}
 	if(sync != nil)
 		sync <-= bad;
+}
+
+copier(source, sink: ref Sys->FD, bufsize: int, sync: chan of int)
+{
+	e := copy(source, sink, bufsize);
+	if(e != nil)
+		sys->fprint(stderr, "stream: %s\n", e);
+	if(sync != nil)
+		sync <-= e != nil;
+}
+
+# as sys->stream, which ends alike at the end of the file and at an error;
+# nil, or what went wrong
+copy(src, dst: ref Sys->FD, bsize: int): string
+{
+	buf := array[bsize] of byte;
+	for(;;){
+		n := 0;
+		r := 1;
+		while(n < len buf && (r = sys->read(src, buf[n:], len buf - n)) > 0)
+			n += r;
+		e := sys->sprint("read error: %r");
+		if(n > 0 && sys->write(dst, buf, n) != n)
+			return sys->sprint("write error: %r");
+		if(r < 0)
+			return e;
+		if(r == 0)
+			return nil;
+	}
 }
 
 eopen(name: string, mode: int): ref Sys->FD

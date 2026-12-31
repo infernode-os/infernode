@@ -355,11 +355,69 @@ fbconslock(void)
 	return 0;	/* print anyway; do not wedge a panic */
 }
 
+/*
+ * Text for the glass from whoever may not wait for it.
+ *
+ * With interrupts off a wait for fbmutex can be a wait for code this
+ * very core was running: a character typed at the serial line is echoed
+ * from the uart's interrupt, and what it interrupted may be a print
+ * holding the console (or a print preempted here, which may only resume
+ * here: mayrun, sched.c). Each such character spun out the whole of
+ * fbconslock, half a second with nothing else run on the core, and a
+ * line typed or pasted during a print held the machine for as many half
+ * seconds as it had characters. So it leaves its text here, and the
+ * holder draws it as it lets go.
+ */
+static struct {
+	Lock	l;
+	int	n;
+	char	buf[1024];
+} deferred;
+
+static void	fbconsdraw(char*, int);
+
+static void
+fbconsdefer(char *s, int n)
+{
+	int m;
+
+	ilock(&deferred.l);
+	m = sizeof(deferred.buf) - deferred.n;
+	if(n > m)
+		n = m;		/* the serial line has it all */
+	memmove(deferred.buf + deferred.n, s, n);
+	deferred.n += n;
+	iunlock(&deferred.l);
+}
+
 static void
 fbconsunlock(void)
 {
-	coherence();
-	fbmutex = 0;
+	char buf[128];
+	int n;
+
+	for(;;){
+		coherence();
+		fbmutex = 0;
+		/*
+		 * Let go first, then look: text left before the store
+		 * above is seen here, and whoever leaves it after tries
+		 * the lock again themselves (fbconsputs).
+		 */
+		coherence();
+		if(deferred.n == 0 || released || _tas(&fbmutex) != 0)
+			return;
+		ilock(&deferred.l);
+		n = deferred.n;
+		if(n > sizeof(buf))
+			n = sizeof(buf);
+		memmove(buf, deferred.buf, n);
+		deferred.n -= n;
+		memmove(deferred.buf, deferred.buf + n, deferred.n);
+		iunlock(&deferred.l);
+		if(!released)
+			fbconsdraw(buf, n);
+	}
 }
 
 /*
@@ -596,35 +654,20 @@ fbputrune(Rune r)
  * is held until the bytes that finish it arrive rather than being
  * discarded as malformed.
  */
-void
-fbconsputs(char *s, int n)
+static void
+fbconsdraw(char *s, int n)
 {
 	static char pend[UTFmax];
 	static int npend;
 	Rune r;
 	int i, k;
-	int locked;
-
-	if(nscreens == 0)
-		return;
-
-	locked = fbconslock();
-	if(released){
-		/* the draw device took the screen while we waited */
-		if(locked)
-			fbconsunlock();
-		return;
-	}
 
 	for(i = 0; i < n; ){
 		if(npend > 0){
 			while(npend < UTFmax && i < n && !fullrune(pend, npend))
 				pend[npend++] = s[i++];
-			if(!fullrune(pend, npend)){
-				if(locked)
-					fbconsunlock();
+			if(!fullrune(pend, npend))
 				return;		/* still short; wait */
-			}
 			chartorune(&r, pend);
 			npend = 0;
 			fbputrune(r);
@@ -634,13 +677,34 @@ fbconsputs(char *s, int n)
 			for(k = 0; i < n && k < UTFmax; k++)
 				pend[k] = s[i++];
 			npend = k;
-			if(locked)
-				fbconsunlock();
 			return;
 		}
 		i += chartorune(&r, s + i);
 		fbputrune(r);
 	}
+}
+
+void
+fbconsputs(char *s, int n)
+{
+	int locked;
+
+	if(nscreens == 0)
+		return;
+
+	if(islo() || panicked)
+		locked = fbconslock();
+	else if(_tas(&fbmutex) == 0)
+		locked = 1;
+	else{
+		fbconsdefer(s, n);
+		if(_tas(&fbmutex) == 0)		/* it was let go meanwhile */
+			fbconsunlock();
+		return;
+	}
+	/* released: the draw device took the screen while we waited */
+	if(!released)
+		fbconsdraw(s, n);
 	if(locked)
 		fbconsunlock();
 }

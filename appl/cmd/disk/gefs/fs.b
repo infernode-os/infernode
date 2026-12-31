@@ -1617,9 +1617,9 @@ readstatus(m: ref Tmsg.Read, f: ref Fid): array of byte
 		f.status = array of byte s;
 	}
 	n := len f.status;
-	o := int m.offset;
-	if(o >= n)
+	if(m.offset >= big n)	# as an int, 2^31 is negative
 		return array[0] of byte;
+	o := int m.offset;
 	e := o + m.count;
 	if(e > n)
 		e = n;

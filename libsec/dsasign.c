@@ -1,6 +1,7 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 
 /*
  * A DSA signature (FIPS 186-4 4.6): r = (alpha^k mod p) mod q,
@@ -111,6 +112,7 @@ dsasignrnd(DSApriv *priv, mpint *m, uchar *rnd, int nrnd)
 DSAsig*
 dsasign(DSApriv *priv, mpint *m)
 {
+	DITON;
 	uchar rnd[Rndlen];
 	DSAsig *sig;
 

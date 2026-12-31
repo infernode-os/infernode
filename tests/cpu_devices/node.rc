@@ -1,0 +1,15 @@
+# The node's side of cpu_devices_test.sh: what of the caller's /dev is here.
+load std
+for i in `{ls /dev} { echo DEV `{basename $i} }
+for d in sysctl kbdin scancode kprint memory snarf screen hoststdin hoststdout hoststderr hostopen heaptypes drivers jit strictlink {
+	if {ftest -e /dev/$d} {echo OPEN $d} {
+		if {ftest -e /n/client/dev/$d} {echo OPEN client/$d} {echo SHUT $d}
+	}
+}
+t=`{cat /dev/time}
+if {! ~ $#t 0} {echo TIME-READ}
+if {sh -c 'echo 0 > /dev/time' >[2] /dev/null} {echo TIME-SET} {echo TIME-REFUSED}
+if {chmod 666 /n/client/dev/time >[2] /dev/null} {echo MODE-CHANGED} {echo MODE-REFUSED}
+if {echo x > /dev/null} {echo NULL-WRITTEN}
+echo READ `{read}
+echo NODE-DONE

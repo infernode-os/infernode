@@ -19,7 +19,7 @@ What refuses a change, for everything a confined process is given:
 | What | Refused by |
 |------|------------|
 | `/dis`, `/dis/veltro/tools`, `/lib` (`certs`, `veltro` with `agents/` and whatever else is bound into it), a granted `/dis/<tree>` or `/lib/<dir>` | Its server: a read-only export of the tree as the allowlists leave it. Behind that, where the store checks users, the files' permissions (they are the owner's; hosted POSIX: `fsperm`, `emu/port/devfs-posix.c`) |
-| A path granted to be read (`/n/local/...`, an extra root, `/tmp/veltro/<grant>`) | Its server: a read-only export of the path; a file is taken from an export of its directory |
+| A path granted to be read (`/n/local/...`, a tree mounted at `/n/<name>`, an extra root, `/tmp/veltro/<grant>`) | Its server: a read-only export of the path; a file is taken from an export of its directory |
 | A granted folder with an activity | cowfs: writes are staged in the activity's overlay, never made in the folder |
 | `/tmp/veltro/scratch`, a tool's own state | Nothing: they are the agent's to write, through a server that is the owner |
 | `/tmp`, `/tmp/veltro`, every view's own directory | The shadow's permissions (the owner's, 0755): `none` makes no name there. What an agent writes is its scratch |
@@ -340,7 +340,7 @@ absent, not present-and-denied:
 | 1 | `/dis` | `lib/`, `veltro/`; `sh.dis` for exec; named commands from `shellcmds`; explicitly granted `/dis/<tree>` | Runtime and named executable allowlist |
 | 2 | `/dis/veltro/tools` | Granted tool modules only | Tool allowlist |
 | 3 | `/dev` | `cons`, `null`, `time`, `user` | Console/null, TLS clock, who the process is |
-| 4 | `/n` | Capability-derived foreign imports: presentation and exact `/n/local` grants | Foreign-tree capabilities |
+| 4 | `/n` | Capability-derived foreign imports: presentation, exact `/n/local` grants, and trees mounted at `/n/<name>` granted by path (lent read-only or staged, as any path grant; never `/n/local` itself, `/n/dashboard` or `/n/pres-*`) | Foreign-tree capabilities |
 | 5 | `/mnt` | Exact application subtrees plus fixed-function tool mounts such as Git; sensitive services (`msg`, `wallet`, `ui`) are narrowed again: the wallet to its accounts' proposal and read files, the UI (for every tool but `task`) to the tool's own activity without its conversation, with `activity/current` reading as that activity | Synthesized-service capabilities |
 | 6 | `/lib` | `veltro/`, `certs/`; `/lib/veltro/keys` replaced with an empty view; `/lib/veltro` then lent read-only | Prompts/config and TLS roots, not credentials |
 | 7 | `/env` | `VELTRO_SESSION` only | No inherited environment secrets |

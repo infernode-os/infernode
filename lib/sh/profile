@@ -6,8 +6,9 @@
 # machine does: a host's files, home and environment, a board's card.
 load std
 
-# Set command search path
-path=(/dis .)
+# Set command search path: /dis/veltro for the agent's commands (veltro,
+# veltrosrv, tools9p), as docs/VELTRO.md types them
+path=(/dis /dis/veltro .)
 
 # Get username
 user=`{cat /dev/user}
@@ -88,6 +89,25 @@ fn ventisha1aside {
 # Before anything is bound on /dis, and before anything that speaks to
 # anyone is started: only /n's and the host's files are served by now.
 run /lib/sh/distboot start
+
+# The core (/lib/sh/core): a protocol speaks every piece its directory
+# under /dis/lib/crypt holds, and the core is those directories holding
+# CNSA 2.0's pieces alone.  A tree written over an older one (an archive
+# unpacked onto the last release, a build over a tree from before the
+# legacy pieces moved out) keeps that release's pieces there, and every
+# program would offer and take them with nothing said.  Said here, once
+# a login; security-check(8) fails on it (CRYPTO-CNSA).
+if {ftest -f /lib/sh/core} {
+	_cw=`{grep '^corepieces=' /lib/sh/core | tr -d '()' | sed 's/^corepieces=//'}
+	_cx=()
+	for _c in `{ls /dis/lib/crypt/group /dis/lib/crypt/sig /dis/lib/crypt/suite /dis/lib/crypt/proto >[2] /dev/null | sed -n 's;^/dis/lib/crypt/(.*)\.dis$;\1;p'} {
+		if {! ~ $_c $_cw} {_cx=($_cx $_c)}
+	}
+	if {! ~ $#_cx 0} {
+		echo 'profile: /dis/lib/crypt holds pieces that are not the core''s (/lib/sh/core): '^$"_cx^'; every program here speaks them. Left by an older tree? Remove them (legacy(2) says where the legacy pieces are kept)' >[1=2]
+	}
+	_cw=(); _cx=(); _c=()
+}
 
 # ── Networking ──────────────────────────────────────────────
 # a board's boot (osinit) has bound it already
@@ -177,6 +197,10 @@ fn libstate {
 	promptfollow /lib/veltro/agents/task.txt $_ls/veltro-agents/task.txt task.txt
 
 	bind -bc $_ls/ndb              /lib/ndb
+	# cs was started (above) before /lib/ndb had these files over it:
+	# have it read them now, so a site file here (ndb/local) is used
+	# from the first dial
+	echo -n refresh > /net/cs >[2] /dev/null
 	bind -bc $_ls/lucifer/theme    /lib/lucifer/theme
 	bind -bc $_ls/veltro           /lib/veltro
 	bind -bc $_ls/veltro-agents    /lib/veltro/agents
@@ -251,6 +275,15 @@ if {! ~ $#ghome 0}{
 		h=`{sha1sum < $infhome/usr/inferno/lib/profile}
 		if {~ $h b59d5d75705834b4fe39e3a34239a2f545959b60 516ae01ff24ab4787b92ab8e9a82da78e717417f 394dd8443bd9324e9cee99004958129c972a627e} {
 			cp /usr/inferno/lib/profile $infhome/usr/inferno/lib/profile
+		}
+		# An edited copy of it still halts the emulator, before the login
+		# screen: set aside, not run.  (0.10 to 0.12 seeded it and never
+		# ran it, so an edit did no harm until now.)
+		if {grep -s '^echo halt > /dev/sysctl' $infhome/usr/inferno/lib/profile} {
+			_old=profile.old.^`{date -n}
+			mv $infhome/usr/inferno/lib/profile $infhome/usr/inferno/lib/$_old
+			cp /usr/inferno/lib/profile $infhome/usr/inferno/lib/profile
+			echo 'profile: your lib/profile ends by halting InferNode, as the one an older release put there did; it is kept as' $infhome/usr/inferno/lib/$_old 'and not run. Put what you added to it in' $infhome/usr/inferno/lib/profile >[1=2]
 		}
 	}
 

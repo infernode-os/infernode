@@ -11,6 +11,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 /*
  * Keccak-f[1600] round constants
@@ -300,6 +301,7 @@ sha3_squeeze_internal(SHA3state *s, uchar *out, ulong outlen)
 void
 sha3_256(const uchar *in, ulong inlen, uchar out[32])
 {
+	DITON;
 	SHA3state s;
 
 	sha3_init(&s, 136, 32);
@@ -318,6 +320,7 @@ sha3_256(const uchar *in, ulong inlen, uchar out[32])
 void
 keccak256(const uchar *in, ulong inlen, uchar out[32])
 {
+	DITON;
 	SHA3state s;
 
 	sha3_init(&s, 136, 32);
@@ -333,6 +336,7 @@ keccak256(const uchar *in, ulong inlen, uchar out[32])
 void
 sha3_512(const uchar *in, ulong inlen, uchar out[64])
 {
+	DITON;
 	SHA3state s;
 
 	sha3_init(&s, 72, 64);
@@ -401,6 +405,7 @@ shake256_squeeze(SHA3state *s, uchar *out, ulong outlen)
 void
 shake128(const uchar *in, ulong inlen, uchar *out, ulong outlen)
 {
+	DITON;
 	SHA3state s;
 
 	shake128_init(&s);
@@ -416,6 +421,7 @@ shake128(const uchar *in, ulong inlen, uchar *out, ulong outlen)
 void
 shake256(const uchar *in, ulong inlen, uchar *out, ulong outlen)
 {
+	DITON;
 	SHA3state s;
 
 	shake256_init(&s);

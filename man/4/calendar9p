@@ -72,6 +72,8 @@ the time, the summary,
 .BI @ location
 when it has one, and
 .BI [ account / calendar ]\fR.
+An event that began earlier and is not over is one of them, its line
+with the date it began.
 .TP
 .B upcoming
 The same for the next seven days, each line with its date.
@@ -233,4 +235,9 @@ to the user yet but
 A recurrence rule's positional
 .B BYDAY
 .RB ( 2MO ,
-the second Monday) is not expanded.
+the second Monday) is not expanded: only the event's first date is
+listed.
+.br
+An occurrence of a recurring event that was cancelled or moved by itself
+is still listed where the rule puts it (see
+.IR ics (2)).

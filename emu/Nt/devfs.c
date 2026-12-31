@@ -213,7 +213,7 @@ static	ulong		fsqidpath(char*);
 static	int		fsomode(int);
 static	int		fsdirset(char*, int, WIN32_FIND_DATA*, char*, Chan*, int isdir);
 static 	int		fsdirsize(WIN32_FIND_DATA*, char*, Chan*);
-static	void		fssettime(char*, long, long);
+static	void		fssettime(char*, ulong, ulong);
 static	long		unixtime(FILETIME);
 static	FILETIME	wintime(ulong);
 static	void		secinit(void);
@@ -960,6 +960,21 @@ fswstat(Chan *c, uchar *buf, int n)
 	n = convM2D(buf, n, &dir, strs);
 	if(n == 0)
 		error(Eshortstat);
+
+	/*
+	 * A wstat that changes nothing is a sync (stat(5)), as
+	 * devfs-posix.c has it: gefs(4)'s commits depend on it.  A handle
+	 * not open to write has nothing to flush, and is refused.
+	 */
+	if(emptystr(dir.name) && emptystr(dir.uid) && emptystr(dir.gid)
+	&& dir.mode == ~0 && dir.atime == ~0 && dir.mtime == ~0
+	&& dir.length == ~(uvlong)0){
+		if((c->flag & COPEN) && !(c->qid.type & QTDIR)
+		&& ((c->mode & 3) == OWRITE || (c->mode & 3) == ORDWR)
+		&& !FlushFileBuffers(FS(c)->fd))
+			oserror();
+		return n;
+	}
 
 	/*
 	 * path and newpath are NTPATH bytes and a name here can be near
@@ -1831,27 +1846,38 @@ fsdirsize(WIN32_FIND_DATA *data, char *path, Chan *c)
 	return STATFIXLEN+n;
 }
 
+/*
+ * the times of the file at path, where ~0 is one to leave as it is.
+ * FILE_WRITE_ATTRIBUTES is all it takes, and the sharing modes of those
+ * who have the file open are not asked about it; with GENERIC_WRITE and
+ * no sharing a file that was open (Sys->fwstat's always is), one read
+ * only and a directory could not be opened here, and that was not said:
+ * the wstat succeeded and the times were as they had been.
+ */
 static void
-fssettime(char *path, long at, long mt)
+fssettime(char *path, ulong at, ulong mt)
 {
 	HANDLE h;
+	DWORD e;
 	FILETIME atime, mtime;
 	wchar_t *wpath;
 
 	wpath = fswiden(path);
-	h = CreateFile(wpath, GENERIC_WRITE,
-		0, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+	h = CreateFile(wpath, FILE_WRITE_ATTRIBUTES,
+		FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, 0,
+		OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
 	free(wpath);
 	if(h == INVALID_HANDLE_VALUE)
-		return;
+		oserror();
 	mtime = wintime(mt);
 	atime = wintime(at);
-	if(SetFileTime(h, 0, &atime, &mtime)){
+	if(!SetFileTime(h, 0, at == ~0? nil: &atime, mt == ~0? nil: &mtime)){
+		e = GetLastError();
 		CloseHandle(h);
-	}else{
-		CloseHandle(h);
+		SetLastError(e);
 		oserror();
 	}
+	CloseHandle(h);
 }
 
 static int
@@ -2329,7 +2355,12 @@ secmksd(char *sdrock, Stat *st, ACL *dacl, int isdir)
 	}
 
 
-	m = modetomask[(mode>>6) & 7];
+	/*
+	 * the owner may set the times whatever the mode, as elsewhere:
+	 * without FILE_WRITE_ATTRIBUTES a file of mode 0444 refused it.
+	 * secsdstat takes w from FILE_WRITE_DATA, so no mode shows it.
+	 */
+	m = modetomask[(mode>>6) & 7] | FILE_WRITE_ATTRIBUTES;
 	if(!AddAccessAllowedAce(dacl, ACL_REVISION, m, st->owner->sid))
 		return nil;
 

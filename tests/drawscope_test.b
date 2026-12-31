@@ -466,6 +466,29 @@ testNames(t: ref T)
 	t.assert(importname(mine, 14, win) == nil, "which is still there");
 }
 
+# Ten numbers no screen has, for the tests' own.  libdraw numbers every
+# screen a program makes, from 1 up, and draw_edge_test, run before this,
+# makes them for three seconds: a fast machine (an M4) goes past 160000,
+# and those not yet collected had the numbers used here.  A window names
+# its screen in 16 bits, so there is no going above them.  The screens
+# made to find out go with their connection.
+scrbase(t: ref T): int
+{
+	(c, e) := connect("#i");
+	if(c == nil)
+		t.fatal(e);
+	t.assertnil(alloc(c, 1, 0, -1, Rect(0, 0, 8, 8), int 16r808080FF), "an image for screens");
+	for(base := 1000 + sys->pctl(0, nil)%1000 * 10; base < 65000; base += 10){
+		for(k := 0; k < 10; k++)
+			if(mkscreen(c, base+k, 1, 1, 0) != nil)
+				break;
+		if(k == 10)
+			return base;
+	}
+	t.fatal("no ten screen numbers free");
+	return 0;
+}
+
 testScreens(t: ref T)
 {
 	sc := scope();
@@ -478,7 +501,7 @@ testScreens(t: ref T)
 	(mine2, e3) := connect("#i"+sc);
 	if(mine2 == nil)
 		t.fatal(e3);
-	base := 1000 + sys->pctl(0, nil)%1000 * 10;
+	base := scrbase(t);
 	r := Rect(0, 0, 16, 16);
 	t.assertnil(alloc(plain, 1, 0, base, r, int 16r808080FF), "an unscoped public screen");
 	t.assert(attachscreen(mine, base) != nil, "a scope does not attach it");
@@ -513,7 +536,7 @@ testWarp(t: ref T)
 	(mine, e2) := connect("#i"+sc);
 	if(mine == nil)
 		t.fatal(e2);
-	base := 1000 + sys->pctl(0, nil)%1000 * 10;
+	base := scrbase(t);
 	win := lend(t, plain, sc, base+2);
 	t.assertnil(importname(mine, 11, win), "the scope finds its window");
 	whole := Rect(0, 0, 16, 16);
@@ -579,7 +602,7 @@ testPlace(t: ref T)
 	(mine, e2) := connect("#i"+sc);
 	if(mine == nil)
 		t.fatal(e2);
-	base := 1000 + sys->pctl(0, nil)%1000 * 10;
+	base := scrbase(t);
 	win := lend(t, plain, sc, base+5);
 	# a third window, the user's, over a corner of the lent one
 	t.assertnil(alloc(plain, 4, base+5, -1, Rect(8, 8, 24, 24), int 16r00FF00FF), "a window over the lent one");

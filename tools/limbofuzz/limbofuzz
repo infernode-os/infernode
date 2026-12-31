@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""limbofuzz: give the Limbo compiler source that is broken.
+
+    limbofuzz [-n N] [-s SEED] [-j JOBS] [-l LIMBO] [-k]
+    limbofuzz -H EMU ...    the compiler in Limbo too (/dis/limbo.dis)
+    limbofuzz -r SEED       cut a failing case down
+    limbofuzz -x SEED       print a case
+    limbofuzz -c            the faults already mended (cases/*.b; with -H, both compilers)
+
+A case is a file of the tree (or a few of its declarations) changed at
+random: tokens dropped, doubled, swapped, or put in from another file;
+numbers, strings and types replaced; ends cut off; things nested deep.
+Whether the compiler takes it is not judged, only how it refuses. A case
+fails if limbo
+
+    dies of a signal, or of a sanitizer's report (-l an instrumented one)
+    says "fatal limbo compiler error" (but for nesting too deep): it lost its way
+    is not done in 10 seconds, or wants more than a gigabyte
+    fails and says nothing, or says there are errors and succeeds
+    succeeds and writes no module
+
+With -H each case is given to both compilers, which are one program written
+twice (limbo/, appl/cmd/limbo): it fails if the one in Limbo dies of an
+exception or is not done in time, if one takes the source and the other
+does not, or if they write different modules.
+
+-j runs jobs at once (4), -k goes on after a failure. A failure's source is
+kept in $ROOT/tmp/limbofuzz. tools/disfuzz has programs that are right.
+"""
+import getopt, os, random, re, resource, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+from itertools import chain
+
+ROOT = os.environ.get('ROOT') or os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), '../..'))
+KEEP = os.path.join(ROOT, 'tmp/limbofuzz')
+TIME, MEM = 10, 1 << 30
+# (these say what is wrong with the source)
+LOST = re.compile('fatal limbo compiler error: (?!scope too deep|.*include file depth too great|memory exhausted)')
+Batch = 100     # cases an emulator is given at once
+TOK = re.compile(r'''#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[0-9][0-9a-zA-Z.]*|[A-Za-z_]\w*'''
+    r'''|<<=|>>=|\*\*=|<-=|->|<-|::|:=|=>|\*\*|\+\+|--|<<|>>|[-+*/%&|^=!<>]=|&&|\|\||\s+|.''', re.S)
+WORDS = '''adt alt array big break byte case chan con continue cyclic do else exception exit fixed fn for hd if
+implement import include int len list load module nil of or pick raise raises real ref return self spawn string tagof
+tl to type while'''.split()
+OPS = '''+ - * / % & | ^ << >> ** == != < > <= >= && || :: = := += -= *= /= %= &= |= ^= <<= >>= **= <- <-= -> => . , ; :
+( ) [ ] { } ! ~ ++ --'''.split()
+CONSTS = '''0 1 -1 2 31 32 63 64 255 256 65535 65536 2147483647 2147483648 -2147483648 4294967296 9223372036854775807
+9223372036854775808 99999999999999999999999 16rffffffff 16rffffffffffffffff 2r2 36rzz 37r1 1r0 0r0 0.0 1.0 1e308 1e309
+1e-400 .5 1e 1.e+ "" "a" "\\u0000" "\\q" 'a' '' '\\u0000' '\\UFFFFFFFF' nil'''.split()
+DECLS = [
+    'A%d: adt { x: int; next: cyclic ref A%d; f: fn(a: self ref A%d): int; };',
+    'P%d: adt { pick { X or Y => a: int; Z => b: ref P%d; c: list of P%d; } };',
+    'c%d: con %s;', 'F%d: type fixed(%s, %s);', 'v%d: array of (int, %t);', 't%d: type %t;', 'c%d, d%d, e%d: con iota;',
+    'g%d: adt[T] { x: T; f: fn[U](a: T, b: U): list of U; };', 'e%d: exception(int, %t);', 'k%d: fn(x: %t): %t;', 'm%d(x: %t): %t { y := %s; return %s; }',
+]
+
+def corpus():
+    r = []
+    for top in ('appl', 'tests', 'module'):
+        for d, ds, fs in os.walk(os.path.join(ROOT, top)):
+            ds.sort()
+            for f in sorted(fs):
+                p = os.path.join(d, f)
+                if f.endswith(('.b', '.m')) and os.path.getsize(p) < 12000:
+                    r.append(p)
+    return r
+CORPUS = corpus()
+
+def read(p):
+    return open(p, encoding='utf-8', errors='replace').read()
+
+def toks(p):
+    return TOK.findall(read(p))
+
+def solid(t, r):
+    """a token that is not blank"""
+    for _ in range(50):
+        i = r.randrange(len(t))
+        if not t[i].isspace():
+            return i
+    return 0
+
+GOOD = [c for c in CONSTS if re.match(r"""(-?\d+|16r[f]+|2r2|0\.0|1\.0|1e30[89]|1e-400|""|"a"|"\\\\u0000"|'a'|nil)$""", c)]
+
+def nest(r):
+    n = r.choice([10, 100, 1000, 5000])
+    a, b, c = r.choice([('(', '1', ')'), ('{', ';', '}'), ('[', '0', ']'), ('-', '1', ''), ('ref ', 'int', ''),
+        ('list of ', 'int', ''), ('array of ', 'int', ''), ('chan of ', 'int', ''), ('(int, ', 'int', ')'),
+        ('if(1) ', ';', ''), ('hd ', 'x', ''), ('1 + ', '1', ''), ('"a" + ', '"b"', ''), ('x :: ', 'nil', ''),
+        ('fn(a: ', 'int', ')'), ('array[] of {', '0', '}'), ('while(1) {', ';', '}'), ('(1, ', '2', ')'),
+        ('!', 'x', ''), ('x.', 'x', ''), ('for(;;) ', ';', ''), ('ref (', 'x', ')')])
+    return a*n + b + c*n
+
+def expr(r, d=3):
+    if d == 0 or r.random() < .3:
+        return r.choice((GOOD if r.random() < .97 else CONSTS) + ['x', 'sys', 'args', 'i', 'nil', 's', 'fd', 't'])
+    k = r.randrange(12)
+    e = lambda: expr(r, d-1)
+    return [lambda: '(%s %s %s)' % (e(), r.choice(OPS[:18]), e()), lambda: '(%s)[%s]' % (e(), e()),
+        lambda: '(%s)[%s:%s]' % (e(), e(), e()), lambda: '(%s %s)' % (r.choice(['hd', 'tl', 'len', 'tagof', 'int', 'big',
+            'real', 'string', 'byte', '-', '!', '~', '<-']), e()), lambda: '(%s, %s)' % (e(), e()),
+        lambda: '(array[%s] of {%s})' % (r.choice(['', e()]), e()), lambda: '(array[%d] of {%s => %s, * => %s})' % (r.randrange(300), e(), e(), e()),
+        lambda: '(%s)(%s)' % (e(), e()), lambda: '(%s).%s' % (e(), r.choice(['x', 't0', 't9', 'f'])),
+        lambda: '(ref (%s, %s))' % (e(), e()), lambda: '(load %s %s)' % (r.choice(['Sys', 'x']), e()),
+        lambda: '(%s :: %s)' % (e(), e())][k]()
+
+def typ(r, d=3):
+    if d == 0 or r.random() < .3:
+        return r.choice(['int', 'big', 'real', 'byte', 'string', 'string', 'int', 'x', 'Sys', 'T'])
+    return r.choice([lambda: 'ref ' + typ(r, d-1), lambda: 'list of ' + typ(r, d-1), lambda: 'array of ' + typ(r, d-1),
+        lambda: 'chan of ' + typ(r, d-1), lambda: 'ref fn(x: %s): %s' % (typ(r, d-1), typ(r, d-1)), lambda: '(int, %s)' % typ(r, d-1)])()
+
+def stmt(r):
+    e, t = (lambda: expr(r)), (lambda: typ(r))
+    return r.choice([
+        lambda: '%s;' % e(), lambda: '%s = %s;' % (e(), e()), lambda: 'y%d := %s;' % (r.randrange(9), e()),
+        lambda: '(a, b, nil) := %s;' % e(), lambda: 'z: %s;' % t(), lambda: 'case %s { %s to %s => ; %s or %s => ; * => ; }' %
+            (e(), e(), e(), e(), e()), lambda: 'alt { q0 := <-%s => ; %s <-= %s => ; * => ; }' % (e(), e(), e()),
+        lambda: 'pick q := %s { X => ; Y or Z => ; * => ; }' % e(), lambda: '{ %s; } exception e9 { %s => ; "*" => raise; }' % (e(), e()),
+        lambda: 'raise %s;' % e(), lambda: 'spawn %s;' % e(), lambda: 'return %s;' % e(), lambda: 'L: for(;;) { if(x) break L; continue %s; }' %
+            r.choice(['L', 'L', 'M', '']), lambda: 'exit;', lambda: 'do %s; while(%s);' % (e(), e()), lambda: '%s: con %s;' % (r.choice('xyz'), e()),
+        lambda: '%s: import %s;' % (r.choice(['open', 'x', 'FD']), r.choice(['sys', 'Sys', 'x']))])()
+
+def fill(s, r):
+    s = re.sub('%[st]', lambda m: expr(r) if m.group(0) == '%s' else typ(r), s)
+    n = r.randrange(9)
+    return s.replace('%d', str(n))
+
+def huge(r):
+    """a declaration of a size no one writes"""
+    n, i = r.choice([300, 3000, 20000]), r.randrange(9)
+    m = min(n, 3000)
+    return r.choice([
+        lambda: 'A%d: adt { %s: int; };' % (i, ', '.join('f%d' % j for j in range(n))),
+        lambda: 'E%d: adt { %s};' % (i, ''.join('g%d: string; ' % j for j in range(m))),
+        lambda: 'P%d: adt { pick { %s } };' % (i, ' '.join('T%d => x: int;' % j for j in range(m))),
+        lambda: '%s: con iota;' % ', '.join('c%d' % j for j in range(n)),
+        lambda: '%s: int;' % ('v'*n),
+        lambda: 'S%d: con "%s";' % (i, 'x\\n"\u00e9'[:r.randrange(1, 4)].replace('"', '')*n),
+        lambda: 'b%d := array[] of {%s};' % (i, ', '.join('%d' % (j*7919) for j in range(n))),
+        lambda: 't%d := (%s);' % (i, ', '.join('1' for j in range(m))),
+        lambda: 'h%d(%s: int): int { return a0; }' % (i, ', '.join('a%d' % j for j in range(n))),
+        lambda: 'k%d(x: int): int { %s return x+%s; }' % (i, ''.join('y%d := x; ' % j for j in range(n)), 'y0'),
+        lambda: 'w%d(x: int) { case x { %s } }' % (i, ' '.join('%d => x++;' % (j*3) for j in range(n))),
+        lambda: 'q%d(x: string) { case x { %s } }' % (i, ' '.join('"%d" or "a%d" => x = nil;' % (j, j) for j in range(m))),
+        lambda: 'M%d: module { %s };' % (i, ' '.join('f%d: fn(x: int): int;' % j for j in range(m))),
+        lambda: 'z%d: array of (%s);' % (i, ', '.join('string' for j in range(m))),
+        lambda: 'u%d(x: int): int { %s return x; }' % (i, 'if(x == 1) x = x*3; else x--; '*m),
+        lambda: 'l%d(x: string): string { return %s; }' % (i, ' + '.join(['x']*m)),
+        lambda: 'a%d(x: string): list of string { return %s :: nil; }' % (i, ' :: '.join(['x']*m)),
+    ])()
+
+def top(t):
+    """after each declaration of a file's own"""
+    d, r = 0, []
+    for i, x in enumerate(t):
+        d += (x in ('{', '(', '[')) - (x in ('}', ')', ']'))
+        if d == 0 and x in (';', '}'):
+            r.append(i+1)
+    return r
+
+def inside(t):
+    """each ; and { at a statement's place in a function"""
+    r, up, prev, line = [], [], "", []
+    for i, x in enumerate(t):
+        if x == '{':
+            up.append('of' if prev in ('of', 'adt', 'module', 'pick', 'alt') or 'case' in line else 'fn')
+            if set(up) == {'fn'}:
+                r.append(i)
+        elif x == '}' and up:
+            up.pop()
+        elif x == ';' and up and set(up) == {'fn'} and 'for' not in line:
+            r.append(i)
+        if x in ('{', '}', ';'):
+            line = []
+        elif not x.isspace():
+            line.append(x)
+        if not x.isspace():
+            prev = x
+    return r
+
+SOFT = [6, 6, 11, 11, 12, 13, 13, 13, 15, 15, 17]
+
+def change(t, r, soft):
+    i = solid(t, r)
+    k = r.choice(SOFT) if soft else r.randrange(18)
+    if k == 0:
+        del t[i]
+    elif k == 1:
+        del t[i:i + r.randrange(1, 30)]
+    elif k == 2:
+        t.insert(i, t[i] + ' ')
+    elif k == 3:
+        j = solid(t, r)
+        t[i], t[j] = t[j], t[i]
+    elif k == 4:
+        t[i] = r.choice(WORDS) + ' '
+    elif k == 5:
+        t[i] = r.choice(OPS)
+    elif k == 6:
+        j = [j for j, x in enumerate(t) if x[0].isdigit() or x[0] in '"\'']
+        t[r.choice(j) if j else i] = r.choice(GOOD if soft else CONSTS)
+    elif k == 7:
+        o = toks(r.choice(CORPUS))
+        j = r.randrange(len(o) or 1)
+        t[i:i] = [' '] + o[j:j + r.randrange(1, 60)] + [' ']
+    elif k == 8:
+        if r.random() < .3:
+            del t[i:]
+    elif k == 9:
+        t[i] = nest(r)
+    elif k == 10:
+        t[i:i] = [' ', expr(r), ' ']
+    elif k == 11:
+        if soft:        # a constant or the end of an expression
+            j = [j for j in range(1, len(t)-1) if t[j][0].isdigit() or t[j-1] in ('(', ' ') and t[j+1] in (')', ';') and t[j].isidentifier()]
+            i = r.choice(j) if j else i
+        t[i] = expr(r)
+    elif k in (12, 13, 14):
+        # a statement after some ; and a declaration likewise
+        j = (inside(t) if soft else None) or [j for j, x in enumerate(t) if x == ';' or x == '{' or x == '}']
+        j = r.choice(j)+1 if j else i
+        t[j:j] = ['\n', stmt(r) if k != 14 else fill(r.choice(DECLS), r), '\n']
+    elif k == 15:
+        j = [j for j, x in enumerate(t) if re.match(r'[A-Za-z_]', x) and x not in WORDS]
+        if j:
+            t[r.choice(j)] = t[r.choice(j)]
+    elif k == 17:
+        j = r.choice(top(t)[1:] or [len(t)])
+        t[j:j] = ['\n', huge(r) if r.random() < .2 else fill(r.choice(DECLS), r), '\n']
+    else:
+        j = r.randrange(i, min(len(t), i+40))
+        t[i:i] = t[i:j] * r.choice([1, 2, 200])
+
+def make(seed):
+    r = random.Random(seed)
+    t = toks(r.choice(CORPUS))
+    if not t:
+        t = ['implement', ' ', 'X', ';']
+    soft = r.random() < .6      # changes that may still be Limbo
+    for _ in range(r.choice([1, 1, 2, 3, 5, 10])):
+        if t:
+            change(t, r, soft)
+    return ''.join(t)
+
+def limits():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if not SAN:
+        resource.setrlimit(resource.RLIMIT_AS, (MEM, MEM))
+
+OPTS = ['-gw', '-S', '-a', '-G']
+
+def run(src, opts=OPTS):
+    """nil if limbo did as it should with src, under each of opts, else what it did"""
+    for o in opts:
+        w = once(src, o)
+        if w:
+            return '%s: %s' % (o, w)
+    return None
+
+def once(src, opt, ans=None):
+    with tempfile.TemporaryDirectory(prefix='lfz') as d:
+        f = os.path.join(d, 'x.b')
+        with open(f, 'w', encoding='utf-8', errors='replace') as fd:
+            fd.write(src)
+        env = dict(os.environ, ASAN_OPTIONS='detect_leaks=0:hard_rss_limit_mb=%d:allocator_may_return_null=1' % (MEM >> 20),
+            UBSAN_OPTIONS='print_stacktrace=1:halt_on_error=1')
+        cmd = [LIMBO, '-I', os.path.join(ROOT, 'module')]
+        try:
+            p = subprocess.run(cmd + ([opt] if opt in ('-a', '-S') else [opt, '-o', d + '/x.dis']) + [f], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, timeout=TIME * (3 if SAN else 1), preexec_fn=limits, cwd=d)
+        except subprocess.TimeoutExpired:
+            return 'not done in time'
+        out = p.stdout.decode('utf-8', 'replace').replace(d + '/', '')
+        if ans is not None:
+            ans += [p.returncode, out]
+        said = [l for l in out.split('\n') if l and ': warning: ' not in l]
+        if re.search('Sanitizer|runtime error:|hard rss limit', out):
+            return 'sanitizer: ' + site(out)
+        if p.returncode < 0:
+            return 'signal %d' % -p.returncode
+        if LOST.search(out):
+            return next(l for l in said if 'fatal limbo' in l)[:200]
+        if p.returncode != 0 and not said:
+            return 'failed and said nothing'
+        if p.returncode == 0 and said and opt != '-a':
+            return 'succeeded with an error: ' + said[0][:160]
+        if p.returncode == 0 and opt not in ('-a', '-S') and not os.path.exists(d + '/x.dis'):
+            return 'succeeded and wrote nothing'
+    return None
+
+def both(srcs):
+    """what each of srcs does that it should not, in both compilers: a list of str or None"""
+    os.makedirs(os.path.join(ROOT, 'tmp'), exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='lfz', dir=os.path.join(ROOT, 'tmp')) as d:
+        in_ = d[len(os.path.join(ROOT, 'tmp')):]
+        for i, s in enumerate(srcs):
+            with open('%s/%05d.b' % (d, i), 'w', encoding='utf-8', errors='replace') as fd:
+                fd.write(s)
+        try:
+            out = subprocess.run([HOSTED, '-c1', '-pheap=1024m', '-pmain=1024m', '-r' + ROOT, '/dis/tests/limbobatch.dis',
+                '/tmp' + in_], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                timeout=60 + 21 * len(srcs)).stdout
+        except subprocess.TimeoutExpired as e:
+            out = e.stdout or b''
+        said = dict(re.findall(r'^@ (\d+)\.b (.*)$', out.decode('utf-8', 'replace'), re.M))
+        r = []
+        for i, s in enumerate(srcs):
+            f, v = '%s/%05d' % (d, i), said.get('%05d' % i)
+            if v is None:
+                r.append('hosted: no answer: the emulator ended')
+                continue
+            if v not in ('ok', 'error'):
+                r.append('hosted: ' + v)
+                continue
+            text = lambda b: (re.sub(r'^\S*?:', '', next((l for l in b.decode('utf-8', 'replace').split('\n')
+                if l and ': warning: ' not in l), ''))[:120])
+            his = open(f + '.out', 'rb').read()
+            if LOST.search(his.decode('utf-8', 'replace')):
+                r.append('hosted: ' + text(his))
+                continue
+            try:
+                p = subprocess.run([LIMBO, '-I' + ROOT + '/module', '-o', f + '.n', f + '.b'], env=dict(os.environ, ROOT=ROOT),
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TIME, preexec_fn=limits)
+            except subprocess.TimeoutExpired:
+                r.append('not done in time')
+                continue
+            if (p.returncode == 0) != (v == 'ok'):
+                r.append('native %s, hosted %s: %s' % (p.returncode, v, text(p.stdout) or text(his)))
+            elif v == 'ok' and open(f + '.dis', 'rb').read() != open(f + '.n', 'rb').read():
+                r.append('the two compilers write different modules')
+            else:
+                r.append(None)
+        return r
+
+def site(out):
+    m = re.search(r'(?:ERROR: \w+: |runtime error: |hard rss)[^\n]*', out)
+    fr = re.findall(r'#\d+ \S+ in (\w+) (?:\S*/)?([\w.]+:\d+)', out)
+    fr = [f for f in fr if re.match(r'(\w+|y\.tab)\.[chy]:', f[1]) and not f[1].startswith(('asan', 'sanitizer'))]
+    return re.sub(r'0x[0-9a-f]+|==\d+==', '', m.group(0) if m else '?')[:110] + ' @ ' + ' < '.join('%s %s' % f for f in fr[:4])
+
+def reduce(src, why):
+    """src with every token cut that it fails the same way without"""
+    kind = lambda w: re.sub(r'\d+', '', w or '')[:60]
+    def same(srcs):
+        if HOSTED:
+            r = [w for i in range(0, len(srcs), Batch) for w in both(srcs[i:i+Batch])]
+        else:
+            with ThreadPoolExecutor(4) as ex:
+                r = list(ex.map(run, srcs))
+        return [kind(w) == kind(why) for w in r]
+    t = TOK.findall(src)
+    n = max(1, len(t)//2)
+    end = time.time() + 60      # then what there is
+    while True:
+        cut = lambda js: [x for i, x in enumerate(t) if i//n not in js]
+        ok = [j for j, y in enumerate(same([''.join(cut({j})) for j in range((len(t)+n-1)//n)])) if y]
+        # those that can go one at a time: as many as can go together
+        some, todo = [], [ok]
+        while todo:
+            l = todo.pop()
+            if l and same([''.join(cut(set(some + l)))])[0]:
+                some += l
+            elif len(l) > 1:
+                todo += [l[len(l)//2:], l[:len(l)//2]]
+        t = cut(set(some))
+        if n == 1 and not some or time.time() > end:
+            return ''.join(t)
+        n = max(1, n//2)
+
+def expect(src):
+    """a kept case does not fail, and is refused, or not, as its first line says"""
+    ans = []
+    w = run(src) or once(src, '-gw', ans)
+    if w:
+        return w
+    rc, out = ans
+    m = re.match(r'# (?:ok|error: (.*))\n', src)
+    if m.group(1) is None:
+        return None if rc == 0 else 'refused: ' + out[:200]
+    return None if rc != 0 and m.group(1) in out else 'not refused with "%s": %s' % (m.group(1), out[:200])
+
+def main():
+    global LIMBO, SAN, HOSTED
+    os.environ.setdefault('ASAN_OPTIONS', 'detect_leaks=0')
+    try:
+        o, a = getopt.getopt(sys.argv[1:], 'n:s:j:l:r:x:H:ck')
+    except getopt.GetoptError as e:
+        sys.exit('limbofuzz: %s' % e)
+    o = dict(o)
+    LIMBO = o.get('-l') or os.path.join(ROOT, os.environ.get('SYSHOST', 'Linux'), os.environ.get('OBJTYPE', 'amd64'), 'bin/limbo')
+    if not os.access(LIMBO, os.X_OK):
+        sys.exit('limbofuzz: no compiler at %s' % LIMBO)
+    HOSTED = o.get('-H')
+    if HOSTED:
+        HOSTED = os.path.abspath(HOSTED)
+    SAN = b'__asan_init' in open(LIMBO, 'rb').read()
+    if '-x' in o:
+        sys.stdout.write(make(int(o['-x'])))
+        return
+    if '-r' in o:
+        s = make(int(o['-r']))
+        OPTS[:] = [OPTS[int(o['-r']) % len(OPTS)]]
+        w = both([s])[0] if HOSTED else run(s)
+        if w is None:
+            sys.exit('limbofuzz: %s does not fail' % o['-r'])
+        print('# ' + w)
+        print(reduce(s, w))
+        return
+    if '-c' in o:
+        d = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'cases')
+        fs = sorted(f for f in os.listdir(d) if f.endswith('.b'))
+        srcs = [read(os.path.join(d, f)) for f in fs]
+        ws = list(ThreadPoolExecutor(int(o.get('-j', 4))).map(expect, srcs))
+        if HOSTED:
+            ws = [w or h for w, h in zip(ws, both(srcs))]
+        bad = 0
+        for f, w in zip(fs, ws):
+            if w:
+                bad += 1
+                print('FAIL %s: %s' % (f, w))
+        print('limbofuzz: %d cases kept, %d failed' % (len(fs), bad))
+        sys.exit(bad != 0)
+    n, s = int(o.get('-n', 1000)), int(o.get('-s', random.randrange(1 << 30)))
+    os.makedirs(KEEP, exist_ok=True)
+    seen = {}
+    def one(i):
+        src = make(i)
+        return [(i, src, run(src, [OPTS[i % len(OPTS)]]))]
+    def many(i):
+        srcs = [make(j) for j in range(i, min(i+Batch, s+n))]
+        return list(zip(range(i, i+Batch), srcs, both(srcs)))
+    with ThreadPoolExecutor(int(o.get('-j', 4))) as ex:
+        for i, src, w in chain.from_iterable(ex.map(many, range(s, s+n, Batch)) if HOSTED else ex.map(one, range(s, s+n))):
+            if w is None:
+                continue
+            k = re.sub(r'\d+|^-\w+: ', '', w)[:110]
+            seen.setdefault(k, []).append(i)
+            if len(seen[k]) == 1:
+                with open(os.path.join(KEEP, '%d.b' % i), 'w', encoding='utf-8', errors='replace') as fd:
+                    fd.write(src)
+                print('%d: %s' % (i, w), flush=True)
+                if '-k' not in o:
+                    ex.shutdown(cancel_futures=True)
+                    break
+    for k, v in seen.items():
+        print('  %s%s: %s' % (' '.join(map(str, v[:8])), ' ...' if len(v) > 8 else '', k[:70]))
+    print('limbofuzz: %d cases from %d, %d failed in %d ways' % (n, s, sum(map(len, seen.values())), len(seen)))
+    sys.exit(len(seen) != 0)
+
+if __name__ == '__main__':
+    main()

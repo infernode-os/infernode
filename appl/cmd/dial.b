@@ -58,6 +58,8 @@ init(drawctxt: ref Draw->Context, argv: list of string)
 		'f' or
 		'k' =>
 			keyfile = arg->earg();
+			if (keyfile == nil)
+				arg->usage();
 			if (! (keyfile[0] == '/' || (len keyfile > 2 &&  keyfile[0:2] == "./")))
 				keyfile = "/usr/" + user() + "/keyring/" + keyfile;
 		'v' =>
@@ -115,7 +117,10 @@ init(drawctxt: ref Draw->Context, argv: list of string)
 	else
 		ctxt.set("user", nil);
 	ctxt.set("net", ref Sh->Listnode(nil, c.dir) :: nil);
-	ctxt.run(sh->stringlist2list(shcmd), 1);
+	# the command's failure is dial's: it was lost
+	e := ctxt.run(sh->stringlist2list(shcmd), 1);
+	if (e != nil)
+		raise "fail:" + e;
 }
 
 exists(f: string): int

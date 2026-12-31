@@ -106,6 +106,8 @@ Sheetview: module {
 		wordat:	(int, Draw->Rect);
 		findstr:	string;	# what a search is for, in lower case
 		found:	list of int;	# the sheets whose text has it
+		foundat:	int;	# the sheet, from 1, foundon last looked at; 0 for none
+		foundrs:	array of Draw->Rect;	# and where on it
 		# a flowing document painted off dst: the view and half a view
 		# above and below (band, of sheet bandn, bandr in the sheet at
 		# scale), so a scroll copies, and paints only what it exposes
@@ -145,7 +147,7 @@ Sheetview: module {
 		# elsewhere is given back, for the caller to open; (nil, 0) is none
 		linkat:	fn(v: self ref View, n: int, p: Draw->Point): (string, int);
 		find:	fn(v: self ref View, s: string): string;
-		foundon:	fn(v: self ref View, n: int): list of Draw->Rect;
+		foundon:	fn(v: self ref View, n: int): array of Draw->Rect;
 
 		# an engine's answer to a click or a key: done here
 		result:	fn(v: self ref View, res: string): ref Note;
@@ -158,6 +160,9 @@ Sheetview: module {
 
 	init:	fn(d: ref Draw->Display);
 	new:	fn(k: ref Docreg->Kind, name: string, c: chan of ref Ev): ref View;
+
+	# n * a / b, the product past an int or not
+	by:	fn(n, a, b: int): int;
 
 	# an image scaled, by nearest neighbour (quick) or by averaging
 	quickdraw:	fn(dst: ref Draw->Image, r: Draw->Rect, im: ref Draw->Image, src: Draw->Rect);

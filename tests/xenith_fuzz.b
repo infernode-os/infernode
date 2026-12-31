@@ -14,7 +14,7 @@ implement XenithFuzz;
 # halts the emulator (unless -n).
 #
 #	xenith_fuzz [-s seed] [-t secs] [-w wins] [-d dir] [-R x0 y0 x1 y1]
-#		[-H dir] [-F fifo] [-m] [-k] [-a] [-n]
+#		[-H dir] [-F fifo] [-m] [-k] [-a] [-T] [-n]
 #
 #	-s	seed (default the time)
 #	-t	seconds of input (30)
@@ -28,6 +28,8 @@ implement XenithFuzz;
 #		client opens, Puts to and Edits them
 #	-F	a host FIFO, whose open waits for the other end: the same
 #	-m -k -a	mouse, keys, client alone (default all three)
+#	-T	tables most of all: CSV and TSV files with Live, two from the
+#		start and more as it goes
 #	-n	do not halt the emulator at the end
 #
 # It prints lines beginning "fuzz:"; the outcome lines are RESPONSIVE,
@@ -55,6 +57,8 @@ Y0 := 20;
 X1 := -1;
 Y1 := -1;
 dir := "/tmp/xenith-fuzz";
+tables := 0;	# mostly tables, live (-T)
+ntables := 0;	# opened
 hostile: array of string;	# names of files that misbehave (-H, -F)
 deadline: int;
 stop := 0;
@@ -89,7 +93,7 @@ editcmds := array[] of {
 # in the work directory: its files, some documents
 dirwords := array[] of {
 	"", "/f1", "/f2", "/f3", "/f1:3", "/fbig", "/fbig:100", "/doc.md",
-	"/three.pdf", "/rb.png",
+	"/three.pdf", "/rb.png", "/t.tsv", "/t.csv",
 };
 
 # what xenith_hostile serves in its directory
@@ -130,6 +134,7 @@ init(nil: ref Draw->Context, args: list of string)
 				hostile = addname(hostile, h+"/"+hostilenames[i]);
 		"-F" => hostile = addname(hostile, hd args); args = tl args;
 		"-n" => halt = 0;
+		"-T" => tables = 1;
 		"-R" =>
 			X0 = int hd args; args = tl args;
 			Y0 = int hd args; args = tl args;
@@ -201,7 +206,7 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	stop = 1;
 	ptr(W/2, H/2, 0);
-	sys->print("fuzz: done mouse %d keys %d client %d\n", nact[0], nact[1], nact[2]);
+	sys->print("fuzz: done mouse %d keys %d client %d tables %d\n", nact[0], nact[1], nact[2], ntables);
 	sys->sleep(1000);
 	if(health() && settle(secs))
 		integrity();
@@ -468,6 +473,13 @@ setup(nwin: int)
 	if(fd != nil)
 		sys->fprint(fd, "# A heading\n\nSome *text*, a [link](%s/f1) and a list:\n\n- one\n- two\n\n```\ncode\n```\n", dir);
 	fd = nil;
+	fd = sys->create(dir+"/t.tsv", Sys->OWRITE, 8r666);
+	if(fd != nil)
+		table(fd, "\t");
+	fd = sys->create(dir+"/t.csv", Sys->OWRITE, 8r666);
+	if(fd != nil)
+		table(fd, ",");
+	fd = nil;
 	copybytes("/tests/page/three.pdf", dir+"/three.pdf");
 	copybytes("/tests/imgload/rb.png", dir+"/rb.png");
 	for(i = 0; i < nwin; i++){
@@ -481,6 +493,51 @@ setup(nwin: int)
 			xwrite(X+"/"+id+"/ctl", "name "+dir+"/scratch"+string i);
 			xwrite(X+"/"+id+"/body", randtext(60));
 		}
+	}
+	if(tables)
+		for(i = 0; i < 2; i++)
+			livetable();
+}
+
+# rows of fields, some quoted, some rows cut short
+table(fd: ref Sys->FD, sep: string)
+{
+	nc := 2 + rand->rand(12);
+	for(r := 0; r < 60; r++){
+		s := "";
+		for(c := 0; c < nc; c++){
+			f := string rand->rand(100000);
+			case rand->rand(6) {
+			0 =>	f = "";
+			1 =>	f = "some words that go on, past what a column has room for";
+			2 =>	f = "\"a, \"\"b\"\"\n;c\"";
+			3 =>	f = "é東 \"x";
+			}
+			if(c > 0)
+				s += sep;
+			s += f;
+			if(rand->rand(40) == 0)
+				break;
+		}
+		sys->fprint(fd, "%s\n", s);
+	}
+}
+
+# A table in a window, and Live executed in its tag: the table beside
+# the text, to be clicked, typed on, scrolled and set again
+livetable()
+{
+	if((id := newwin()) == nil)
+		return;
+	d := X+"/"+id;
+	xwrite(d+"/ctl", "name "+dir+(array[] of {"/t.tsv", "/t.csv"})[rand->rand(2)]);
+	xwrite(d+"/ctl", "get");
+	xwrite(d+"/tag", " Live");
+	# measured with the event file open, which takes words from the tag
+	if((fd := sys->open(d+"/event", Sys->ORDWR)) != nil){
+		n := len xread(d+"/tag");
+		sys->fprint(fd, "Mx%d %d\n", n-4, n);
+		ntables++;
 	}
 }
 
@@ -693,10 +750,13 @@ agentfuzz(seed: int, done: chan of int)
 			continue;
 		}
 		d := X+"/"+w.id;
-		nc := 27;
+		nc := 28;
 		if(hostile != nil)
-			nc = 32;
-		case rand->rand(nc) {
+			nc = 33;
+		k := rand->rand(nc);
+		if(tables && rand->rand(3) == 0)
+			k = 27;
+		case k {
 		0 or 1 or 2 =>
 			xwrite(d+"/body", randtext(1+rand->rand(5)));
 		3 =>
@@ -765,26 +825,28 @@ agentfuzz(seed: int, done: chan of int)
 		26 =>
 			xwrite(d+"/ctl", (array[] of {"mark", "nomark", "menu", "nomenu", "cleartag", "dump echo hi", "dumpdir /tmp"})[rand->rand(7)]);
 		27 =>
+			livetable();
+		28 =>
 			# a file that misbehaves opened in a window of its own
 			if((id := newwin()) != nil){
 				xwrite(X+"/"+id+"/ctl", "name "+hostile[rand->rand(len hostile)]);
 				xwrite(X+"/"+id+"/ctl", "get");
 			}
-		28 =>
+		29 =>
 			# ... and Put to: a new window's text written to one
 			if((id := newwin()) != nil){
 				xwrite(X+"/"+id+"/body", randtext(2));
 				xwrite(X+"/"+id+"/ctl", "name "+hostile[rand->rand(len hostile)]);
 				xwrite(X+"/"+id+"/ctl", "put");
 			}
-		29 =>
+		30 =>
 			# ... read into a window, or a window written to one
 			c := (array[] of {"r ", "w ", "e ", "1r ", ",w "})[rand->rand(5)];
 			xwrite(d+"/edit", c+hostile[rand->rand(len hostile)]);
-		30 =>
+		31 =>
 			# ... plumbed, as from another program
 			plumb(hostile[rand->rand(len hostile)]);
-		31 =>
+		32 =>
 			# ... looked at from a window's tag
 			xwrite(d+"/tag", " "+hostile[rand->rand(len hostile)]);
 		}

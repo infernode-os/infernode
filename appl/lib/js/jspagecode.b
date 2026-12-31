@@ -55,7 +55,7 @@ pagecode(mode: int)
 	}
 	npgscripts = npgfns = npgmiss = npgfail = tpgshadow = pgdiffs = 0;
 	if(mode >= 3)
-		pgsetup(ref Js->Shared(nil, nil, 0), "");
+		pgsetup(ref Js->Shared(nil, nil, 0, big 0), "");
 }
 
 pagecodestats(): (int, int, int, int)

@@ -100,6 +100,45 @@ check(int ok, const char *what, int set, int lineno)
 	}
 }
 
+/*
+ * The norm check that signing and verifying rest on: a coefficient is
+ * over at the bound and not one below it, either sign, at the first
+ * place and the last and between.  (No signature in the vectors has a
+ * coefficient at a bound, so nothing else here says which side it is.)
+ */
+extern int mldsa_poly_chknorm(const int32 r[256], int32 bound);
+
+static void
+normcheck(void)
+{
+	static const int32 bounds[] = { 1, 2, (1<<19) - 196, (1<<19) - 120, 261888, 261888 - 196 };
+	static const int at[] = { 0, 1, 127, 254, 255 };
+	int32 *r, b;
+	int i, j;
+
+	r = calloc(256, sizeof(int32));	/* exactly a polynomial, for ASan */
+	if(r == NULL)
+		exit(2);
+	for(i = 0; i < (int)(sizeof(bounds)/sizeof(bounds[0])); i++){
+		b = bounds[i];
+		check(mldsa_poly_chknorm(r, b) == 0, "chknorm: zeros over a bound", 0, b);
+		for(j = 0; j < (int)(sizeof(at)/sizeof(at[0])); j++){
+			r[at[j]] = b - 1;
+			check(mldsa_poly_chknorm(r, b) == 0, "chknorm: one below the bound is over", 0, at[j]);
+			r[at[j]] = -(b - 1);
+			check(mldsa_poly_chknorm(r, b) == 0, "chknorm: minus one below the bound is over", 0, at[j]);
+			r[at[j]] = b;
+			check(mldsa_poly_chknorm(r, b) == 1, "chknorm: the bound is not over", 0, at[j]);
+			r[at[j]] = -b;
+			check(mldsa_poly_chknorm(r, b) == 1, "chknorm: minus the bound is not over", 0, at[j]);
+			r[at[j]] = b + 1;
+			check(mldsa_poly_chknorm(r, b) == 1, "chknorm: past the bound is not over", 0, at[j]);
+			r[at[j]] = 0;
+		}
+	}
+	free(r);
+}
+
 static uchar*
 unhex(const char *s, int *np)
 {
@@ -402,6 +441,7 @@ vectors(const char *file)
 		fprintf(stderr, "FAIL: %s has no context-string or internal-interface vectors\n", file);
 		fails++;
 	}
+	normcheck();
 	printf("%d and %d known answers (ML-DSA-65, -87), %d pure signatures made byte for byte, %d under context strings, %d by Sign_internal, %d framings\n", nkat[0], nkat[1], nexact, nctx, nint, nsig);
 	return fails != 0;
 }

@@ -842,6 +842,49 @@ testIndexReadWrite(t: ref T)
 	cleanup(tmpdir);
 }
 
+# core.filemode false: a file's permissions here say nothing (on Windows
+# every file another program makes is everyone's to execute, and each was
+# committed as mode 755), so it has the mode the index has, 644 if new.
+testFileMode(t: ref T)
+{
+	tmpdir := "/tmp/git_test_mode_" + string sys->pctl(0, nil);
+	sys->create(tmpdir, Sys->OREAD, Sys->DMDIR | 8r755);
+	gitdir := tmpdir + "/.git";
+	(nil, ierr) := git->initrepo(gitdir, 0);
+	t.assertnil(ierr, "initrepo should succeed");
+	files := array[] of {"new.txt", "plain.txt", "script.sh"};
+	for(i := 0; i < len files; i++) {
+		writefile(tmpdir + "/" + files[i], "x\n");
+		d := sys->nulldir;
+		d.mode = 8r777;
+		sys->wstat(tmpdir + "/" + files[i], d);
+	}
+	old: list of IndexEntry;
+	(h, nil) := git->parsehash("ce013625030ba8dba906f756967f9e9ca394464a");
+	old = IndexEntry(8r100755, h, "script.sh") :: IndexEntry(8r100644, h, "plain.txt") :: old;
+
+	(ok, dir) := sys->stat(tmpdir + "/new.txt");
+	exec := ok >= 0 && (dir.mode & 8r111) != 0;	# (does the file system keep it?)
+	for(on := 0; on < 2; on++) {
+		value := "false";
+		if(on)
+			value = "true";
+		writefile(gitdir + "/config", "[core]\n\trepositoryformatversion = 0\n\tfilemode = " + value + "\n");
+		(l, n, err) := git->stage(gitdir, tmpdir, "", old, 0);
+		t.assertnil(err, "stage should succeed");
+		t.asserteq(n, 3, "three files staged");
+		for(; l != nil; l = tl l) {
+			want := 8r100644;
+			if((hd l).path == "script.sh" || on && exec)
+				want = 8r100755;
+			if((hd l).path == "script.sh" && on && !exec)
+				want = 8r100644;
+			t.asserteq((hd l).mode, want, "filemode " + value + ": " + (hd l).path);
+		}
+	}
+	cleanup(tmpdir);
+}
+
 # --- WriteSymref Tests ---
 
 testWriteSymref(t: ref T)
@@ -1128,6 +1171,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("IndexBesideGits", testIndexBesideGits);
 	run("IndexFromHead", testIndexFromHead);
 	run("WriteSymref", testWriteSymref);
+	run("FileMode", testFileMode);
 	run("IsClean", testIsClean);
 	run("IsAncestorBFS", testIsAncestorBFS);
 	run("EnumObjects", testEnumObjects);

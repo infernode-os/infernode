@@ -128,6 +128,15 @@ when the
 is under
 .BR #S ,
 so that a drive's write cache cannot put them out of order.
+Any other
+.I file
+is flushed by a
+.B wstat
+that changes nothing (see
+.IR sys-stat (2)),
+which on a file of the host's has the host put it on the disk.
+A server that refuses that is said so of once, on standard error:
+a power cut may then damage the file system.
 A commit that fails part way leaves the file system read only,
 and the disk as it was at the commit before.
 .PP

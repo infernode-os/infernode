@@ -103,3 +103,20 @@ appl/lib/spki/spki.b sha1
 
 # git object names (SHA-1, a format)
 appl/lib/git/git.b sha1
+
+# crypto.subtle: a web page's own algorithms on its own data (the Web Cryptography API's)
+appl/lib/js/jscrypt.b aescbc
+appl/lib/js/jscrypt.b aessetup
+appl/lib/js/jscrypt.b ccpolydecrypt
+appl/lib/js/jscrypt.b ccpolyencrypt
+appl/lib/js/jscrypt.b ed25519_sign
+appl/lib/js/jscrypt.b ed25519_verify
+appl/lib/js/jscrypt.b hmac_sha1
+appl/lib/js/jscrypt.b p256_ecdh
+appl/lib/js/jscrypt.b p256_ecdsa_sign
+appl/lib/js/jscrypt.b p256_ecdsa_verify
+appl/lib/js/jscrypt.b p256_keygen
+appl/lib/js/jscrypt.b p256_make_point
+appl/lib/js/jscrypt.b p256_point_bytes
+appl/lib/js/jscrypt.b sha1
+appl/lib/js/jscrypt.b x25519

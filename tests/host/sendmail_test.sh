@@ -8,6 +8,13 @@
 # is checked for that name.  It was checked for the text "$smtp", so
 # mail sent to the default server with a password was always refused.
 #
+# And whom a message goes to: the addresses of its header, however they
+# are written, and no other's.  To: and Cc: lines of its text were taken
+# too, so a message forwarded went to whoever had been sent it before;
+# "Bob <bob@x.org>" was refused, a continued line's addresses and a
+# second Cc:'s were left out, an empty To: was an exception, and what
+# was not sent was a success.
+#
 # Run from project root: ./tests/host/sendmail_test.sh
 #
 
@@ -77,4 +84,81 @@ try none
 if grep -q 'sendmail: smtp open failed' "$D/out" && ! grep -q AUTH "$D/log"; then
     pass "no smtp in ndb: said, nothing sent"
 else fail "no smtp in ndb"; cat "$D/out" "$D/log"; fi
+
+# whom each message goes to, and whether sendmail says it went
+mkdir "$D/m"
+cat > "$D/cases.py" <<'EOF'
+import os, random, sys
+d = sys.argv[1] + "/"
+H = "From: me@x.org\n"
+C = []
+def w(name, args, want, text):
+    C.append((name, want))
+    open(d + name, "w").write(text.replace("@S", "Subject: " + name))
+    open(d + "run.sh", "a").write(
+        "if {sendmail -a %s < '#U*'%s} {echo CASE %s ok} {echo CASE %s failed}\n" % (args, d + name, name, name))
+if len(sys.argv) == 2:
+    w("forwarded", "", "me@x.org bob@x.org", H + "To: bob@x.org\n@S\n\nFrom: eve@x.org\nTo: al@x.org\nCc: boss@x.org\n\nhi\n")
+    w("textto", "bob@x.org", "me@x.org bob@x.org", H + "@S\n\nWrite\nTo: the office\n")
+    w("twocc", "", "me@x.org al@x.org bob@x.org cy@x.org", H + "To: bob@x.org\nCc: al@x.org\nCC : cy@x.org\n@S\n\nhi\n")
+    w("nofrom", "", "u@home.org bob@x.org", "To: bob@x.org\n@S\n\nhi\n")
+    w("noheader", "bob@x.org", "u@home.org bob@x.org", "hello\nTo: x@x.org\n")
+    w("emptyto", "", "failed", H + "To: \n@S\n\nhi\n")
+    w("both", "al@x.org", "failed", H + "To: bob@x.org\n@S\n\nhi\n")
+    w("bcc", "", "failed", H + "To: bob@x.org\nBcc: al@x.org\n@S\n\nhi\n")
+    w("unclosed", "", "failed", H + 'To: bob@x.org, "Al <al@x.org>\n@S\n\nhi\n')
+    random.seed(1)
+    l, want = [], []
+    for i in range(300):
+        a = "a%03d@x.org" % i
+        want.append(a)
+        name = random.choice(["Al B", '"B, Al"', '"q \\\\" <no@x.org>, "'.replace("\\\\", "\\"), "Al (at, work)", "", '"(" C'])
+        l.append(random.choice([a, a + " (Al, (B) <no@x.org>)", name + " <" + a + ">", name + "<" + a + "> (c)", "(c, d) " + a]))
+    s = l[0]
+    for x in l[1:]:
+        s += random.choice([",", ", ", " ,", ",\n ", ",\n\t", ",\r\n  "]) + x
+    w("lists", "", "me@x.org " + " ".join(want), H + "To: " + s + "\n@S\n\nhi\n")
+    open(d + "want", "w").write("".join("%s|%s\n" % c for c in C))
+else:
+    # what the server was sent, by the message's subject
+    got, cur, name = {}, None, "noheader"
+    for l in open(sys.argv[2]):
+        l = l.strip()
+        if l.startswith("MAIL FROM:"):
+            cur, name = [l[11:-1], []], "noheader"
+        elif l.startswith("RCPT TO:"):
+            cur[1].append(l[9:-1])
+        elif l.startswith("data Subject: "):
+            name = l[14:]
+        elif l == "QUIT" and cur:
+            got[name], cur = " ".join([cur[0]] + sorted(cur[1])), None
+    out = open(sys.argv[3]).read()
+    for l in open(d + "want"):
+        name, want = l.strip().split("|")
+        g = got.get(name, "failed")
+        said = "failed" if want == "failed" else "ok"
+        if g != want:
+            print("FAIL: %s: went to %.200s, not %.200s" % (name, g, want))
+        elif "CASE %s %s\n" % (name, said) not in out:
+            print("FAIL: %s: status not %s" % (name, said))
+        else:
+            print("PASS: %s: %.60s" % (name, want))
+EOF
+echo -n u > "$D/user"
+python3 -I "$D/cases.py" "$D/m"
+: > "$D/log"
+timeout 60 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std
+bind '#U*'$D/certs /lib/certs
+bind '#U*'$D/site /lib/ndb
+bind '#U*'$D/user /dev/user
+DOMAIN=home.org
+/tests/fakecs.dis 'smtp.test=127.0.0.1'
+mount -ac {mntgen} /mnt
+auth/factotum
+echo 'key proto=pass service=smtp user=u !password=x' > /mnt/factotum/ctl
+run '#U*'$D/m/run.sh
+echo halt > '#c/sysctl'" < /dev/null > "$D/out" 2>&1
+python3 -I "$D/cases.py" "$D/m" "$D/log" "$D/out" > "$D/res" 2>&1 || rc=1
+cat "$D/res"
+[[ $(grep -c '^PASS' "$D/res") = 10 ]] || { rc=1; grep -v CASE "$D/out"; }
 exit $rc

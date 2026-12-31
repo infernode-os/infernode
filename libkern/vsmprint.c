@@ -23,7 +23,11 @@ fmtStrFlush(Fmt *f)
 	if(f->start == nil)
 		return 0;
 	n = (int)f->farg;
-	n += 256;
+	/*
+	 * in proportion: a piece at a time, a long string left the
+	 * pool full of holes each too small for the next
+	 */
+	n += 256 + n/2;
 	f->farg = (void*)n;
 	s = f->start;
 	f->start = realloc(s, n);

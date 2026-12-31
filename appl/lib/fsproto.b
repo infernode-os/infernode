@@ -59,7 +59,14 @@ readprotofile(proto: string, root: string, entries: chan of Direntry, warnings: 
 	b := bufio->open(proto, Sys->OREAD);
 	if(b == nil)
 		return sys->sprint("%r");
-	rdproto(b, root, entries, warnings);
+	# read before the walker has it: looking for an error in what it is
+	# reading threw away what it had, and the proto was then empty
+	text := "";
+	while((l := b.gets('\n')) != nil)
+		text += l;
+	if(b.flush() == Bufio->ERROR)
+		return sys->sprint("%r");
+	rdproto(bufio->sopen(text), root, entries, warnings);
 	return nil;
 }
 
@@ -353,11 +360,11 @@ getmode(w: ref Proto, p: string): (int, string)
 		m |= Sys->DMDIR;
 		s = s[1:];
 	}
-	if(s[0] == 'a'){
+	if(s != nil && s[0] == 'a'){
 		m |= Sys->DMAPPEND;
 		s = s[1:];
 	}
-	if(s[0] == 'l'){
+	if(s != nil && s[0] == 'l'){
 		m |= Sys->DMEXCL;
 		s = s[1:];
 	}

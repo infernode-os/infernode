@@ -279,6 +279,7 @@ opendev(dev: string)
 reamfs(dev: string)
 {
 	opendev(dev);
+	flushinit();
 	sz := devsize(fs.fd);
 	sys->fprint(sys->fildes(2), "gefs: reaming %s\n", dev);
 	if(sz < big 128*MiB + big Blksz)

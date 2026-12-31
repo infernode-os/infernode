@@ -17,6 +17,9 @@
 #   - 809 field elements written out, each low limb from 2^51-40 to
 #     2^51-1 with limbs of all kinds above it, p-1, p, p+1, 2^255-1, and
 #     random ones; and each read back and written again
+#   - as many numbers with an upper half of 0 multiplied whatever the
+#     scalar and the point (a Cortex-A53 is a cycle faster at each: their
+#     count went with the top four bits of the key)
 #
 # under ASan and UBSan where the compiler has them.  No emulator is needed.
 #
@@ -34,14 +37,14 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 INC="-I$ROOT/$EMUHOST/$OBJTYPE/include -I$ROOT/include -I$ROOT/libmp -I$ROOT/libsec"
-CFLAGS="-g -O -fno-strict-aliasing -w"
+CFLAGS="-g -O -fno-strict-aliasing -w -DSMALLOPS"
 echo 'int main(void){return 0;}' > "$TMP/san.c"
 if $CC -fsanitize=address,undefined -o "$TMP/san" "$TMP/san.c" 2>/dev/null && "$TMP/san"; then
 	CFLAGS="$CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=undefined"
 fi
 # (X25519_SRC: another x25519.c, to see what it does)
 SRC="${X25519_SRC:-$ROOT/libsec/x25519.c}"
-sed "s|\"../../../libsec/x25519.c\"|\"$SRC\"|" "$D/x25test.c" > "$TMP/x25test.c"
+sed "s|\"../../../libsec/x25519.c\"|\"$SRC\"|; s|\"../ecc/|\"$ROOT/tests/host/ecc/|" "$D/x25test.c" > "$TMP/x25test.c"
 if ! $CC $CFLAGS $INC -o "$TMP/x25test" "$TMP/x25test.c" "$ROOT/libsec/securezero.c" 2>"$TMP/cc.log"; then
 	cat "$TMP/cc.log"
 	echo "FAIL: x25test does not compile"
@@ -49,7 +52,7 @@ if ! $CC $CFLAGS $INC -o "$TMP/x25test" "$TMP/x25test.c" "$ROOT/libsec/securezer
 fi
 if with_timeout 120 "$TMP/x25test" "$D/vectors.txt" >"$TMP/out" 2>&1; then
 	sed 's/^/    /' "$TMP/out"
-	echo "PASS: X25519 against OpenSSL, and field elements written as they are"
+	echo "PASS: X25519 against OpenSSL, field elements written as they are, no small number multiplied by the secret"
 	exit 0
 fi
 head -20 "$TMP/out"

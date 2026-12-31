@@ -341,7 +341,7 @@ Brdwhist(b: ref Iobuf): ref Whist
 	comment = nil;
 	conflict = 0;
 	current = 0;
-	while((c = b.getc()) != Bufio->EOF){
+	while((c = b.getc()) >= 0){
 		if(c != '#'){
 			p = b.gets('\n');
 			if(p == nil)
@@ -616,7 +616,9 @@ readmap(n: int): (string, int)
 	buf := array[n] of byte;
 	for(i := 0; i < n; ){
 		k := sys->read(fd, buf[i:], n - i);
-		if(k <= 0)
+		if(k < 0)
+			return (nil, -1);	# not a map with no pages
+		if(k == 0)
 			break;
 		i += k;
 	}
@@ -833,7 +835,7 @@ allocnum(title: string, mustbenew:int): int
 	}
 	(text, ok) := readmap(int d.length);
 	if(ok < 0){
-		werrstr(sys->sprint("cannot open %s: %r", wname("d/map")));
+		werrstr(sys->sprint("cannot read %s: %r", wname("d/map")));
 		return -1;
 	}
 	# the file itself, for a title another server of the store has added
@@ -1067,6 +1069,12 @@ writepage(num: int, t: int, s: string, title: string): int
 	if(conflict)
 		rec = "X\n" + rec;
 	if((fd := wopen(hist, Sys->ORDWR)) == nil){
+		# one that is there and will not open is not to be made empty
+		if(wdirstat(hist) != nil){
+			lfd = nil;
+			werrstr("cannot open the page's history");
+			return -1;
+		}
 		if((fd = wcreate(hist, Sys->ORDWR, 8r666)) == nil){
 			lfd = nil;
 			return -1;

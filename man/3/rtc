@@ -1,0 +1,44 @@
+.TH RTC 3
+.SH NAME
+rtc \- real-time clock
+.SH SYNOPSIS
+.B bind -a '#r' /dev
+.PP
+.B /dev/rtc
+.br
+.B /dev/battery
+.SH DESCRIPTION
+The
+.I rtc
+device provides access to the real-time clock of a machine that has one:
+of the native kernels, the Raspberry Pi 5's, whose clock is kept by its firmware.
+.PP
+The
+.B rtc
+file when read returns the time as a decimal number, expressed as the number of seconds since the epoch,
+1 January 1970 00:00 GMT.
+The clock is set by writing the desired number of seconds since the epoch to the file.
+Setting the time in this device has no effect on system time returned by
+.B /dev/time
+(see
+.IR cons (3)),
+which must be set separately if desired.
+.PP
+The
+.B battery
+file gives the voltage of the coin cell that keeps the clock while the
+power is off, in millivolts.
+It is a few millivolts when there is no cell.
+.SH SOURCE
+.B /os/bcm2712/devrtc.c
+.br
+.B /os/bcm2712/rtcfan.c
+.SH SEE ALSO
+.IR cons (3),
+.IR sntp (8)
+.SH BUGS
+The
+.B rtc
+file returns seconds but
+.B /dev/time
+returns microseconds: it's history.

@@ -122,6 +122,7 @@ void	trapinit(void);
 int	typecheck(void);
 void	kmain(void);
 void	setpanic(void);
+extern int	panicked;
 extern void	(*screenputs)(char*, int);
 
 struct Hci;

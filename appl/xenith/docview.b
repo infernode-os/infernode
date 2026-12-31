@@ -138,15 +138,20 @@ open(w: ref Window, name: string, k: ref Kind): string
 	org := Point(0, 0);
 	if(w.doc != nil && w.doc.v.name == name)
 		org = w.doc.v.org;
-	drop(w);
-	d := newdoc(w, k, name);
 	# a source document is the window's text, unsaved changes and
 	# all, when it is the window's file; another file is read
 	data: array of byte;
+	line := -1;
 	if(k.class == Docreg->Source && name == w.body.file.name){
-		data = array of byte bodytext(w);
-		d.line = lineof(w.body, w.body.org);
+		err: string;
+		(data, err) = bodybytes(w);
+		if(err != nil)
+			return err;
+		line = lineof(w.body, w.body.org);
 	}
+	drop(w);
+	d := newdoc(w, k, name);
+	d.line = line;
 	d.v.org = org;
 	hideframe(w);
 	draw(w);
@@ -183,7 +188,9 @@ newdoc(w: ref Window, k: ref Kind, name: string): ref Doc
 {
 	v := sheetview->new(k, name, evc);
 	setview(w, v);
-	d := ref Doc(v, 1, nil, -1, nil, 0, 0, 0);
+	d := ref Doc(v, 1, nil, -1, nil, 0, 0, 0, 0, 0, 0, 0, -1, nil, nil);
+	if(w.body.file != nil)
+		d.setlen = w.body.file.buf.nc;
 	w.doc = d;
 	views = (v, w.id) :: views;
 	return d;
@@ -278,7 +285,7 @@ handle1(w: ref Window, e: ref Ev)
 			(s, y) := v.eng->lineto(v.h, d.line);
 			v.layout();
 			if(s >= 0 && s < len v.tops)
-				v.org = Point(0, v.tops[s] + y * v.scale / 100);
+				v.org = Point(0, v.tops[s] + sheetview->by(y, v.scale, 100));
 			d.line = -1;
 		}
 		draw(w);
@@ -330,13 +337,21 @@ nextevent(w: ref Window, e: ref Ev)
 	Opened =>
 		old := d.v;
 		d.v = nv;
+		d.setlen = d.nextlen;
 		d.next = nil;
+		# where the reader has gone while it was being set
+		if(nv.scale == old.scale && nv.rot == old.rot)
+			nv.pan(old.org);
 		dropview(old);
+		repick(w);
 		draw(w);
 		w.settag();
 	Failed =>
 		d.next = nil;
+		unpick(d);
 		dropview(nv);
+		if(len n.err >= 13 && n.err[0:13] == "out of memory")
+			d.live = 0;	# nor will there be at the next edit
 		warning(nil, sprint("%s: %s\n", nv.name, n.err));
 	}
 }
@@ -387,6 +402,41 @@ bodytext(w: ref Window): string
 	return s;
 }
 
+# The text as an engine is given it, in one copy but for a piece at a
+# time: a large table's is most of what memory there may be, and running
+# out of it is an answer, not the end of the proc that asks (which holds
+# the row: Xenith froze)
+bodybytes(w: ref Window): (array of byte, string)
+{
+	{
+		nc := w.body.file.buf.nc;
+		a := array[nc + 1] of byte;
+		n := 0;
+		for(p := 0; p < nc; ){
+			m := nc - p;
+			if(m > 32*1024)
+				m = 32*1024;
+			r := stralloc(m);
+			w.body.file.buf.read(p, r, 0, m);
+			b := array of byte r.s[0:m];
+			strfree(r);
+			p += m;
+			if(n + len b + (nc - p) > len a){
+				# characters of more than a byte
+				na := array[n + len b + (nc - p) + (nc - p) / 4 + 1] of byte;
+				na[0:] = a[0:n];
+				a = na;
+			}
+			a[n:] = b;
+			n += len b;
+		}
+		return (a[0:n], nil);
+	} exception {
+	"out of memory*" =>
+		return (nil, "no memory to set it");
+	}
+}
+
 # ---- going back to the text ----
 
 render(w: ref Window): string
@@ -427,7 +477,7 @@ hide(w: ref Window)
 		n := v.sheetat(v.org.y);
 		y := 0;
 		if(n >= 0 && n < len v.tops)
-			y = (v.org.y - v.tops[n]) * 100 / v.scale;
+			y = sheetview->by(v.org.y - v.tops[n], 100, v.scale);
 		line = v.eng->lineat(v.h, n, y);
 	}
 	if(v.kind == nil || v.kind.class == Docreg->Source && !v.web)
@@ -534,22 +584,31 @@ refresh(w: ref Window): string
 			break;
 		}
 	}
-	if(d.next != nil)
+	if(d.next != nil){
 		dropview(d.next);
+		d.next = nil;
+	}
+	d.liveat = 0;
+	data: array of byte;
+	if(d.v.name == f.name){
+		err: string;
+		(data, err) = bodybytes(w);
+		if(err != nil){
+			d.live = 0;
+			return err + "; Live to try again";
+		}
+	}
 	nv := sheetview->new(d.v.kind, d.v.name, evc);
 	setview(w, nv);
 	views = (nv, w.id) :: views;
 	d.next = nv;
-	data: array of byte;
-	if(nv.name == f.name)
-		data = array of byte bodytext(w);
+	d.nextlen = f.buf.nc;
 	nv.open(data, nv.name);
 	# the reader's place: where, how large, fitted and turned as before
 	nv.org = d.v.org;
 	nv.scale = d.v.scale;
 	nv.fit = d.v.fit;
 	nv.rot = d.v.rot;
-	d.liveat = 0;
 	d.stale = 0;
 	return nil;
 }
@@ -647,7 +706,16 @@ livetask()
 			sys->sleep(LIVEMS / 3);
 			row := dat->row;
 			row.qlock.lock();
-			n = livedue();
+			{
+				n = livedue();
+			} exception e {
+			"*" =>
+				# the row let go whatever happened, and none tried again
+				# (its documents wait for the next edit)
+				livewins = nil;
+				n = 0;
+				sys->fprint(sys->fildes(2), "xenith: live: %s\n", e);
+			}
 			row.qlock.unlock();
 		}
 	}
@@ -663,7 +731,9 @@ livedue(): int
 		d := w.doc;
 		if(d == nil || d.liveat == 0 || !d.live || !d.shown)
 			continue;
-		if(now - d.liveat < LIVEMS){
+		# one at a time: a large one takes longer to set than the
+		# pause, and each would hold all of it, and none be shown
+		if(now - d.liveat < LIVEMS || d.next != nil){
 			keep = w :: keep;
 			continue;
 		}
@@ -699,7 +769,7 @@ viewing(v: ref View)
 	n := v.sheetat(v.org.y);
 	if(n < 0 || n >= len v.tops)
 		return;
-	v.eng->viewing(v.h, n, (v.org.y - v.tops[n]) * 100 / v.scale);
+	v.eng->viewing(v.h, n, sheetview->by(v.org.y - v.tops[n], 100, v.scale));
 }
 
 # The scroll bar's thumb where the view is in the column
@@ -768,7 +838,7 @@ scrollclick(w: ref Window, but: int, y: int)
 	3 =>	scroll(w, off);
 	2 =>
 		if(sr.dy() > 0){
-			d.v.pan(Point(d.v.org.x, d.v.colh * off / sr.dy()));
+			d.v.pan(Point(d.v.org.x, sheetview->by(d.v.colh, off, sr.dy())));
 			draw(w);
 		}
 	}
@@ -791,11 +861,20 @@ key(w: ref Window, r: int): int
 	Dat->Kscrollup or Keyboard->Up =>	scroll(w, -lh * 3);
 	Keyboard->Pgdown =>	scroll(w, h - lh);
 	Keyboard->Pgup =>	scroll(w, -(h - lh));
+	Keyboard->Left or Keyboard->Right =>
+		# a document wider than the window (a table)
+		step := w.body.frame.r.dx() / 4;
+		if(r == Keyboard->Left)
+			step = -step;
+		v.pan(Point(v.org.x + step, v.org.y));
+		draw(w);
 	Keyboard->Home =>	scroll(w, -(1<<30));
 	Keyboard->End =>	scroll(w, 1<<30);
 	* =>
 		if(readonly(w))
 			return 1;	# a binary document's text is not typed into
+		if(typed(w, r))
+			return 1;
 		hide(w);	# typing goes to the text
 		return 0;
 	}
@@ -838,11 +917,190 @@ button1(w: ref Window)
 		noted(w, v.result(res));
 		return;
 	}
+	# what knows its place in the text is picked by it
+	(it, q0, q1) := v.eng->source(v.h, n, p);
+	if(it != nil){
+		pickat(w, n, it, q0, q1);
+		draw(w);
+		return;
+	}
 	(word, r, k) := v.wordof(n, p);
 	v.select(n, word, r);
 	if(word != nil)
 		selectword(w, v, n, k, word);
 	draw(w);
+}
+
+# What is set from characters q0 to q1 of the text, clicked on sheet n:
+# marked, and its text selected in the window, so that Snarf and the
+# rest take it, and in the windows showing the text beside it, brought
+# into view. What is typed on the document then goes there (key).
+# While the text is ahead of the document those are not the
+# characters: a live one is set again first, and what is typed
+# meanwhile kept for it (repick)
+pickat(w: ref Window, n: int, it: ref Docengine->Run, q0, q1: int)
+{
+	d := w.doc;
+	f := w.body.file;
+	d.v.select(n, "picked", it.r);
+	unpick(d);
+	if(d.v.name != f.name)
+		return;
+	if(d.stale || d.next != nil || typing(f)){
+		if(!d.live || (u := beside(w)) == nil)
+			return;
+		if(d.next == nil || d.stale || typing(f))
+			refresh(w);
+		# the edit ended at the text's caret: what is after it has
+		# moved by what the text has grown
+		grown := f.buf.nc - d.setlen;
+		if(q0 + grown > u.body.q0)
+			q0 += grown;
+		d.pend = q0;
+		d.was = it.text;
+		return;
+	}
+	if(q0 < 0 || q1 < q0 || q1 > f.buf.nc)
+		return;
+	w.body.q0 = q0;
+	w.body.q1 = q1;
+	f.curtext = w.body;
+	dat->seltext = w.body;
+	dat->argtext = w.body;
+	for(i := 0; i < f.ntext; i++){
+		t := f.text[i];
+		if(t.w != nil && t.w != w && !shown(t.w))
+			t.show(q0, q1);
+	}
+	d.picked = 1;
+	d.at = q0;
+}
+
+unpick(d: ref Doc)
+{
+	d.picked = 0;
+	d.pend = -1;
+	d.was = nil;
+	d.keys = nil;
+}
+
+# A document set again: what is being typed in marked in it, or what was
+# clicked while it was being set picked now, and what was typed since
+# typed. If that is not what was clicked, nothing is: the keys are not
+# another cell's
+repick(w: ref Window)
+{
+	d := w.doc;
+	if(d.v.h < 0 || d.v.eng == nil)
+		return;
+	if(d.pend >= 0){
+		keys := d.keys;
+		(n, it, q0, q1) := d.v.eng->placed(d.v.h, d.pend);
+		u := beside(w);
+		if(it == nil || u == nil || it.text != d.was && (u.body.q0 < q0 || u.body.q0 > q1)){
+			unpick(d);
+			return;
+		}
+		pickat(w, n, it, q0, q1);
+		for(i := 0; i < len keys; i++)
+			key(w, keys[i]);
+	}else if(d.picked){
+		(n, it, nil, nil) := d.v.eng->placed(d.v.h, d.at);
+		if(it != nil)
+			d.v.select(n, "picked", it.r);
+		keys := d.keys;
+		d.keys = nil;
+		for(i := 0; i < len keys; i++)
+			key(w, keys[i]);
+	}
+}
+
+# A key typed on what is picked: into the text beside the document,
+# which stays shown; but a tab goes to what is to the right and a
+# newline to what is below, being in a table's text what divides it.
+# Whether it was taken
+typed(w: ref Window, r: int): int
+{
+	d := w.doc;
+	if(!d.live || !d.picked && d.pend < 0 || (u := beside(w)) == nil)
+		return 0;
+	if(d.pend >= 0 || d.keys != nil){
+		d.keys[len d.keys] = r;
+		return 1;
+	}
+	if(u.body.q0 != d.at)
+		return 0;	# the text's own selection has been moved since
+	if(r != '\t' && r != '\n'){
+		u.typex(u.body, r);
+		d.at = u.body.q0;
+		return 1;
+	}
+	if(d.stale || d.next != nil || typing(w.body.file)){
+		# once the document has what was typed
+		if(d.next == nil || d.stale || typing(w.body.file))
+			refresh(w);
+		d.keys[len d.keys] = r;
+		return 1;
+	}
+	v := d.v;
+	(n, it, nil, nil) := v.eng->placed(v.h, d.at);
+	if(it == nil)
+		return 1;
+	p := Point(it.r.max.x + 1, it.r.min.y + 1);
+	if(r == '\n')
+		p = Point(it.r.min.x + 1, it.r.max.y + 2);
+	# into view first, so that it is not under what is held at the
+	# view's edges (a table's header)
+	inview(w, n, Rect(p, p.add(it.r.size())));
+	(nit, q0, q1) := v.eng->source(v.h, n, p);
+	if(nit != nil){
+		inview(w, n, nit.r);
+		pickat(w, n, nit, q0, q1);
+	}
+	draw(w);
+	return 1;
+}
+
+# Rectangle r of sheet n brought into view, if it is not, with room
+# about it
+inview(w: ref Window, n: int, r: Rect)
+{
+	v := w.doc.v;
+	if(n < 0 || n >= len v.tops)
+		return;
+	s := v.scale;
+	r = Rect((sheetview->by(r.min.x, s, 100), v.tops[n] + sheetview->by(r.min.y, s, 100)),
+		(sheetview->by(r.max.x, s, 100), v.tops[n] + sheetview->by(r.max.y, s, 100)));
+	o := v.org;
+	dx := v.r.dx();
+	dy := v.r.dy();
+	if(r.min.x < o.x + dx / 4 && o.x > 0 || r.min.x > o.x + dx)
+		o.x = r.min.x - dx / 3;
+	else if(r.max.x > o.x + dx)
+		o.x = r.max.x - dx * 2 / 3;
+	if(r.min.y < o.y + dy / 6 && o.y > 0 || r.max.y > o.y + dy)
+		o.y = r.min.y - dy / 2;
+	if(o.x != v.org.x || o.y != v.org.y)
+		v.pan(o);
+}
+
+# whether text typed is not yet in the file
+typing(f: ref Filem->File): int
+{
+	for(i := 0; i < f.ntext; i++)
+		if(f.text[i].ncache > 0)
+			return 1;
+	return 0;
+}
+
+# A window showing w's file as text
+beside(w: ref Window): ref Window
+{
+	f := w.body.file;
+	for(i := 0; i < f.ntext; i++)
+		if((u := f.text[i].w) != nil && u != w && !shown(u))
+			return u;
+	return nil;
 }
 
 # The word clicked on the drawing selected in the window's text too,
@@ -1082,8 +1340,10 @@ find(w: ref Window, s: string): string
 # Where the search's string is, one place a line: sheet x0 y0 x1 y1,
 # for the first MAXFOUND sheets that have it; then each further sheet
 # that has it, by its number alone (where on a sheet takes reading
-# its words, and a long document's are many).
+# its words, and a long document's are many).  Of more places on a
+# sheet than MAXPLACES, how many more there are.
 MAXFOUND: con 100;
+MAXPLACES: con 5000;	# on one sheet
 
 foundread(w: ref Window): string
 {
@@ -1097,8 +1357,13 @@ foundread(w: ref Window): string
 			s += sprint("%d\n", hd l + 1);
 			continue;
 		}
-		for(rl := d.v.foundon(hd l); rl != nil; rl = tl rl){
-			r := hd rl;
+		rl := d.v.foundon(hd l);
+		for(i := 0; i < len rl; i++){
+			if(i >= MAXPLACES){
+				s += sprint("%d %d more\n", hd l + 1, len rl - i);
+				break;
+			}
+			r := rl[i];
 			s += sprint("%d %d %d %d %d\n", hd l + 1, r.min.x, r.min.y, r.max.x, r.max.y);
 		}
 	}

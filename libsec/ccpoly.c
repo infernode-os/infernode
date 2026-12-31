@@ -6,6 +6,7 @@
  */
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 static void
 put64le(uchar *p, u64int v)
@@ -150,6 +151,7 @@ void
 ccpoly_encrypt(uchar *dat, int ndat, uchar *aad, int naad,
 	uchar tag[16], uchar key[32], uchar nonce[12])
 {
+	DITON;
 	void (*volatile f)(uchar*, int, uchar*, int, uchar*, uchar*, uchar*) = encrypt_work;
 
 	f(dat, ndat, aad, naad, tag, key, nonce);
@@ -160,6 +162,7 @@ int
 ccpoly_decrypt(uchar *dat, int ndat, uchar *aad, int naad,
 	uchar tag[16], uchar key[32], uchar nonce[12])
 {
+	DITON;
 	int (*volatile f)(uchar*, int, uchar*, int, uchar*, uchar*, uchar*) = decrypt_work;
 	int r;
 

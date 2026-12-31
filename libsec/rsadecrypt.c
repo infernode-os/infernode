@@ -1,6 +1,7 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 
 /*
  * RSA's private operation (RFC 8017 5.1.2, RSADP, and 5.2.1, RSASP1),
@@ -66,6 +67,7 @@ crtgeneral(RSApriv *rsa, mpint *x, mpint *y)
 mpint*
 rsadecrypt(RSApriv *rsa, mpint *in, mpint *out)
 {
+	DITON;
 	mpint *r, *ri, *g, *x, *y, *t, *n;
 	int i, nbits, ok;
 

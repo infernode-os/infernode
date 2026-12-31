@@ -66,6 +66,7 @@ char	*shname(char*);
 void	shprint(char*, Envy*, Bufblock*);
 Word	*stow(char*);
 void	subst(char*, char*, char*);
+char	*substbuf(char*, int);
 void	symdel(char*, int);
 void	syminit(void);
 Symtab	*symlook(char*, int, void*);

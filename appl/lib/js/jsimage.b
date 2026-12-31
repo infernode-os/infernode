@@ -159,7 +159,9 @@ mkimage(roots: array of ref Code, base: int): (ref Js->Image, string)
 		fns[i].marked = 0;
 	if(wfail != nil)
 		return (nil, wfail);
-	sh := ref Js->Image(nil, nil, nil);
+	sh := ref Js->Image(nil, nil, nil, array[natom - base] of int);
+	for(i = 0; i < len sh.hash; i++)
+		sh.hash[i] = strhash(iws[i]);
 	sh.strs = array[niws] of string;
 	sh.strs[0:] = iws[0:niws];
 	sh.reals = array[niwr] of real;
@@ -315,9 +317,12 @@ useimage(sh: ref Js->Image): int
 	n := sh.ints[2];
 	if(natom != base && natom != base + n || atomsum(base) != sh.ints[5])
 		return 0;
-	for(i := 0; i < n; i++)
-		if(intern(sh.strs[i]) != base + i)
-			return 0;
+	if(natom == base && len sh.hash == n)	# (none of them is among those there are: they were new to the maker)
+		internall(sh.strs, sh.hash);
+	else
+		for(i := 0; i < n; i++)
+			if(intern(sh.strs[i]) != base + i)
+				return 0;
 	img = sh;
 	return 1;
 }
@@ -332,15 +337,10 @@ atomsum(n: int): int
 	return h;
 }
 
-# whether the image is of these sources, in order
-imgof(srcs: array of string): int
+# the source of sh's i'th script
+imgsource(sh: ref Js->Image, i: int): string
 {
-	if(img.ints[4] != len srcs)
-		return 0;
-	for(i := 0; i < len srcs; i++)
-		if(img.strs[img.ints[imgoff(img.ints[Ihdr + i]) + Rwhole]] != srcs[i])
-			return 0;
-	return 1;
+	return sh.strs[sh.ints[sh.ints[Ihdr + sh.ints[4] + sh.ints[Ihdr + i]] + Rwhole]];
 }
 
 # the image's i'th script, to run

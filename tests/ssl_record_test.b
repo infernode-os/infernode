@@ -357,15 +357,29 @@ offerpieces(c: ref Sys->Connection, raw: ref Sys->FD, body: array of byte, size:
 	rec := array[2 + n] of byte;
 	rec[0:] = hdr(n);
 	rec[2:] = body;
+	done := chan[1] of int;
+	spawn pieces(raw, rec, size, done);
+	buf := array[Sys->ATOMICIO] of byte;
+	n = sys->read(c.dfd, buf, len buf);
+	if(<-done < 0)
+		return -2;
+	return n;
+}
+
+# written beside the read: a pipe counts the memory its blocks take, and
+# in the native kernel a record in pieces of 7 bytes is more than one holds
+pieces(raw: ref Sys->FD, rec: array of byte, size: int, done: chan of int)
+{
 	for(o := 0; o < len rec; o += size){
 		e := o + size;
 		if(e > len rec)
 			e = len rec;
-		if(sys->write(raw, rec[o:e], e - o) != e - o)
-			return -2;
+		if(sys->write(raw, rec[o:e], e - o) != e - o){
+			done <-= -1;
+			return;
+		}
 	}
-	buf := array[Sys->ATOMICIO] of byte;
-	return sys->read(c.dfd, buf, len buf);
+	done <-= 0;
 }
 
 testPieces(t: ref T)

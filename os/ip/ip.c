@@ -31,6 +31,9 @@ enum
 	IP4HDR		= 20,		/* sizeof(Ip4hdr) */
 	IP6HDR		= 40,		/* sizeof(Ip6hdr) */
 	IP_HLEN4	= 0x05,		/* Header length in words */
+	IP_UDPPROTO	= 17,
+	UDPHDR		= 8,
+	BOOTPC		= 68,		/* the DHCP client's port */
 	IP_DF		= 0x4000,	/* Don't fragment */
 	IP_MF		= 0x2000,	/* More fragments */
 	IP6FHDR		= 8, 		/* sizeof(Fraghdr6) */
@@ -417,6 +420,21 @@ free:
 	return rv;
 }
 
+/*
+ * Whether a packet, its hl bytes of header and olen in all there, is for
+ * a DHCP client: a whole UDP datagram to port 68.
+ */
+static int
+bootpreply(Ip4hdr *h, int hl, int olen)
+{
+	uchar *u;
+
+	if(h->proto != IP_UDPPROTO || (nhgets(h->frag) & ~IP_DF) != 0 || olen < hl + UDPHDR)
+		return 0;
+	u = (uchar*)h + hl;
+	return nhgets(u+2) == BOOTPC;
+}
+
 void
 ipiput4(Fs *f, Ipifc *ifc, Block *bp)
 {
@@ -486,7 +504,13 @@ ipiput4(Fs *f, Ipifc *ifc, Block *bp)
 		h = (Ip4hdr*)bp->rp;
 	}
 	v4tov6(v6dst, h->dst);
-	notforme = ipforme(f, v6dst) == 0;
+	/*
+	 * Ours, or, while an interface with no address asks for one, an
+	 * answer to it.  Anything else sent to an address that is not ours
+	 * is as it is at any other time: forwarded by a router, dropped.
+	 */
+	notforme = ipself(f, v6dst) == 0 &&
+		(!bootpreply(h, hl, olen) || ipforme(f, v6dst) == 0);
 
 	/* Strip options only after their bytes and total length are checked. */
 	if(hl != IP4HDR) {

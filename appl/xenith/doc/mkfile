@@ -9,6 +9,7 @@ TARG=\
 	mddoc.dis\
 	mmddoc.dis\
 	webdoc.dis\
+	tabdoc.dis\
 
 SYSMODULES=\
 	sys.m\

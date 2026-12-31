@@ -664,7 +664,8 @@ q</listing>
 |   <head>
 |   <body>
 |     <select>
-|       "x"
+|       <b>
+|         "x"
 |       <option>
 |         "y"
 

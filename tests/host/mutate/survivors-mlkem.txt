@@ -1,0 +1,140 @@
+# tests/host/mutate/survivors-mlkem.txt: the changes to libsec/mlkem.c, mlkem_poly.c and mlkem_ntt.c
+# that the set's tests do not notice (tests/host/mutate/run.sh mlkem: kemtest on its vectors, the
+# standards note's cases through pqkem, NIST's ACVP cases), each read and left, under the reason.
+# A change that survives and is not here fails the run.
+
+# elsewhere: a wipe, a barrier against the compiler or the clearing of the stack; the answers do not change. tests/host/pq_residue_test.sh, mlkem_test.sh's constant-time stage and ct_leak_test.sh look at those.
+libsec/mlkem.c cpapke_dec: secureZero(st, sizeof(MLKEMDecState)); -> nothing #1
+libsec/mlkem.c cpapke_enc: secureZero(st, sizeof(MLKEMEncState)); -> nothing #1
+libsec/mlkem.c cpapke_enc: secureZero(tmp, sizeof(tmp)); -> nothing #1
+libsec/mlkem.c cpapke_keygen: secureZero(buf, sizeof(buf)); -> nothing #1
+libsec/mlkem.c cpapke_keygen: secureZero(dbuf, sizeof(dbuf)); -> nothing #1
+libsec/mlkem.c cpapke_keygen: secureZero(sigma, sizeof(sigma)); -> nothing #1
+libsec/mlkem.c cpapke_keygen: secureZero(st, sizeof(MLKEMKeygenState)); -> nothing #1
+libsec/mlkem.c ct_cmov: ctbarrier -> nothing in mask = (uchar)ctbarrier(0 - b); #1
+libsec/mlkem.c ctbarrier: __asm__("" : "+r"(x)); -> nothing #1
+libsec/mlkem.c decaps_work: secureZero(&js, sizeof(js)); -> nothing #1
+libsec/mlkem.c decaps_work: secureZero(Krej, sizeof(Krej)); -> nothing #1
+libsec/mlkem.c decaps_work: secureZero(Krej, sizeof(Krej)); -> nothing #2
+libsec/mlkem.c decaps_work: secureZero(ct2, sizeof(ct2)); -> nothing #1
+libsec/mlkem.c decaps_work: secureZero(g_input, sizeof(g_input)); -> nothing #1
+libsec/mlkem.c decaps_work: secureZero(g_input, sizeof(g_input)); -> nothing #2
+libsec/mlkem.c decaps_work: secureZero(g_output, sizeof(g_output)); -> nothing #1
+libsec/mlkem.c decaps_work: secureZero(g_output, sizeof(g_output)); -> nothing #2
+libsec/mlkem.c decaps_work: secureZero(m, sizeof(m)); -> nothing #1
+libsec/mlkem.c decaps_work: secureZero(m, sizeof(m)); -> nothing #2
+libsec/mlkem.c dkcheck: secureZero(h, sizeof(h)); -> nothing #1
+libsec/mlkem.c encaps_work: secureZero(g_input, sizeof(g_input)); -> nothing #1
+libsec/mlkem.c encaps_work: secureZero(g_input, sizeof(g_input)); -> nothing #2
+libsec/mlkem.c encaps_work: secureZero(g_output, sizeof(g_output)); -> nothing #1
+libsec/mlkem.c encaps_work: secureZero(g_output, sizeof(g_output)); -> nothing #2
+libsec/mlkem.c encaps_work: secureZero(m, sizeof(m)); -> nothing #1
+libsec/mlkem.c encaps_work: secureZero(m, sizeof(m)); -> nothing #2
+libsec/mlkem.c enum: 5632 -> 5631 in enum { Kemstack = 5632 }; #1
+libsec/mlkem.c enum: 5632 -> 5633 in enum { Kemstack = 5632 }; #1
+libsec/mlkem.c inner_product: secureZero(tmp, sizeof(tmp)); -> nothing #1
+libsec/mlkem.c keygen_work: secureZero(seed, sizeof(seed)); -> nothing #1
+libsec/mlkem.c keygen_work: secureZero(seed, sizeof(seed)); -> nothing #2
+libsec/mlkem.c matvec_mul: secureZero(tmp, sizeof(tmp)); -> nothing #1
+libsec/mlkem.c mlkem_decaps_internal: secureStackClear(Kemstack); -> nothing #1
+libsec/mlkem.c mlkem_decaps_internal: volatile -> nothing in int (*volatile f)(uchar*, const uchar*, const uchar*, int, int, int, i #1
+libsec/mlkem.c mlkem_encaps_internal: secureStackClear(Kemstack); -> nothing #1
+libsec/mlkem.c mlkem_encaps_internal: volatile -> nothing in int (*volatile f)(uchar*, uchar*, const uchar*, int, int, int, int, in #1
+libsec/mlkem.c mlkem_keygen_internal: secureStackClear(Kemstack); -> nothing #1
+libsec/mlkem.c mlkem_keygen_internal: volatile -> nothing in int (*volatile f)(uchar*, uchar*, int, int, int, int) = keygen_work; #1
+libsec/mlkem_poly.c mlkem_poly_sample_cbd: secureZero(&s, sizeof(s)); -> nothing #1
+libsec/mlkem_poly.c mlkem_poly_sample_cbd: secureZero(buf, sizeof(buf)); -> nothing #1
+
+# a free taken out: a leak, and the set runs with LeakSanitizer off.
+libsec/mlkem.c cpapke_dec: free(st); -> nothing #1
+libsec/mlkem.c cpapke_enc: free(st); -> nothing #1
+libsec/mlkem.c cpapke_keygen: free(st); -> nothing #1
+
+# malloc does not fail in the tests: the branch for it is not taken, and what it returns is not seen; a caller asks only whether the result is 0, and the checks' results are 0 or -1.
+libsec/mlkem.c cpapke_dec: (st == nil) -> (0) in if(st == nil) #1
+libsec/mlkem.c cpapke_dec: 1 -> 0 in return -1; #1
+libsec/mlkem.c cpapke_enc: (st == nil) -> (0) in if(st == nil) #1
+libsec/mlkem.c cpapke_enc: 1 -> 0 in return -1; #1
+libsec/mlkem.c cpapke_enc: 1 -> 2 in return -1; #1
+libsec/mlkem.c cpapke_keygen: (st == nil) -> (0) in if(st == nil) #1
+libsec/mlkem.c cpapke_keygen: 1 -> 0 in return -1; #1
+libsec/mlkem.c decaps_work: != -> < in if(cpapke_enc(ct2, pk, m, r, k, eta1, eta2, du, dv) != 0){ #1
+libsec/mlkem.c decaps_work: != -> < in if(dkcheck(sk, pklen, sklen_inner) != 0) #1
+libsec/mlkem.c decaps_work: != -> > in if(cpapke_dec(m, ct, sk_cpapke, k, du, dv) != 0) #1
+libsec/mlkem.c decaps_work: != -> > in if(cpapke_enc(ct2, pk, m, r, k, eta1, eta2, du, dv) != 0){ #1
+libsec/mlkem.c decaps_work: 1 -> 0 in return -1; #2
+libsec/mlkem.c decaps_work: 1 -> 0 in return -1; #3
+libsec/mlkem.c decaps_work: 1 -> 2 in return -1; #2
+libsec/mlkem.c decaps_work: 1 -> 2 in return -1; #3
+libsec/mlkem.c encaps_work: != -> < in if(cpapke_enc(ct, pk, m, r, k, eta1, eta2, du, dv) != 0){ #1
+libsec/mlkem.c encaps_work: != -> < in if(ekcheck(pk, k) != 0) #1
+libsec/mlkem.c encaps_work: != -> > in if(cpapke_enc(ct, pk, m, r, k, eta1, eta2, du, dv) != 0){ #1
+libsec/mlkem.c encaps_work: 1 -> 0 in return -1; #2
+libsec/mlkem.c encaps_work: 1 -> 2 in return -1; #2
+libsec/mlkem.c keygen_work: != -> > in if(cpapke_keygen(pk, sk, seed, k, eta1) != 0){ #1
+libsec/mlkem.c keygen_work: 1 -> 0 in return -1; #1
+libsec/mlkem.c keygen_work: 1 -> 2 in return -1; #1
+
+# SHAKE's or SHA-3's finalize taken out: squeeze finalizes a state that has not been.
+libsec/mlkem.c decaps_work: shake256_finalize(&js); -> nothing #1
+libsec/mlkem_poly.c mlkem_poly_sample_cbd: shake256_finalize(&s); -> nothing #1
+libsec/mlkem_poly.c mlkem_poly_sample_ntt: shake128_finalize(&s); -> nothing #1
+
+# a loop over the rows taken one further: the arrays have MLKEM_MAXK rows, the row past the set's is worked on and not used; and the bound made larger.
+libsec/mlkem.c cpapke_enc: < -> <= in for(i = 0; i < k; i++){ #3
+libsec/mlkem.c cpapke_keygen: < -> <= in for(i = 0; i < k; i++){ #2
+libsec/mlkem.c cpapke_keygen: < -> <= in for(i = 0; i < k; i++){ #6
+libsec/mlkem.c cpapke_keygen: < -> <= in for(j = 0; j < k; j++) #1
+libsec/mlkem.c enum: 4 -> 5 in MLKEM_MAXK = 4, #1
+
+# a reduction taken out or changed where the values are in range without it, or reduced again before they are used: Barrett's rounding constant and its multiplier one off give another representative of the same residue, the conditional subtraction's shift a sign taken from a bit that is the sign's copy.
+libsec/mlkem.c cpapke_enc: mlkem_poly_reduce(st->u[i]); -> nothing #1
+libsec/mlkem.c inner_product: mlkem_poly_reduce(r); -> nothing #1
+libsec/mlkem.c matvec_mul: mlkem_poly_reduce(t[i]); -> nothing #1
+libsec/mlkem_ntt.c barrett: + -> - in t = (int16)((v * (int32)a + (1 << 25)) >> 26); #1
+libsec/mlkem_ntt.c barrett: 1 -> 0 in t = (int16)((v * (int32)a + (1 << 25)) >> 26); #1
+libsec/mlkem_ntt.c barrett: 1 -> 2 in t = (int16)((v * (int32)a + (1 << 25)) >> 26); #1
+libsec/mlkem_ntt.c barrett: 20159 -> 20158 in v = 20159; #1
+libsec/mlkem_ntt.c barrett: 20159 -> 20160 in v = 20159; #1
+libsec/mlkem_ntt.c barrett: 25 -> 24 in t = (int16)((v * (int32)a + (1 << 25)) >> 26); #1
+libsec/mlkem_ntt.c barrett: 25 -> 26 in t = (int16)((v * (int32)a + (1 << 25)) >> 26); #1
+libsec/mlkem_ntt.c barrett: << -> >> in t = (int16)((v * (int32)a + (1 << 25)) >> 26); #1
+libsec/mlkem_ntt.c condsubq: 15 -> 14 in a += (a >> 15) & MLKEM_Q; #1
+libsec/mlkem_ntt.c condsubq: 15 -> 16 in a += (a >> 15) & MLKEM_Q; #1
+libsec/mlkem_ntt.c condsubq: a -= MLKEM_Q; -> nothing #1
+libsec/mlkem_ntt.c mlkem_poly_normalize: 15 -> 14 in r[i] += (r[i] >> 15) & MLKEM_Q; #1
+libsec/mlkem_ntt.c mlkem_poly_normalize: 15 -> 16 in r[i] += (r[i] >> 15) & MLKEM_Q; #1
+libsec/mlkem_ntt.c mlkem_poly_normalize: r[i] = condsubq(r[i]); -> nothing #1
+libsec/mlkem_poly.c compress: 10321340 -> 10321341 in t = (u32int)(((u64int)t * 10321340) >> 35); #1
+libsec/mlkem_poly.c compress: 31 -> 30 in t += (MLKEM_Q & (0u - (t >> 31))); #1
+libsec/mlkem_poly.c mlkem_poly_compress: mlkem_poly_normalize(r); -> nothing #1
+
+# zetas[0] is not used: the NTT's loops begin at the second.
+libsec/mlkem_ntt.c mlkem_zetas: 2285 -> 2286 in 2285, 2571, 2970, 1812, 1493, 1422, 287, 202, #1
+
+# the widths a polynomial is packed at are 1, 4, 5, 10, 11 and 12, and the chain of tests for them gives the same branch for each under these changes.
+libsec/mlkem_poly.c mlkem_poly_decode: (bits == 5) -> (1) in } else if(bits == 5){ #1
+libsec/mlkem_poly.c mlkem_poly_decode: == -> <= in } else if(bits == 1){ #1
+libsec/mlkem_poly.c mlkem_poly_decode: == -> <= in } else if(bits == 4){ #1
+libsec/mlkem_poly.c mlkem_poly_decode: == -> <= in } else if(bits == 5){ #1
+libsec/mlkem_poly.c mlkem_poly_decode: == -> >= in if(bits == 12){ #1
+libsec/mlkem_poly.c mlkem_poly_decode: == -> >= in } else if(bits == 11){ #1
+libsec/mlkem_poly.c mlkem_poly_decode: == -> >= in } else if(bits == 5){ #1
+libsec/mlkem_poly.c mlkem_poly_encode: (bits == 5) -> (1) in } else if(bits == 5){ #1
+libsec/mlkem_poly.c mlkem_poly_encode: == -> <= in } else if(bits == 1){ #1
+libsec/mlkem_poly.c mlkem_poly_encode: == -> <= in } else if(bits == 4){ #1
+libsec/mlkem_poly.c mlkem_poly_encode: == -> <= in } else if(bits == 5){ #1
+libsec/mlkem_poly.c mlkem_poly_encode: == -> >= in if(bits == 12){ #1
+libsec/mlkem_poly.c mlkem_poly_encode: == -> >= in } else if(bits == 11){ #1
+libsec/mlkem_poly.c mlkem_poly_encode: == -> >= in } else if(bits == 5){ #1
+
+# eta is 2 in ML-KEM-768 and -1024 (3 is ML-KEM-512's, which is not built): the other sampler is not called, and the buffer is as long as it would need.
+libsec/mlkem_poly.c mlkem_poly_sample_cbd: (eta == 2) -> (1) in if(eta == 2) #1
+libsec/mlkem_poly.c mlkem_poly_sample_cbd: 192 -> 191 in uchar buf[192]; #1
+libsec/mlkem_poly.c mlkem_poly_sample_cbd: 4 -> 3 in len = eta * MLKEM_N / 4; #1
+libsec/mlkem_poly.c mlkem_poly_sample_cbd: == -> <= in if(eta == 2) #1
+libsec/mlkem_poly.c mlkem_poly_sample_cbd: == -> >= in if(eta == 2) #1
+libsec/mlkem_poly.c mlkem_poly_sample_cbd: mlkem_cbd3(r, buf); -> nothing #1
+
+# the rejection sampler's buffer is a multiple of three bytes: 'j + 2 <= size' stops at the same place.
+libsec/mlkem_poly.c mlkem_poly_sample_ntt: 3 -> 2 in for(j = 0; j + 3 <= (int)sizeof(buf) && ctr < MLKEM_N; j += 3){ #1

@@ -227,7 +227,7 @@ envwrite(Chan *c, void *a, long n, vlong offset)
 
 	if(n <= 0)
 		return 0;
-	ve = offset+n;
+	ve = (uvlong)offset+n;
 	if(ve > Maxenvlen)
 		error(Etoobig);
 	eg = envgrp();

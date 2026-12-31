@@ -39,7 +39,9 @@ so what reads one reads the other:
 It serves 9P on its standard input.
 .PP
 The source is YUV4MPEG2 (y4m), 4:2:0, and is named on the command line
-alone, in one of three ways:
+alone, in one of three ways.
+A picture with an odd width or height is served without its last
+column or row; samples of more than 8 bits, or not 4:2:0, are refused.
 .TP
 .I file.y4m
 The file is read whole and its frames served at any offset; no read

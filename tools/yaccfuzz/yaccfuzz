@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""yaccfuzz: give yacc(1) random and broken grammars.
+
+    yaccfuzz [-n N] [-s SEED] [-j JOBS] [-y IYACC] [-H EMU] [-k] [-K good,bad]
+    yaccfuzz -r SEED:KIND   cut a failing case down
+    yaccfuzz -x SEED:KIND   print a case
+    yaccfuzz -c             the faults already mended (CASES)
+
+There are two: utils/iyacc in C, which makes the native limbo's parser
+(-y), and appl/cmd/yacc.b in Limbo (-H EMU), the system's.
+
+    good    a random grammar, with precedences and conflicts: both take
+            it and describe the same states (y.output)
+    bad     a grammar of the tree with tokens dropped, doubled, moved and
+            replaced: yacc may refuse it, and must say why
+
+Either fails if yacc dies of a signal, an exception or a sanitizer's
+report (-y an instrumented one), is not done in time, or fails and says
+nothing. A failure is kept in $ROOT/tmp/yaccfuzz.
+"""
+import getopt, os, random, re, resource, shutil, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.environ.get('ROOT') or os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), '../..'))
+KEEP = os.path.join(ROOT, 'tmp/yaccfuzz')
+TIME, Batch = 10, 25
+MODULE = '%module Y { init: fn(); }\n'         # the Limbo one wants it, the other has no such thing
+TOK = re.compile(r'%?\w+|\s+|/\*.*?\*/|.', re.S)
+
+def corpus():
+    out = []
+    for f in ['appl/cmd/disk/prep/calc.y', 'appl/cmd/units.y', 'appl/cmd/rng.y', 'appl/cmd/sh/sh.y', 'limbo/limbo.y', 'appl/cmd/limbo/limbo.y']:
+        t = open(os.path.join(ROOT, f), encoding='utf-8', errors='replace').read()
+        if len(t) > 12000:                                    # its grammar, no more of the code
+            i = t.index('\n%%') + 3
+            t = t[:i+9000]
+        out.append(t)
+    return out
+
+def good(r):
+    """a grammar whose nonterminals all derive something"""
+    nt = ['s%d' % i for i in range(r.choice([1, 2, 3, 5, 8, 14]))]
+    tk = ['T%d' % i for i in range(r.choice([1, 2, 4, 8, 40]))] + r.sample(["'+'", "'-'", "'('", "')'", "'\\n'", "';'", "'\u00e9'", '"ab"'], r.randrange(0, 6))
+    s, left = '', [t for t in tk if t[0] == 'T']
+    r.shuffle(left)
+    prec = []
+    while left:
+        k = r.choice(['%token', '%token', '%left', '%right', '%nonassoc', '%term'])
+        n = r.choice([1, 2, 5]); ts, left = left[:n], left[n:]
+        if k in ('%left', '%right', '%nonassoc'): prec += ts
+        s += k + ' ' + r.choice([' ', ', ']).join(t + (r.choice(['', '', '', ' %d' % r.randrange(300, 9000)])) for t in ts) + '\n'
+    if r.random() < .3: s += '%start ' + r.choice(nt) + '\n'
+    s += '%%\n'
+    order = nt[:]; r.shuffle(order)
+    for n in order:
+        alts = []
+        for a in range(r.choice([1, 1, 2, 3, 5])):
+            # the first way uses only nonterminals after it, so that it ends
+            c = [x for x in nt if int(x[1:]) > int(n[1:])] if a == 0 else nt
+            b = [r.choice(tk if not c or r.random() < .6 else c) for _ in range(r.choice([0, 1, 1, 2, 3, 4]))]
+            if r.random() < .15: b.append('error')
+            if r.random() < .15 and b: b.insert(r.randrange(len(b)), '{ x(); }')
+            if prec and r.random() < .15: b.append('%prec ' + r.choice(prec))
+            if r.random() < .2: b.append('{ y(); }')
+            alts.append(' '.join(b))
+        s += '%s:\t%s\n%s\n' % (n, '\n|\t'.join(alts), r.choice([';', ';', '']))
+    return s
+
+def bad(r):
+    t = TOK.findall(r.choice(CORPUS))
+    # mostly the declarations and the rules, not the code
+    for _ in range(r.choice([1, 1, 2, 4])):
+        i = r.randrange(len(t)); k = r.random()
+        if k < .25: del t[i:i+r.choice([1, 1, 3, 20])]
+        elif k < .4: t[i:i] = t[i:i+r.choice([1, 5])]
+        elif k < .6: t[i] = r.choice(t)
+        elif k < .75: t = t[:i] if r.random() < .3 else t[:i] + ['\n'] + t[i:]
+        else: t[i:i] = [r.choice([
+            '%', '%%', '%{', '%}', '{', '}', '$', '$$', '$1', '$9', '$-1', '$<', '$<x>1', '$<x>$', '$name', '$name#2', '$99999999999', '<', '<a>', '<' + 'a'*r.choice([49, 60, 300]) + '>',
+            "'", '"', "'a'", "'ab'", "''", "'\\", "'\\n'", "'\\z'", "'\\'", "'\\012'", "'\\0'", "'\\400'", "'\\777'", "'\\000'", '"' + 'b'*r.choice([49, 60, 300]) + '"', "'\u00e9'", '/', '/*', '/* c */', '*/',
+            ':', '|', ';', ';;', '=', '%prec', '%prec X', '%left', '%left X Y', '%token X 0', '%token X 99999999999', '%token A 65 B 65', '%start', '%start nosuch', '%type <e>', '%type <e> e', '%union', '%union {', '%union { int x; }', '%binary', '%foo', '\0', '\udcff', 'x'*r.choice([49, 60, 300]),
+            "'" + '"'*49 + "'", '%token \'' + '"'*49 + "'\n", 'big: ' + 'A '*r.choice([60, 400, 40000]) + ';\n', 'big: ' + "'x' {}"*r.choice([60, 900]) + ';\n', '\n'.join('m%d: %s;' % (i, 'A '*60) for i in range(290)) + '\n',
+            '%token ' + ' '.join('K%d' % i for i in range(r.choice([200, 260, 1100]))) + '\n', ' '.join('n%d: ;' % i for i in range(r.choice([200, 310, 900]))), '%left' + '\n%left'.join(' P%d' % i for i in range(70)) + '\n'
+            ] )]
+    return ''.join(t)
+
+def make(seed, kind):
+    r = random.Random('%s%d' % (kind, seed))
+    return (kind, good(r) if kind == 'good' else bad(r))
+
+def limits(): resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+def states(o):
+    """a y.output's states, without what the two write differently"""
+    o = re.split(r"\n\d+(?:/\d+)? terminals", o)[0]
+    o = re.sub(r'[\t ]+', ' ', re.sub(r' \(src line \d+\)', '', o))
+    return [l.rstrip() for l in o.split('\n') if l.strip()]
+
+def native(c):
+    """(fault, status, output, y.output)"""
+    d = tempfile.mkdtemp(prefix='yf')
+    try:
+        open(d + '/g.y', 'wb').write(c[1].encode('utf-8', 'surrogateescape'))
+        env = dict(os.environ, ROOT=ROOT, ASAN_OPTIONS='detect_leaks=0', UBSAN_OPTIONS='print_stacktrace=1:halt_on_error=1')
+        try: p = subprocess.run([IYACC, '-v', '-d', '-D1', 'g.y'], cwd=d, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TIME*3, preexec_fn=limits)
+        except subprocess.TimeoutExpired: return 'not done in time', 0, '', ''
+        o = p.stdout.decode('utf-8', 'replace')
+        if re.search('Sanitizer|runtime error:', o):
+            m = re.search(r'(?:ERROR: \w+: |runtime error: )[^\n]*', o)
+            fr = [f for f in re.findall(r'#\d+ \S+ in (\w+) (?:\S*/)?([\w.]+:\d+)', o) if 'yacc.c' in f[1]]
+            return 'sanitizer: ' + re.sub(r'0x[0-9a-f]+|==\d+==', '', m.group(0) if m else '?')[:100] + ' @ ' + ' < '.join('%s %s' % f for f in fr[:3]), 0, o, ''
+        if p.returncode < 0: return 'signal %d' % -p.returncode, 0, o, ''
+        if p.returncode and not o.strip(): return 'failed and said nothing', 1, o, ''
+        left = [f for f in os.listdir(d) if re.match(r'y\.(tmp|acts)', f)]
+        if left: return 'left %s behind' % re.sub(r'\.\w+$', '', left[0]), 0, o, ''
+        return None, int(p.returncode != 0), o, open(d + '/y.output', encoding='utf-8', errors='replace').read()
+    finally: shutil.rmtree(d, ignore_errors=True)
+
+def hosted(cs):
+    if not HOSTED: return [None]*len(cs)
+    os.makedirs(os.path.join(ROOT, 'tmp'), exist_ok=True)
+    top = tempfile.mkdtemp(prefix='yf', dir=os.path.join(ROOT, 'tmp'))
+    try:
+        sh = ['load std']
+        for i, c in enumerate(cs):
+            os.mkdir('%s/%d' % (top, i)); open('%s/%d/g.y' % (top, i), 'wb').write((MODULE*(c[0] != 'bad') + c[1]).encode('utf-8', 'surrogateescape'))
+            sh.append('cd /tmp/%s/%d; {/dis/yacc.dis -v -d -D1 g.y >out >[2=1]; echo -n $status >st} </dev/null; echo done %d' % (os.path.basename(top), i, i))
+        open(top + '/run', 'w').write('\n'.join(sh) + '\necho end\n')
+        try: o = subprocess.run([HOSTED, '-c1', '-pheap=1024m', '-r' + ROOT, '/dis/sh.dis', '/tmp/%s/run' % os.path.basename(top)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30 + TIME*len(cs)//5).stdout.decode('utf-8', 'replace')
+        except subprocess.TimeoutExpired as e: o = (e.stdout or b'').decode('utf-8', 'replace')
+        n, r = o.count('\ndone ') + o.startswith('done '), []
+        for i, c in enumerate(cs):
+            def rd(x):
+                try: return open('%s/%d/%s' % (top, i, x), encoding='utf-8', errors='replace').read()
+                except OSError: return ''
+            st, out = rd('st'), rd('out')
+            w = None
+            if i >= n: w = 'hosted: not done in time, or the emulator ended' if i == n else None
+            elif st and st != 'error': w = 'hosted: ' + st[:100]
+            elif st and not out.strip(): w = 'hosted: failed and said nothing'
+            r.append((w, int(st != ''), out, rd('y.output')) if i <= n else None)
+        return r
+    finally: shutil.rmtree(top, ignore_errors=True)
+
+def judge(c, a, b):
+    if a[0]: return a[0]
+    if c[0] == 'good' and a[1]: return 'refused: ' + a[2].strip()[-100:]
+    if b is None: return None
+    if b[0]: return b[0]
+    if c[0] == 'good':
+        if b[1]: return 'hosted refused: ' + b[2].strip()[-100:]
+        x, y = states(a[3]), states(b[3])
+        if x != y:
+            k = next(k for k in range(len(x)+len(y)) if x[k:k+1] != y[k:k+1])
+            return 'native said %r, hosted %r' % (x[k:k+1], y[k:k+1])
+
+def run(cs):
+    with ThreadPoolExecutor(2) as ex:
+        return [judge(c, a, b) for c, a, b in zip(cs, ex.map(native, cs), hosted(cs))]
+
+def reduce(c, why):
+    kind = lambda w: re.sub(r'\d+|\[.*?\]', '', w or '')[:40]
+    end = time.time() + 45
+    for split in (r'[^\n]*\n|[^\n]+$', TOK):
+        parts = re.findall(split, c[1])
+        n = max(1, len(parts)//2)
+        while time.time() < end:
+            cand = [parts[:i] + parts[i+n:] for i in range(0, len(parts), n)]
+            hit = next((p for p, w in zip(cand, run([(c[0], ''.join(p)) for p in cand])) if kind(w) == kind(why)), None)
+            if hit is not None: parts = hit
+            elif n == 1: break
+            else: n //= 2
+        c = (c[0], ''.join(parts))
+    return c
+
+# name: (grammar, status, what must be in the output)
+CASES = {
+    'an error that names something': ("%token A\n%%\na: nosuch;\n", 1, 'nonterminal nosuch not defined'),
+    'a rule past what there is room for': ("%token A\n%%\nb: " + 'A '*40000 + ';\n', 1, 'fatal error'),
+    '70 types': (''.join('%%token <t%d> T%d\n' % (i, i) for i in range(70)) + '%%\ne: T0 {} | T66 { $$ = $1; };\n', 1, 'too many types'),
+    '62 types': (''.join('%%token <t%d> T%d\n' % (i, i) for i in range(62)) + '%type <t1> e\n%%\ne: T0 {} | T61 { $$ = $1; };\n', 0, ''),
+    '70 levels': (''.join('%%left P%d\n' % i for i in range(70)) + '%%\ne: e P63 e | e P62 e | P0;\n', 1, 'too many precedence levels'),
+    '63 levels': (''.join('%%left P%d\n' % i for i in range(63)) + '%%\ne: e P62 e | e P61 e | P0;\n', 0, ''),
+    # (the C one takes it, a token nothing can be)
+    'an empty literal': ("%%\na: ''\n;\n%nonsense\n", 1, 'fatal error'),
+    'a token of 49 quotes': ("%token '" + '"'*49 + "'\n%%\nb: '" + '"'*49 + "';\n", 0, ''),
+}
+
+def kept():
+    cs = [('case', g) for g, st, out in CASES.values()]
+    n = 0
+    for (name, (g, st, out)), a, b in zip(CASES.items(), map(native, cs), hosted(cs)):
+        for who, x in ((IYACC, a), ('/dis/yacc.dis', b)):
+            if x is None: continue
+            w = x[0] or (x[1] != st and 'status %d, not %d' % (x[1], st)) or (out not in x[2] and 'did not say %r' % out)
+            if w: n += 1; print('%s: %s: %s: %r' % (who, name, w, x[2][-100:]))
+    print('yaccfuzz: %d kept cases, %d faults' % (len(cs), n)); sys.exit(bool(n))
+
+def main():
+    global IYACC, HOSTED, CORPUS
+    try: o, a = getopt.getopt(sys.argv[1:], 'n:s:j:y:H:K:r:x:ck')
+    except getopt.GetoptError as e: sys.exit('yaccfuzz: %s' % e)
+    o = dict(o)
+    IYACC = os.path.abspath(o.get('-y') or os.path.join(ROOT, os.environ.get('SYSHOST', 'Linux'), os.environ.get('OBJTYPE', 'amd64'), 'bin/iyacc'))
+    HOSTED = o.get('-H') and os.path.abspath(o['-H'])
+    CORPUS = corpus()
+    one = lambda x: make(int(x.split(':')[0]), x.split(':')[1])
+    if '-x' in o: print(one(o['-x'])[1]); return
+    if not os.access(IYACC, os.X_OK): sys.exit('yaccfuzz: no iyacc at %s' % IYACC)
+    if '-c' in o: kept()
+    if '-r' in o:
+        c = one(o['-r']); w = run([c])[0]
+        if not w: sys.exit('yaccfuzz: %s does not fail' % o['-r'])
+        c = reduce(c, w); print('#', run([c])[0]); print(c[1][:3000]); return
+    n, s = int(o.get('-n', 500)), int(o.get('-s', random.randrange(1 << 30)))
+    ids = [(i, k) for k in o.get('-K', 'good,bad').split(',') for i in range(s, s+n)]
+    os.makedirs(KEEP, exist_ok=True)
+    seen = {}
+    def some(j):
+        cs = [make(*x) for x in ids[j:j+Batch]]
+        return list(zip(ids[j:j+Batch], cs, run(cs)))
+    with ThreadPoolExecutor(int(o.get('-j', 2))) as ex:
+        for l in ex.map(some, range(0, len(ids), Batch)):
+            for (i, k), c, w in l:
+                if not w: continue
+                key = k + ' ' + re.sub(r'\d+|\[.*?\]', '', w)[:110]
+                seen.setdefault(key, []).append(i)
+                if len(seen[key]) == 1:
+                    open('%s/%d.%s' % (KEEP, i, k), 'wb').write(c[1].encode('utf-8', 'surrogateescape'))
+                    print('%d:%s: %s' % (i, k, w)); sys.stdout.flush()
+            if seen and '-k' not in o: break
+    for k, l in seen.items(): print('  %d of %s: %s' % (len(l), k, ' '.join(map(str, l[:8]))))
+    print('yaccfuzz: %d cases from %d, %d failed in %d ways' % (len(ids), s, sum(map(len, seen.values())), len(seen)))
+    sys.exit(bool(seen))
+
+main()

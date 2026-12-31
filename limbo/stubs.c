@@ -24,6 +24,8 @@ emit(Decl *globals)
 			}
 		}
 	}
+	if(errors)	/* found by usetype: a type in error has no name to print */
+		return;
 	if(emitstub){
 		adtstub(globals);
 		modstub(globals);
@@ -49,9 +51,11 @@ void
 modcode(Decl *globals)
 {
 	Decl *d, *id;
-	char buf[32];
+	char *buf;
 
+	buf = nil;
 	if(emitdyn){
+		buf = allocmem(strlen(emitcode)+1);
 		strcpy(buf, emitcode);
 		lowercase(buf);
 		print("#include \"%s.h\"\n", buf);

@@ -71,7 +71,6 @@ when read, one line saying where a key added now is saved:
 (followed by
 .B 2fa
 for an account with a second factor);
-.BI "saving keyfile " fileR;
 or
 .BI notsaving " reason"
 when a store is configured and nothing is being saved to it.
@@ -359,9 +358,9 @@ keys are saved, which is said on standard error.
 delete a key whose attributes match those given.
 .TP
 .B sync
-synchronously save all keys through the configured encrypted keyfile or
-secstore backend.  The write fails if no persistence backend is configured or
-if the save fails; success means the backend accepted the complete key set.
+synchronously save all keys to secstore.
+The write fails if no secstore is configured or
+if the save fails; success means it accepted the complete key set.
 A save that cannot be made is always answered with its reason
 (with no random numbers for a nonce, a
 .B sync

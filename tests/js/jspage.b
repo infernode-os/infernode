@@ -4,7 +4,7 @@ implement Jspage;
 # jspage - a page loaded in a browsing session with its scripts on,
 # and its text printed once they have run.
 #
-#	jspage [-w ms] [-d] [-k] [-n] [-q] [-c node] url ...
+#	jspage [-w ms] [-d] [-k] [-n] [-q] [-f off|same|on] [-c node] url ...
 #
 # -w: how long to let the page's scripts run after it is shown (1000 ms);
 # -c: click node first; -d: print the document tree, not its text;
@@ -30,6 +30,7 @@ include "web/style.m";
 include "outlinefont.m";
 include "web/fonts.m";
 include "web/layout.m";
+include "animimage.m";
 include "web/page.m";
 include "web/browser.m";
 	browser: Browser;
@@ -56,6 +57,7 @@ init(nil: ref Draw->Context, args: list of string)
 	keep := 0;
 	noscripts := 0;
 	quiet := 0;
+	frames := "off";
 	for(args = tl args; args != nil && len hd args > 1 && (hd args)[0] == '-'; args = tl args)
 		case hd args {
 		"-w" =>
@@ -69,15 +71,18 @@ init(nil: ref Draw->Context, args: list of string)
 			noscripts = 1;
 		"-q" =>
 			quiet = 1;
+		"-f" =>
+			args = tl args;
+			frames = hd args;
 		"-c" =>
 			args = tl args;
 			click = int hd args;
 		* =>
-			sys->fprint(stderr, "usage: jspage [-w ms] [-d] [-k] [-n] [-q] [-c node] url ...\n");
+			sys->fprint(stderr, "usage: jspage [-w ms] [-d] [-k] [-n] [-q] [-f off|same|on] [-c node] url ...\n");
 			raise "fail:usage";
 		}
 	if(args == nil) {
-		sys->fprint(stderr, "usage: jspage [-w ms] [-d] [-k] [-n] [-q] [-c node] url ...\n");
+		sys->fprint(stderr, "usage: jspage [-w ms] [-d] [-k] [-n] [-q] [-f off|same|on] [-c node] url ...\n");
 		raise "fail:usage";
 	}
 	disp := Display.allocate(nil);
@@ -97,6 +102,7 @@ init(nil: ref Draw->Context, args: list of string)
 		s.configure("scripts off");
 	else
 		s.configure("scripts on");
+	s.configure("framescripts " + frames);
 	ev := s.listen();
 	# the page painted at each update, as a window paints it (the page
 	# is laid out when painted)

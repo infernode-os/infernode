@@ -1,9 +1,11 @@
 #include "os.h"
 #include <libsec.h>
+#include <dit.h>
 
 void
 setupRC4state(RC4state *key, uchar *start, int n)
 {
+	DITON;
 	int t;
 	int index2;
 	uchar *state;
@@ -33,6 +35,7 @@ setupRC4state(RC4state *key, uchar *start, int n)
 void
 rc4(RC4state *key, uchar *p, int len)
 {
+	DITON;
 	int tx, ty;
 	int x, y;
 	uchar *state;

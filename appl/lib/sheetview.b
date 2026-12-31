@@ -213,6 +213,7 @@ View.handle(v: self ref View, e: ref Ev): ref Note
 measure(v: ref View)
 {
 	unband(v);
+	v.foundat = 0;
 	n := v.eng->nsheets(v.h);
 	v.sizes = array[n] of Point;
 	for(i := 0; i < n; i++)
@@ -238,13 +239,56 @@ clampscale(v: ref View, s: int): int
 		s = MINSCALE;
 	if(!v.flowing()){
 		m := maxdim(v);
-		if(m * s / 100 > MAXDIM)
+		if(by(m, s, 100) > MAXDIM)
 			s = MAXDIM * 100 / m;
 	}else if(s > MAXFLOW)
 		s = MAXFLOW;
 	if(s < 1)
 		s = 1;
 	return s;
+}
+
+# n * a / b without the product running past an int (a table of a
+# million rows is twenty million pixels tall, twice that zoomed); what
+# is itself past one is the largest
+by(n, a, b: int): int
+{
+	r := big n * big a / big b;
+	if(r > big 16r7FFFFFFF)
+		return 16r7FFFFFFF;
+	return int r;
+}
+
+scaled(p: Point, a, b: int): Point
+{
+	return Point(by(p.x, a, b), by(p.y, a, b));
+}
+
+# A place in a flowing document, y down sheet n, as the line of its text
+# set there and how far past where that line begins (its rows are
+# another height when it is set again); line 0 if the engine keeps none
+lineof(v: ref View, n, y: int): (int, int)
+{
+	if(!v.flowing())
+		return (0, y);
+	l := v.eng->lineat(v.h, n, by(y, 100, v.scale));
+	if(l <= 0)
+		return (0, y);
+	(s, ly) := v.eng->lineto(v.h, l);
+	d := y - by(ly, v.scale, 100);
+	if(s != n || d < 0 || d > v.r.dy())
+		return (0, y);
+	return (l, d);
+}
+
+placeof(v: ref View, n, line, into: int): int
+{
+	if(line > 0){
+		(s, y) := v.eng->lineto(v.h, line);
+		if(s >= 0 && s < len v.tops)
+			return v.tops[s] + by(y, v.scale, 100) + into;
+	}
+	return v.tops[n] + into;
 }
 
 # The scale a fit gives, for a view vw by vh
@@ -284,8 +328,8 @@ stack(v: ref View)
 	for(i := 0; i < n; i++){
 		sz := v.size(i);
 		v.tops[i] = y;
-		y += sz.y * v.scale / 100 + pad;
-		if((sw := sz.x * v.scale / 100) > w)
+		y += by(sz.y, v.scale, 100) + pad;
+		if((sw := by(sz.x, v.scale, 100)) > w)
 			w = sw;
 	}
 	v.colw = w + 2*pad;
@@ -323,11 +367,12 @@ View.layout(v: self ref View)
 	# rounding); the first layout keeps org as it was set (a document
 	# opened again where it was)
 	had := v.colh > 0 && len v.tops > 0;
-	at, into, oldscale: int;
+	at, into, oldscale, line: int;
 	if(had){
 		at = v.sheetat(v.org.y);
-		into = (v.org.y - v.tops[at]) * 100;
+		into = v.org.y - v.tops[at];
 		oldscale = v.scale;
+		(line, into) = lineof(v, at, into);
 	}
 	if(v.flowing()){
 		if(v.vw != v.r.dx() || v.vh != v.r.dy() || restyled(v)){
@@ -347,7 +392,7 @@ View.layout(v: self ref View)
 	v.vh = v.r.dy();
 	stack(v);
 	if(had && at < len v.tops && oldscale > 0)
-		v.org.y = v.tops[at] + into / oldscale * v.scale / 100;
+		v.org.y = placeof(v, at, line, by(into, v.scale, oldscale));
 }
 
 restyled(v: ref View): int
@@ -384,8 +429,8 @@ View.sheetrect(v: self ref View, n: int): Rect
 {
 	fr := v.r;
 	sz := v.size(n);
-	sw := sz.x * v.scale / 100;
-	sh := sz.y * v.scale / 100;
+	sw := by(sz.x, v.scale, 100);
+	sh := by(sz.y, v.scale, 100);
 	x := (v.colw - sw) / 2;
 	if(v.colw < fr.dx())
 		x += (fr.dx() - v.colw) / 2;
@@ -499,7 +544,7 @@ paintsheet(v: ref View, n: int, sr, fr: Rect)
 	}
 	if(!scalable && v.flowing()){
 		# zoomed: the part in view, at 100, scaled up
-		pr := Rect(vis.min.sub(sr.min).mul(100).div(v.scale), vis.max.sub(sr.min).mul(100).div(v.scale));
+		pr := Rect(scaled(vis.min.sub(sr.min), 100, v.scale), scaled(vis.max.sub(sr.min), 100, v.scale));
 		if(pr.dx() <= 0 || pr.dy() <= 0)
 			return;
 		im := dst.display.newimage(Rect((0, 0), (pr.dx(), pr.dy())), dst.chans, 0, Draw->White);
@@ -661,8 +706,9 @@ marks(v: ref View)
 		if(sr.min.y >= v.r.max.y)
 			break;
 		if(sr.max.y > v.r.min.y && isfound(v, n))
-			for(rl := v.foundon(n); rl != nil; rl = tl rl)
-				mark(v, n, hd rl, col);
+			rl := v.foundon(n);
+			for(i := 0; i < len rl; i++)
+				mark(v, n, rl[i], col);
 	}
 }
 
@@ -681,10 +727,42 @@ mark(v: ref View, n: int, r: Rect, col: ref Image)
 	if(n < 0 || n >= len v.sizes)
 		return;
 	sr := v.sheetrect(n);
-	s := v.scale;
+	# a search finds a million places in a table, a few of them in view
+	(nil, inview) := onview(v, n, r, sr).clip(v.r);
+	if(!inview)
+		return;
+	r = uncovered(v, n, r);
+	if(r.dx() <= 0 || r.dy() <= 0)
+		return;
+	v.dst.border(onview(v, n, r, sr), 2, col, Point(0, 0));
+}
+
+# Where r of sheet n, which is at sr, is on dst, with a pixel round it
+onview(v: ref View, n: int, r, sr: Rect): Rect
+{
 	r = turnrect(v, n, r);
-	rr := Rect(r.min.mul(s).div(100), r.max.mul(s).div(100)).addpt(sr.min).inset(-1);
-	v.dst.border(rr, 2, col, Point(0, 0));
+	return Rect(scaled(r.min, v.scale, 100), scaled(r.max, v.scale, 100)).addpt(sr.min).inset(-1);
+}
+
+# What of r is not under what the engine holds at the top and the left
+# of the view (a table's header and first column): what is drawn there
+# is from another place on the sheet
+uncovered(v: ref View, n: int, r: Rect): Rect
+{
+	(vn, o) := v.at(v.r.min);
+	if(vn != n)
+		return r;
+	p := Point(o.x + 1, o.y + 1);
+	if(r.min.x >= p.x)
+		p.x = r.min.x + 1;
+	(w, nil, nil) := v.eng->source(v.h, n, p);
+	if(w != nil && w.r.max.y <= o.y && r.min.y < o.y + w.r.dy() + 2)
+		r.min.y = o.y + w.r.dy() + 2;
+	p = Point(o.x + 1, r.min.y + 1);
+	(w, nil, nil) = v.eng->source(v.h, n, p);
+	if(w != nil && w.r.max.x <= o.x && r.min.x < o.x + w.r.max.x + 1)
+		r.min.x = o.x + w.r.max.x + 1;
+	return r;
 }
 
 # ---- painting, off the caller's thread ----
@@ -730,7 +808,7 @@ requestpaint(v: ref View)
 		if(m < 0 || m >= len v.sizes || cached(v, m, v.scale) != nil)
 			continue;
 		sz := v.size(m);
-		sz = Point(sz.x * v.scale / 100, sz.y * v.scale / 100);
+		sz = scaled(sz, v.scale, 100);
 		if(sz.x <= 0 || sz.y <= 0 || sz.x > MAXDIM || sz.y > MAXDIM)
 			continue;
 		v.painting = 1;
@@ -766,7 +844,7 @@ otherkept(l: list of ref Painted, n: int): int
 painter(v: ref View, gen: int, disp: ref Display, chans: Draw->Chans, eng: Docengine, h, n, scale, scalable: int, size: Point, rot: int)
 {
 	err: string;
-	sz := Point(size.x * scale / 100, size.y * scale / 100);
+	sz := scaled(size, scale, 100);
 	im: ref Image;
 	{
 		if(scalable){
@@ -1003,17 +1081,22 @@ View.zoom(v: self ref View, s: int)
 	v.scale = s;
 	v.fit = Fitnone;
 	v.word = nil;
-	if(v.flowing()){
-		frac := 0;
-		if(v.colh > 0)
-			frac = cy * 1000 / v.colh;
+	if(v.flowing() && len v.tops > 0){
+		was := v.colh;
+		at := v.sheetat(cy);
+		v.scale = old;
+		(line, into) := lineof(v, at, cy - v.tops[at]);
+		v.scale = s;
 		v.eng->restyle(v.h, setwidth(v));
 		measure(v);
 		stack(v);
-		v.org = Point(0, frac * v.colh / 1000);
+		if(line > 0 && at < len v.tops)
+			v.org = Point(0, placeof(v, at, line, by(into, s, old)));
+		else
+			v.org = Point(0, by(cy, v.colh, was));	# as far down as it was
 	}else{
 		stack(v);
-		v.org = Point(cx * s / old - v.r.dx() / 2, cy * s / old);
+		v.org = Point(by(cx, s, old) - v.r.dx() / 2, by(cy, s, old));
 	}
 }
 
@@ -1041,7 +1124,7 @@ View.at(v: self ref View, p: Point): (int, Point)
 	for(n := v.sheetat(v.org.y + p.y - v.r.min.y); n >= 0 && n < len v.sizes; n--){
 		sr := v.sheetrect(n);
 		if(p.in(sr))
-			return (n, unturn(v, n, p.sub(sr.min).mul(100).div(v.scale)));
+			return (n, unturn(v, n, scaled(p.sub(sr.min), 100, v.scale)));
 		if(sr.max.y < p.y)
 			break;
 	}
@@ -1060,8 +1143,8 @@ View.result(v: self ref View, res: string): ref Note
 	"show" =>
 		(nil, l) := sys->tokenize(rest, " ");
 		if(l != nil && tl l != nil){
-			y0 := int hd l * v.scale / 100;
-			y1 := int hd tl l * v.scale / 100;
+			y0 := by(int hd l, v.scale, 100);
+			y1 := by(int hd tl l, v.scale, 100);
 			h := v.r.dy();
 			if(len v.tops > 0)
 				(y0, y1) = (y0 + v.tops[0], y1 + v.tops[0]);
@@ -1082,6 +1165,11 @@ View.wordof(v: self ref View, n: int, p: Point): (string, Rect, int)
 {
 	if(v.h < 0)
 		return (nil, Rect((0, 0), (0, 0)), -1);
+	# an engine that knows what is at a point has no need to list
+	# every word (a table's cells may be a million)
+	(w, nil, nil) := v.eng->source(v.h, n, p);
+	if(w != nil)
+		return (w.text, w.r, -1);
 	runs := v.eng->runs(v.h, n);
 	for(i := 0; i < len runs; i++)
 		if(p.in(runs[i].r))
@@ -1124,11 +1212,21 @@ View.find(v: self ref View, s: string): string
 		return "no document";
 	v.found = nil;
 	v.findstr = nil;
+	v.foundat = 0;
 	if(s == nil)
 		return nil;
 	ls := lower(s);
 	f: list of int;
 	for(n := len v.sizes - 1; n >= 0; n--){
+		(ok, rs) := v.eng->find(v.h, n, ls);
+		if(ok){
+			if(len rs > 0){
+				f = n :: f;
+				v.foundrs = rs;
+				v.foundat = n + 1;
+			}
+			continue;
+		}
 		t := v.eng->sheettext(v.h, n);
 		if(t == nil){
 			# an engine without a sheet's text: its words
@@ -1145,8 +1243,8 @@ View.find(v: self ref View, s: string): string
 	v.findstr = ls;
 	n = hd f;
 	y := v.tops[n];
-	if((rl := v.foundon(n)) != nil)
-		y += turnrect(v, n, hd rl).min.y * v.scale / 100;
+	if(len (rl := v.foundon(n)) > 0)
+		y += by(turnrect(v, n, rl[0]).min.y, v.scale, 100);
 	h := v.r.dy();
 	if(y < v.org.y || y > v.org.y + h)
 		v.org.y = y - h / 3;
@@ -1155,10 +1253,23 @@ View.find(v: self ref View, s: string): string
 
 # Where on sheet n the search's string is: the words that have it (or a
 # phrase's first word), at scale 100
-View.foundon(v: self ref View, n: int): list of Rect
+View.foundon(v: self ref View, n: int): array of Rect
 {
 	if(v.h < 0 || v.findstr == nil)
 		return nil;
+	# asked at every draw: kept until the search or the document changes
+	if(v.foundat != n + 1){
+		v.foundrs = findon(v, n);
+		v.foundat = n + 1;
+	}
+	return v.foundrs;
+}
+
+findon(v: ref View, n: int): array of Rect
+{
+	(ok, rs) := v.eng->find(v.h, n, v.findstr);
+	if(ok)
+		return rs;
 	runs := v.eng->runs(v.h, n);
 	r: list of Rect;
 	for(i := len runs - 1; i >= 0; i--)
@@ -1171,7 +1282,10 @@ View.foundon(v: self ref View, n: int): list of Rect
 				if(contains(lower(runs[i].text), hd f))
 					r = runs[i].r :: r;
 	}
-	return r;
+	a := array[len r] of Rect;
+	for(i = 0; r != nil; r = tl r)
+		a[i++] = hd r;
+	return a;
 }
 
 # ---- commands ----

@@ -3,8 +3,10 @@ implement Rcmd;
 include "sys.m";
 include "draw.m";
 include "arg.m";
+include "string.m";
 include "keyring.m";
 include "security.m";
+include "lenddev.m";
 
 Rcmd: module
 {
@@ -64,13 +66,18 @@ init(nil: ref Draw->Context, argv: list of string)
 	addr := hd argv;
 	argv = tl argv;
 
-	args := "";
-	while(argv != nil){
-		args += " " + hd argv;
-		argv = tl argv;
+	# rstyxd(8) takes the line apart as quoted words.  One argument is a
+	# whole command line, as it stands; several are the words, quoted:
+	# "rm 'my file'" removed my and file.
+	args := "sh";
+	if(len argv == 1)
+		args = hd argv;
+	else if(argv != nil){
+		str := load String String->PATH;
+		if(str == nil)
+			badmodule(String->PATH);
+		args = str->quoted(argv);
 	}
-	if(args == "")
-		args = "sh";
 
 	kr: Keyring;
 	au: Auth;
@@ -81,13 +88,21 @@ init(nil: ref Draw->Context, argv: list of string)
 		au = load Auth Auth->PATH;
 		if(au == nil)
 			badmodule(Auth->PATH);
-		if (keyfile == nil)
-			keyfile = "/usr/" + user() + "/keyring/default";
+		if (keyfile == nil) {
+			kd := "/usr/" + user() + "/keyring/";
+			keyfile = kd + netmkaddr(addr, "tcp", "");
+			(n, nil) := sys->stat(keyfile);
+			if(n < 0)
+				keyfile = kd + "default";
+		}
 	}
 
 	(ok, c) := sys->dial(netmkaddr(addr, "tcp", "rstyx"), nil);
 	if(ok < 0)
 		error(sys->sprint("dial server failed: %r"));
+
+	if(c.cfd != nil)
+		sys->fprint(c.cfd, "keepalive");	# as mount(1) does: a machine that died says nothing
 
 	fd := c.dfd;
 	if (doauth) {
@@ -121,16 +136,19 @@ init(nil: ref Draw->Context, argv: list of string)
 	if(!legacy)
 		expectack(fd);
 
-	private := 0;
 	if(exportpath == nil){
+		# a console, and a screen if this one is free: lenddev(2)
 		if(sys->pctl(Sys->FORKNS, nil) < 0)
 			error(sys->sprint("cannot fork export namespace: %r"));
-		exportpath = mkexportroot();
-		private = 1;
+		lenddev := load Lenddev Lenddev->PATH;
+		if(lenddev == nil)
+			badmodule(Lenddev->PATH);
+		e: string;
+		(exportpath, e) = lenddev->mkroot();
+		if(e != nil)
+			error("cannot make the tree to export: "+e);
 	}
 	rc := sys->export(fd, exportpath, sys->EXPWAIT);
-	if(private)
-		rmexportroot(exportpath);
 	if(rc < 0) {
 		sys->fprint(stderr(), "rcmd: export: %r\n");
 		raise "fail:export failed";
@@ -142,41 +160,6 @@ expectack(fd: ref Sys->FD)
 	b := array[len Rstyx2ok] of byte;
 	if(sys->readn(fd, b, len b) != len b || string b != Rstyx2ok)
 		error("server rejected request before export");
-}
-
-mkexportroot(): string
-{
-	base := "/tmp/rcmd-export-" + string sys->pctl(0, nil) + "-" + string sys->millisec();
-	root := base;
-	for(i := 0; i < 10; i++){
-		if(i > 0)
-			root = base + "-" + string i;
-		fd := sys->create(root, Sys->OREAD, Sys->DMDIR|8r700);
-		if(fd == nil)
-			continue;
-		fd = nil;
-		fd = sys->create(root + "/dev", Sys->OREAD, Sys->DMDIR|8r700);
-		if(fd == nil){
-			sys->remove(root);
-			continue;
-		}
-		fd = nil;
-		if(sys->bind("/dev", root + "/dev", Sys->MREPL) < 0){
-			sys->remove(root + "/dev");
-			sys->remove(root);
-			continue;
-		}
-		return root;
-	}
-	error(sys->sprint("cannot make private export root: %r"));
-	return nil;
-}
-
-rmexportroot(root: string)
-{
-	sys->unmount(nil, root + "/dev");
-	sys->remove(root + "/dev");
-	sys->remove(root);
 }
 
 user(): string

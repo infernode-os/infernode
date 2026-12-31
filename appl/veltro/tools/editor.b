@@ -275,7 +275,14 @@ doopen(path: string): string
 		text = nt;
 	}
 	fd = nil;
-	r := writebytes(sys->sprint("%s/1/body", EDIT_ROOT), text);
+	# the editor refuses new with changes unsaved, as it does open: the
+	# text would have replaced what the user had typed
+	r := writectl(sys->sprint("%s/ctl", EDIT_ROOT), "new");
+	if(contains(r, "unsaved changes"))
+		return "error: not opened: " + Unsaved + "opening another file to the user";
+	if(r != "ok")
+		return r;
+	r = writebytes(sys->sprint("%s/1/body", EDIT_ROOT), text);
 	if(r != "ok")
 		return r;
 	r = writectl(sys->sprint("%s/1/ctl", EDIT_ROOT), "remote " + path);
@@ -358,10 +365,12 @@ doclose(): string
 	if(contains(r, "hungup"))
 		return "ok";	# it went before it answered
 	if(contains(r, "unsaved changes"))
-		return "error: the document has unsaved changes: save it first " +
-			"(save, after name <path> if it has no name), or leave closing it to the user";
+		return "error: " + Unsaved + "closing it to the user";
 	return r;
 }
+
+Unsaved: con "the document has unsaved changes: save it first " +
+	"(save, after name <path> if it has no name), or leave ";
 
 dostatus(): string
 {

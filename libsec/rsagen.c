@@ -1,10 +1,12 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 
 RSApriv*
 rsagen(int nlen, int elen, int rounds)
 {
+	DITON;
 	mpint *p, *q, *e, *d, *phi, *n, *t1, *t2, *kp, *kq, *c2;
 	RSApriv *rsa;
 

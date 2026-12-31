@@ -28,9 +28,10 @@ fi
 mkdir -p "$ROOT/tmp"
 rm -f "$ROOT"/tmp/page-*.bit "$ROOT"/tmp/page-plumbed
 LOG=$(mktemp)
-trap 'rm -f "$LOG" "$ROOT"/tmp/page-*.bit "$ROOT"/tmp/page-plumbed "$ROOT"/tmp/page-plumbing' EXIT
+trap 'rm -f "$LOG" "$ROOT"/tmp/page-*.bit "$ROOT"/tmp/page-plumbed "$ROOT"/tmp/page-plumbing "$ROOT"/tmp/page-stream.mmd' EXIT
+{ printf "flowchart LR\n%%%% "; head -c 1000000 /dev/zero | tr "\0" x; printf "\n  A --> B\n"; } >"$ROOT/tmp/page-stream.mmd"
 cd "$ROOT"
-SDL_VIDEODRIVER=dummy with_timeout 240 "$EMU" -c1 -pheap=512m -pimage=512m -g1000x800 -r"$ROOT" \
+SDL_VIDEODRIVER=dummy with_timeout 260 "$EMU" -c1 -pheap=512m -pimage=512m -g1000x800 -r"$ROOT" \
 	/dis/sh.dis -c "wm/wm sh /tests/page/drive.sh" </dev/null >"$LOG" 2>&1 || true
 
 failed=0
@@ -46,7 +47,7 @@ size() {
 width() { size "$1" | cut -d' ' -f1; }
 height() { size "$1" | cut -d' ' -f2; }
 
-for n in 1 n p end home g2 fw fp zin zout r rl l wheel drag space menu pages two-n3 two-p two-end stdin md html link-1 link-2 link-dest link-named link-uri; do
+for n in 1 n p end home g2 fw fp zin zout r rl l wheel drag space menu pages two-n3 two-p two-end stdin stream md html link-1 link-2 link-dest link-named link-uri; do
 	[ -s "$(img $n)" ] || bad "no image written at step $n"
 done
 [ $failed = 0 ] || { sed -n '/^R /!p' "$LOG" | head -20; exit 1; }
@@ -104,7 +105,8 @@ else
 	bad "a link to a URI was not plumbed (got: $(cat "$ROOT/tmp/page-plumbed" 2>/dev/null | tr -d '\0' | head -c 200))"
 fi
 
-for t in md html; do
+# stream: a line of a megabyte (each byte copied the line: minutes)
+for t in md html stream; do
 	if [ "$(width $t)" -gt 300 ] && [ "$(height $t)" -gt 20 ] && ! same $t 1; then
 		ok "$t shown: $(size $t)"
 	else

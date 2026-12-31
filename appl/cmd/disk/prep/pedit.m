@@ -42,7 +42,7 @@ Pedit: module
 
 		mk:	fn(unit: string): ref Edit;
 		getline:	fn(e: self ref Edit): string;
-		runcmd:	fn(e: self ref Edit, c: string);
+		runcmd:	fn(e: self ref Edit, c: string): string;
 		findpart:	fn(e: self ref Edit, n: string): ref Part;
 		addpart:	fn(e: self ref Edit, p: ref Part): string;
 		delpart:	fn(e: self ref Edit, p: ref Part): string;

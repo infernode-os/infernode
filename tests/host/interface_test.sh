@@ -61,6 +61,10 @@ boot() {
 	name=$1
 	vars=$2
 	geom=${3:-${W}x$H}
+	# the user's home in this $HOME, there before the boot: else /usr/$user
+	# is the tree's when an earlier run left one there, and the interface
+	# kept in it by one boot was chosen at the next run's first
+	mkdir -p "$ROOT/$T/${home:-home}/.infernode/usr/$(id -un)/lib"
 	SDL_VIDEODRIVER=dummy HOME="$ROOT/$T/${home:-home}" with_timeout 150 "$EMU" -c1 \
 		-pheap=512m -pmain=512m -pimage=512m -g$geom -r"$ROOT" \
 		/dis/sh.dis -l -c "$vars run /lib/lucifer/boot.sh & bind -c /$T /tmp; run /tests/logon/interface.sh" \
@@ -141,7 +145,7 @@ for t in $themes; do
 done
 home=home
 boot again 'phase=again;'
-cp "$ROOT/$T/home/.infernode/usr/inferno/lib/interface" "$ROOT/$T/kept" 2>/dev/null || :
+cp "$ROOT/$T/home/.infernode/usr/$(id -un)/lib/interface" "$ROOT/$T/kept" 2>/dev/null || :
 boot skip 'phase=which; skiplogon=1;'
 boot override 'phase=which; skiplogon=1; interface=Desktop;'
 boot phone 'phase=which; skiplogon=1; interface=Desktop; infmobile=1;'
@@ -264,7 +268,7 @@ PY
 has pick 'boot: interface Desktop'; check $? 'skipped at the screen, the boot starts the interface chosen'
 has pick '^R windows 1$'; check $? 'the Desktop is wm/wm with a shell window'
 has pick '^R windows 2$'; check $? 'a file plumbed on the Desktop opens in a window of its own'
-[ "$(cat "$ROOT/$T/kept" 2>/dev/null)" = Desktop ]; check $? 'the choice is kept in the user'"'"'s /usr/inferno/lib/interface'
+[ "$(cat "$ROOT/$T/kept" 2>/dev/null)" = Desktop ]; check $? 'the choice is kept in lib/interface of the user'"'"'s home'
 has skip '^R started Assistant$'; check $? 'with $skiplogon the boot starts Assistant, whatever was chosen'
 has override '^R started Desktop$'; check $? '$interface starts the interface it names'
 has phone '^R started Desktop$'; check $? 'a phone ($infmobile) asked for the Desktop starts it (its keyboard and mouse attached, the phone the screen)'

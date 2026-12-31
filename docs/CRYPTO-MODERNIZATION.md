@@ -318,11 +318,24 @@ scalar multiplication, so a handshake no longer pays for two it rarely uses.
 P-256 and P-384 themselves (`libsec/ecc.c`, under keyring's `p256_*` and
 `p384_*`) are constant time with respect to secret scalars: Montgomery
 arithmetic on 64-bit limbs (no libmp), complete projective formulas
-(Renes–Costello–Batina 2016, a = -3), a fixed 4-bit window read by masked
-scans, Fermat inversion. A key generation takes about 0.3 ms (P-256) and
+(Renes–Costello–Batina 2016, a = -3), a fixed 4-bit window of odd digits
+(-15 to 15, none of them 0: a Cortex-A53 multiplies by 0 faster) read by
+masked scans, Fermat inversion. A key generation takes about 0.3 ms (P-256) and
 0.9 ms (P-384), where the libmp version took 11 and 27.
 `tests/host/ecc_test.sh` checks known answers from OpenSSL and, under
 valgrind, that no branch or address depends on a secret.
+
+No branch and no address that depends on a secret is as far as C goes. An
+ARMv8.4 core may still take longer over some operands than others unless
+PSTATE.DIT is set (Apple's M1 and later have it; the Raspberry Pis and the
+Jetson Orin do not). The functions of libsec, libmp and Ed25519 that are
+given a secret set it as they begin and put it back as they return (`DITON`,
+`include/dit.h`): about 30 ns a call, so nothing on a record of 32K and up to
+a fifth of the speed on 64-byte ones (SHA-256 313 to 247 MB/s on an M4). It is
+not left on for whole threads because compiled Limbo runs a third slower
+under it there. The native kernels set it on each core at start. x86-64's
+equivalent (DOITM) only the host's kernel can set.
+`tests/host/dit_test.sh` keeps the list of functions.
 
 secp256k1 (`libsec/secp256k1.c`, keyring's `secp256k1_*`: Ethereum keys and
 transaction signatures) is built the same way for its p and n, with the
@@ -604,8 +617,8 @@ Under it:
   to known answers (RFC 6979's own for P-256 and P-384) and to valgrind.
   Ed25519 (`libkeyring/ed25519alg.c`) multiplies the base point by the
   secret scalar and by a signature's nonce four bits at a time, always
-  adding one of sixteen multiples chosen by a mask (it was
-  double-and-add, an addition for each set bit), and makes S = (r + ha)
+  adding or taking away one of eight odd multiples chosen by a mask (it
+  was double-and-add, an addition for each set bit), and makes S = (r + ha)
   mod L in fixed limbs (it was `libmp`'s multiplication and division);
   `tests/host/ed25519_test.sh` holds the signatures to the same bytes,
   the scalar arithmetic to `libmp`'s, and both to valgrind.
@@ -698,10 +711,10 @@ version 5; an old end is told which version is spoken.
 What is kept made from a password was made with SHA-256: an account's
 secret in keyfs (its SHA-256, one hash and unsalted), secstore's
 verifier and its files' keys (a root of HMAC-SHA256), a second factor's
-slot keys, factotum's key file and httpd's password lines. Each is now
+slot keys and httpd's password lines. Each is now
 made with SHA-384: an account's secret is PBKDF2-HMAC-SHA-384 salted by
 its name (keys(6)); secstore version 6 has a root of PBKDF2-HMAC-SHA-384,
-its files SGCM3, its slots under HMAC-SHA-384; factotum's key file FKEY2;
+its files SGCM3, its slots under HMAC-SHA-384;
 httpd's lines `pbkdf2-sha384`. A secret in the old form is moved the
 next time its owner gives the password, by the program that has it then
 (a login, logon, factotum, a second factor's unlock), never sooner.

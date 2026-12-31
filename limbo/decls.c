@@ -48,10 +48,10 @@ int storespace[Dend] =
 	/* Dwundef */	0,
 };
 
-static	Decl	*scopes[MaxScope];
-static	Decl	*tails[MaxScope];
-static	Node *scopenode[MaxScope];
-static	uchar scopekind[MaxScope];
+static	Decl	*scopes[MaxScope+1];
+static	Decl	*tails[MaxScope+1];
+static	Node *scopenode[MaxScope+1];
+static	uchar scopekind[MaxScope+1];
 
 static	void	freeloc(Decl*);
 
@@ -1336,6 +1336,8 @@ shareloc(Decl *d)
 		if(dd->store != Dlocal || dd->nid != 1 || dd->link != nil || dd->tref != 0)
 			continue;
 		tt = dd->ty;
+		if(tt == nil)		/* its declaration was in error */
+			continue;
 		if(t->size != tt->size || t->align != tt->align)
 			continue;
 		z = tzero(t)+tzero(tt);

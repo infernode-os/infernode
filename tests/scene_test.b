@@ -369,6 +369,71 @@ testLayers(t: ref T)
 	}
 }
 
+# Zoomed in on one end of a shape, its other end is millions of pixels
+# off: Draw refused the path ("path coordinate out of range") and
+# wm/scene went.  What is seen of it is drawn, and where it should be.
+testFarOff(t: ref T)
+{
+	needdisplay(t);
+	r := Rect((0, 0), (400, 300));
+	im := display.newimage(r, Draw->RGB24, 0, Draw->Black);
+	scene->init(display, nil);
+
+	shapes := array[] of {
+		# a shape, and a pixel on it: from the middle, 3 right for 1 up
+		("feat a type=polyline points='0,0 30000,10000' color=ff0000 width=3", Point(350, 100)),
+		("feat a type=polyline points='-30000,-10000 30000,10000' color=ff0000 width=3", Point(50, 200)),
+		("feat a type=polygon points='-9000,-9000 9000,-9000 0,30000' fill=ff0000", Point(10, 10)),
+		("feat a type=circle points='30000,0' radius=30000 color=ff0000 width=3", Point(200, 20)),
+		("feat a type=circle points='30000,0' radius=30001 fill=ff0000", Point(390, 290)),
+	};
+	for(i := 0; i < len shapes; i++) {
+		(rec, p) := shapes[i];
+		m := Model.new();
+		t.assertseq(m.apply("meta frame=xy"), nil, "frame");
+		t.assertseq(m.apply(rec), nil, rec);
+		c := Cam.new(r);
+		c.zoom = 10.0;
+		scene->render(im, m, c, nil, 0, nil);
+		(red, green, blue) := pixel(im, p);
+		t.assert(red > 200 && blue < 60, sys->sprint("%s: at %d,%d: %d %d %d",
+			rec, p.x, p.y, red, green, blue));
+	}
+
+	# 60 million pixels of dashes: those in view, not each one
+	m := Model.new();
+	m.apply("meta frame=xy");
+	m.apply("feat a type=polyline points='-30000,0 30000,0' dash=1");
+	c := Cam.new(r);
+	c.zoom = 10.0;
+	t0 := sys->millisec();
+	scene->render(im, m, c, nil, 0, nil);
+	ms := sys->millisec() - t0;
+	t.assert(ms < 2000, sys->sprint("a long dashed line drawn in %d ms", ms));
+}
+
+# Infinity and NaN are nowhere: a grid with one for its extent was never
+# finished.
+testNoNumbers(t: ref T)
+{
+	needdisplay(t);
+	r := Rect((0, 0), (400, 300));
+	im := display.newimage(r, Draw->RGB24, 0, Draw->Black);
+	scene->init(display, Font.open(display, "*default*"));
+	m := Model.new();
+	m.apply("meta frame=xy");
+	m.apply("ent a x=Infinity y=1");
+	m.apply("ent b x=NaN y=1");
+	m.apply("feat c points='1,1 Infinity,2 NaN,3'");
+	(ok, a0, b0, a1, b1) := m.extent();
+	t.assert(ok && a0 == 1.0 && b0 == 1.0 && a1 == 1.0 && b1 == 1.0, "the extent of what is somewhere");
+	c := Cam.new(r);
+	c.parse("center NaN Infinity zoom -Infinity");
+	t.assert(c.ca == 0.0 && c.cb == 0.0 && c.zoom == 2.0, "a view that is none is not taken");
+	c.parse("zoom -99999");
+	scene->render(im, m, c, nil, Scene->RGRID | Scene->RHUD, nil);
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -400,6 +465,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Render", testRender);
 	run("AA", testAA);
 	run("Layers", testLayers);
+	run("FarOff", testFarOff);
+	run("NoNumbers", testNoNumbers);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

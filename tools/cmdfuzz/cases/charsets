@@ -7,3 +7,10 @@ status	ok
 run	"tcs -f euc-jp"
 in	b"\xff\xff\xa1\x00\x8f\xb0\x00a"
 status	ok
+# a table that gave the capital for the small letter, and two with characters left out
+run	"tcs -f iso-8859-10 a; tcs -t iso-8859-10 u | tcs -f iso-8859-10; tcs -f ibm866 b; tcs -f windows-1251 c"
+file a	b'\xa9\xb9\n'
+file u	"Đđ\n"
+file b	b'\xc9\xcd\xbb\xf3\xf5\n'
+file c	b'5\x88\n'
+out	"Đđ\nĐđ\n╔═╗єї\n5€\n"

@@ -63,7 +63,7 @@ f view.a | sed -n 1p | grep -q '^center -33\.856[0-9]* 151\.214000$' &&
 	pass "view: the width given, following" || fail "view: '$(f view.a | tr '\n' '|')'"
 [ "$(f marks.a)" = "-33.856800 151.215300 Opera House" ] && pass "marks: the map file's" ||
 	fail "marks: '$(f marks.a)'"
-has err.center "no such place" && has err.width "usage: width" && has err.bogus "unknown command bogus" &&
+has err.center "no such place" && has err.width "usage: width" && has err.wide "usage: width" && has err.bogus "unknown command bogus" &&
 	has err.unmark "no mark nosuch" && has err.follow "usage: follow" && has err.units "usage: units" &&
 	pass "bad commands refused, with the reason" ||
 	fail "errors: '$(f err.center)' '$(f err.width)' '$(f err.bogus)' '$(f err.unmark)' '$(f err.follow)'"

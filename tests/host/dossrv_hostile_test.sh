@@ -22,7 +22,8 @@
 #   - a directory whose chain of clusters comes round to itself, all of
 #     its entries deleted: listed, and not for ever.
 #
-# Then a card that is a FAT is still read. Exit 77 = emu or python3
+# Then a card that is a FAT is still read, and one that takes no more
+# writes has what could not be written reported. Exit 77 = emu or python3
 # missing.
 
 . "$(dirname "$0")/common.sh"
@@ -287,6 +288,26 @@ if grep -q 'fat32 works in the hosted emu' "$DIR/good.out" 2>/dev/null && [ "$(c
     ok "a card that is a FAT is read and written"
 else
     bad "the good card: '$(cat "$DIR/good.out" 2>/dev/null)' '$(cat "$DIR/new.out" 2>/dev/null)'"
+fi
+# A card that takes no more writes: here no file may grow or be written
+# (ulimit -f 0), and what is printed goes through a pipe.  What was to be
+# written was dropped, nothing said so, and rm and mv were told it was done.
+cat > "$DIR/lost.sh" <<EOF
+load std
+cd $GDIR
+dossrv -f good.img -m m_good
+if {rm m_good/HELLO32.TXT} {echo rm-done} {echo rm-failed}
+unmount m_good
+dossrv -f good.img -m m_good
+if {mv m_good/HELLO32.TXT m_good/other} {echo mv-done} {echo mv-failed}
+echo halt > '#c/sysctl'
+EOF
+(trap '' XFSZ; ulimit -f 0
+    with_timeout 20 "$EMU" -c1 -r"$ROOT" /dis/sh.dis "$GDIR/lost.sh" </dev/null 2>&1) | cat > "$OUT.lost"
+if grep -q rm-failed "$OUT.lost" && grep -q mv-failed "$OUT.lost" && grep -q 'write error at sector' "$OUT.lost"; then
+    ok "a card that takes no more writes: rm and mv fail, and dossrv says why"
+else
+    bad "a card that takes no more writes: $(tr '\n' ' ' < "$OUT.lost")"
 fi
 if [ $rc -ne 0 ]; then
     echo "--- session ---"

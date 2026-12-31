@@ -1,0 +1,11 @@
+<!DOCTYPE html><html dir=rtl><title>loading</title>
+<style>body { margin: 0 } #w { width: 3000px; height: 20px; background: green }</style><div id=w></div>
+<script>
+onload = () => {
+	const out = [];
+	scrollTo(-200, 0); out.push(Math.round(scrollX));
+	scrollTo(50, 0); out.push(Math.round(scrollX));
+	scrollTo(-99999, 0); out.push(Math.round(scrollX) === innerWidth - 3000);
+	document.title = out.join() + ' done';
+};
+</script>

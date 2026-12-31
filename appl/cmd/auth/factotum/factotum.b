@@ -59,25 +59,6 @@ keymanc: chan of (list of ref Attr, int, chan of (list of ref Key, string));
 allkeys: array of ref Key;
 
 # Persistence
-#
-# The key file: magic, nonce, AES-256-GCM of the keys (the magic its
-# associated data), tag.  FKEY2's key is PBKDF2 with HMAC-SHA-384 of the
-# password, salted with "factotum keyfile 2", a zero byte and the user's
-# name, 200000 iterations, its first 32 bytes; FKEY1's was 10000 rounds
-# of HMAC-SHA256 under a salt fixed for everyone, which is not CNSA 2.0's
-# hash.  An FKEY1 file is read, and written again as FKEY2 at once.
-#
-KEYFILE_MAGIC: con "FKEY2\n";
-KEYFILE_MAGIC1: con "FKEY1\n";
-KEYFILE_KDF_ROUNDS: con 10000;
-KEYFILE_ITER: con 200000;
-AES_GCM_NONCE_LEN: con 12;
-AES_GCM_TAG_LEN: con 16;
-
-keyfilepath: string;
-keyfilepass: array of byte;	# derived key, not raw password (FKEY2's)
-keyfilepass1: array of byte;	# FKEY1's, until an FKEY1 file has been read and written again
-Maxkeyfile: con 16*1024*1024;	# the most a key file may be
 dirtyc: chan of int;		# signal dirty state to persist thread
 syncc: chan of chan of string;	# request sync, reply with persistence error
 
@@ -111,17 +92,14 @@ init(nil: ref Draw->Context, args: list of string)
 
 	svcname := "#sfactotum";
 	mntpt := "/mnt/factotum";
-	keyfilepassarg: string;
 	secstorepassarg: string;
 	arg := load Arg Arg->PATH;
 	if(arg != nil){
 		arg->init(args);
-		arg->setusage("auth/factotum [-d] [-f keyfile] [-p password] [-S addr] [-P secpass] [-u user] [-m /mnt/factotum] [-s factotum]");
+		arg->setusage("auth/factotum [-d] [-S addr] [-P secpass] [-u user] [-m /mnt/factotum] [-s factotum]");
 		while((o := arg->opt()) != 0)
 			case o {
 			'd' =>	debug++;
-			'f' =>	keyfilepath = arg->earg();
-			'p' =>	keyfilepassarg = arg->earg();
 			'S' =>	secstoreaddr = arg->earg();
 			'P' =>	secstorepassarg = arg->earg();
 			'u' =>	secstoreuser = arg->earg();
@@ -135,7 +113,6 @@ init(nil: ref Draw->Context, args: list of string)
 		arg = nil;
 	}
 
-	# -S (secstore) takes precedence over -f (local keyfile)
 	if(secstoreaddr != nil){
 		kr = load Keyring Keyring->PATH;
 		if(kr == nil)
@@ -152,17 +129,6 @@ init(nil: ref Draw->Context, args: list of string)
 		if(secstorepassarg != nil){
 			setsecstorekeys(secstorepassarg, nil);
 			secstorepassarg = nil;
-		}
-	} else if(keyfilepath != nil){
-		kr = load Keyring Keyring->PATH;
-		if(kr == nil)
-			err("cannot load Keyring");
-		random = load Random Random->PATH;
-		if(random == nil)
-			err("cannot load Random");
-		if(keyfilepassarg != nil){
-			setkeyfilepass(keyfilepassarg);
-			keyfilepassarg = nil;
 		}
 	}
 	sys->unmount(nil, mntpt);
@@ -272,7 +238,7 @@ factotumsrv()
 	donec := chan of ref Fid;
 	keysc = chan[1] of (string, array of byte);
 
-	# Load keys from secstore or encrypted keyfile
+	# Load keys from secstore
 	if(secstoreaddr != nil){
 		dirtyc = chan[1] of int;	# one change is always remembered, whatever persist is doing
 		syncc = chan of chan of string;
@@ -287,13 +253,6 @@ factotumsrv()
 			nosave = "the keys in secstore could not be read when factotum started (" + e + ")";
 			sys->fprint(sys->fildes(2), "factotum: secstore: %s; nothing will be saved there\n", e);
 		}
-		spawn persist();
-	} else if(keyfilepath != nil){
-		dirtyc = chan[1] of int;	# one change is always remembered, whatever persist is doing
-		syncc = chan of chan of string;
-		e := loadkeyfile(keyfilepath);
-		if(e != nil && debug)
-			sys->fprint(sys->fildes(2), "factotum: keyfile: %s\n", e);
 		spawn persist();
 	}
 #	keyc := chan of (list of ref Attr, chan of (ref Key, string));
@@ -1527,336 +1486,10 @@ netmkaddr(addr, net, svc: string): string
 	return sys->sprint("%s!%s", addr, svc);
 }
 
-# ── Keyfile persistence ──────────────────────────────────────
-
-# both keys a key file's password gives: FKEY2's, and FKEY1's for a
-# file not yet written again
-setkeyfilepass(password: string)
-{
-	keyfilepass = derivekey2(password, user());
-	keyfilepass1 = derivekey(password);
-}
-
-# FKEY2's key (see KEYFILE_MAGIC)
-derivekey2(password, owner: string): array of byte
-{
-	pass := array of byte password;
-	label := array of byte "factotum keyfile 2";
-	o := array of byte owner;
-	u := array[len label + 1 + len o + 4] of byte;
-	u[0:] = label;
-	u[len label] = byte 0;
-	u[len label+1:] = o;
-	u[len u-4:] = array[] of {byte 0, byte 0, byte 0, byte 1};
-	t := array[Keyring->SHA384dlen] of byte;
-	kr->hmac_sha384(u, len u, pass, t, nil);
-	u = array[Keyring->SHA384dlen] of byte;
-	u[0:] = t;
-	v := array[Keyring->SHA384dlen] of byte;
-	for(i := 1; i < KEYFILE_ITER; i++){
-		kr->hmac_sha384(u, len u, pass, v, nil);
-		for(j := 0; j < len t; j++)
-			t[j] ^= v[j];
-		(u, v) = (v, u);
-	}
-	key := array[32] of byte;
-	key[0:] = t[0:32];
-	for(i = 0; i < len t; i++){
-		t[i] = byte 0;
-		u[i] = byte 0;
-		v[i] = byte 0;
-	}
-	for(i = 0; i < len pass; i++)
-		pass[i] = byte 0;
-	return key;
-}
-
-#
-# FKEY1's key: a 32-byte AES-256 key from a password by iterated HMAC-SHA256.
-#
-derivekey(password: string): array of byte
-{
-	pass := array of byte password;
-	salt := array of byte "factotum keyfile";
-	key := array[Keyring->SHA256dlen] of byte;
-
-	# First round: HMAC-SHA256(salt, password)
-	kr->hmac_sha256(salt, len salt, pass, key, nil);
-
-	# Iterate
-	for(i := 1; i < KEYFILE_KDF_ROUNDS; i++){
-		prev := array[Keyring->SHA256dlen] of byte;
-		prev[0:] = key;
-		kr->hmac_sha256(prev, len prev, pass, key, nil);
-	}
-
-	# Zero the password bytes
-	for(i = 0; i < len pass; i++)
-		pass[i] = byte 0;
-	return key;
-}
-
-#
-# Generate cryptographically random bytes using the host CSPRNG.
-#
-# nil, with the error string set, when there are none: it raised, in
-# the thread that saves, which ended it; a sync was then never
-# answered, and the serving loop, waiting for the answer, stopped.
-cryptorand(n: int): array of byte
-{
-	buf := array[n] of byte;
-	fd := sys->open("/dev/random", Sys->OREAD);
-	if(fd == nil){
-		sys->werrstr(sys->sprint("can't open /dev/random: %r"));
-		return nil;
-	}
-	if(sys->readn(fd, buf, n) != n){
-		sys->werrstr(sys->sprint("can't read /dev/random: %r"));
-		return nil;
-	}
-	return buf;
-}
-
-#
-# Load keys from an encrypted keyfile.
-# Prompts for password via stdout/stderr if keyfilepass is nil.
-# Returns nil on success, error string on failure.
-#
-loadkeyfile(path: string): string
-{
-	fd := sys->open(path, Sys->OREAD);
-	if(fd == nil)
-		return "keyfile does not exist (new installation)";
-
-	# Read the whole file. It was read into 64K and no more, though
-	# written at any length: seven post-quantum signing keys are more,
-	# and then the file did not decrypt, the agent started with no
-	# keys, and saved none after.
-	buf := array[65536] of byte;
-	total := 0;
-	for(;;){
-		if(total == len buf){
-			if(len buf >= Maxkeyfile)
-				return "keyfile too large";
-			nbuf := array[2 * len buf] of byte;
-			nbuf[0:] = buf;
-			buf = nbuf;
-		}
-		n := sys->read(fd, buf[total:], len buf - total);
-		if(n <= 0)
-			break;
-		total += n;
-	}
-	if(total == 0)
-		return "empty keyfile";
-
-	data := buf[0:total];
-
-	# Check magic header: FKEY2, or FKEY1 to be written again
-	magic := array of byte KEYFILE_MAGIC;
-	if(total < len magic)
-		return "keyfile too short";
-	old := 0;
-	i: int;
-	for(i = 0; i < len magic; i++)
-		if(data[i] != magic[i])
-			break;
-	if(i < len magic){
-		magic = array of byte KEYFILE_MAGIC1;
-		for(i = 0; i < len magic; i++)
-			if(data[i] != magic[i])
-				return "bad keyfile header";
-		old = 1;
-	}
-
-	# Prompt for password if we don't have one yet
-	if(keyfilepass == nil){
-		pass := promptpassword("keyfile password: ");
-		if(pass == nil)
-			return "no password provided";
-		setkeyfilepass(pass);
-		# Zero the password string
-		pass = nil;
-	}
-	key := keyfilepass;
-	if(old)
-		key = keyfilepass1;
-	if(key == nil)
-		return "an FKEY1 key file, and no key for it";
-
-	# Extract nonce and ciphertext
-	off := len magic;
-	if(total - off < AES_GCM_NONCE_LEN + AES_GCM_TAG_LEN)
-		return "keyfile too short for nonce+tag";
-
-	nonce := data[off:off+AES_GCM_NONCE_LEN];
-	off += AES_GCM_NONCE_LEN;
-	ciphertext := data[off:total-AES_GCM_TAG_LEN];
-	tag := data[total-AES_GCM_TAG_LEN:total];
-
-	# Decrypt with AES-GCM
-	state := kr->aesgcmsetup(key, nonce);
-	if(state == nil)
-		return "AES-GCM setup failed";
-	plaintext := kr->aesgcmdecrypt(state, ciphertext, magic, tag);
-	if(plaintext == nil){
-		keyfilepass = nil;
-		keyfilepass1 = nil;
-		return "decryption failed (wrong password?)";
-	}
-
-	# Parse key lines and add to allkeys
-	s := string plaintext;
-	# Zero plaintext
-	for(i = 0; i < len plaintext; i++)
-		plaintext[i] = byte 0;
-
-	while(len s > 0){
-		eol := len s;
-		for(j := 0; j < len s; j++)
-			if(s[j] == '\n'){
-				eol = j;
-				break;
-			}
-		line := s[0:eol];
-		if(eol < len s)
-			s = s[eol+1:];
-		else
-			s = "";
-		if(len line == 0)
-			continue;
-		# Strip "key " prefix if present
-		if(len line > 4 && line[0:4] == "key ")
-			line = line[4:];
-		k := Key.mk(parseline(line));
-		if(k != nil)
-			allkeys = addkey(allkeys, k);
-	}
-
-	if(debug)
-		sys->fprint(sys->fildes(2), "factotum: loaded %d keys from %s\n",
-			len allkeys, path);
-	# an FKEY1 file is written again as FKEY2 now (savekeyfile writes
-	# beside and renames); until that works the old key is kept
-	if(old){
-		if((e := savekeyfile(path)) != nil)
-			sys->fprint(sys->fildes(2), "factotum: %s not written again as FKEY2: %s\n", path, e);
-		else{
-			for(i = 0; i < len keyfilepass1; i++)
-				keyfilepass1[i] = byte 0;
-			keyfilepass1 = nil;
-			sys->fprint(sys->fildes(2), "factotum: %s written again as FKEY2\n", path);
-		}
-	}
-	return nil;
-}
-
-#
-# Save all keys to an encrypted keyfile.
-# Returns nil on success, error string on failure.
-#
-savekeyfile(path: string): string
-{
-	if(keyfilepass == nil)
-		return "no keyfile password";
-
-	# Serialize all keys
-	# each slot is read once: the serving thread empties them (delkey)
-	# while this one saves, and a slot found full and then empty was a
-	# nil dereference that ended this thread, and with it every sync
-	s := "";
-	keys := allkeys;
-	for(i := 0; i < len keys; i++)
-		if((k := keys[i]) != nil && saveable(k))
-			s += k.text() + "\n";
-
-	plaintext := array of byte s;
-
-	# Generate random nonce using host CSPRNG
-	nonce := cryptorand(AES_GCM_NONCE_LEN);
-	if(nonce == nil){
-		why := sys->sprint("%r");
-		for(j := 0; j < len plaintext; j++)
-			plaintext[j] = byte 0;
-		return "no nonce: " + why;
-	}
-
-	# Encrypt with AES-GCM
-	magic := array of byte KEYFILE_MAGIC;
-	state := kr->aesgcmsetup(keyfilepass, nonce);
-	if(state == nil){
-		for(j := 0; j < len plaintext; j++)
-			plaintext[j] = byte 0;
-		return "AES-GCM setup failed";
-	}
-	(ciphertext, tag) := kr->aesgcmencrypt(state, plaintext, magic);
-
-	# Zero plaintext
-	for(j := 0; j < len plaintext; j++)
-		plaintext[j] = byte 0;
-
-	if(ciphertext == nil || tag == nil)
-		return "AES-GCM encryption failed";
-
-	# Write atomically: magic + nonce + ciphertext + tag
-	tmppath := path + ".tmp";
-	fd := sys->create(tmppath, Sys->OWRITE, 8r600);
-	if(fd == nil)
-		return sys->sprint("cannot create %s: %r", tmppath);
-
-	# Build output buffer
-	outlen := len magic + AES_GCM_NONCE_LEN + len ciphertext + len tag;
-	out := array[outlen] of byte;
-	off := 0;
-	out[off:] = magic;
-	off += len magic;
-	out[off:] = nonce;
-	off += AES_GCM_NONCE_LEN;
-	out[off:] = ciphertext;
-	off += len ciphertext;
-	out[off:] = tag;
-
-	n := sys->write(fd, out, len out);
-	fd = nil;
-	if(n != len out){
-		sys->remove(tmppath);
-		return sys->sprint("write failed: %r");
-	}
-
-	# Rename tmp to final (atomic on most filesystems)
-	# Inferno doesn't have rename, so remove old + create new
-	sys->remove(path);
-	fd = sys->create(path, Sys->OWRITE, 8r600);
-	if(fd == nil)
-		return sys->sprint("cannot create %s: %r", path);
-	# Re-read tmp and write to final
-	rfd := sys->open(tmppath, Sys->OREAD);
-	if(rfd == nil){
-		fd = nil;
-		return sys->sprint("cannot reopen tmp: %r");
-	}
-	buf := array[len out] of byte;
-	nr := sys->read(rfd, buf, len buf);
-	rfd = nil;
-	if(nr != len out){
-		fd = nil;
-		return "short read from tmp";
-	}
-	n = sys->write(fd, buf, len buf);
-	fd = nil;
-	sys->remove(tmppath);
-	if(n != len buf)
-		return sys->sprint("final write failed: %r");
-
-	if(debug)
-		sys->fprint(sys->fildes(2), "factotum: saved keys to %s\n", path);
-	return nil;
-}
-
 #
 # Background persistence thread.
 # Waits for dirty signals or sync requests.
-# Saves keyfile every 30 seconds if dirty, or immediately on sync.
+# Saves the keys every 30 seconds if dirty, or immediately on sync.
 #
 persist()
 {
@@ -1933,8 +1566,6 @@ savestatus(): string
 			s += " 2fa";
 		return s + "\n";
 	}
-	if(keyfilepath != nil && keyfilepass != nil)
-		return sys->sprint("saving keyfile %q\n", keyfilepath);
 	return "none\n";
 }
 
@@ -1944,8 +1575,6 @@ dosave1(): string
 		return "not saved: " + nosave;
 	if(secstoreaddr != nil)
 		return secstoresave();
-	if(keyfilepath != nil && keyfilepass != nil)
-		return savekeyfile(keyfilepath);
 	return "no persistence backend configured";
 }
 
@@ -2139,13 +1768,13 @@ secstoreload(): string
 		if(back != nil)
 			secstore->erasekey(back);
 	}
-	secstore->bye(conn);
 
 	# Parse key lines
 	s := string plaintext;
 	secstore->erasekey(plaintext);
 
 	nloaded := 0;
+	refused := "";
 	while(len s > 0){
 		eol := len s;
 		for(j := 0; j < len s; j++)
@@ -2167,8 +1796,28 @@ secstoreload(): string
 		if(k != nil){
 			allkeys = addkey(allkeys, k);
 			nloaded++;
+			if(!saveable(k))
+				refused += "key " + line + "\n";
 		}
 	}
+
+	# A key an older version took and this one does not write (saveable)
+	# would be gone from the store at the next save: kept in a file of its
+	# own first, as wm/logon does, or nothing is saved (an error here
+	# forbids it).
+	if(refused != ""){
+		e: string;
+		if(secstorevault != nil)
+			(nil, e) = secstore->showvault(conn, secstorevault);
+		if(e == nil)
+			e = secstore->keep(conn, "factotum.refused", array of byte refused, secstorerootkey);
+		if(e != nil){
+			secstore->bye(conn);
+			return "keys this version cannot save again could not be kept apart: " + e;
+		}
+		sys->fprint(sys->fildes(2), "factotum: keys this version cannot save again are kept in secstore's file factotum.refused\n");
+	}
+	secstore->bye(conn);
 
 	if(debug)
 		sys->fprint(sys->fildes(2), "factotum: secstore: loaded %d keys\n", nloaded);
@@ -2233,8 +1882,11 @@ secstoresave(): string
 		return "no secstore credentials";
 
 	# Serialize all keys
+	# each slot is read once: the serving thread empties them (delkey)
+	# while this one saves, and a slot found full and then empty was a
+	# nil dereference that ended this thread, and with it every sync
 	s := "";
-	keys := allkeys;	# each slot read once, as in savekeyfile
+	keys := allkeys;
 	for(i := 0; i < len keys; i++)
 		if((k := keys[i]) != nil && saveable(k))
 			s += "key " + k.text() + "\n";

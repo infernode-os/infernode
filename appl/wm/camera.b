@@ -234,6 +234,11 @@ init(ctxt: ref Draw->Context, nil: list of string)
 			released = 1;
 			continue;
 		}
+		if((pic.w | pic.h) & 1){
+			# a frame is drawn in 2x2 blocks ($I420 raises for another size)
+			note(win, sys->sprint("a feed of %d by %d: only even sizes are shown", pic.w, pic.h));
+			idle(win);
+		}
 		if(pic.w != w || pic.h != h){
 			# the feed changed size while it was let go (turned, or
 			# another mode): a new frame, and the window to fit it

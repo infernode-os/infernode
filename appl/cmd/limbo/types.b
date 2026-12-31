@@ -1273,7 +1273,13 @@ arrowtype(t: ref Type, adtt: ref Decl): ref Type
 
 		if(id.store == Dwundef)
 			return terror;
+		if(id.ty.kind == Tarrow && id.ty.rec != byte 0){	# g: g->a
+			error(t.src.start, id.sym.name+"'s type cannot be determined");
+			return terror;
+		}
+		t.rec = byte 1;
 		tt = id.ty = verifytypes(id.ty, adtt, nil);
+		t.rec = byte 0;
 		if(tt == nil){
 			error(t.tof.src.start, typeconv(t.tof)+" is not a module");
 			return terror;

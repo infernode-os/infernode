@@ -100,12 +100,31 @@ holds:
 Written before the request is made:
 .BI url " url"\f1,
 .BI method " method"
-(GET, POST, PUT, DELETE, HEAD, PATCH or OPTIONS),
+(any but CONNECT, TRACE and TRACK),
 .BI header " Name: value"\f1,
 .B "cookies off"
 (the request neither sends the jar's cookies nor stores those its
 response sets: a script's cross-origin request without credentials) or
 .BR "cookies on" ,
+.BI "cookies site " url
+(they are sent and stored only while the request, wherever it is
+redirected, goes to the site of
+.IR url :
+that of a page this one is a frame of),
+.B "redirects off"
+(a redirect is not followed: it is the response, its
+.B Location
+made whole) or
+.BR "redirects on" ,
+.B "live on"
+(the answer is given as it comes:
+.B status
+and the rest once its header has, and a read of
+.B body
+past what has come waits for more, or for the end; an encoded body is
+there only when it is whole)
+or
+.BR "live off" ,
 and
 .BI types " type ..."\f1:
 the content types whose body is wanted, an entry ending in

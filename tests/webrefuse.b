@@ -50,6 +50,21 @@ requesttypes(m, u: string, h: list of Header, b: array of byte, nil: ref Jar, ni
 	return request(m, u, h, b);
 }
 
+requestonce(m, u: string, h: list of Header, b: array of byte, nil: ref Jar, nil: list of string): (ref Response, string)
+{
+	return request(m, u, h, b);
+}
+
+requestlive(m, u: string, h: list of Header, b: array of byte, nil: ref Jar, nil: list of string, nil: int, nil: string, nil: ref Live): (ref Response, string)
+{
+	return request(m, u, h, b);
+}
+
+requestsite(m, u: string, h: list of Header, b: array of byte, nil: ref Jar, nil: list of string, nil: int, nil: string): (ref Response, string)
+{
+	return request(m, u, h, b);
+}
+
 get(u: string): (ref Response, string)
 {
 	return request("GET", u, nil, nil);

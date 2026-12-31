@@ -67,6 +67,7 @@ there. `tests/host/pieces_test.sh` fails if a page named here is gone.
 |---|---|
 | Select lines | grep(1), look(1), comm(1), uniq(1) (`-u`, `-d`; no count: use awk) |
 | Select or rearrange fields | awk(1) (compare a field as a number with `$1+0`; no `getline`, `system` or pipes), cut(1) |
+| A host name in any script as the DNS has it; text in a Unicode normal form | idna(2) |
 | Records as CSV, and back | `csv` and `getcsv` in sh-csv(1); csv(2) |
 | Edit a stream | sed(1) (regexp(6) expressions; the match is `\0`, not `&`), tr(1), dcr(1), tcs(1) |
 | Order | sort(1) (`-n`, `-r`, on the line's start only: put the key first with awk), tsort(1) |

@@ -85,6 +85,50 @@ newtop(t: ref T): ref Toplevel
 
 # ── Tests ──────────────────────────────────────────────────────
 
+# text get is the text as it was put in, wherever the range ends: part of
+# a line had each < given as SGML's &lt;, and as many bytes as it should
+# have had characters where they are not ASCII, so what was copied was
+# not what was selected
+testTextGet(t: ref T)
+{
+	top := newtop(t);
+	if(top == nil)
+		return;
+	line := "if(a<b && c<d) x<<1; &lt; é<日";
+	tk->cmd(top, "text .t; pack .t; update");
+	tk->cmd(top, ".t insert end '" + line + "\n" + line);
+	t.assertseq(tk->cmd(top, ".t get 1.0 end"), line + "\n" + line, "the whole");
+	for(i := 0; i < len line; i++){
+		t.assertseq(tk->cmd(top, sys->sprint(".t get 1.0 1.%d", i)), line[0:i], sys->sprint("to %d", i));
+		t.assertseq(tk->cmd(top, sys->sprint(".t get 1.%d 2.%d", i, i)),
+			line[i:] + "\n" + line[0:i], sys->sprint("%d to the next line's", i));
+	}
+}
+
+# a megabyte of text is had back: the string was made 256 bytes at a
+# time, and past some 700K the pool was all holes too small for the next
+testTextGetLarge(t: ref T)
+{
+	top := newtop(t);
+	if(top == nil)
+		return;
+	tk->cmd(top, "text .t; pack .t; update");
+	s := "";
+	for(i := 0; i < 100; i++)
+		s += "a line of the file\n";
+	for(i = 0; i < 600; i++)
+		tk->cmd(top, ".t insert end '" + s);
+	{
+		g := tk->cmd(top, ".t get 1.0 end");
+		t.asserteq(len g, 600 * len s, "its length");
+		t.assert(len g > len s && g[len g - len s:] == s, "its end");
+	} exception e {
+	"out of memory*" =>
+		t.error("get: " + e);
+	}
+	tk->cmd(top, "destroy .t");
+}
+
 # a press and release of button 1 at x y, the press at msec
 click(top: ref Toplevel, x, y, msec: int)
 {
@@ -629,6 +673,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("DoubleClick",     testDoubleClick);
 	run("SpecialKeys",     testSpecialKeys);
 	run("FieldKbd",        testFieldKbd);
+	run("TextGet",         testTextGet);
+	run("TextGetLarge",    testTextGetLarge);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

@@ -1,6 +1,7 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <dit.h>
 
 /*
  * alpha: a generator of the subgroup of order q = (p-1)/2, p a prime
@@ -63,6 +64,7 @@ egsecret(EGpriv *priv)
 EGpriv*
 eggen(int nlen, int rounds)
 {
+	DITON;
 	EGpub *pub;
 	EGpriv *priv;
 	mpint *g;

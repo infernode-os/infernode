@@ -154,17 +154,16 @@ nextword(char **s)
 out:
 	*s = cp;
 	if(b->current != b->start){
+		insert(b, 0);
 		if(head){
-			cp = b->current;
-			bufcpy(b, tail->s, strlen(tail->s));
-			bufcpy(b, b->start, cp-b->start);
-			insert(b, 0);
+			/* (not in b: it can move as it grows) */
+			cp = Malloc(strlen(tail->s)+strlen(b->start)+1);
+			strcpy(cp, tail->s);
+			strcat(cp, b->start);
 			free(tail->s);
-			tail->s = strdup(cp);
-		} else {
-			insert(b, 0);
+			tail->s = cp;
+		} else
 			head = newword(b->start);
-		}
 	}
 	freebuf(b);
 	return head;

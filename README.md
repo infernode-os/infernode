@@ -47,6 +47,8 @@ cd infernode-*-linux-*-gui
 
 > Pick the tarball that matches your CPU: `amd64` for Intel/AMD, `arm64` for Jetson / Raspberry Pi / Apple-Silicon Linux. The wrong arch fails with `ld-linux-aarch64.so.1: No such file` (or similar).
 
+**Upgrading?** Your keys and settings are in `~/.infernode` and are kept: see [docs/UPGRADING.md](docs/UPGRADING.md).
+
 Every release asset is published with a cosign `.sigstore` bundle and a signed `SHA256SUMS.txt`; container images carry SLSA build provenance. See [Releases](https://github.com/infernode-os/infernode/releases) for the full history.
 
 Code signing for Windows builds is provided by the [SignPath Foundation](https://signpath.org/) — a non-profit that signs open-source releases with certificates issued by SSL.com — giving the binaries verified Publisher metadata and Microsoft SmartScreen reputation. Until it is live, `setup-windows.bat` unblocks the bundle on first run.

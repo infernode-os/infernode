@@ -47,6 +47,8 @@ ps | sed 's/^/AFTER-ONESHOT /'
 cpu 'tcp!127.0.0.1!$PORT' sh -c 'sleep 1000' &
 sleep 4
 ps | sed 's/^/DURING-SECOND /'
+bind -a '#C' /
+os sh -c 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null' | sed 's/^/TCP /'
 # the caller goes away: its end of the connection is hung up
 for c in /net/tcp/[0-9]* {
 	if {grep -s '!$PORT\$' \$c/remote} {
@@ -77,6 +79,12 @@ ok "a one-shot cpu session runs its command" "$(has '^ONESHOT-RAN$')"
 ok "a one-shot cpu session returns when its command ends" "$(has '^ONESHOT-RETURNED$')"
 ok "what a session started ends with it" "$(hasnt '^AFTER-ONESHOT ' '^AFTER-ONESHOT .*Sleep')"
 ok "a long session is running before its caller hangs up" "$(has '^DURING-SECOND .*Sleep')"
+# The caller asks whether the node is still there (a keepalive timer, 02,
+# on its end): of one that lost its power it waited for ever.
+if [ -r /proc/net/tcp ]; then
+	ok "the caller of an idle session asks after the node" \
+		"$(has "^TCP .*:$(printf %04X "$PORT") 01 [0-9A-F:]* 02:")"
+fi
 ok "a session whose caller hangs up is ended by the node" "$(hasnt '^AFTER-HANGUP ' '^AFTER-HANGUP .*Sleep')"
 ok "the test ran to the end" "$(has '^DONE$')"
 # a session's directories in /tmp go with it: its jail was removed only by

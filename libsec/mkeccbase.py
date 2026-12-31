@@ -2,8 +2,8 @@
 """mkeccbase.py >eccbase.h: the multiples of the base points of P-256 and
 P-384 that ecc.c's ptbasemul adds up, as constants.
 
-A scalar is nd four-bit digits, k = sum d[i] 16^i.  Table t (of nd/8) holds
-d * 16^(8t) * G for d = 1..15, affine x then y, each in the Montgomery
+A scalar is nd odd digits (ecc.c:/^recode), k = sum d[i] 16^i.  Table t (of nd/8)
+holds d * 16^(8t) * G for d = 1, 3 .. 15, affine x then y, each in the Montgomery
 domain (times 2^(64n) mod p) as n limbs, least significant first.
 Nothing here is secret; tests/host/ecc_test.sh makes every entry again
 with the general multiplication and compares."""
@@ -37,12 +37,13 @@ def limbs(v, n):
 print("/* made by mkeccbase.py, which says what this is; do not edit */")
 for name, (n, p, gx, gy) in CURVES.items():
     R, nd = 2 ** (64 * n), 16 * n
-    print(f"\nstatic const limb {name}gtab[{nd // 8} * 15 * 2 * {n}] = {{")
+    print(f"\nstatic const limb {name}gtab[{nd // 8} * 8 * 2 * {n}] = {{")
     B = (gx, gy)
     for t in range(nd // 8):
         M = None
         for d in range(1, 16):
             M = add(p, M, B)
+            if d % 2 == 0: continue
             print(f"\t/* {d} * 16^{8 * t} * G */")
             for c in M:
                 for i in range(0, n, 2):

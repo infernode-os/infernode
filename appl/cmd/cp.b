@@ -6,6 +6,9 @@ include "sys.m";
 include "draw.m";
 include "arg.m";
 
+include "parread.m";
+	parread: Parread;
+
 include "readdir.m";
 	readdir: Readdir;
 
@@ -112,6 +115,34 @@ cp(src, dst: string, newname: string)
 
 copy(sfd, dfd: ref Sys->FD, src, dst: string): int
 {
+	if(parread == nil)
+		parread = load Parread Parread->PATH;
+	# A large file on a mount is read several messages at once: one after
+	# another each waited a round trip (parread(2)).
+	off := big 0;
+	ahead: array of byte;
+	while(parread != nil){
+		(size, ways) := parread->span(sfd, off);
+		if(size == 0)
+			break;
+		if(len ahead < size)
+			ahead = array[size] of byte;
+		(n, err) := parread->pread(sfd, ahead[0:size], off, ways);
+		if(n > 0 && sys->write(dfd, ahead, n) != n){
+			warning(sys->sprint("error writing %s: %r", dst));
+			return -1;
+		}
+		off += big n;
+		if(err != nil){
+			warning(sys->sprint("error reading %s: %s", src, err));
+			return -1;
+		}
+		if(n < size)
+			break;
+	}
+	ahead = nil;
+	if(off > big 0)
+		sys->seek(sfd, off, Sys->SEEKSTART);
 	buf := array[Sys->ATOMICIO] of byte;
 	while((r := sys->read(sfd, buf, len buf)) > 0){
 		if(sys->write(dfd, buf, r) != r){

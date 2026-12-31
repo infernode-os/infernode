@@ -97,7 +97,7 @@ init(nil: ref Draw->Context, nil: list of string)
 		err(sys->sprint("cannot make namespace pipe: %r"));
 	}
 	nssync := chan[1] of string;
-	spawn serverexport(p[1], emptyusr, emptydev, nssync);
+	spawn serverexport(p[1], emptyusr, emptydev, jail, nssync);
 	p[1] = nil;
 	e := <-nssync;
 	if(e != nil){
@@ -209,7 +209,19 @@ sweeper(pid: int, base: string, sync: chan of int)
 	unmake(base);
 }
 
-serverexport(fd: ref Sys->FD, emptyusr, emptydev: string,
+# What a session may change of the node, beside /tmp: the names under
+# which the node's devices and services are (each is guarded by its own
+# server or device; /usr and /dev are the empty ones, which take no new
+# file).  Every other name in / is read only to it.  A root not listed
+# here is read only: add one only if a remote command must write to it.
+live := array[] of {
+	("env", Sys->MCREATE), ("chan", Sys->MCREATE),
+	("n", Sys->MCREATE), ("mnt", Sys->MCREATE),
+	("net", 0), ("net.alt", 0), ("prog", 0), ("phone", 0), ("tool", 0),
+	("usr", 0), ("dev", 0),
+};
+
+serverexport(fd: ref Sys->FD, emptyusr, emptydev, view: string,
 		sync: chan of string)
 {
 	if(sys->pctl(Sys->FORKNS, nil) < 0) {
@@ -244,17 +256,101 @@ serverexport(fd: ref Sys->FD, emptyusr, emptydev: string,
 	# /lib, ...) stays.
 	sys->unmount(nil, "/n/dos");
 	sys->unmount(nil, "/n/dos.ro");
+	# Nor a hosted node's: its host's whole disk (the login profile's
+	# trfs), on which are the InferNode tree, that would be written there
+	# if not at /dis, and the owner's homes with the listener's key in
+	# them.  A directory the operator bound elsewhere from it stays.
+	sys->unmount(nil, "/n/local");
+	if((e := makeview(view)) != nil) {
+		sync <-= e;
+		return;
+	}
 	if(sys->pctl(Sys->NEWFD, fd.fd :: 2 :: nil) < 0) {
 		sync <-= sys->sprint("cannot isolate namespace exporter fds: %r");
 		return;
 	}
 	fd = sys->fildes(fd.fd);
 	sync <-= nil;
-	sys->export(fd, "/", Sys->EXPWAIT);
+	sys->export(fd, view, Sys->EXPWAIT);
 	sys->unmount(nil, "/usr");
 	sys->unmount(nil, "/dev");
 	sys->unmount(nil, "/mnt/factotum");
 	sys->unmount(nil, "/tmp/factotum");
+}
+
+#
+# The tree the session is given, made at view: a read-only
+# export of / (Sys->EXPREADONLY) with the live names bound back on it.
+# On a hosted node / is the InferNode tree itself, on the host's disk,
+# and the session runs as the certificate's user, commonly its owner: a
+# certificate that lets its holder run a command let it replace /dis/sh.dis,
+# /lib/sh/profile or the emulator, which the node's owner runs next.  (On a
+# board these trees are read-only exports of the card already.)
+#
+makeview(view: string): string
+{
+	# /tmp is served as it is before the view is mounted: view is in it,
+	# and a session would find the view there, in it /tmp, and so on
+	# without end.
+	(tmp, err) := startexport("/tmp", 0);
+	if(err != nil)
+		return err;
+	root: ref Sys->FD;
+	(root, err) = startexport("/", Sys->EXPREADONLY);
+	if(err != nil)
+		return err;
+	if(sys->mount(root, nil, view, Sys->MREPL, "") < 0)
+		return sys->sprint("cannot mount read-only root: %r");
+	root = nil;
+	if(sys->mount(tmp, nil, view + "/tmp", Sys->MREPL|Sys->MCREATE, "") < 0)
+		return sys->sprint("cannot keep /tmp: %r");
+	tmp = nil;
+	for(i := 0; i < len live; i++) {
+		(name, flag) := live[i];
+		if(sys->stat("/" + name).t0 < 0)
+			continue;
+		if(sys->bind("/" + name, view + "/" + name, Sys->MREPL|flag) >= 0)
+			continue;
+		if(flag == 0)
+			return sys->sprint("cannot keep /%s: %r", name);
+		# A union (the login profile's /n) is not bound with
+		# leave to create, and bound without it takes no new file: a
+		# server of it puts one where the union does.
+		(tree, terr) := startexport("/" + name, 0);
+		if(terr != nil)
+			return terr;
+		if(sys->mount(tree, nil, view + "/" + name, Sys->MREPL|flag, "") < 0)
+			return sys->sprint("cannot keep /%s: %r", name);
+	}
+	return nil;
+}
+
+# The client's end of an export of tree.
+startexport(tree: string, flag: int): (ref Sys->FD, string)
+{
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0)
+		return (nil, sys->sprint("cannot export %s: %r", tree));
+	sync := chan of string;
+	spawn exporter(p[1], tree, flag, sync);
+	p[1] = nil;
+	e := <-sync;
+	if(e != nil)
+		return (nil, e);
+	return (p[0], nil);
+}
+
+# In a copy of the name space, which does not hold the mount of what is
+# served: neither would ever be freed.
+exporter(fd: ref Sys->FD, tree: string, flag: int, sync: chan of string)
+{
+	if(sys->pctl(Sys->FORKNS|Sys->NEWFD, fd.fd :: 2 :: nil) < 0) {
+		sync <-= sys->sprint("cannot export %s: %r", tree);
+		return;
+	}
+	fd = sys->fildes(fd.fd);
+	sync <-= nil;
+	sys->export(fd, tree, Sys->EXPWAIT|flag);
 }
 
 hideifpresent(empty, path: string): int

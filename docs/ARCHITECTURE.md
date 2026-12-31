@@ -188,13 +188,13 @@ zone state as a filesystem. No draw/display dependency — fully testable headle
 
 ### Veltro (`appl/veltro/veltro.b`)
 
-CLI agent: `veltro [-v] [-t] [-y] [-a type] [-m model] [-p paths] <task>`, or `-r <name>`
+CLI agent: `veltro [-v] [-t] [-y] [-P] [-a type] [-p paths] <task>`, or `-r <name>`
 to resume a saved session.
 
 A client of veltrosrv: it starts the harness with the grants given on the command line,
 writes the task to the session's `input`, prints the agent's text as it arrives, and
-answers approval requests on the terminal. It also does the planning turn for a complex
-task, intent routing to a persona, and session storage under
+answers approval requests on the terminal. It also does the planning turn of `-P`,
+intent routing to a persona, and session storage under
 `/usr/inferno/veltro/sessions`.
 
 ### nsconstruct (`appl/veltro/nsconstruct.b`)

@@ -312,6 +312,7 @@ TARG=\
 	mnt_unexpected.dis\
 	tool9call.dis\
 	exec_fd_probe.dis\
+	exec_ro_write_probe.dis\
 	load_heapfull.dis\
 	load_heapfull_mod.dis\
 	jit_4gb.dis\
@@ -476,6 +477,7 @@ TARG=\
 	vm_size_edge_test.dis\
 	styx_pack_test.dis\
 	parread_test.dis\
+	readahead_test.dis\
 	devprog_read_test.dis\
 	devprog_nslock_test.dis\
 	kill_deadserver_test.dis\

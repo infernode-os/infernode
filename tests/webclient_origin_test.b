@@ -330,7 +330,7 @@ testOwnHeaders(t: ref T)
 	t.assert(r != nil && err == nil, "the request: " + err);
 	(req, ok) := within(got, 3000);
 	t.assert(ok, "the server's request");
-	t.assert(contains(req, "Host: 127.0.0.1:" + port + "\r\n") || contains(req, "Host: 127.0.0.1\r\n"), "its Host is the URL's");
+	t.assert(contains(req, "Host: 127.0.0.1:" + port + "\r\n"), "its Host is the URL's, with the port");
 	t.assert(!contains(req, "evil.example"), "and not the caller's too");
 	t.assert(contains(req, "Content-Length: 4\r\n") && !contains(req, "999"), "its length is the body's");
 	t.assert(!contains(req, "chunked"), "no Transfer-Encoding");

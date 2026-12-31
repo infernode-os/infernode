@@ -845,6 +845,7 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 	"*" =>
 		sys->fprint(sys->fildes(2), "charon: %s: %s\n", u, e);
 	}
+	awaitrealm(s, g);
 	lock(s);
 	if(g != s.gen) {
 		unlock(s);
@@ -854,6 +855,22 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 	unlock(s);
 	event(s, "done " + u);
 	refresh(s, g, pg);
+}
+
+# A page is not done until its script engine has started: a session's
+# first takes seconds to, interpreted, and holds no lock as it does
+# (jsdom.b's page1), so that the page can be painted meanwhile.  Said
+# to be done sooner, it was read before a script of it had run.  What
+# waits here is in the lock's queue while the engine first holds it, so
+# has it before the page's scripts do: one that goes elsewhere at once
+# (location.hash) would have the page never said to be done.
+Maxbegin: con 60000;	# ms
+
+awaitrealm(s: ref Session, g: int)
+{
+	t0 := sys->millisec();
+	while(g == s.gen && !s.over && (r := realmof(s)) != nil && !r.begun && !r.ended && sys->millisec() - t0 < Maxbegin)
+		sys->sleep(10);
 }
 
 # Fetch and decode the page's images NFETCH at a time, and lay the page
@@ -5304,6 +5321,7 @@ Realm: adt {
 	wheels:	int;	# its scripts listen for wheel events: 1, or 3 if they may take one
 	snapway:	int;	# how its next scroll snaps (hcomputed's snapway)
 	snapped:	Point;	# where the window would have
+	begun:	int;	# its engine is starting with the lock held, as it first takes it (awaitrealm)
 };
 
 Canvasreq: adt {
@@ -5434,7 +5452,7 @@ hasscripts(d: ref Doc): int
 newrealm(s: ref Session, g: int, pg: ref Pg): ref Realm
 {
 	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil,
-		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil, nil, 0, 0, chan[1] of int, pg.doc.gen, 0, 0, Point(0, 0));
+		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil, nil, 0, 0, chan[1] of int, pg.doc.gen, 0, 0, Point(0, 0), 0);
 	pg.timed = 1;	# (lib/js/animate.js)
 	if(pg.animated) {
 		# styled again, for its animations to be the realm's to keep
@@ -6406,6 +6424,8 @@ ask(s: ref Session, e: ref Event, reply: chan of int): int
 	r := hears(s);
 	if(r == nil)
 		return 0;
+	if(!r.begun)
+		awaitrealm(r.s, r.g);	# (it is told once it can be, not passed over)
 	e = framedto(r, s, e);
 	t := chan of int;
 	spawn timeout(t, 2000);
@@ -6736,6 +6756,7 @@ hlock(id: int)
 	lock(r.s);
 	r.since = sys->millisec();
 	r.locked = 1;
+	r.begun = 1;
 }
 
 hunlock(id: int)

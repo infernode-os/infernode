@@ -718,16 +718,22 @@ testImageBusy(t: ref T)
 # whether the session was free, which it is for microseconds between
 # tasks, and lost each time: the window showed nothing new (and
 # nothing of a scroll) for as long as the scripts went on, though no
-# task was long
+# task was long.  And before them, as the script engine starts: a
+# session's first compiled its own scripts holding the session (4 s
+# interpreted; 8 on macOS AMD64's runner)
 testImageTasks(t: ref T)
 {
 	if(disp == nil)
 		t.skip("no display: nothing is rendered");
 	scripts(t, "on");
 	navto(t, "open " + DIR + "tasksgreen.html", DIR + "tasksgreen.html");
-	sys->sleep(500);	# its tasks are running
 	worst := 0;
-	for(i := 0; i < 5; i++) {
+	for(i := 0; i < 7; i++) {
+		if(i == 2) {
+			for(j := 0; j < 600 && chomp(rd("title")) != "running"; j++)
+				sys->sleep(50);
+			t.assertseq(chomp(rd("title")), "running", "its tasks are running");
+		}
 		t0 := sys->millisec();
 		fd := sys->open(MNT + "/image", Sys->OREAD);
 		if(fd == nil)
@@ -745,7 +751,7 @@ testImageTasks(t: ref T)
 		t.assert(int a[0] == 0 && int a[1] == 255 && int a[2] == 0,
 			sys->sprint("the page's green: %d %d %d (b g r)", int a[0], int a[1], int a[2]));
 	}
-	t.log(sys->sprint("the slowest of five images: %d ms", worst));
+	t.log(sys->sprint("the slowest of seven images: %d ms", worst));
 	t.assert(worst < 1500, sys->sprint("painted between two tasks: the slowest took %d ms", worst));
 	scripts(t, "off");
 }

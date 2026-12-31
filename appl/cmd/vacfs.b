@@ -246,14 +246,10 @@ init(nil: ref Draw->Context, args: list of string)
 		score = ref s;
 	}
 
-	addr = dial->netmkaddr(addr, "net", "venti");
-	cc := dial->dial(addr, nil);
-	if(cc == nil)
-		fail(sprint("dialing %s: %r", addr));
+	(fd, cfd) := connect(addr);
 	say("have connection");
 
-	fd := cc.dfd;
-	session = Session.new(fd);
+	session = Session.newlimit(fd, cfd, 60*1000);
 	if(session == nil)
 		fail(sprint("handshake: %r"));
 	say("have handshake");
@@ -329,6 +325,41 @@ init(nil: ref Draw->Context, args: list of string)
 			ss.default(m);
 		}
 	}
+}
+
+# As mount(1) has it, a file is a connection already made: dial(1)'s, say,
+# which has authenticated it.
+connect(addr: string): (ref Sys->FD, ref Sys->FD)
+{
+	if(sys->tokenize(addr, "!").t0 == 1 && (addr[0] == '/' || addr[0] == '#' || addr[0] == '.')) {
+		fd := sys->open(addr, Sys->ORDWR);
+		if(fd == nil)
+			fail(sprint("opening %s: %r", addr));
+		return (fd, ctlof(sys->fd2path(fd), 0));
+	}
+	addr = dial->netmkaddr(addr, "net", "venti");
+	cc := dial->dial(addr, nil);
+	if(cc == nil)
+		fail(sprint("dialing %s: %r", addr));
+	return (cc.dfd, cc.cfd);
+}
+
+# The ctl file a connection is hung up by: beside its data file or, as ssl(3)
+# has no hangup, beside that of the connection under it.
+ctlof(data: string, depth: int): ref Sys->FD
+{
+	(dir, file) := str->splitstrr(data, "/");
+	if(file != "data" || depth > 4)
+		return nil;
+	fd := sys->open(dir+"lower", Sys->OREAD);
+	if(fd != nil) {
+		n := sys->read(fd, buf := array[256] of byte, len buf);
+		if(n <= 0)
+			return nil;
+		(lower, nil) := str->splitl(string buf[:n], "\n");
+		return ctlof(lower, depth+1);
+	}
+	return sys->open(dir+"ctl", Sys->OWRITE);
 }
 
 canopen(m: ref Tmsg.Open): (ref Fid, int, ref Sys->Dir, string)

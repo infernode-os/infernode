@@ -65,6 +65,8 @@ include "security.m";
 include "string.m";
 	str: String;
 
+include "env.m";
+
 include "dialnorm.m";
 	dialnorm: Dialnorm;
 
@@ -88,8 +90,8 @@ Runnable: module
 # ── Categories ─────────────────────────────────────────────────
 
 # What the system does first, how it looks last.
-CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatSpeech, CatTheme, CatNetwork: con iota;
-NCATS: con 14;
+CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatSpeech, CatTheme, CatNetwork, CatUpdates: con iota;
+NCATS: con 15;
 
 catnames := array[] of {
 	"LLM Service",
@@ -106,6 +108,7 @@ catnames := array[] of {
 	"Speech",
 	"Theme",
 	"Network",
+	"Updates",
 };
 
 # Short aliases for -c <name>: tab-friendly identifiers a launcher can
@@ -126,6 +129,7 @@ catshortnames := array[] of {
 	"speech",
 	"theme",
 	"network",
+	"updates",
 };
 
 # ── State ──────────────────────────────────────────────────────
@@ -281,6 +285,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	tk->namechan(top, actch, "act");
 	netch = chan[8] of string;
 	speechch = chan[8] of string;
+	updch = chan[8] of (int, string, string);
 
 	category = startcat;
 	listfirst = mobile && !asked;
@@ -321,6 +326,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			tk->cmd(top, "update");
 		r := <-speechch =>
 			speechresult(r);
+			tk->cmd(top, "update");
+		(gen, what, said) := <-updch =>
+			updresult(gen, what, said);
 			tk->cmd(top, "update");
 		<-themech =>
 			reloadcolors();
@@ -449,6 +457,7 @@ buildpanel(cat: int)
 	CatWeb =>	panelweb();
 	CatSpeech =>	panelspeech();
 	CatNetwork =>	panelnetwork();
+	CatUpdates =>	panelupdates();
 	}
 	tk->cmd(top, "update");
 	if(mobile){
@@ -2125,6 +2134,10 @@ handleaction(a: string)
 	"snapenable" =>	dosnapenable();
 	"snapdisable" =>	dosnapdisable();
 	"snapnow" =>	dosnapnow();
+	"updpaste" =>	updpaste();
+	"updenrol" =>	updenrol(eget(".content.updcode"));
+	"updpause" =>	updpause(1);
+	"updresume" =>	updpause(0);
 	"secenroll" =>	doenroll2fa();
 	"secaddkey" =>	doaddkey2fa();
 	"secdisable" =>	dodisable2fa();
@@ -3121,6 +3134,299 @@ flashstatus(msg: string)
 	}
 }
 
+
+# ── Updates panel ──────────────────────────────────────────────
+# Releases of the system as they are published: dist(8).  The panel has
+# nothing of its own: it shows what /lib/sh/dist's status says, which has the
+# watcher's word in it, pauses and resumes with the same script, and gives
+# a code to /lib/sh/enrol.  They run in procs of their own, which report on
+# updch.
+
+updch: chan of (int, string, string);	# which panel it was for, what was run, what it said
+updgen := 0;		# this panel: an answer for an earlier one is not shown
+updbusy := 0;		# enrol is at work
+updsaid := "";		# what became of the last thing asked for
+
+# the state directory, as the login profile names it (on a host, from its device)
+upddir(): string
+{
+	env := load Env Env->PATH;
+	if(env != nil){
+		l := str->unquoted(env->getenv("distdir"));
+		if(l != nil && hd l != "")
+			return hd l;
+	}
+	return "/usr/inferno/dist";
+}
+
+panelupdates()
+{
+	updgen++;
+	d := upddir();
+	asked := texists(d + "/on") && texists(d + "/from");
+	paused := texists(d + "/paused");
+	if(!asked)
+		hdr("updh", "This machine is not set up for updates");
+	else {
+		if(paused)
+			hdr("updh", "Updates are paused");
+		else
+			hdr("updh", "Updates are on");
+		lbl("updstat", "...");
+		spawn runsh(updgen, "status", "sh" :: "/lib/sh/dist" :: d :: "status" :: nil);
+		if(paused)
+			btn("updres", "Resume updates", "updresume");
+		else
+			btn("updpau", "Pause updates", "updpause");
+	}
+	if(asked)
+		hdr("updch", "A new code for this machine");
+	else
+		hdr("updch", "If you were given a code");
+	lbl("updhint", "Paste the line you were sent, or type it here.");
+	entryrow("updcode", "");
+	tk->cmd(top, "bind .content.updcode <Key-\n> {send act updenrol}");
+	tkcmds(array[] of {
+		"frame .content.updb -background " + c_bg,
+		"button .content.updb.p -text Paste -command {send act updpaste}",
+		"button .content.updb.s -text {Set up} -command {send act updenrol}",
+		"pack .content.updb.p .content.updb.s -side left -padx 2",
+		"pack .content.updb -side top -anchor w -pady 3",
+	});
+	lbl("updres1", updfold(updsaid));
+	updsaid = "";
+}
+
+updpaste()
+{
+	s := strip(snarfget());
+	tk->cmd(top, ".content.updcode delete 0 end");
+	tk->cmd(top, ".content.updcode insert end " + tk->quote(s));
+}
+
+# the line as it was mailed, or the address and the code: its last two words
+updenrol(s: string)
+{
+	if(updbusy)
+		return;
+	(n, l) := sys->tokenize(s, " \t\r\n");
+	if(n < 2){
+		setpanellbl("updres1", "That is not all of it: the address is needed, then the code.");
+		return;
+	}
+	for(; tl tl l != nil; l = tl l)
+		;
+	updbusy = 1;
+	setpanellbl("updres1", "Asking the server...");
+	spawn runsh(updgen, "enrol", "sh" :: "/lib/sh/enrol" :: l);
+}
+
+updpause(on: int)
+{
+	op := "resume";
+	if(on)
+		op = "pause";
+	spawn runsh(updgen, op, "sh" :: "/lib/sh/dist" :: upddir() :: op :: nil);
+}
+
+# lines short enough for the panel (wrap does it for a phone)
+updfold(s: string): string
+{
+	if(mobile)
+		return s;
+	out := "";
+	w := 0;
+	(nil, l) := sys->tokenize(s, " ");
+	for(; l != nil; l = tl l){
+		if(w > 0 && w + len hd l > 52){
+			out += "\n";
+			w = 0;
+		}
+		if(w > 0)
+			out += " ";
+		out += hd l;
+		w += len hd l + 1;
+	}
+	return out;
+}
+
+# A script, and what it said on either output; said begins with + if it worked.
+# One that does not end is ended, a watcher that never answers being one:
+# what it had said is shown.
+runsh(gen: int, what: string, args: list of string)
+{
+	p := array[2] of ref Sys->FD;
+	if(sys->pipe(p) < 0){
+		updch <-= (gen, what, sys->sprint("-%r"));
+		return;
+	}
+	done := chan[1] of string;
+	pidc := chan of int;
+	spawn shproc(pidc, p[1], args, done);
+	pid := <-pidc;
+	p[1] = nil;
+	ms := 20000;
+	if(what == "enrol")
+		ms = 180000;
+	stop := chan[1] of int;
+	spawn shlimit(pid, ms, stop);
+	out := "";
+	buf := array[1024] of byte;
+	while((n := sys->read(p[0], buf, len buf)) > 0)
+		if(len out < 8192)
+			out += string buf[0:n];
+	stop <-= 1;
+	tmo := chan[1] of int;
+	spawn after(tmo, 2000);
+	e := "stopped";
+	alt {
+	e = <-done =>
+		;
+	<-tmo =>
+		;
+	}
+	if(e == nil)
+		updch <-= (gen, what, "+" + out);
+	else
+		updch <-= (gen, what, "-" + out);
+}
+
+shlimit(pid, ms: int, stop: chan of int)
+{
+	tmo := chan[1] of int;
+	spawn after(tmo, ms);
+	alt {
+	<-stop =>
+		;
+	<-tmo =>
+		fd := sys->open("/prog/" + string pid + "/ctl", Sys->OWRITE);
+		if(fd != nil)
+			sys->fprint(fd, "killgrp");
+	}
+}
+
+shproc(pidc: chan of int, fd: ref Sys->FD, args: list of string, done: chan of string)
+{
+	pidc <-= sys->pctl(Sys->FORKFD|Sys->FORKNS|Sys->FORKENV|Sys->NEWPGRP, nil);
+	nfd := sys->open("/dev/null", Sys->OREAD);
+	if(nfd != nil)
+		sys->dup(nfd.fd, 0);
+	sys->dup(fd.fd, 1);
+	sys->dup(fd.fd, 2);
+	fd = nfd = nil;
+	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: nil);
+	sh := load Runnable "/dis/sh.dis";
+	if(sh == nil){
+		sys->print("cannot load sh: %r\n");
+		done <-= "fail";
+		return;
+	}
+	{
+		sh->init(nil, args);
+	} exception e {
+	"*" =>
+		done <-= e;
+		return;
+	}
+	done <-= nil;
+}
+
+updresult(gen: int, what, said: string)
+{
+	ok := said != "" && said[0] == '+';
+	if(said != "")
+		said = said[1:];
+	if(what == "pause" || what == "resume"){
+		if(!ok)
+			updsaid = "That could not be done: " + strip(said);
+		else if(what == "pause")
+			updsaid = "No new release will be installed until you resume.";
+		else
+			updsaid = "Anything published while paused will be installed in a minute or two.";
+		if(category == CatUpdates)
+			buildpanel(CatUpdates);
+		return;
+	}
+	if(what == "enrol"){
+		updbusy = 0;
+		(nil, l) := sys->tokenize(said, "\n");
+		said = "";
+		for(; l != nil; l = tl l)
+			said = hd l;
+		if(len said > 7 && said[0:7] == "enrol: ")
+			said = said[7:];
+		if(len said > 200)
+			said = said[0:200] + "...";
+		if(ok)
+			updsaid = "Set up. Updates begin the next time InferNode starts.";
+		else
+			updsaid = "Not set up: " + said;
+		if(category != CatUpdates)
+			return;
+		if(ok)
+			buildpanel(CatUpdates);
+		else {
+			setpanellbl("updres1", updfold(updsaid));
+			updsaid = "";
+		}
+		return;
+	}
+	if(category == CatUpdates && gen == updgen)
+		setpanellbl("updstat", updwords(said));
+}
+
+# dist's status (dist(8)) in sentences
+updwords(s: string): string
+{
+	out := "";
+	runs := "";
+	conn := "Updates begin the next time InferNode starts.";
+	last := "";
+	keys := "";
+	for((nil, l) := sys->tokenize(s, "\n"); l != nil; l = tl l){
+		(n, f) := sys->tokenize(hd l, " ");
+		if(n < 2)
+			continue;
+		case hd f {
+		"running" =>
+			if(n >= 3 && hd tl f != "the" && hd tl tl f != "shipped"){
+				runs = hd tl tl f;
+				out = "Running release " + runs + ".\n" + out;
+			}else
+				out = "Running the release InferNode came with.\n" + out;
+		"new" =>
+			if(n >= 3 && hd tl tl f != runs)
+				out += "Release " + hd tl tl f + " is installed and will run from the next start.\n";
+		"bad" =>
+			out += "Release " + hd tl f + " did not start properly and was not kept.\n";
+		"watcher" =>
+			if(hd tl f == "connected")
+				conn = "Connected to the update server.";
+			else
+				conn = "Not connected to the update server. It will try again by itself.";
+		"said" =>
+			last = (hd l)[len "said ":];
+			pre := "distwatch: ";
+			if(len last > len pre && last[0:len pre] == pre)
+				last = last[len pre:];
+			if(len last > 160)
+				last = last[0:160] + "...";
+		"signed" =>
+			# signed by key date: a server that keeps releases back
+			# shows here; a recovery key signs once in years
+			if(n >= 4 && !(len hd tl tl f >= 8 && (hd tl tl f)[0:8] == "recovery")){
+				keys += hd tl tl f + " last signed";
+				for(f = tl tl tl f; f != nil; f = tl f)
+					keys += " " + hd f;
+				keys += ".\n";
+			}
+		}
+	}
+	out += updfold(conn) + "\n";
+	if(last != "")
+		out += updfold("It last said: " + last) + "\n";
+	return strip(out + keys);
+}
 
 # ── Network panel ──────────────────────────────────────────────
 # Wi-Fi through wifi(1) (status, scan, join, leave: ip/wpa, ip/dhcp and

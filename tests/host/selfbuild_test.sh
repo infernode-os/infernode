@@ -11,7 +11,8 @@
 # said, not passed over. (limbo_parity_test.sh compares the compilers
 # over every source; this is that a build can be driven from there: the
 # mkfiles had two recipes in the host's shell, and mk inside said what
-# failed and then exited as though all were well.)
+# failed and then exited as though all were well.) So is one that has
+# given up its devices, as a source not trusted is built.
 # SELFBUILD_ALL=1 builds the whole tree instead (some four minutes).
 #
 # Skips (exit 77) with no emulator, or no built dis/.
@@ -88,5 +89,14 @@ if echo "$out" | grep -q 'selfbuild: failed in bad' && [ -f "$W/dis/good.dis" ] 
 	pass "a source with an error in it, a directory down, is a failed build"
 else
 	fail "a source with an error in it passed"
+fi
+# with its devices given up, as a build that is not trusted is run: mk
+# opened its wait file as #p, by the device's name, and could wait for nothing
+rm -f "$W/dis/good.dis"
+out=$(inside "load std; pctl nodevs; sh /appl/cmd/mk/selfbuild -a bad/good; if {ftest -e '#c/time'} {echo has devices}")
+if echo "$out" | grep -q '^selfbuild: done$' && [ -f "$W/dis/good.dis" ] && ! echo "$out" | grep -q 'wait\|has devices'; then
+	pass "a build with its devices given up (pctl nodevs)"
+else
+	fail "a build with its devices given up: $(echo "$out" | tail -4 | tr '\n' ' ')"
 fi
 exit $rc

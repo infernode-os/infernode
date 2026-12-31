@@ -6,14 +6,16 @@
 #
 #	sh /lib/sh/distwatch dir [seconds]
 #
+# seconds (60) is how long it rests after a look, and before it dials again.
 # dir/from has two addresses: a file server and a venti.  The first serves
 #	event		read again and again: a read waits for the next release
 #	releases/k	for each key, an auditfs(4) log, signed by it, with a line
 #			dist release name vac:score  for each release:
-#			an archive of dis, and of list, its files (dist(8))
+#			an archive of the parts of a release, and of list, their files (dist(8))
 #	report		if it is there, how this machine stands, written after
-#			each look: a line of ok, restart or failed, the release,
+#			each look: a line of ok, restart, failed or retry, the release,
 #			what runs, and why
+#	code		if it is there, a code (enrol) for a new certificate
 #	keys/h		if they change, the public keys, each named by its SHA-384
 # and the machine has the public keys it trusts in dir/keys.  Every one of
 # them must have signed for the same newest release: one key is one
@@ -34,15 +36,26 @@
 # machine has, is installed.  They can only keep releases back, and  dist status  says when
 # each key last signed.
 #
-# With a certificate in dir/cert the connection is authenticated, and encrypted:
-# the server knows whose machine it is, and the machine whose server.
+# While there is a file dir/paused no release is installed; what runs goes on.
 #
-# Nothing here polls.  A connection that is lost is dialled again a minute
+# The file ctl posted as #sdistwatch/fs (post(1)), in the watcher's emulator, says whether there is a connection,
+# and the last that was said; look, written to it, hangs up, so that the next look
+# is a rest away.
+#
+# With a certificate in dir/cert both connections are authenticated, and encrypted:
+# the servers know whose machine it is, and the machine whose servers.
+#
+# A certificate with less than half a year to go is replaced with the code the
+# file server has for it, after a look (enrol -c): over the connection made with
+# the old one, which is good until the new one is in its place.
+#
+# Nothing here polls, and no server can keep a machine busy: what it announces
+# while the machine rests is one look, afterwards.  A connection that is lost is dialled again a minute
 # later; keepalive(ip(3)) finds one lost without a word.
 #
 load std
 if {~ $#* 0} {echo usage: sh /lib/sh/distwatch dir '[seconds]' >[1=2]; raise fail:usage}
-distdir=$1; op=$2
+distdir=$1; op=$2; rest=$3
 fn say {if {~ $#quiet 0} {echo distwatch: $* >[1=2]}; echo $* > /tmp/why}
 # What a server may have worded goes to the console with nothing in it that
 # a terminal would act on.
@@ -80,6 +93,8 @@ fn held {
 	for k in $all {if {~ $k recovery*} {spare=($spare $k)} {keys=($keys $k)}}
 }
 held
+auth=-A
+if {ftest -e cert} {auth=(-k ./cert)}
 
 # Every key's log, as far as it is signed: its newest release in /tmp/r.k, the
 # next set of keys in /tmp/c.k; or in /tmp/w.k why not
@@ -190,23 +205,55 @@ fn look {
 			state=ok
 		} {
 			if {sh /lib/sh/dist $distdir passed $time} {say release $name was signed before one this machine has: not installed; raise refused}
-			say release $name
-			if {! mount {vacfs -a $store $score >[2] /tmp/vacerr} /tmp/rel} {show /tmp/vacerr; raise store}
-			run /lib/sh/distboot install /tmp/rel/dis $name $time /tmp/rel/list > /tmp/inst >[2=1]
-			s=$status
-			show /tmp/inst
-			unmount /tmp/rel
-			if {~ $s ''} {if {ftest -e /mnt/audit/log} {echo dist installed release'='$name content'='$score > /mnt/audit/log}}
-			if {~ $s unreadable copy} {raise store}
-			state=${stands $name}
-			if {! ~ $s '' || ~ $#state 0} {state=failed}
+			if {ftest -e paused} {
+				say release $name is held back: updates are paused
+				state=paused
+			} {
+				say release $name
+				# the connection is dial's, and vacfs has it as its 1 (mount(1) is its 0)
+				> /tmp/vacerr
+				if {! dial $auth $store {mount {vacfs -a '#d/1' $score >[2] /tmp/vacerr} /tmp/rel} >[2] /tmp/storeerr} {
+					if {ftest -s /tmp/vacerr} {show /tmp/vacerr} {show /tmp/storeerr}
+					raise store
+				}
+				run /lib/sh/distboot install /tmp/rel $name $time /tmp/rel/list > /tmp/inst >[2=1]
+				s=$status
+				show /tmp/inst
+				unmount /tmp/rel
+				if {~ $s ''} {
+					if {ftest -e /mnt/audit/log} {echo dist installed release'='$name content'='$score > /mnt/audit/log}
+					patch
+				}
+				if {~ $s fail:unreadable fail:copy} {raise store}
+				state=${stands $name}
+				if {! ~ $s '' || ~ $#state 0} {state=failed}
+			}
 		}
 	} {~ $state failed} {
 		say release $name did not boot here
 	}
 }
+# The release's modules, put in place of the ones they replace in the programs that
+# run: what was signed for is what they run from their next call on.  What could not be,
+# and what is still in a call it began in the old one, is kept in left (dist status).
+fn patch {
+	if {ftest -e /tmp/run/relink && ftest -s patch} {
+		getlines {echo $line > /tmp/run/relink >[2] /dev/null; cat /tmp/run/relink} < patch | grep -v ': not loaded$' > /tmp/did
+		sed -n -e 's/^([^ ]*): not replaced: (.*)$/\1 \2/p' -e 's/^([^ ]*): replaced .*; calls left in the old ([1-9][0-9]*);.*$/\1 calls it was in: \2/p' /tmp/did > left
+		if {~ $#quiet 0} {cat /tmp/did >[1=2]}
+		n=`{grep ': replaced ' /tmp/did | wc -l}
+		say release $name: modules replaced in running programs: $n^, those with something of the old one left: `{wc -l < left}
+		if {ftest -e /mnt/audit/log} {
+			getlines {echo dist patched release'='$name $line > /mnt/audit/log} < /tmp/did
+		}
+		if {! ftest -s left} {rm left}
+		rm patch
+		if {ftest -e was} {rm -r was}
+	}
+}
 # How a release stands here: ok (it runs), restart (it waits for one), failed
-# (given up), or nothing.
+# (given up), or nothing.  A store that did not give all of it is none of
+# these: that is told as retry, and is tried again.
 subfn stands {
 	n=$1
 	result=`{sh /lib/sh/dist $distdir status | awk '
@@ -225,25 +272,40 @@ fn tell {
 	}
 }
 
+# The ninth line of a certificate's file (keyring-certtostr(2)) is when it
+# expires, 0 for never.
+fn renew {
+	if {ftest -e cert && ftest -e /tmp/dist/code} {
+		if {~ `{sed -n 9p cert | awk '$1 > 0 && $1 - now < 180*86400 {print "due"}' 'now='^`{date -n}} due} {
+			code=`{cat /tmp/dist/code >[2] /dev/null | sed 1q}
+			if {~ $#code 1} {
+				if {sh /lib/sh/enrol -c $server $code < /dev/null >[2] /tmp/enrolled} {say certificate renewed} {show /tmp/enrolled}
+			}
+		}
+	}
+}
+
 # On the connection, which is descriptor 0 until it is mounted.  A release
 # or a log refused waits for the next event: dialling again would bring the
 # same one.  A store that does not answer is another matter.
 if {~ $op connected} {
-	echo keepalive > $net/ctl
+	echo $net > /tmp/net
 	if {! mount -A '#d/0' /tmp/dist >[2] /tmp/mnterr} {once /tmp/mnterr; exit}
 	> /tmp/said
 	fn turn {
 		name=-; state=()
 		> /tmp/why
 		rescue refused {tell failed} {
-			rescue store {tell failed; raise store} {look}
+			rescue store {echo >> /tmp/tries; tell retry; raise store} {look}
+			> /tmp/tries
 			tell $state
 		}
+		renew
 	}
 	{
 		turn
-		# a look for each line, and what the lines say is not kept
-		{while {n=`{read 4096 | wc -l}; ! ~ $n 0} {for i in `{seq $n} {turn}}} < /tmp/dist/event
+		# a look for all the lines there are, and what they say is not kept
+		{while {n=`{read 4096 | wc -l}; ! ~ $n 0} {turn; sleep $rest}} < /tmp/dist/event
 	} < /dev/null
 	exit
 }
@@ -252,15 +314,32 @@ if {! ~ $#store 1} {say $distdir/from: not two addresses, of a file server and a
 if {~ $#keys 0} {say $distdir/keys: no key; raise fail:keys}
 if {! distinct $kd $keys $spare} {say $distdir/$kd: a key has two names; raise fail:keys}
 memfs -m 50331648
+# In this name space alone.  What is started from here on has not the descriptor.
+mkdir /tmp/run	# for relink's file alone: what is made there after goes with it
+relink /tmp/run/relink <>[0=3] >[2] /dev/null &
 mkdir /tmp/dist /tmp/rel
 > /tmp/said
+> /tmp/tries
+mkdir /tmp/srv
+load file2chan
+file2chan /tmp/srv/ctl {
+	rreadone "{if {ftest -s /tmp/net} {echo connected} {echo not connected}; cat /tmp/why >[2] /dev/null}
+} {
+	if {~ ${rget data} look*} {
+		rwrite
+		> /tmp/tries
+		if {ftest -s /tmp/net} {echo hangup > `{cat /tmp/net}^/ctl}
+	} {rerror 'look is all there is'}
+}
+post distwatch /tmp/srv >[2] /dev/null &
 # until what the boot wrote is on the disk (dist(8), BUGS)
 if {~ $#op 0} {op=60}
 sleep $op
-auth=-A
-if {ftest -e cert} {auth=(-k ./cert)}
 while {} {
-	dial $auth $server {sh /lib/sh/distwatch $distdir connected >[2] /dev/cons} >[2] /tmp/err
+	dial $auth $server {sh /lib/sh/distwatch $distdir connected $op >[2] /dev/cons} >[2] /tmp/err
+	rm -f /tmp/net
 	once /tmp/err
-	sleep $op
+	# twice as long after each look in a row that the store, or this disk,
+	# did not see through, up to 32 times: each fetches a release again
+	sleep `{wc -l < /tmp/tries | awk '{for(t = '^$op^'; $1 > 1 && t < 32*'^$op^'; $1--) t *= 2; print t}'}
 }

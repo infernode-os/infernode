@@ -41,6 +41,9 @@ init(nil: ref Draw->Context, args: list of string)
 	err := nsc->restrictdir("/dis/veltro/tools", "read.dis" :: "list.dis" :: nil, 0);
 	if(err != nil)
 		sys->print("restrictdir: %s\n", err);
+	err = nsc->restrictdir("/lib", "distlib" :: nil, 0);
+	if(err != nil)
+		sys->print("restrictdir /lib: %s\n", err);
 
 	held := load Distmod Distmod->PATH;
 	fd := sys->open("/dis/distmark", Sys->OREAD);
@@ -49,11 +52,12 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:no release";
 	}
 	sys->print("agent-before%s\n", names("/dis/veltro/tools"));
+	sys->print("agentlib-before%s\n", names("/lib"));
 	sys->print("module-before %d\n", held->version());
 
 	sys->create(ready, Sys->OWRITE, 8r666);
 	for(i := 0; sys->stat(go).t0 < 0; i++) {
-		if(i == 600) {
+		if(i == 6000) {	# ten minutes: a FAT card on a busy machine
 			sys->print("distview: no release came\n");
 			raise "fail:timeout";
 		}
@@ -61,6 +65,7 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 
 	sys->print("agent-after%s\n", names("/dis/veltro/tools"));
+	sys->print("agentlib-after%s\n", names("/lib"));
 	sys->print("module-held %d\n", held->version());
 	sys->print("module-loaded %d\n", version(Distmod->PATH));
 	sys->print("module-bound %d\n", version(at));

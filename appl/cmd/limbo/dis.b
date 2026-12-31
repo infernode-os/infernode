@@ -123,6 +123,162 @@ dissigs(m: ref Decl, ds: ref Decl)
 	}
 }
 
+#
+# The text of a variable's type, as much of it as says how a value of
+# it lies in memory and what each part is: for telling whether another
+# version of the module has the same (relink(1)).  An adt is written
+# out once and then by its number; a module type is its name, as what a
+# loaded module is used for is in the import tables.
+#
+vbuf: list of string;
+vadts: list of ref Decl;	# the last first
+
+vput(s: string)
+{
+	vbuf = s :: vbuf;
+}
+
+vfields(id: ref Decl, store: int)
+{
+	vput("(");
+	for(; id != nil; id = id.next){
+		if(id.store != store)
+			continue;
+		if(id.sym != nil)
+			vput(id.sym.name);
+		vput(":");
+		vtype(id.ty);
+		vput(",");
+	}
+	vput(")");
+}
+
+vtype(t: ref Type)
+{
+	if(t == nil){
+		vput("0");
+		return;
+	}
+	if(t.kind == Tadtpick && t.decl != nil && t.decl.dot != nil)
+		t = t.decl.dot.ty;
+	d := t.decl;
+	case t.kind {
+	* =>
+		vput("?");
+	Tnone =>
+		vput("n");
+	Tany =>
+		vput("N");
+	Tint =>
+		vput("i");
+	Tbig =>
+		vput("B");
+	Tbyte =>
+		vput("b");
+	Treal =>
+		vput("f");
+	Tstring =>
+		vput("s");
+	Tpoly =>
+		vput("P");
+	Tfix =>
+		vput("x" + string t.val.c.rval);
+	Tfn =>
+		vput("F");
+		vfields(t.ids, Darg);
+		vtype(t.tof);
+	Tarray =>
+		vput("A");
+		vtype(t.tof);
+	Tlist =>
+		vput("L");
+		vtype(t.tof);
+	Tchan =>
+		vput("C");
+		vtype(t.tof);
+	Tref =>
+		vput("R");
+		vtype(t.tof);
+	Ttuple or
+	Texception =>
+		vput("t");
+		vfields(t.ids, Dfield);
+	Tmodule =>
+		vput("m");
+		if(d != nil)
+			vput(d.sym.name);
+	Tadt =>
+		n := len vadts;
+		for(l := vadts; l != nil; l = tl l){
+			n--;
+			if(hd l == d){
+				vput("@" + string n);
+				return;
+			}
+		}
+		vadts = d :: vadts;
+		vput("a");
+		vput(d.sym.name);
+		vfields(t.ids, Dfield);
+		for(tg := t.tags; tg != nil; tg = tg.next){
+			vput("|");
+			vput(tg.sym.name);
+			vfields(tg.ty.ids, Dfield);
+		}
+	}
+}
+
+vname(s: string)
+{
+	b := array of byte s;
+	bout.write(b, len b);
+	bout.putb(byte 0);
+}
+
+#
+# The module's variables, each a name, its offset and size in the data
+# and the start of the SHA-256 of its type's text; and its functions,
+# each a name and where it begins.  A count goes before each.
+#
+disvars(ids: ref Decl, fns: array of ref Decl, nfns: int)
+{
+	n := 0;
+	for(id := ids; id != nil; id = id.next)
+		if(id.store == Dglobal && isvis(id))
+			n++;
+	discon(n);
+	dig := array[Keyring->SHA256dlen] of byte;
+	for(id = ids; id != nil; id = id.next){
+		if(id.store != Dglobal || !isvis(id))
+			continue;
+		vbuf = nil;
+		vadts = nil;
+		vtype(id.ty);
+		st: ref Keyring->DigestState;
+		fwd: list of string;
+		for(; vbuf != nil; vbuf = tl vbuf)
+			fwd = hd vbuf :: fwd;
+		for(; fwd != nil; fwd = tl fwd){
+			b := array of byte hd fwd;
+			st = sha256(b, len b, nil, st);
+		}
+		sha256(nil, 0, dig, st);
+		vname(id.sym.name);
+		discon(id.offset);
+		discon(id.ty.size);
+		bout.write(dig, VDIGLEN);
+	}
+	discon(nfns);
+	for(i := 0; i < nfns; i++){
+		id = fns[i];
+		s := id.sym.name;
+		if(id.dot != nil && id.dot.ty.kind == Tadt)
+			s = id.dot.sym.name + "." + s;
+		vname(s);
+		discon(id.pc.pc);
+	}
+}
+
 disentry(e: ref Decl)
 {
 	if(e == nil){

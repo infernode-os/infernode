@@ -228,12 +228,13 @@ sblvar(Decl *vars)
 	sbldecl(vars, Dglobal);
 }
 
-static int
+int
 isvis(Decl *id)
 {
 	if(!tattr[id->ty->kind].vis
 	|| id->sym == nil
 	|| id->sym->name == nil		/*????*/
+	|| id->sym->name[0] == '\0'
 	|| id->sym->name[0] == '.')
 		return 0;
 	if(id->ty == tstring && id->init != nil && id->init->op == Oconst)

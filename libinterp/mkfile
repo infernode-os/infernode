@@ -19,6 +19,7 @@ OFILES=\
 	math.$O\
 	raise.$O\
 	readmod.$O\
+	relink.$O\
 	runt.$O\
 	sign.$O\
 	stack.$O\

@@ -1,4 +1,6 @@
 #include "limbo.h"
+#include "mp.h"
+#include "libsec.h"
 
 static	void	disbig(long, Long);
 static	void	disbyte(long, int);
@@ -143,6 +145,194 @@ dissigs(Decl *m, Decl *ds)
 					n++;
 			}
 		}
+	}
+}
+
+/*
+ * The text of a variable's type, as much of it as says how a value of
+ * it lies in memory and what each part is: for telling whether another
+ * version of the module has the same (relink(1)).  An adt is written
+ * out once and then by its number; a module type is its name, as what a
+ * loaded module is used for is in the import tables.
+ */
+static	char*	vbuf;
+static	int	nvbuf;
+static	int	avbuf;
+static	Decl**	vadts;
+static	int	nvadts;
+static	int	avadts;
+
+static void
+vput(char *s)
+{
+	int n;
+
+	n = strlen(s);
+	if(nvbuf+n+1 > avbuf){
+		avbuf = 2*(nvbuf+n+1);
+		vbuf = reallocmem(vbuf, avbuf);
+	}
+	strcpy(vbuf+nvbuf, s);
+	nvbuf += n;
+}
+
+static	void	vtype(Type*);
+
+static void
+vfields(Decl *id, int store)
+{
+	vput("(");
+	for(; id != nil; id = id->next){
+		if(id->store != store)
+			continue;
+		if(id->sym != nil && id->sym->name != nil)
+			vput(id->sym->name);
+		vput(":");
+		vtype(id->ty);
+		vput(",");
+	}
+	vput(")");
+}
+
+static void
+vtype(Type *t)
+{
+	char buf[32];
+	Decl *d, *tg;
+	int i;
+
+	if(t == nil){
+		vput("0");
+		return;
+	}
+	if(t->kind == Tadtpick && t->decl != nil && t->decl->dot != nil)
+		t = t->decl->dot->ty;
+	d = t->decl;
+	switch(t->kind){
+	default:
+		vput("?");
+		break;
+	case Tnone:
+		vput("n");
+		break;
+	case Tany:
+		vput("N");
+		break;
+	case Tint:
+		vput("i");
+		break;
+	case Tbig:
+		vput("B");
+		break;
+	case Tbyte:
+		vput("b");
+		break;
+	case Treal:
+		vput("f");
+		break;
+	case Tstring:
+		vput("s");
+		break;
+	case Tpoly:
+		vput("P");
+		break;
+	case Tfix:
+		seprint(buf, buf+sizeof(buf), "x%g", t->val->rval);
+		vput(buf);
+		break;
+	case Tfn:
+		vput("F");
+		vfields(t->ids, Darg);
+		vtype(t->tof);
+		break;
+	case Tarray:
+		vput("A");
+		vtype(t->tof);
+		break;
+	case Tlist:
+		vput("L");
+		vtype(t->tof);
+		break;
+	case Tchan:
+		vput("C");
+		vtype(t->tof);
+		break;
+	case Tref:
+		vput("R");
+		vtype(t->tof);
+		break;
+	case Ttuple:
+	case Texception:
+		vput("t");
+		vfields(t->ids, Dfield);
+		break;
+	case Tmodule:
+		vput("m");
+		if(d != nil)
+			vput(d->sym->name);
+		break;
+	case Tadt:
+		for(i = 0; i < nvadts; i++)
+			if(vadts[i] == d){
+				seprint(buf, buf+sizeof(buf), "@%d", i);
+				vput(buf);
+				return;
+			}
+		if(nvadts == avadts){
+			avadts = 2*avadts+16;
+			vadts = reallocmem(vadts, avadts*sizeof(Decl*));
+		}
+		vadts[nvadts++] = d;
+		vput("a");
+		vput(d->sym->name);
+		vfields(t->ids, Dfield);
+		for(tg = t->tags; tg != nil; tg = tg->next){
+			vput("|");
+			vput(tg->sym->name);
+			vfields(tg->ty->ids, Dfield);
+		}
+		break;
+	}
+}
+
+/*
+ * The module's variables, each a name, its offset and size in the data
+ * and the start of the SHA-256 of its type's text; and its functions,
+ * each a name and where it begins.  A count goes before each.
+ */
+void
+disvars(Decl *ids, Decl **fns, int nfns)
+{
+	uchar dig[SHA256dlen];
+	Decl *id;
+	int i, n;
+
+	n = 0;
+	for(id = ids; id != nil; id = id->next)
+		if(id->store == Dglobal && isvis(id))
+			n++;
+	discon(n);
+	for(id = ids; id != nil; id = id->next){
+		if(id->store != Dglobal || !isvis(id))
+			continue;
+		nvbuf = 0;
+		nvadts = 0;
+		vtype(id->ty);
+		sha256((uchar*)vbuf, nvbuf, dig, nil);
+		Bwrite(bout, id->sym->name, strlen(id->sym->name)+1);
+		discon(id->offset);
+		discon(id->ty->size);
+		Bwrite(bout, dig, VDIGLEN);
+	}
+	discon(nfns);
+	for(i = 0; i < nfns; i++){
+		id = fns[i];
+		if(id->dot != nil && id->dot->ty->kind == Tadt){
+			Bwrite(bout, id->dot->sym->name, strlen(id->dot->sym->name));
+			Bputc(bout, '.');
+		}
+		Bwrite(bout, id->sym->name, strlen(id->sym->name)+1);
+		discon(id->pc->pc);
 	}
 }
 

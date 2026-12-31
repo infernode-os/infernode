@@ -6794,6 +6794,18 @@ PYEOF
     done < <(python3 "$ROOT/tests/host/dist_board.py" "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$ROOT" "$BUILD" 2>&1 || true)
 
     #
+    # A module replaced under the programs that have it loaded (relink(1)),
+    # with this machine's JIT and without: tests/relinkdrive.b at the console.
+    #
+    while IFS= read -r l; do
+        case "$l" in
+        PASS:*) pass "${l#PASS: }" ;;
+        FAIL:*) fail "${l#FAIL: }" ;;
+        *) echo "      $l" ;;
+        esac
+    done < <(python3 "$ROOT/tests/host/relink_board.py" "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$ROOT" "$BUILD" 2>&1 || true)
+
+    #
     # The login screen a board shows, and the Desktop chosen on it.
     #
     # The boards had a boot of their own, and every change to the login

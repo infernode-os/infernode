@@ -533,9 +533,13 @@ unmount /tmp/soak/gefs/m; unmount /tmp/soak/gefs/a; unmount /tmp/soak/gefs/d''')
 		echo 0 > '#G/gpio/'^$x^'/level'; ~ `{cat '#G/gpio/'^$y^'/level'} 0 || bad gpio $x $y low
 	}
 	tick gpio; sleep 1''', needs=['gpiojig']),
-    L('bt-scan', 'Bluetooth inquiry and LE scan on the board', board=r'''
+    L('bt-scan', 'Bluetooth inquiry and LE scan on the board, held off while the Jetson\'s bt and bt-data rounds run', board=r'''
+	# not beside the Jetson's rounds (btquiet): an inquiry takes the radio
+	# from a link, and on a Zero 2 W the link was dropped
+	while {ftest -e /tmp/soak/btquiet} {sleep 2}
 	cat /net/bt/scan > /dev/null >[2] /tmp/soak/bt-scan/err || bad bt-scan inquiry
 	sleep 20
+	while {ftest -e /tmp/soak/btquiet} {sleep 2}
 	ftest -e /net/bt/lescan && { cat /net/bt/lescan > /dev/null >[2] /tmp/soak/bt-scan/err || bad bt-scan lescan }
 	tick bt-scan; sleep 20''', needs=['bt']),
     L('bt', 'from the Jetson: l2ping x20 every 10 min (hci0 reserved)', host='bt', needs=['bt', 'bdaddr']),
@@ -1180,11 +1184,32 @@ class Run:
         finally:
             self.hres.give(lk)
 
+    def btquiet(self, on):
+        """the board's bt-scan loop held off while a Jetson round runs, and
+        an inquiry already under way let finish (it is 10 s, bt9p's scan
+        default). On the Zero 2 W of 2026-12-31 a 512 KB RFCOMM echo failed
+        4 rounds in 10 beside the scan loop and none in 10 without it, the
+        link dropped about 21 s in (supervision timeout) or never made: the
+        load measured the scan, not the link. The scan load still runs, and
+        its passes are counted, between the rounds."""
+        if self.state.get('bt-scan') != 'run':
+            return
+        try:
+            if on:
+                self.sh('echo 1 > /tmp/soak/btquiet')
+                time.sleep(12)
+            else:
+                self.sh('rm -f /tmp/soak/btquiet')
+        except OSError:
+            pass
+
     def h_bt(self):
         lk = self.hres.take('hci0')
+        self.btquiet(True)
         try:
             r = subprocess.run(['l2ping', '-i', 'hci0', '-c', '20', '-t', '5', self.info.bdaddr], capture_output=True, text=True, timeout=180)
         finally:
+            self.btquiet(False)
             self.hres.give(lk)
         m = re.search(r'(\d+) sent, (\d+) received', r.stdout + r.stderr)
         ok = bool(m) and m.group(1) == m.group(2)
@@ -1196,6 +1221,7 @@ class Run:
         n = BTDATA_KB * 1024
         pat = bytes(((i * 7 + (i >> 8) + (i >> 16)) & 255) for i in range(n))
         lk = self.hres.take('hci0')
+        self.btquiet(True)
         try:
             s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
             s.settimeout(30)
@@ -1227,6 +1253,7 @@ class Run:
             dt = time.time() - t0
             s.close(); w.join(5)
         finally:
+            self.btquiet(False)
             self.hres.give(lk)
         bad = next((i for i in range(len(got)) if got[i] != pat[i]), -1)
         note = '%d/%d KB echoed in %.0f s (%.1f KB/s)' % (len(got) // 1024, BTDATA_KB, dt, len(got) / 1024 / max(dt, 0.001))

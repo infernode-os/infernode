@@ -55,6 +55,11 @@ def third(s):
         c.close()
 
 plain, sender, other = listen('127.0.0.1'), listen('127.0.0.1'), listen('127.0.0.2')
+# Its port on 127.0.0.1, where webget dials instead, held and not listened
+# at, so refused: one of the listeners here could be given the same number,
+# and webget would wait at it for a file.
+held = socket.socket()
+held.bind(('127.0.0.1', other.getsockname()[1]))
 print(plain.getsockname()[1], sender.getsockname()[1], flush=True)
 threading.Thread(target=third, args=(other,), daemon=True).start()
 threading.Thread(target=run, args=(sender, other.getsockname()[1]), daemon=True).start()

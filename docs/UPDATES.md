@@ -572,7 +572,7 @@ checks at each boot, rather than venti at each read.
 | SHA-384 venti; old stores set aside at login | **Done**: `module/venti.m`, `appl/lib/venti.b`, `appl/cmd/ventisrv.b`, `lib/sh/profile`, `tests/host/venti_roundtrip_test.sh` |
 | vacfs: errors not empty listings (styxservers), whole listings, whole reads | **Done**: `appl/lib/styxservers.b`, `appl/cmd/vacfs.b`, `appl/lib/vac.b`; `tests/host/vacfs_gone_test.sh`. Not fuzzed yet |
 | Releases put into a running machine, and boot with a copy to fall back to | **Done**: `lib/sh/dist` and `lib/sh/distboot`, dist(8) (nothing unless asked for); `tests/host/distboot_test.sh`, and `dist_board.py` for a board (QEMU). Not yet tried on Windows |
-| A release's modules put under the programs that run | **Done**: relink(1), `libinterp/relink.c`, `lib/sh/distwatch`; `relink_test.sh`, `distwatch_test.sh` (H, G), `relink_board.py` and `dist_board.py` for a board (QEMU) |
+| A release's modules put under the programs that run | **Done**: relink(1), `libinterp/relink.c`, `lib/sh/distwatch`; `relink_test.sh`, `distwatch_test.sh` (H, G), `relink_board.py` and `dist_board.py` for a board (QEMU). On a Raspberry Pi 5, a server's flaw mended under a video stream: 5179 frames checked, none late. Not yet on Windows |
 | `/lib` in a release, with the machine's own files kept | **Done**: `lib/sh/dist`, `lib/sh/distboot`; `distboot_test.sh` (L, M, P), `dist_board.py`; section 6a |
 | The list signed with the release, and what is installed held to it | **Done**: `lib/sh/dist`, `distwatch_test.sh` (A). Boot holds a copy to its list, and not the list to a signature |
 | The application upgraded: its own tree runs, not an older copy | **Done**: `lib/sh/dist`, `distwatch_test.sh` (U) |
@@ -581,4 +581,5 @@ checks at each boot, rather than venti at each read.
 | Replacing a lost or stolen key | **Done**: `lib/sh/distwatch`, `distwatch_test.sh` (K); section 5a |
 | `tls.b` reload on the watcher's event, keeping suites in use | Not done |
 | `libinterp/sign.c` refuses SMAGIC while nothing verifies | Undecided |
-| A panel in `wm/settings` | Not done |
+| A panel in `wm/settings` | **Done**: `appl/wm/settings.b`, `tests/host/settings_updates_test.sh` |
+| A machine enrolled from a code | **Done**: `lib/sh/enrol`, `tests/host/enrol_test.sh`; section 5b |

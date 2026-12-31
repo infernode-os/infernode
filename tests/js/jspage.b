@@ -57,7 +57,7 @@ init(nil: ref Draw->Context, args: list of string)
 	keep := 0;
 	noscripts := 0;
 	quiet := 0;
-	frames := "off";
+	frames := "same";
 	for(args = tl args; args != nil && len hd args > 1 && (hd args)[0] == '-'; args = tl args)
 		case hd args {
 		"-w" =>

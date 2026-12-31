@@ -183,7 +183,7 @@ testSelectors(t: ref T)
 		(":has(> img, + p)", ":has(> img, + p)"),
 		("p[lang|=en]", "p[lang|=\"en\"]"),
 		("li:nth-child(2n+1 of .x)", "li:nth-child(2n+1 of .x)"),
-		("& .x", ":root .x")} ; l != nil; l = tl l) {
+		("& .x", ":scope .x")} ; l != nil; l = tl l) {
 		(in, want) := hd l;
 		x := sel(in);
 		if(x == nil)

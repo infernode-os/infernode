@@ -37,11 +37,27 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.reply("""<!doctype html><title>start</title>
 <form method=post action=/got><input name=ctx value=x1><input type=submit id=go name=go value=Next></form>
 <script>document.getElementById('go').click();</script>""")
+        if self.path == "/multi":
+            return self.reply("""<!doctype html><title>start</title>
+<form id=f method=post enctype=multipart/form-data action=/got><input name=a value="b c"></form>
+<script>document.getElementById('f').submit();</script>""")
+        if self.path == "/plain":
+            return self.reply("""<!doctype html><title>start</title>
+<form id=f method=post enctype=text/plain action=/got><input name=a value="b c"></form>
+<script>document.getElementById('f').submit();</script>""")
+        if self.path == "/twice":
+            return self.reply("""<!doctype html><title>start</title>
+<form id=f method=post action=/got><input id=i name=a value=1></form>
+<script>f.submit(); i.value = 2; f.submit();</script>""")
         self.send_error(404)
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(n).decode()
         ctype = self.headers.get("Content-Type", "")
+        if "boundary=" in ctype:	# (it is the browser's to choose)
+            ctype, _, b = ctype.partition("; boundary=")
+            body = body.replace(b, "BOUND")
+        body = body.replace("\r\n", "|")
         self.reply("<!doctype html><title>POST %s %s</title>" % (ctype, body))
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 print(s.server_address[1], flush=True)
@@ -65,8 +81,14 @@ echo R_SUBMIT
 /dis/tests/js/jspage.dis -k -w 5000 $u/submit
 echo R_CLICK
 /dis/tests/js/jspage.dis -k -w 5000 $u/click
+echo R_MULTI
+/dis/tests/js/jspage.dis -k -w 5000 $u/multi
+echo R_PLAIN
+/dis/tests/js/jspage.dis -k -w 5000 $u/plain
+echo R_TWICE
+/dis/tests/js/jspage.dis -k -w 5000 $u/twice
 SH
-out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
+out=$(SDL_VIDEODRIVER=dummy with_timeout 200 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
 	"sh /tmp/js_formpost_test.sh; echo halt > '#c/sysctl'" 2>&1)
 
 failed=0
@@ -81,6 +103,9 @@ check() {
 }
 check SUBMIT 'POST application/x-www-form-urlencoded login=k1%40example.ac.uk&passwd=a+b%26c' "form.submit() posts the form's entries"
 check CLICK 'POST application/x-www-form-urlencoded ctx=x1&go=Next' "a submit button clicked by script posts, naming the button"
+check MULTI 'POST multipart/form-data --BOUND|Content-Disposition: form-data; name="a"||b c|--BOUND--|' "form.submit() sends as the form's enctype says: multipart (it was url-encoded)"
+check PLAIN 'POST text/plain a=b c|' "... and plain text"
+check TWICE 'POST application/x-www-form-urlencoded a=2' "submitted twice in a task, the later is what is sent"
 [ $failed = 0 ] && { echo "ALL PASS"; exit 0; }
 echo "$out" | tail -20 | sed 's/^/    /'
 exit 1

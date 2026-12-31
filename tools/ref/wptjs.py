@@ -220,7 +220,7 @@ def clean(s):
     """a subtest's name on one line, WPT's own ports in it for this run's"""
     s = s or ''
     for port, wpts in zip(wptrun.PORTS, ('8000', '8001')):
-        s = s.replace(':%d' % port, ':' + wpts)
+        s = s.replace(':%d' % port, ':' + wpts).replace('%%s%d' % port, '%s' + wpts)	# (one test puts a %s before it)
     return s.encode('utf-8', 'backslashreplace').decode('utf-8').replace('\\', '\\\\').replace(
         '\n', '\\n').replace('\r', '\\r').replace('\t', '\\t').replace('\0', '\\0')
 
@@ -229,12 +229,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('-j', type=int, default=6)
     ap.add_argument('-o', default=os.path.join(ROOT, 'tmp/wptjs'))
-    ap.add_argument('--framescripts', choices=['off', 'same', 'on'], default='off', help="Charon's setting of that name (docs/CHARON-FRAMES.md)")
+    ap.add_argument('--framescripts', choices=['off', 'same', 'on'], default='same', help="Charon's setting of that name (docs/CHARON-FRAMES.md)")
     ap.add_argument('root')
     ap.add_argument('paths', nargs='+')
     a = ap.parse_args()
     global FRAMES
-    FRAMES = '' if a.framescripts == 'off' else '-f' + a.framescripts
+    FRAMES = '' if a.framescripts == 'same' else '-f' + a.framescripts
     root, out = os.path.abspath(a.root), os.path.abspath(a.o)
     if not out.startswith(ROOT + '/'):
         sys.exit('outdir must be inside %s (emu reads there)' % ROOT)

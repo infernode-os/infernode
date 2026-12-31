@@ -37,6 +37,7 @@ N: con 120;
 imgs: array of ref Image;
 vals: array of int;	# a plain image's colour as XRGB32 stores it (b, g), or -1
 bad := 0;
+nocolour := 0;
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -114,8 +115,17 @@ init(nil: ref Draw->Context, args: list of string)
 			imgs[k] = nil;
 			continue;
 		}
+		# (a colour is an image of its own, a pixel large, and with
+		# the pool full may be refused as any other)
+		c := d.color((v<<8)|16rFF);
+		if(c == nil){
+			nocolour++;
+			fails++;
+			imgs[k] = nil;
+			continue;
+		}
 		n++;
-		im.draw(im.r, d.color((v<<8)|16rFF), nil, (0,0));
+		im.draw(im.r, c, nil, (0,0));
 		imgs[k] = im;
 		vals[k] = -1;
 		if(plain)
@@ -124,7 +134,7 @@ init(nil: ref Draw->Context, args: list of string)
 	for(k := 0; k < N; k++)
 		if(imgs[k] != nil && vals[k] >= 0)
 			check(k);
-	sys->print("done seed %d made %d refused %d bad %d\n", seed, n, fails, bad);
+	sys->print("done seed %d made %d refused %d (%d of them colours) bad %d\n", seed, n, fails, nocolour, bad);
 }
 
 check(k: int)

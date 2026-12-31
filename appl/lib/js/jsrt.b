@@ -1438,7 +1438,7 @@ directeval(a, n: int, flags: int): V
 		framedin = 0;
 		evalctxin = 0;
 		evalprivsin = nil;
-		setfile(c, code.file);
+		setfile(c, sourcename(src, code.file));
 		setmodid(c, code.modid);
 		c.flags |= Ceval;
 		if(strictcaller || p.strict)
@@ -1461,6 +1461,27 @@ directeval(a, n: int, flags: int): V
 	return undef;
 }
 
+# what code calls itself, for its faults: a last line //# sourceURL=name
+# (ECMA-426 11.3's form, as browsers take it); dflt with none
+sourcename(src, dflt: string): string
+{
+	e := len src;
+	while(e > 0 && (src[e-1] == ' ' || src[e-1] == '\t' || src[e-1] == '\n' || src[e-1] == '\r'))
+		e--;
+	b := e;
+	while(b > 0 && src[b-1] != '\n' && e - b < 4096)
+		b--;
+	while(b < e && (src[b] == ' ' || src[b] == '\t'))
+		b++;
+	Mark: con "//# sourceURL=";
+	if(e - b <= len Mark || src[b:b+2] != "//" || src[b+2] != '#' && src[b+2] != '@' || src[b+3:b+len Mark] != Mark[3:])
+		return dflt;
+	for(i := b + len Mark; i < e; i++)
+		if(src[i] <= ' ' || src[i] == '"' || src[i] == '\'' || src[i] == '(' || src[i] == ')')
+			return dflt;
+	return src[b+len Mark:e];
+}
+
 # indirect eval: global code
 indirecteval(x: V): V
 {
@@ -1475,6 +1496,8 @@ indirecteval(x: V): V
 	pick p := prog {
 	Program =>
 		c := compilescript(p, src, 0, 0);
+		if((name := sourcename(src, nil)) != nil)
+			setfile(c, name);
 		c.flags |= Ceval | Cindirect;
 		return runcode(c);
 	}

@@ -5,8 +5,8 @@
 # scrolled, clicked in and left as a page in a window is, and what it
 # shows is a picture its page paints in the frame's box, made again when
 # the frame says it has changed.  docs/CHARON-FRAMES.md has what a frame
-# may do; here a frame runs no scripts unless the setting framescripts
-# says so.
+# may do; here a frame runs no scripts of its own (stage 3): those of
+# one of its page's origin are run by the page's engine (framescripts).
 #
 # Locks: a page's is taken before its frame's, never after.  A frame
 # with something to tell its page (up) marks itself and passes the
@@ -89,6 +89,27 @@ framesrc(d: ref Doc, n: int): string
 	if(d.hasattr(n, "srcdoc"))
 		return "\u0000" + d.attr(n, "srcdoc");
 	return trim(d.attr(n, "src"));
+}
+
+# the screen a frame's page of s is on is as large as the page's that
+# all are in: 1, it is another size now
+devices(s: ref Session, pg: ref Pg): int
+{
+	t := topof(s);
+	if(pg.env.devw == t.width && pg.env.devh == t.height)
+		return 0;
+	(pg.env.devw, pg.env.devh) = (t.width, t.height);
+	return 1;
+}
+
+# the margins frame n of d gives the body of what it shows: 1, they are others now
+margins(d: ref Doc, n: int, fd: ref Doc): int
+{
+	(w, h) := (d.attr(n, "marginwidth"), d.attr(n, "marginheight"));
+	if(fd.bodym != nil && fd.bodym[0] == w && fd.bodym[1] == h || fd.bodym == nil && w == nil && h == nil)
+		return 0;
+	fd.bodym = array[] of {w, h};
+	return 1;
 }
 
 # The frames there are made to agree with the page as it is laid out: a
@@ -226,7 +247,7 @@ openframe(s: ref Session, pg: ref Pg, f: ref Frame)
 		return;
 	}
 	c.srcdoc = nil;
-	if((src == "" || src == "about:blank") && realmof(s) != nil) {
+	if((src == "" || src == "about:blank" || lower(scheme(src)) == "blob") && realmof(s) != nil) {
 		# its scripts have it (hframe), as they left it
 		if(!f.blank) {
 			lock(s);
@@ -406,12 +427,44 @@ mayreach(s, c: ref Session): int
 	return page->mayread(pg.url, u);
 }
 
+# the realm that hears of what is done to s: its own, or, for a frame
+# whose scripts its page's realm runs, that
+hears(s: ref Session): ref Realm
+{
+	if((r := realmof(s)) != nil)
+		return r;
+	if(s.runs == nil || s.runs != s.pg || (p := s.parent) == nil || (r = realmof(p)) == nil || r.pg != p.pg)
+		return nil;
+	return r;
+}
+
+# e, an event of s's, as r is to be told it: its place in the page is
+# that of the frame's view in its own (what a script asks is from the view)
+framedto(r: ref Realm, s: ref Session, e: ref Event): ref Event
+{
+	if(r.s == s)
+		return e;
+	(dx, dy) := (r.s.scrollx - s.scrollx, r.s.scroll - s.scroll);
+	pick ev := e {
+	Click =>
+		(ev.x, ev.y) = (ev.x + dx, ev.y + dy);
+	Press =>
+		if(ev.x >= 0)
+			(ev.x, ev.y) = (ev.x + dx, ev.y + dy);
+	Wheel =>
+		(ev.x, ev.y) = (ev.x + dx, ev.y + dy);
+	Move =>
+		(ev.x, ev.y) = (ev.x + dx, ev.y + dy);
+	}
+	return ref Event.Framed(s.pnode, e);
+}
+
 # whether frame c is in a sandbox that gives its page no origin
 ofnoorigin(c: ref Session): int
 {
 	if((s := c.parent) == nil || (pg := s.pg) == nil || c.pnode >= pg.doc.n)
 		return 0;
-	return pg.doc.hasattr(c.pnode, "sandbox") && !contains(" " + lower(squash(pg.doc.attr(c.pnode, "sandbox"))) + " ", " allow-same-origin ");
+	return c.box != nil && !contains(c.box, " allow-same-origin ");
 }
 
 # whether frame c's page is made of the words of the page it is in
@@ -480,8 +533,16 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 			f.src = "";	# (syncframes sends it where its element says)
 		}
 	}
+	if(f == nil && op == "stay" && nframes(topof(s)) < MAXHIDDEN && attachedto(d, n))
+		f = newframe(s, d, n, 0, 0);	# (one put in by this task)
 	if(f == nil)
 		return (0, nil, "no frame");
+	if(op == "stay") {
+		# (not to be loaded when it is seen: nor by syncframes, as one it has not looked at)
+		f.src = framesrc(d, n);
+		f.lazy = 0;
+		return (1, nil, nil);
+	}
 	c := f.s;
 	if(!f.held) {
 		lock(c);
@@ -523,9 +584,13 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 	if(op == "runs") {
 		# its scripts may be run as the page's are: they are of its
 		# origin; in a sandbox only by its leave; and not where a
-		# policy of the frame's own is to be asked of each
-		if(page->setting("framescripts") != "same" || !sandboxlets(c, "allow-scripts") || c.pg.doc.policies != nil && !ofitspage(c))
+		# policy of the frame's own is to be asked of each (a
+		# srcdoc's has those of its <meta>s alone); and of what is
+		# markup, not whatever is shown as if it were.  (A csp=
+		# attribute would be a policy to hold each to as well)
+		if(page->setting("framescripts") != "same" || !sandboxlets(c, "allow-scripts") || c.pg.doc.policies != nil || s.pg.doc.hasattr(c.pnode, "csp") || !ofitspage(c) && !ismarkup(c.pg.ctype))
 			return (0, nil, "its scripts do not run");
+		c.runs = c.pg;
 		return (1, nil, nil);
 	}
 	if(op == "load") {
@@ -539,7 +604,19 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 		return (1, p.doc, sys->sprint("%s\n%s\n%s\n%d\n%d", u, p.ctype, p.doc.charset, p.doc.quirks, p.doc.xml));
 	}
 	framesize(r, f);
+	if(margins(d, n, c.pg.doc) + devices(s, c.pg)) {
+		c.pg.computed = nil;
+		pr.styled = pr.laidout = -1;
+	}
 	return (f.id, c.pg.doc, how);
+}
+
+ismarkup(ctype: string): int
+{
+	for(i := 0; i < len ctype && ctype[i] != ';'; i++)
+		;
+	t := lower(trim(ctype[0:i]));
+	return t == "text/html" || t == "text/xml" || t == "application/xml" || len t > 4 && t[len t - 4:] == "+xml";
 }
 
 # frame f as large as its element's box now is (both pages held)
@@ -571,6 +648,8 @@ framesize(r: ref Realm, f: ref Frame)
 blankpage(s: ref Session, f: ref Frame)
 {
 	c := f.s;
+	boxes(c);
+	c.box = c.nextbox;
 	old := c.pg;
 	c.pg = page->parse(array of byte "<html><head></head><body></body></html>", "text/html", "about:blank", c.width, c.height);
 	c.pg.doc.url = s.pg.doc.url;
@@ -816,10 +895,21 @@ sandboxlets(s: ref Session, word: string): int
 		pg := s.parent.pg;
 		if(pg == nil || s.pnode >= pg.doc.n)
 			return 0;
-		if(pg.doc.hasattr(s.pnode, "sandbox") && !contains(" " + lower(squash(pg.doc.attr(s.pnode, "sandbox"))) + " ", " " + word + " "))
+		if(s.box != nil && !contains(s.box, " " + word + " "))
 			return 0;
 	}
 	return 1;
+}
+
+# frame c is being sent somewhere: the sandbox its element has now is
+# what it will show is in, whatever becomes of the attribute (HTML
+# 7.4.2.2); the page there until that comes keeps the one it is in
+boxes(c: ref Session)
+{
+	c.nextbox = nil;
+	if(c.parent == nil || (pg := c.parent.pg) == nil || c.pnode >= pg.doc.n || !pg.doc.hasattr(c.pnode, "sandbox"))
+		return;
+	c.nextbox = " " + lower(squash(pg.doc.attr(c.pnode, "sandbox"))) + " ";
 }
 
 # where a link or form element n of d opens, by its attribute a or the

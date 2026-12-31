@@ -97,7 +97,7 @@ newstrrow(): int
 	if(nsfree > 0)
 		return sfree[--nsfree];
 	if(nstr == len sflat) {
-		n := 2 * nstr;
+		n := grown(nstr);
 		if(n > Maxrows)
 			throwerr(RangeError, "out of memory: too many strings");
 		if(n >= Lowmemrows)
@@ -555,9 +555,19 @@ roomfor(n: big)
 	pgshared.memfree -= n;	# (till the host looks again: two tables can grow in one of its hundred ms)
 }
 
+# how long a table of n rows is made: twice as long, and once it is large
+# half as long again (a realm starts with some 45,000 objects, and a page
+# may have dozens of realms)
+grown(n: int): int
+{
+	if(n < 32768)
+		return 2 * n;
+	return n + n / 2;
+}
+
 objgrow()
 {
-	n := 2 * len okind;
+	n := grown(len okind);
 	if(n > Maxrows)
 		throwerr(RangeError, "out of memory: too many objects");
 	# (the tables twice as long are eleven words a row more, half of it
@@ -725,9 +735,14 @@ slotof(sh: ref Shape, k: int): int
 	if(sh.index != nil) {
 		# the index may be shared with shapes after sh on its chain: a
 		# slot at or beyond sh.n is theirs
-		for(l := sh.index[keyhash(k, len sh.index)]; l != nil; l = tl l)
-			if((hd l).t0 == k && (hd l).t1 < sh.n)
-				return (hd l).t1;
+		ix := sh.index;
+		n := len ix;
+		for(b := keyhash(k, n); (s := ix[b] - 1) >= 0;) {
+			if(s < sh.n && sh.keys[s] == k)
+				return s;
+			if(++b == n)
+				b = 0;
+		}
 		return -1;
 	}
 	keys := sh.keys;
@@ -743,12 +758,20 @@ reindex(sh: ref Shape)
 		sh.index = nil;
 		return;
 	}
-	ix := array[2 * sh.n + 7] of list of (int, int);
-	for(i := 0; i < sh.n; i++) {
-		b := keyhash(sh.keys[i], len ix);
-		ix[b] = (sh.keys[i], i) :: ix[b];
-	}
+	ix := array[3 * sh.n + 7] of {* => 0};
+	for(i := 0; i < sh.n; i++)
+		enindex(ix, sh.keys[i], i);
 	sh.index = ix;
+}
+
+# slot s, k's, into index ix, which has room (it is never over half full)
+enindex(ix: array of int, k, s: int)
+{
+	b := keyhash(k, len ix);
+	while(ix[b] != 0)
+		if(++b == len ix)
+			b = 0;
+	ix[b] = s + 1;
 }
 
 addkey(sh: ref Shape, k, attrs: int): ref Shape
@@ -767,10 +790,10 @@ addkey(sh: ref Shape, k, attrs: int): ref Shape
 		sh.n++;
 		sh.gen++;
 		if(sh.index != nil) {
-			b := keyhash(k, len sh.index);
-			sh.index[b] = (k, sh.n - 1) :: sh.index[b];
-			if(sh.n > len sh.index)
+			if(2 * sh.n > len sh.index)
 				reindex(sh);
+			else
+				enindex(sh.index, k, sh.n - 1);
 		} else if(sh.n > Linear)
 			reindex(sh);
 		return sh;
@@ -791,10 +814,9 @@ addkey(sh: ref Shape, k, attrs: int): ref Shape
 		sh.keys[sh.n] = k;
 		sh.attrs[sh.n] = attrs;
 		ns := ref Shape(sh.keys, sh.attrs, n, sh.index, nil, 0, 0, 0, nil, newshid());
-		if(ns.index != nil && n <= len ns.index) {
-			b := keyhash(k, len ns.index);
-			ns.index[b] = (k, sh.n) :: ns.index[b];
-		} else
+		if(ns.index != nil && 2 * n <= len ns.index)
+			enindex(ns.index, k, sh.n);
+		else
 			reindex(ns);
 		addtrans(sh, k, attrs, ns);
 		return ns;

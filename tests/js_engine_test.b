@@ -175,6 +175,24 @@ testSparseSplice(t: ref T)
 	js->shutdown();
 }
 
+# objects of many properties: a shape's keys are found through an index
+# made as they pass a few, added to, shared by the objects that branch
+# from one, and made again when a key goes; against a list kept apart
+testManyKeys(t: ref T)
+{
+	js := realm(t);
+	mk := "var K = (o, l) => { for (const k of l) if (o[k] !== 'v' + k || !(k in o)) return 'lost ' + k; for (let i = 0; i < 900; i += 7) if (!l.includes('p' + i) && ('p' + i) in o) return 'there: p' + i; return Object.keys(o).join() === l.join() ? 'ok' : 'order'; };";
+	t.assertseq(ev(js, mk + "{ let o = {}, l = [], r = 'ok'; for (let i = 0; i < 700 && r === 'ok'; i++) { let k = 'p' + i; o[k] = 'v' + k; l.push(k); if (i < 80 || i % 50 === 0) r = K(o, l); } r }"),
+		"ok", "seven hundred added one at a time");
+	t.assertseq(ev(js, "{ let r = 'ok', B = () => { let o = {}; for (let i = 0; i < 40; i++) o['p' + i] = 'vp' + i; return o; }; for (let n = 0; n < 40 && r === 'ok'; n++) { let a = B(), b = B(), la = Object.keys(a), lb = Object.keys(b); for (let j = 0; j < 30; j++) { a['a' + n + j] = 'va' + n + j; la.push('a' + n + j); b['b' + n + j] = 'vb' + n + j; lb.push('b' + n + j); } r = K(a, la); if (r === 'ok') r = K(b, lb); if (r === 'ok' && ('b' + n + '0') in a) r = 'of the other branch'; } r }"),
+		"ok", "two objects branching from one shape, forty times");
+	t.assertseq(ev(js, "{ let o = {}, l = [], r = 'ok', s = 7; for (let i = 0; i < 3000 && r === 'ok'; i++) { s = (s * 1103515245 + 12345) % 2147483648; let k = 'p' + s % 120; if (s % 3 === 0 && l.includes(k)) { delete o[k]; l.splice(l.indexOf(k), 1); } else if (!l.includes(k)) { o[k] = 'v' + k; l.push(k); } if (i % 40 === 0) r = K(o, l); } r }"),
+		"ok", "added and deleted at random");
+	t.assertseq(ev(js, "{ let o = {}, y = []; for (let i = 0; i < 100; i++) { y.push(Symbol(i)); o[y[i]] = i; } y.every((k, i) => o[k] === i) && !(Symbol(5) in o) && Object.getOwnPropertySymbols(o).length }"),
+		"100", "symbols");
+	js->shutdown();
+}
+
 testControl(t: ref T)
 {
 	js := realm(t);
@@ -729,6 +747,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Control", testControl);
 	run("SparseSort", testSparseSort);
 	run("SparseSplice", testSparseSplice);
+	run("ManyKeys", testManyKeys);
 	run("FastPaths", testFastPaths);
 	run("Pow", testPow);
 	run("Lazy", testLazy);

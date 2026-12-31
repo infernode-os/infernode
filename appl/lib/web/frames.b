@@ -314,6 +314,20 @@ up(s: ref Session, e: string)
 	}
 }
 
+# Why frame s shows nothing, among its page's errors, as a picture's is:
+# the frame has a page of its own to say so on, which the page's files do
+# not give.  (None of the locks held.)
+frameerror(s: ref Session, e: string)
+{
+	p := s.parent;
+	if(p == nil)
+		return;
+	lock(p);
+	if(p.pg != nil && (f := frameof(p, s.pnode)) != nil && f.s == s)
+		p.pg.errors = e :: p.pg.errors;
+	unlock(p);
+}
+
 # frame f of p has loaded: it is given its document's height if it is to
 # have it (frame-sizing), and then p's scripts are told
 framedone(p: ref Session, f: ref Frame)

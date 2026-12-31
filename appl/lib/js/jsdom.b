@@ -194,26 +194,32 @@ page1(h: ref Js->Host): string
 		starts = h.shared.starts;
 	if(starts != nil)
 		maystart(starts, h.shared);
-	h.lock(h.id);
 	tp0 := sys->millisec();
 	# half of what the start-up scripts make is let go again: collected
 	# before the tables grow past what is left, a realm (a page's, and
 	# each of its workers') takes a third less
 	(objlim, strlim) := (gcobjlimit, gcstrlimit);
 	gcobjlimit = 28000;
+	# the image of the start-up scripts, if this is the host's first
+	# realm: made before the lock is taken, as it asks nothing of the
+	# page.  Made under it, nothing could be painted or clicked for as
+	# long as it took, seconds interpreted (the first page with scripts
+	# of a session)
+	preludefrom = 0;
+	if((sh := h.shared) != nil && src != nil && sh.code == nil) {
+		preludefrom = 2;
+		(nimg, berr) := buildimage(array[] of {isrc, src});
+		if(nimg == nil)
+			sys->fprint(sys->fildes(2), "js: no image of the prelude: %s\n", berr);
+		else
+			sh.code = nimg;	# (whole: another realm sees all of it or none)
+	}
+	h.lock(h.id);
 	{
-		# from the host's image of them, made here if this is its first realm
-		sh := h.shared;
+		# from the host's image of them
 		if(sh != nil) {
-			preludefrom = 1;
-			if(src != nil && sh.code == nil) {
-				preludefrom = 2;
-				(nimg, berr) := buildimage(array[] of {isrc, src});
-				if(nimg == nil)
-					sys->fprint(sys->fildes(2), "js: no image of the prelude: %s\n", berr);
-				else
-					sh.code = nimg;	# (whole: another realm sees all of it or none)
-			}
+			if(preludefrom != 2)
+				preludefrom = 1;
 			if(!useimage(sh.code)) {
 				img = nil;
 				preludefrom = 0;

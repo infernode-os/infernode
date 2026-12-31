@@ -232,7 +232,9 @@ for c in ${1:-1 0}; do
 		dd if=/dev/zero of="$S/gefs.img" bs=1048576 count=0 seek=700 2>/dev/null
 		out=$(emu "load std; mkdir -p $I/k $I/ka; disk/gefs -r \`{cat /dev/user} $I/gefs.img; disk/gefs -M main:$I/k -M adm:$I/ka $I/gefs.img; mkdir $I/k/st; > $I/k/st/on; echo halt > $I/ka/ctl")
 		halt="echo halt > $I/ka/ctl"
-		card="load std; bind $I/shipped /dis; disk/gefs -M main:$I/k -M adm:$I/ka $I/gefs.img; fn b {run /tests/dist/boot.sh $I/k/st done \$*; $halt}; b"
+		# echo of the shell's own: /dis can be on the gefs that $halt ends,
+		# and an echo to halt the emulator could not be loaded from it then
+		card="load std echo; bind $I/shipped /dis; disk/gefs -M main:$I/k -M adm:$I/ka $I/gefs.img; fn b {run /tests/dist/boot.sh $I/k/st done \$*; $halt}; b"
 		out=$(emu "$card $I/rel1 1")
 		check "N: on gefs, the tree shipped, not a copy" '^running the tree shipped$'
 		check "N: release 1 for the next restart" '^release 1 starts at the next restart$'

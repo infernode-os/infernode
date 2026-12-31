@@ -11,7 +11,9 @@
 # called).  Sent a message, the agent's list says when it is answered, and
 # so does event.  Cancelled while it waits, the peer stops.  An operator's
 # view is refused, a path that is no agent too, and one lent twice;
-# unlent, or its machine gone, it is listed no more.  The mount is
+# unlent, or its machine gone, it is listed no more.  Each of these is a
+# grant record in the audit log, and where one is required and there is
+# none it is not lent.  The mount is
 # authenticated by a certificate of a signer made for the test, and
 # encrypted; one with no certificate is refused.
 #
@@ -50,7 +52,7 @@ while [ ! -s "$WORK/port" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 PORT=$(cat "$WORK/port")
 LPORT=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 
-mkdir -p "$ROOT/usr/lendtest" "$ROOT/usr/lendkeys"
+mkdir -p "$ROOT/usr/lendtest" "$ROOT/usr/lendkeys/inferno/audit"
 echo "the peer's file" > "$ROOT/usr/lendtest/where.txt"
 
 cat > "$PEER" <<EOF
@@ -77,6 +79,7 @@ cat > "$SCRIPT" <<EOF
 load std
 bind -a '#I' /net
 ndb/cs
+mount -A {mntgen} /mnt
 llmsrv -b openai -u http://127.0.0.1:$PORT/v1 -M mock &
 sleep 1
 V=/mnt/veltro
@@ -130,15 +133,37 @@ echo after \`{cat /n/lab/[0-9]*/status}
 echo '@@ unlent'
 echo unlend /n/lab > \$C
 cat \$A
+# lent and unlent with an audit log, and where one is required and there
+# is none; the turns below have none (their harness would want a store)
+bind -b /usr/lendkeys/inferno /usr/inferno
+echo '@@ required'
+echo on > /usr/inferno/audit/on
+echo lend /n/lab > \$C
+cat \$A
+rm /usr/inferno/audit/on
+echo '@@ recorded'
+mount {auditfs} /mnt/audit
+echo lend /n/lab > \$C
+echo lend /usr/lendtest > \$C
+echo unlend /n/nosuch > \$C
+echo unlend /n/lab > \$C
+cat /mnt/audit/chain
+unmount /mnt/audit
+
 echo '@@ again'
 echo lend /n/lab > \$C
 cat \$A
+mount {auditfs} /mnt/audit
 echo READY_FOR_LOSS
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 {
 	if {grep -s /n/lab \$A} {sleep 1}
 }
 echo '@@ gone'
 cat \$A
+echo '@@ gonerecord'
+sleep 1
+cat /mnt/audit/chain
+unmount /mnt/audit
 echo '@@ events'
 cat /tmp/lendevents.$$
 rm -f /tmp/lendevents.$$
@@ -230,6 +255,15 @@ has "and stops the peer" cancel '^after.*idle'
 hasnt "unlent, it is not listed" unlent '/n/lab'
 has "and may be lent again" again ' ready /n/lab'
 hasnt "its machine gone, it is not listed" gone '/n/lab'
+has "where auditing is required and there is no log, it is not lent" required 'required audit record'
+hasnt "nor listed" required ' ready '
+got=$(section recorded | sed -n 's/.* grant .*\(op=.*\) agent=[0-9][0-9]* by=[^ =][^ =]*.*/\1/p' | tr '\n' '|')
+if [ "$got" = 'op=lend path=/n/lab was=off now=on|op=unlend path=/n/lab was=on now=off|' ]; then
+	ok "lend and unlend are each an audit record, and none of one refused"
+else
+	bad "lend and unlend are each an audit record, and none of one refused (got: $got)"
+fi
+has "and its machine gone is one" gonerecord 'grant .*op=gone path=/n/lab was=on now=off agent=[0-9]* by='
 
 if [ "$FAILED" -ne 0 ]; then
 	echo "--- emu.log (tail) ---"

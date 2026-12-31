@@ -1082,7 +1082,12 @@ jobs:
           # shard 4 past its 40
           - shard: 5
             tests: >-
-              hotpatch_test venti_roundtrip_test snapd_test ventisrv_clients_test vacfs_gone_test distboot_test dist_parts_test distwatch_test enrol_test sha1sum_test
+              hotpatch_test venti_roundtrip_test snapd_test ventisrv_clients_test vacfs_gone_test dist_parts_test distwatch_test enrol_test sha1sum_test
+          # a machine's copies of the system, booted again and again under
+          # both modes: over 20 minutes by itself
+          - shard: 6
+            tests: >-
+              distboot_test
           # Every emu a test starts is in the core, as every process is
           # (/dis/lib/crypt as built): the exceptions' tests above
           # (mail9p_imap_test mail9p_hostile_test mail9p_send_test
@@ -2103,9 +2108,11 @@ jobs:
             # its Limbo tests alone add up to 1396 s, 192 s more than on
             # master (wikifs, secstore_client, keyring_letgo and
             # keyring_msg are new, webclient_deadline 37 s longer), and
-            # bt_ns takes 113 s here.  The backstop bounds a hang, and the
-            # job has 75 minutes, as AMD64's does.
-            backstop: 2400
+            # bt_ns takes 113 s here.  At 2400 it was cut off on 2026-12-31
+            # with some 13 s of tests to go, nothing hung: signer took
+            # 107 s (34 the run before) and web_browser 318 (259).  The
+            # backstop bounds a hang, and the job has 75 minutes.
+            backstop: 3000
             gui: wm
             timeout: 75
           - arch: arm64

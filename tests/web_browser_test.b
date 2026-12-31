@@ -718,16 +718,22 @@ testImageBusy(t: ref T)
 # whether the session was free, which it is for microseconds between
 # tasks, and lost each time: the window showed nothing new (and
 # nothing of a scroll) for as long as the scripts went on, though no
-# task was long
+# task was long.  And before them, as the script engine starts: a
+# session's first compiled its own scripts holding the session (4 s
+# interpreted; 8 on macOS AMD64's runner)
 testImageTasks(t: ref T)
 {
 	if(disp == nil)
 		t.skip("no display: nothing is rendered");
 	scripts(t, "on");
 	navto(t, "open " + DIR + "tasksgreen.html", DIR + "tasksgreen.html");
-	sys->sleep(500);	# its tasks are running
 	worst := 0;
-	for(i := 0; i < 5; i++) {
+	for(i := 0; i < 7; i++) {
+		if(i == 2) {
+			for(j := 0; j < 600 && chomp(rd("title")) != "running"; j++)
+				sys->sleep(50);
+			t.assertseq(chomp(rd("title")), "running", "its tasks are running");
+		}
 		t0 := sys->millisec();
 		fd := sys->open(MNT + "/image", Sys->OREAD);
 		if(fd == nil)
@@ -745,7 +751,7 @@ testImageTasks(t: ref T)
 		t.assert(int a[0] == 0 && int a[1] == 255 && int a[2] == 0,
 			sys->sprint("the page's green: %d %d %d (b g r)", int a[0], int a[1], int a[2]));
 	}
-	t.log(sys->sprint("the slowest of five images: %d ms", worst));
+	t.log(sys->sprint("the slowest of seven images: %d ms", worst));
 	t.assert(worst < 1500, sys->sprint("painted between two tasks: the slowest took %d ms", worst));
 	scripts(t, "off");
 }
@@ -1634,6 +1640,49 @@ testEmptyHash(t: ref T)
 	scripts(t, "off");
 }
 
+# A page is done while its first script runs, however long that takes.
+# The page's loader waited for the script engine to start before it said
+# so, was then behind the script in the lock's queue, and a page whose
+# script ran twenty seconds was "loading" for twenty seconds.
+testLongScript(t: ref T)
+{
+	scripts(t, "on");
+	ev := sys->open(MNT + "/event", Sys->OREAD);
+	if(ev == nil)
+		t.fatal(sys->sprint("open event: %r"));
+	evc := chan of string;
+	pidc := chan of int;
+	spawn evreader(ev, evc, pidc);
+	rpid := <-pidc;
+	if((err := wr("ctl", "open " + DIR + "longscript.html")) != nil)
+		t.fatal("ctl: " + err);
+	tick := chan of int;
+	spawn ticker(tick, 60000);
+	said := loaded := 0;
+	ndone := 0;
+	for(going := 1; going; ) alt {
+	e := <-evc =>
+		if(e == nil)
+			going = 0;
+		else if(e == "done " + DIR + "longscript.html") {
+			said = sys->millisec();
+			ndone++;
+		} else if(e == "loaded " + DIR + "longscript.html") {
+			loaded = sys->millisec();
+			going = 0;
+		}
+	<-tick =>
+		going = 0;
+	}
+	kill(rpid);
+	ev = nil;
+	t.asserteq(ndone, 1, "the page said to be done once");
+	t.assert(loaded != 0, "its script ended and its load event was told");
+	t.assert(loaded - said > 2000, sys->sprint("done while its script of 4 s ran: %d ms before the end", loaded - said));
+	t.assertseq(rd("title"), "ran\n", "the script ran");
+	scripts(t, "off");
+}
+
 # the processes there are
 nprocs(): int
 {
@@ -2062,6 +2111,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LeaveLaying", testLeaveLaying);
 	run("LeaveStarting", testLeaveStarting);
 	run("EmptyHash", testEmptyHash);
+	run("LongScript", testLongScript);
 	run("Growing", testGrowing);
 	run("LayoutWhileAsked", testLayoutWhileAsked);
 	run("ScriptAsksWhileLaying", testScriptAsksWhileLaying);

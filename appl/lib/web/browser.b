@@ -792,6 +792,7 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 		unlock(s);
 		endframes(fl);
 		left(old, s.pg);
+		frameerror(s, url + ": " + err);
 		event(s, "error " + err);
 		return;
 	}
@@ -853,6 +854,21 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 	unlock(s);
 	event(s, "done " + u);
 	refresh(s, g, pg);
+}
+
+# A page is done, and painted, before its script engine has started: a
+# session's first takes seconds to, interpreted, and holds no lock as
+# it does (jsdom.b's page1).  What reads the page waits here until it
+# has: what is read then is what the page's scripts are making of it,
+# and not the page before a script of it had run.  Not for the scripts
+# themselves, which can run as long as they like.
+Maxbegin: con 60000;	# ms
+
+awaitrealm(s: ref Session, g: int)
+{
+	t0 := sys->millisec();
+	while(g == s.gen && !s.over && (r := realmof(s)) != nil && !r.begun && !r.ended && sys->millisec() - t0 < Maxbegin)
+		sys->sleep(10);
 }
 
 # Fetch and decode the page's images NFETCH at a time, and lay the page
@@ -1390,6 +1406,7 @@ absx(b: ref Box): int
 
 Session.text(s: self ref Session): string
 {
+	awaitrealm(s, s.gen);
 	freshen(s);
 	pg := s.pg;
 	if(pg == nil)
@@ -1511,6 +1528,7 @@ readerr(s: ref Session, pg: ref Pg, what, err: string)
 # with why, for an agent that wants them.
 Session.hidden(s: self ref Session): string
 {
+	awaitrealm(s, s.gen);
 	freshen(s);
 	pg := s.pg;
 	if(pg == nil)
@@ -1827,6 +1845,7 @@ Session.find(s: self ref Session, what: string): string
 {
 	if(what == "")
 		return "";
+	awaitrealm(s, s.gen);
 	freshen(s);
 	pg := s.pg;
 	if(pg == nil)
@@ -1854,6 +1873,7 @@ findlines(text, w: string): string
 
 Session.links(s: self ref Session): array of ref Link
 {
+	awaitrealm(s, s.gen);
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
@@ -2328,6 +2348,7 @@ nextin(d: ref Doc, n, top: int): int
 
 Session.fields(s: self ref Session): array of ref Field
 {
+	awaitrealm(s, s.gen);
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
@@ -5000,6 +5021,7 @@ kindnames := array[] of {
 
 Session.dom(s: self ref Session, n: int, what: string): (string, string)
 {
+	awaitrealm(s, s.gen);
 	if(what == "box" || what == "role" || what == "label")
 		freshen(s);
 	pg := s.pg;
@@ -5303,6 +5325,7 @@ Realm: adt {
 	wheels:	int;	# its scripts listen for wheel events: 1, or 3 if they may take one
 	snapway:	int;	# how its next scroll snaps (hcomputed's snapway)
 	snapped:	Point;	# where the window would have
+	begun:	int;	# its engine is starting with the lock held, as it first takes it (awaitrealm)
 };
 
 Canvasreq: adt {
@@ -5433,7 +5456,7 @@ hasscripts(d: ref Doc): int
 newrealm(s: ref Session, g: int, pg: ref Pg): ref Realm
 {
 	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil,
-		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil, nil, 0, 0, chan[1] of int, pg.doc.gen, 0, 0, Point(0, 0));
+		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil, nil, 0, 0, chan[1] of int, pg.doc.gen, 0, 0, Point(0, 0), 0);
 	pg.timed = 1;	# (lib/js/animate.js)
 	if(pg.animated) {
 		# styled again, for its animations to be the realm's to keep
@@ -5841,6 +5864,8 @@ watchdog(r: ref Realm)
 		# click and event, two seconds a time, and the page's timers
 		# waited on it in their thousands (page-fuzz 902248).
 		if(realmgone(r.pid)) {
+			if(r.ended)
+				return;	# told to go, its page left (endrealm, which drops it)
 			toconsole(r.pg, "the page's scripts stopped: no memory for them");
 			dropealm(r);
 			return;
@@ -6405,6 +6430,8 @@ ask(s: ref Session, e: ref Event, reply: chan of int): int
 	r := hears(s);
 	if(r == nil)
 		return 0;
+	if(!r.begun)
+		awaitrealm(r.s, r.g);	# (it is told once it can be, not passed over)
 	e = framedto(r, s, e);
 	t := chan of int;
 	spawn timeout(t, 2000);
@@ -6735,6 +6762,7 @@ hlock(id: int)
 	lock(r.s);
 	r.since = sys->millisec();
 	r.locked = 1;
+	r.begun = 1;
 }
 
 hunlock(id: int)

@@ -93,6 +93,8 @@ Css: module
 			roots:	array of ref Sel;	# nil: the parent of the sheet's element
 			limits:	array of ref Sel;	# or nil
 			rules:	cyclic array of ref Rule;
+		Starting =>	# @starting-style: what an element first shown goes from (Transitions 2 3.3)
+			rules:	cyclic array of ref Rule;
 		Import =>
 			url:	string;
 			cond:	array of ref Tok;	# media
@@ -109,10 +111,16 @@ Css: module
 
 	Sheet: adt {
 		rules:	array of ref Rule;
+		quirk:	int;	# quirksheet has had it
 	};
 
 	parse:	fn(s: string): ref Sheet;
 	parsedecls:	fn(s: string): array of ref Decl;	# a style="" attribute
+	# as a document in quirks mode has them (CSS Values 5.2, Color 4 5.6):
+	# lengths with no unit are px, colours need no '#', of the properties
+	# that ever took them; the sheet's own changed, once
+	quirkdecls:	fn(d: array of ref Decl);
+	quirksheet:	fn(sh: ref Sheet);
 	validvars:	fn(v: array of ref Tok): int;	# the var() references in a value are well formed
 	nsof:	fn(uri: string): int;	# a namespace's number, as a Node's ns (-1: none)
 	parsesels:	fn(s: string): array of ref Sel;	# nil if invalid

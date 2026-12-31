@@ -212,7 +212,9 @@ init(nil: ref Draw->Context, args: list of string)
 	if(pics) {
 		# the heap held to just under the mark, by this process (not
 		# restricted); the page's picture then fetched and placed:
-		# no allocation of the session's may take the heap past it
+		# what the session makes of the page's size may not take the
+		# heap past it.  (A restricted process may fill it to the
+		# byte, and a cell of the session's own then be past it.)
 		mark := max - max/big 8;
 		held: list of array of byte;
 		(c, nil) := heap();
@@ -232,7 +234,7 @@ init(nil: ref Draw->Context, args: list of string)
 		held = nil;
 		if(verbose)
 			sys->print("images: high water %bd before, %bd after, the mark %bd; %s\n", hw0, hw, mark, s.status);
-		if(hw > mark) {
+		if(hw > mark + big (16<<10)) {
 			sys->print("fail: placing the pictures took the heap to %bd, past its mark %bd\n", hw, mark);
 			halt();
 			return;

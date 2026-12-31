@@ -60,10 +60,10 @@ struct
 } table = {
 	3,
 	{
-		/* quanta must be 127 for 64-bit (5 pointers + allocpc/reallocpc = 64 bytes min) */
-		{ "main",  0, 	512*1024*1024, 127,  512*1024, 0, RESSIZE(512*1024*1024) },
-		{ "heap",  1, 	512*1024*1024, 127,  512*1024, 0, RESSIZE(512*1024*1024) },
-		{ "image", 2,   256*1024*1024+256, 127, 4*1024*1024, 1, RESSIZE(256*1024*1024+256) },
+		/* a block and its remainder hold a free block at least: Bhdr and Btail, 64 bytes on 64 bits (os/port/alloc.c has the same) */
+		{ "main",  0, 	512*1024*1024, 63,  512*1024, 0, RESSIZE(512*1024*1024) },
+		{ "heap",  1, 	512*1024*1024, 63,  512*1024, 0, RESSIZE(512*1024*1024) },
+		{ "image", 2,   256*1024*1024+256, 63, 4*1024*1024, 1, RESSIZE(256*1024*1024+256) },
 	}
 };
 

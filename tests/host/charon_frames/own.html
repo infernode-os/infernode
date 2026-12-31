@@ -1,0 +1,118 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>what a frame's document has that is its own</title>
+<pre id=out></pre>
+<div id=box></div>
+<script>
+// OTHER is another site's address (site.py puts it here)
+const lines = [];
+const ok = (is, what, got) => lines.push((is ? 'PASS: ' : 'FAIL: ') + what + (is || got === undefined ? '' : ': got ' + got));
+const eq = (a, b, what) => ok(a === b, what, a === b ? '' : String(a) + ', want ' + String(b));
+const loaded = (f) => new Promise((done) => { f.addEventListener('load', () => done(), {once: true}); setTimeout(() => done('late'), 8000); });
+const threw = (f) => { try { f(); return 'nothing'; } catch (e) { return e.name; } };
+async function frame(set) {
+	const f = document.createElement('iframe');
+	f.width = 200; f.height = 100; f.style.border = 0;
+	for (const k in set)
+		f.setAttribute(k, set[k]);
+	const l = loaded(f);
+	box.append(f);
+	if (set.src || set.srcdoc)
+		ok(await l === undefined, 'a frame with ' + JSON.stringify(set).slice(0, 60) + ' says it has loaded');
+	return f;
+}
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+(async () => {
+	// a selection
+	let f = await frame({srcdoc: '<!doctype html><body><div id=e contenteditable>one two</div><p id=p>three'}), w = f.contentWindow, d = f.contentDocument;
+	const s = d.getSelection(), mine = getSelection();
+	ok(s && s !== mine, 'a frame has a selection of its own');
+	eq(w.getSelection(), s, '... its window\'s too');
+	mine.selectAllChildren(box);
+	s.setBaseAndExtent(d.getElementById('p').firstChild, 1, d.getElementById('p').firstChild, 3);
+	eq(s.toString(), 'hr', '... of its own text');
+	ok(mine.anchorNode && mine.anchorNode.ownerDocument === document, '... and the page\'s stays where it was');
+	s.collapse(document.body, 0);
+	eq(s.toString(), 'hr', 'what is not in its document does not move it');
+	mine.collapse(d.body, 0);
+	eq(mine.anchorNode.ownerDocument, document, '... nor what is in a frame the page\'s');
+	let heard = 0;
+	d.addEventListener('selectionchange', () => heard++);
+	s.selectAllChildren(d.getElementById('p'));
+	await wait(50);
+	eq(heard, 1, 'its document is told that it changed');
+
+	// editing
+	const t = d.getElementById('e').firstChild;
+	s.setBaseAndExtent(t, 0, t, 3);
+	eq(d.queryCommandState('bold'), false, 'a command is asked of the frame\'s selection');
+	eq(d.execCommand('bold'), true, '... and done there');
+	eq(d.getElementById('e').innerHTML, '<b>one</b> two', '... to what is selected');
+	eq(document.execCommand('bold'), false, '... and not by the page\'s');
+	d.designMode = 'on';
+	eq(d.designMode + document.designMode, 'onoff', 'design mode is the document\'s');
+	s.selectAllChildren(d.getElementById('p'));
+	eq(d.execCommand('delete'), true, '... and all of it is edited');
+	eq(d.getElementById('p').textContent, '', '... the text gone');
+	d.designMode = 'off';
+	d.getElementById('e').focus();
+	eq(d.activeElement, d.getElementById('e'), 'what has the focus in it is its active element');
+	eq(document.activeElement, f, '... and the frame is the page\'s');
+
+	// a history, whose steps are the page's too
+	f = await frame({src: '/one'}); w = f.contentWindow; d = f.contentDocument;
+	const n = history.length, at = w.location.href, events = [];
+	w.addEventListener('popstate', (e) => events.push('pop ' + JSON.stringify(e.state)));
+	w.addEventListener('hashchange', () => events.push('hash'));
+	w.history.pushState({a: 1}, '', '/pushed');
+	eq(w.location.pathname, '/pushed', 'a frame\'s pushState gives it an address');
+	eq(JSON.stringify(w.history.state), '{"a":1}', '... and a state');
+	eq(history.state, null, '... the page keeping its own');
+	eq(history.length - n, 1, '... and is a step of the one history');
+	eq(w.history.length, history.length, '... however it is asked for');
+	eq(threw(() => w.history.pushState(1, '', OTHER + '/x')), 'SecurityError', '... and none to another site\'s address');
+	w.location.hash = 'x';
+	await wait(100);
+	eq(w.location.hash + history.length, '#x' + (n + 2), 'a fragment is a step more');
+	eq(f.contentDocument, d, '... of the document there was');
+	events.length = 0;
+	history.back();
+	await wait(200);
+	eq(w.location.href, new URL('/pushed', location).href, 'the page\'s back() takes the frame\'s last step back');
+	eq(events.join(), 'pop {"a":1},hash', '... and the frame is told');
+	w.history.back();
+	await wait(200);
+	eq(w.location.href, at, 'and the frame\'s own the one before');
+	w.history.go(2);
+	await wait(200);
+	eq(w.location.hash, '#x', 'go(2) does both again');
+	const loc = w.location, h = w.history;
+	f.remove();
+	eq(loc.href, 'about:blank', 'a frame taken out is at about:blank');
+	loc.href = '/two';
+	loc.hash = 'y';
+	eq(loc.href, 'about:blank', '... and goes nowhere');
+	eq(threw(() => h.length), 'SecurityError', '... its history nobody\'s');
+
+	// a page of the page's making, and what the element says of its margins
+	const u = URL.createObjectURL(new Blob(['<!doctype html><title>blob</title><p id=p>made'], {type: 'text/html'}));
+	f = await frame({src: u, marginwidth: 7, marginheight: 0});
+	eq(f.contentDocument && f.contentDocument.title, 'blob', 'a blob: page is the page\'s own');
+	eq(f.contentDocument.URL, u, '... by its address');
+	eq(f.contentDocument.getElementById('p').getBoundingClientRect().left, 7, 'marginwidth is its body\'s margin');
+	f.setAttribute('marginwidth', 20);
+	eq(f.contentDocument.getElementById('p').getBoundingClientRect().left, 20, '... when it is changed too');
+
+	// scrolling
+	f = await frame({srcdoc: '<!doctype html><body style="margin:0"><div style="height:500px"></div><p id=p style="margin:0">low</p><div style="height:500px"></div>'});
+	w = f.contentWindow;
+	w.scrollTo(0, 50);
+	eq(w.scrollY, 50, 'a frame is scrolled by its window');
+	eq(f.contentDocument.scrollingElement.scrollTop, 50, '... and its root says so');
+	f.contentDocument.getElementById('p').scrollIntoView();
+	eq(w.scrollY, 500, '... and to what is in it');
+	eq(scrollY, 0, '... the page staying');
+	out.textContent = lines.join('\n') + '\nEND';
+})().catch((e) => { out.textContent = lines.join('\n') + '\nFAIL: ' + e + ' ' + e.stack + '\nEND'; });
+</script>

@@ -383,13 +383,41 @@ Naming: adt {
 	d:	ref Doc;
 	cs:	ref Style->Computed;
 	seen:	list of int;	# those whose text has been taken already
+	owned:	list of (int, int);	# aria-owns: an element, whose it is
 };
 
 name(d: ref Doc, cs: ref Style->Computed, n: int): string
 {
 	if(n <= 0 || n >= d.n || d.nodes[n].kind != Dom->Element || hidden(d, cs, n))
 		return "";
-	return squash(alternative(ref Naming(d, cs, nil), n, 0, 0, 0));
+	return squash(alternative(ref Naming(d, cs, nil, owns(d, cs)), n, 0, 0, 0));
+}
+
+# what aria-owns says is an element's though it is elsewhere, the last
+# first; not of or to what nobody is shown
+owns(d: ref Doc, cs: ref Style->Computed): list of (int, int)
+{
+	r: list of (int, int);
+	for(n := 1; n < d.n; n++) {
+		if(d.nodes[n].kind != Dom->Element || (v := d.attr(n, "aria-owns")) == "" || top(d, n) != 1 || hidden(d, cs, n))
+			continue;
+		for((nil, l) := sys->tokenize(v, " \t\r\n\f"); l != nil; l = tl l)
+			if((t := byid(d, hd l, n)) != 0 && !unshown(d, cs, t) && ownerof(r, t) == 0) {
+				for(p := n; p != 0 && p != t; p = up(d, p))
+					;
+				if(p == 0)
+					r = (t, n) :: r;
+			}
+	}
+	return r;
+}
+
+ownerof(l: list of (int, int), n: int): int
+{
+	for(; l != nil; l = tl l)
+		if((hd l).t0 == n)
+			return (hd l).t1;
+	return 0;
 }
 
 # the top of the tree n is in
@@ -459,9 +487,17 @@ alternative(nm: ref Naming, n, inside, refd, depth: int): string
 		if(hd l == n)
 			return "";
 	nm.seen = n :: nm.seen;
-	if(!refd && (lower(d.attr(n, "aria-hidden")) == "true" || (st := styled(nm.cs, n)) == nil ||
-	   st.display == Style->Dnone || st.visibility != Style->Vvisible))
-		return "";
+	if(!refd) {
+		if(lower(d.attr(n, "aria-hidden")) == "true" || (st := styled(nm.cs, n)) == nil || st.display == Style->Dnone)
+			return "";
+		if(st.visibility != Style->Vvisible) {	# (what is in it may show)
+			r := "";
+			for(c := d.nodes[n].first; inside && c != 0; c = d.nodes[c].next)
+				if(d.nodes[c].kind == Dom->Element)
+					r += piece(nm, c, 0, depth);
+			return r;
+		}
+	}
 	els := d.hasattr(n, "\u0000els aria-labelledby");	# (elements a script gave: lib/js/popover.js)
 	ids := said(d, n, "aria-labelledby");
 	if(els)
@@ -481,7 +517,8 @@ alternative(nm: ref Naming, n, inside, refd, depth: int): string
 				if(t == n)
 					nm.seen = tl nm.seen;
 				r += " " + alternative(nm, t, 1, 1, depth + 1);
-				nm.seen = was;
+				if(!inside)	# (what was said of it for a part is not said again)
+					nm.seen = was;
 			}
 		}
 		if(squash(r) != "")
@@ -501,25 +538,50 @@ alternative(nm: ref Naming, n, inside, refd, depth: int): string
 		"combobox" or "listbox" =>
 			if(ishtml(d, n, "select"))
 				return chosen(d, n);
+			if(ishtml(d, n, "input"))
+				return d.attr(n, "value");
+			if((v := picked(d, n)) != "" || r == "listbox")
+				return v;
+			return d.textof(n);
 		"slider" or "spinbutton" or "progressbar" or "meter" or "scrollbar" =>
 			for(al := "aria-valuetext" :: "aria-valuenow" :: "value" :: nil; al != nil; al = tl al)
 				if((v := d.attr(n, hd al)) != "")
 					return v;
 		}
 	}
+	if(ishtml(d, n, "slot"))	# (it is what is in it, whatever it is called)
+		return content(nm, n, refd, depth);
 	if(squash(v := said(d, n, "aria-label")) != "")
 		return v;
 	if((v = native(nm, n, depth)) != "")
 		return v;
+	if(ishtml(d, n, "img") && d.hasattr(n, "alt"))
+		return "";	# (it says that it says nothing)
 	if(inside || among(r, CONTENTNAMED)) {
 		if(!(nd.ns == Dom->SVG && nd.name == "svg") && squash(v = content(nm, n, refd, depth)) != "")
 			return v;
 	}
+	blank := inside && v != "";	# (white space alone: it still parts words)
 	if(squash(v = d.attr(n, "title")) != "")
 		return v;
+	if(blank)
+		return " ";
 	if(among(r, " textbox searchbox combobox spinbutton ") && (v = d.attr(n, "placeholder")) != "")
 		return v;
 	return "";
+}
+
+# the options said to be selected in a list a page made
+picked(d: ref Doc, n: int): string
+{
+	r := "";
+	for(c := d.nodes[n].first; c != 0; c = d.nodes[c].next)
+		if(d.nodes[c].kind == Dom->Element)
+			if(lower(d.attr(c, "aria-selected")) == "true")
+				r += " " + d.textof(c);
+			else
+				r += picked(d, c);
+	return r;
 }
 
 chosen(d: ref Doc, sel: int): string
@@ -647,7 +709,14 @@ content(nm: ref Naming, n, refd, depth: int): string
 		return slotted(nm, n, depth);
 	r += generated(nm, n, 0);
 	for(c := first; c != 0; c = d.nodes[c].next)
-		r += piece(nm, c, refd, depth);
+		if(ownerof(nm.owned, c) == 0)
+			r += piece(nm, c, refd, depth);
+	o: list of int;
+	for(ol := nm.owned; ol != nil; ol = tl ol)
+		if((hd ol).t1 == n)
+			o = (hd ol).t0 :: o;
+	for(; o != nil; o = tl o)
+		r += " " + piece(nm, hd o, refd, depth) + " ";
 	return r + generated(nm, n, 1);
 }
 
@@ -664,7 +733,11 @@ generated(nm: ref Naming, n, k: int): string
 		return "";
 	if(as != nil)
 		s = as(nm.d, st, n, s);
-	if(st.display != Style->Dinline && st.display != Style->Dcontents)
+	apart := 0;	# (said otherwise than it is drawn: no part of the word beside it)
+	for(i := 0; i < len st.content; i++)
+		if(st.content[i].kind == Css->Kdelim && st.content[i].s == "/")
+			apart = 1;
+	if(apart || st.display != Style->Dinline && st.display != Style->Dcontents)
 		return " " + s + " ";
 	return s;
 }

@@ -23,6 +23,13 @@ Page: module
 		w, h:	int;
 	};
 
+	Got: adt {	# what was fetched
+		url:	string;
+		data:	array of byte;
+		ctype:	string;
+		err:	string;
+		final:	string;	# where it came from, after redirects
+	};
 	Pg: adt {
 		url:	string;		# where it came from, after redirects (<base> changes doc.url only)
 		doc:	ref Dom->Doc;
@@ -84,6 +91,9 @@ Page: module
 		live:	int;	# its frames are pages of their own (Browser's), but for those in stills, which are pictures made here
 		stills:	list of int;
 		ctype:	string;	# what its server, or what made it, said it is
+		owed:	list of string;	# sheets its scripts' name space was refused (bring)
+		brought:	list of ref Got;	# and what the browser had of them
+		bringing:	int;
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
@@ -110,6 +120,7 @@ Page: module
 		declared:	fn(p: self ref Pg, n: int, pse: string, names: list of string, inh: int): (string, string);	# style->declared, of its sheets as they are
 		press:	fn(p: self ref Pg, n: int): int;	# as hover, a button held down on it (:active)
 		hover:	fn(p: self ref Pg, n: int): int;	# the pointer is over node n (0: none); whether the page is to be laid out again (update) for it
+		bring:	fn(p: self ref Pg): int;	# the sheets owed, fetched by who may; whether there were any
 		target:	fn(p: self ref Pg, fragment: string): int;	# make the element a #fragment names the :target; its y
 		paint:	fn(p: self ref Pg, dst: ref Draw->Image, scroll: Draw->Point);
 		# its pictures that move: the elements showing one (0: as a
@@ -246,6 +257,7 @@ Page: module
 	canvastext:	fn(p: ref Pg, n: int, decls, s: string, rtl: int): (array of real, string);	# advance, ascent, descent, those of the em box, x-height, font size, then left, top, right, bottom of its ink; its glyphs, a path's d
 	drawnboxes:	fn(p: ref Pg, root: ref Layout->Box, n: int): list of ref Layout->Box;	# and node n's boxes in it
 	drawnroot:	fn(p: ref Pg, n: int): ref Layout->Box;	# the layout of what is in a canvas that draws elements, if n is
+	drawnat:	fn(p: ref Pg, canvas, n: int): array of real;	# where n's border box is in that layout, x, y, w, h, how many of its pixels one of n's is, and the size the bitmap is shown at; nil if it has none
 	drawnelement:	fn(p: ref Pg, canvas, n: int, src: array of real): (ref Draw->Image, array of real);	# n, a drawable element in a canvas, painted: what of it src covers (x, y, w, h in its CSS pixels from its border box's corner; nil: its border box, one empty: all it paints near); with its width and height in CSS pixels, how many of the picture's pixels one is, the picture's corner in those, the size the canvas's bitmap is shown at in them, and its mix-blend-mode
 	nearview:	fn(p: ref Pg, y, h: int): int;	# whether what is at y, h tall, is near enough the view to be fetched (loading=lazy)
 	sizeframe:	fn(p: ref Pg, n: int, sub: ref Pg): int;	# p laid out with its frame n as tall as sub, which it shows, if both ask it; whether it was

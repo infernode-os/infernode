@@ -1,0 +1,148 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>frames whose scripts may not run, and what those that run may not do</title>
+<pre id=out></pre>
+<div id=box></div>
+<script>
+// OTHER is another site's address (site.py puts it here)
+const lines = [];
+const ok = (is, what, got) => lines.push((is ? 'PASS: ' : 'FAIL: ') + what + (is || got === undefined ? '' : ': got ' + got));
+const eq = (a, b, what) => ok(a === b, what, String(a) + ', want ' + String(b));
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+async function frame(set, ms = 8000) {
+	const f = document.createElement('iframe');
+	for (const k in set)
+		f.setAttribute(k, set[k]);
+	const l = new Promise((done) => { f.addEventListener('load', () => done(), {once: true}); setTimeout(done, ms); });
+	box.append(f);
+	await l;
+	await wait(100);	// (what it runs late)
+	return f;
+}
+// each of these says so here if its script runs
+window.ran = [];
+const says = (name) => `<script>(parent.ran || top.ran).push('${name}')<\/script>`;
+const none = (what) => { eq(ran.join(), '', what); ran.length = 0; };
+
+(async () => {
+	await frame({src: '/says?own'});
+	eq(ran.splice(0).join(), 'own', 'a frame of the page\'s own origin runs its script (or nothing below says anything)');
+
+	// a policy of the frame's own, however it comes
+	for (const [q, what] of [['meta', 'a policy in a <meta>'], ['sandbox', 'a policy that is a sandbox'], ['self', 'a policy that lets no inline script'], ['report', 'one that only reports']])
+		await frame({src: '/policy?' + q}), none(what + ': its frame\'s scripts do not run');
+
+	for (const q of ['meta', 'self'])
+		await frame({src: '/missing?' + q});
+	none('nor those of an error page that has one');
+	const meta = '<meta http-equiv=Content-Security-Policy content="script-src \'none\'">';
+	await frame({srcdoc: meta + says('doc') + '<img src=x onerror="parent.ran.push(1)">'});
+	none('nor a srcdoc\'s that says one in a <meta>');
+	let g = await frame({});
+	g.contentDocument.write(meta + '<body onload="parent.ran.push(1)">' + says('written'));
+	g.contentDocument.close();
+	await wait(100);
+	none('... or a written page\'s');
+
+	// one that comes of its own script, for all that is after
+	for (const q of ['write', 'append', 'gone']) {
+		g = await frame({src: '/adds?' + q});
+		const p = g.contentDocument && g.contentDocument.getElementById('d');
+		if (p)
+			p.click();
+		await wait(50);
+		eq(ran.splice(0).join(), 'first', 'a policy a frame\'s script puts in it holds from there (' + q + ')');
+	}
+	await frame({src: '/says?csp', csp: 'script-src none'});
+	none('nor does one whose element has a csp attribute');
+
+	// what a site serves to be saved is no page of its
+	for (const q of ['attachment', 'attachment; filename=a.html', 'ATTACHMENT', 'x-other'])
+		await frame({src: '/attached?' + encodeURI(q)});
+	none('what is to be saved is not shown, and runs nothing');
+	await frame({src: '/attached?inline'});
+	eq(ran.splice(0).join(), 'attached', '... and what is to be shown is');
+	await frame({src: '/noscript'});
+	eq(ran.splice(0).join(), 'words', 'a <noscript> is words where a frame\'s scripts run');
+	g = await frame({src: '/moves', sandbox: 'allow-scripts allow-same-origin'});
+	await wait(500);
+	ok(ran.splice(0).join() === 'moves' && g.contentWindow.location.pathname === '/moves', 'a sandbox that lets no form be sent nor the page be moved is kept to');
+
+	// a script that is not the one asked for
+	await frame({src: '/summed?bad'});
+	none('a script whose integrity is not its own does not run');
+	await frame({src: '/summed?good'});
+	eq(ran.splice(0).join(), 'summed', '... and one whose is does');
+
+	// once each, and only what the page came with or a script put in
+	g = await frame({});
+	g.contentDocument.write('<body>' + says('once'));
+	g.contentDocument.write('<p>more</p><script>parent.ran.push("half")');
+	eq(ran.join(), 'once', 'a script written runs once it has its end');
+	g.contentDocument.write('<\/script><p id=last>');
+	g.contentDocument.close();
+	await wait(100);
+	eq(ran.splice(0).join(), 'once,half', '... and once');
+	ok(g.contentDocument.getElementById('last'), 'what was written after it is there');
+	await frame({src: '/inner'});
+	eq(ran.splice(0).join(), 'first,second', 'a script that innerHTML makes does not run');
+
+	// sandboxes
+	for (const s of ['', 'allow-scripts', 'allow-same-origin', 'allow-same-origin allow-forms allow-popups', 'ALLOW-SCRIPTS', 'allow-scriptsallow-same-origin'])
+		await frame({src: '/says?box', sandbox: s});
+	none('no sandbox but one that allows scripts and the origin both lets them run');
+	await frame({src: '/says?both', sandbox: ' allow-scripts\n Allow-Same-Origin '});
+	eq(ran.splice(0).join(), 'both', '... and that one does, however it is written');
+	let f = await frame({src: '/says?then', sandbox: 'allow-same-origin'});
+	f.removeAttribute('sandbox');
+	const s = f.contentDocument && f.contentDocument.createElement('script');
+	if (s) {
+		s.textContent = 'parent.ran.push("then")';
+		f.contentDocument.body.append(s);
+	}
+	await wait(100);
+	none('a sandbox taken off is the frame\'s still, until it is sent somewhere');
+	f = await frame({srcdoc: says('doc'), sandbox: 'allow-same-origin'});
+	none('nor does a srcdoc\'s in one');
+	// (a frame in a sandboxed frame is in its sandbox)
+	await frame({src: '/holds?/says?inner', sandbox: 'allow-same-origin'});
+	none('nor a frame\'s in a frame that is in one');
+
+	// another site's
+	await frame({src: OTHER + '/says?other'});
+	await frame({src: '/hop?' + OTHER + '/says?sent'});
+	await frame({src: OTHER + '/holds?' + location.origin + '/says?within'});
+	await frame({src: 'data:text/html,' + encodeURIComponent(says('data'))});
+	none('another site\'s, one sent there, one of ours in another site\'s, and a data: page\'s do not');
+
+	// gone elsewhere before its scripts were done: the late one is not run
+	f = await frame({src: '/leaves?' + OTHER + '/one'}, 3000);
+	await wait(500);
+	eq(ran.splice(0).join(), 'leaving', 'a frame that goes to another site runs nothing more');
+
+	// the page's own policy holds for what is made of its words
+	const strict = await frame({src: '/strict'});
+	ok(strict, 'a page with a policy, and a srcdoc in it, loads');
+	none('and neither runs a script');
+
+	// what is not HTML's to run
+	for (const t of ['text/plain', 'application/json', 'text/css', 'text/javascript'])
+		await frame({src: '/typed?' + t});
+	await frame({src: '/badscript?image/png'});
+	await frame({src: '/badscript?nosniff'});
+	none('what is no markup by its type is not run, nor a script of an image\'s type, nor one the server says not to guess at');
+
+	// one that goes on for ever sending itself again
+	f = await frame({src: '/again?0'}, 1500);
+	await wait(1500);
+	f.remove();
+	const n = ran.length;
+	await wait(500);
+	ok(ran.length === n, 'a frame that keeps going elsewhere ends when it is taken out', ran.length - n + ' more');
+	ran.length = 0;
+	eq(await new Promise((done) => setTimeout(() => done('here'), 0)), 'here', '... and the page goes on');
+})().catch((e) => ok(false, 'the tests ended', e + '\n' + e.stack)).finally(() => {
+	lines.push('END');
+	out.textContent = lines.join('\n');
+});
+</script>

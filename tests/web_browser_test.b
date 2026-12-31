@@ -1658,8 +1658,11 @@ result(t: ref T, name: string, ms: int): (string, int)
 	for(t0 := sys->millisec(); sys->millisec() - t0 < ms; ) {
 		if((n := nprocs()) > most)
 			most = n;
+		# (the page before may have given a result of its own: the
+		# page is asked for its address first, and then its title)
+		here := contains(rd("url"), name);
 		title := chomp(rd("title"));
-		if(prefix(title, "R "))
+		if(here && prefix(title, "R "))
 			return (title, most);
 		sys->sleep(20);
 	}

@@ -1,0 +1,10 @@
+// try.js EDIT.js 'HTML with [ ] or { }' CMD[=VALUE]...: what the commands leave, in Chromium's own editing and by EDIT.js
+const {chromium}=require('playwright'); const fs=require('fs'); const D=__dirname; const [,,edit,...rest]=process.argv;
+const inj='window.__e||(window.__e=1,(()=>{\n'+fs.readFileSync(D+'/shim.js','utf8')+fs.readFileSync(edit,'utf8')+fs.readFileSync(D+'/tail.js','utf8')+'})());';
+const jobs=[]; for(const a of rest) if(!/^\??\w+(=|$)/.test(a)) jobs.push([a,[]]); else jobs[jobs.length-1][1].push(a);
+(async()=>{ const b=await chromium.launch(); for(const [html,cmds] of jobs) for(const own of [true,false]){ const g=await b.newPage(); g.on('pageerror',(e)=>console.log(String(e.stack||e)));g.on('console',(m)=>console.log(m.text()));
+ await g.setContent('<!doctype html><div contenteditable></div>'); if(!own) await g.addScriptTag({content:inj});
+ const r=await g.evaluate(([html,cmds])=>{ const h=document.querySelector('div'); h.innerHTML=html.replace(/\\n/g,'\n'); h.focus(); const P=[]; const w=(n)=>{ for(const c of [...n.childNodes]) { if(c.nodeType===3){ let m; while((m=/[\[\]{}]/.exec(c.data))){ const k=m.index,ch=m[0]; c.deleteData(k,1); P.push([ch,c,k]); if(!c.data) break; } if(!c.data){ const i=[...n.childNodes].indexOf(c); c.remove(); for(const p of P) if(p[1]===c){p[1]=n;p[2]=i;} } } else w(c); } }; w(h);
+  const s=P[0],e=P[P.length-1]; getSelection().setBaseAndExtent(s[1],s[2],e[1],e[2]); const o=[]; for(const c of cmds){ const [k,v]=c.split('='); const q=k[0]==='?'; const x=q?document.queryCommandValue(k.slice(1)):document.execCommand(k,false,v); o.push(q?JSON.stringify(x):x); }
+  const R=getSelection(); const m=(n,k)=>{ if(!n) return 'none'; return (n.nodeType===3?JSON.stringify(n.data):n===h?'HOST':'<'+n.localName+'>')+','+k; }; return h.innerHTML.replace(/\n/g,'\\n')+'   @ '+m(R.anchorNode,R.anchorOffset)+(R.isCollapsed?'':' - '+m(R.focusNode,R.focusOffset))+'  '+o.join(' '); },[html,cmds]);
+ console.log(own?'chromium':'charon  ',r); await g.close(); } await b.close(); })();

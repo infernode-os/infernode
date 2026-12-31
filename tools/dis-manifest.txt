@@ -517,6 +517,7 @@ dis/lib/js/jsjit.dis
 dis/lib/js/jsjitt.dis
 dis/lib/js/jslex.dis
 dis/lib/js/jsparse.dis
+dis/lib/js/jspq.dis
 dis/lib/js/jsre.dis
 dis/lib/json.dis
 dis/lib/kbdecode.dis
@@ -1091,6 +1092,7 @@ dis/tests/js/jspage.dis
 dis/tests/js/jsrun.dis
 dis/tests/js/t262.dis
 dis/tests/js_engine_test.dis
+dis/tests/jspq_test.dis
 dis/tests/json_test.dis
 dis/tests/kbddrainer_test.dis
 dis/tests/kbdecode_test.dis

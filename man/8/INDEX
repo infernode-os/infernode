@@ -54,7 +54,9 @@ svc svc
 wpa wpa
 timesync timesync
 sdgsrv sdgsrv
+ventiblocks ventiblocks
 ventikeys ventikeys
+offsite offsite
 volumes volumes
 ftl ftl
 format prep

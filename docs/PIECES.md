@@ -146,6 +146,8 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | One secret, opened by a security key or a written key | keyslot(2), `ventikeys slot` (ventikeys(8)) |
 | Written here, readable only with a person's key | `seal` in keyslot(2); a class of period 0 in ventikeys(8) |
 | Content kept for a set time, encrypted, unreadable after | ventikeys(8), `vacput -k` (vacget(1)), venti(2) "Sealed blocks" |
+| What a venti store holds, block by block, checked, with no key | ventiblocks(8) (a line a block: grep, awk and wc do the rest) |
+| A copy of the snapshots that its keeper cannot read, and of their keys, on another disk or machine | offsite(8) (a script, `lib/sh/offsite`, on ventiblocks(8), read(1), dd(1), cmp(1)); the place is a directory of the name space |
 | A release of the system tree put into a running machine, with one to fall back to; releases installed as they are signed and published | dist(8) (scripts, `lib/sh/dist` and `lib/sh/distwatch`) |
 | A disk file system | gefs(4), kfs(4) |
 | A disk, partition or file kept encrypted, under any of them | diskcrypt(4) (`disk/crypt`); in a program, diskcrypt(2) |

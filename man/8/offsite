@@ -1,0 +1,153 @@
+.TH OFFSITE 8
+.SH NAME
+offsite \- copies of a venti store and of its key ring kept elsewhere
+.SH SYNOPSIS
+.B sh /lib/sh/offsite
+.br
+.B sh /lib/sh/offsite add
+[
+.B -p
+]
+.B store
+.I dir
+.br
+.B sh /lib/sh/offsite add ring
+.I dir
+.br
+.B sh /lib/sh/offsite rm
+.BR store | ring
+.I dir
+.br
+.B sh /lib/sh/offsite sync
+[
+.BR store | ring
+.I dir
+]
+.SH DESCRIPTION
+A machine's snapshots are in a venti store on its own disk (see
+.IR snapd (8)),
+and what seals them is in a key ring beside it (see
+.IR ventikeys (8)).
+.I Offsite
+keeps copies of each in directories of the name space, and says which are behind.
+A directory can be anything that is mounted or bound there: a disk that is put away, another machine's export, a third party's storage.
+.PP
+The two copies are trusted with different things, and are better kept apart.
+.TP
+.B store
+The store is
+.BR $ventistore/data .
+Its copy is a set of files
+.BI data. offset
+in
+.IR dir ,
+each holding the blocks stored since the one before, 20000 of them at most (some 160 megabytes); put end to end they are the store's data file.
+A file is written under another name, read back and checked block by block
+.RI ( ventiblocks (8)),
+and only then given its name, so the directory need take no change to a file once it is there: write-once media will do.
+Whoever keeps the copy can read nothing of a sealed archive and cannot change one unseen, since every block is checked against its score when it is read; they can only lose it.
+A store with blocks in it that are not sealed is not copied, since those they could read, unless the copy was added with
+.BR -p .
+.TP
+.B ring
+The ring is
+.BR $ventikeys .
+Its copy is the file
+.B ventikeys
+in
+.IR dir ,
+replaced whenever the ring has changed, which it does at each new key and each one destroyed.
+The copy is encrypted as the ring is, and opens only with a recovery key or security key.
+It must be the only copy there: an older one still holds keys that have since been destroyed.
+Do not keep it where files' histories are kept.
+.PP
+With no argument
+.I offsite
+lists the copies, a line each:
+.IP
+.I "kind dir state time bytes"
+.PP
+.I State
+is
+.BR current ,
+.B behind
+or
+.B never
+(nothing has been copied yet),
+.I time
+is when the copy was last made, in seconds since the epoch, and
+.I bytes
+is how much of the store its copy lacks.
+This reads only this machine's files, so it answers whether or not a copy's directory is there now.
+.TP
+.B add
+List a copy.
+Nothing is copied until
+.BR sync .
+.TP
+.B rm
+Stop listing one.
+The copy is not touched.
+.TP
+.B sync
+Bring every copy up to date whose directory is there, or the one named.
+It is safe to run at any time and often: with nothing new it writes nothing.
+The login profile runs it each hour while snapshots are on.
+.PP
+The list is
+.BR $home/lib/offsite .
+A directory's name has no blanks.
+.SH EXAMPLES
+A disk kept in a drawer, with both, and a storage provider with the store alone:
+.IP
+.EX
+offsite=(sh /lib/sh/offsite)
+$offsite add store /n/usb/backup
+$offsite add ring /n/usb/backup
+mount -k vault 'tcp!vault.example.com!564' /n/vault
+$offsite add store /n/vault/me
+$offsite sync
+.EE
+.PP
+Check the whole of a copy, as its keeper can too:
+.IP
+.EX
+cat /n/vault/me/data.* | ventiblocks >/dev/null
+.EE
+.PP
+On a new machine, read the last archive back from the two copies and a recovery key:
+.IP
+.EX
+cat /n/usb/backup/data.* > /tmp/data
+ventisrv -b -d /tmp/data -i /tmp/index 8589934592 8192
+score=`{ventiblocks /tmp/data | awk '$3 == 1 {s = $5} END {print "vac:" s}'}
+ventikeys=/n/usb/backup/ventikeys
+ventikeys recover
+vacget -k $score
+.EE
+.SH FILES
+.TF $home/lib/offsite.stamps
+.TP
+.B $home/lib/offsite
+the list
+.TP
+.B $home/lib/offsite.stamps
+when each copy was last made, and of what
+.SH SOURCE
+.B /lib/sh/offsite
+.SH "SEE ALSO"
+.IR snapd (8),
+.IR ventiblocks (8),
+.IR ventikeys (8),
+.IR ventisrv (8)
+.br
+.B /docs/VENTI-RETENTION.md
+.SH DIAGNOSTICS
+.B Sync
+says what it could not copy and why, and its status is then not empty; the other copies are still made.
+.SH BUGS
+A copy of the ring that is not replaced, because its directory is never there, keeps the keys it has for as long as it lasts.
+.PP
+What a copy's keeper can see of a sealed store is listed in
+.BR /docs/VENTI-RETENTION.md :
+how much is written and when, not what.

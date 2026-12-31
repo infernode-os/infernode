@@ -1,0 +1,102 @@
+.TH VENTIBLOCKS 8
+.SH NAME
+ventiblocks \- list and check the blocks of a venti data file
+.SH SYNOPSIS
+.B ventiblocks
+[
+.B -o
+.I offset
+] [
+.I file
+]
+.SH DESCRIPTION
+.I Ventiblocks
+reads a data file of
+.IR ventisrv (8),
+or a part of one, from
+.I file
+or the standard input, and prints a line for each block in it, in the file's order:
+.IP
+.I "offset next type size score time key"
+.PP
+.I Offset
+is where the block's header begins in the file and
+.I next
+where the following one does;
+blocks the server stored compressed together have the same two.
+.I Type
+is the block's venti type, a number,
+.I size
+its length as a client gave it,
+.I score
+its SHA-384 score in hexadecimal, and
+.I time
+when the connection that wrote it began, in seconds since the epoch.
+.I Key
+is the id of the key a block was sealed under (see
+.IR ventikeys (8)),
+or
+.B -
+for one that was stored as it is, which whoever has the file can read.
+.PP
+Every block is hashed and compared with its score before its line is printed, so a file that is listed to its end holds what its scores say.
+No key is needed, or used: what is in a sealed block is not looked at.
+.PP
+With
+.BR -o ,
+reading starts
+.I offset
+bytes into the file, which must be where a block begins: the
+.I next
+of an earlier listing.
+The input must then be something that can be seeked.
+.PP
+The data file is only ever added to, so the
+.I next
+of the last line is how much of it is whole, and the lines after a given
+.I offset
+are what has been stored since.
+.SH EXAMPLES
+What a store holds that is not sealed:
+.IP
+.EX
+ventiblocks $ventistore/data | grep ' -$' | wc -l
+.EE
+.PP
+The blocks under each key, to see what destroying one would end:
+.IP
+.EX
+ventiblocks data | awk '{n[$7]++} END {for(k in n) print k, n[k]}'
+.EE
+.PP
+The archives in a store, each with when it was written: a root block's type is 1, and its score is the archive's:
+.IP
+.EX
+ventiblocks data | awk '$3 == 1 {print $6, "vac:" $5}'
+.EE
+.PP
+Check a copy kept in pieces on other media (see
+.IR offsite (8)):
+.IP
+.EX
+cat /n/vault/data.* | ventiblocks >/dev/null
+.EE
+.SH SOURCE
+.B /appl/cmd/ventiblocks.b
+.SH "SEE ALSO"
+.IR vacget (1),
+.IR venti (2),
+.IR offsite (8),
+.IR ventikeys (8),
+.IR ventisrv (8)
+.SH DIAGNOSTICS
+At the first block that is not whole or not what its score says,
+.I ventiblocks
+says where and stops, the blocks before it listed.
+Its status is
+.B short
+when the input ended inside a block, as a file being written to may, and
+.B bad
+otherwise.
+.SH BUGS
+A block that was not sealed but begins as a sealed one does is listed with a key.

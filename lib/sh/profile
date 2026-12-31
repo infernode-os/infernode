@@ -304,6 +304,10 @@ if {! ~ $#ghome 0}{
 	# The store lives OUTSIDE /usr (a snapshot must not contain its
 	# own store): ~/.infernode/venti, on the canonical venti port.
 	# Size cap and snapd's -m must stay in sync.
+	# The ring of keys that snapshots are sealed under (ventikeys(8)),
+	# outside /usr: a snapshot that held it would keep keys past
+	# their time.  snapd seals once Settings has named a class.
+	if {~ $#ventikeys 0} {ventikeys=$infhome/ventikeys}
 	if {ftest -f /usr/inferno/snapshots/on} {
 		mkdir -p $infhome/venti
 		ventisha1aside $infhome/venti
@@ -313,6 +317,17 @@ if {! ~ $#ghome 0}{
 		ventistore=$infhome/venti
 		ventisrv -d $ventistore/data -i $ventistore/index -w 'tcp!127.0.0.1!17034' 8589934592 8192 >[2] /dev/null &
 		snapd >[2] /dev/null &
+		# Each hour: have this machine forget the keys of periods that
+		# have ended, and bring the copies kept elsewhere up to date
+		# (offsite(8)).  Destroying a key is left to a person.
+		{
+			sleep 300
+			while {~ 1 1} {
+				if {ftest -f $ventikeys} {ventikeys expire > /dev/null >[2] /dev/null}
+				sh /lib/sh/offsite sync > /dev/null >[2] /dev/null
+				sleep 3600
+			}
+		} > /dev/null >[2] /dev/null &
 	}
 }{
 	# Native hardware and embedded, or a hosted emu with no host home

@@ -67,6 +67,7 @@ stderr: ref Sys->FD;
 addr := VENTIADDR;
 trees: list of string;
 maxdata := MAXDATA;
+class: string;	# -k: the snapshots are sealed under the ring's key for it
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -82,11 +83,12 @@ init(nil: ref Draw->Context, args: list of string)
 
 	oneshot := 0;
 	arg->init(args);
-	arg->setusage("snapd [-1] [-a addr] [-p tree]... [-m maxdatasize]");
+	arg->setusage("snapd [-1] [-a addr] [-k class] [-p tree]... [-m maxdatasize]");
 	while((c := arg->opt()) != 0)
 		case c {
 		'1' =>	oneshot = 1;
 		'a' =>	addr = arg->earg();
+		'k' =>	class = arg->earg();
 		'p' =>	trees = arg->earg() :: trees;
 		'm' =>
 			maxdata = big arg->earg();
@@ -128,16 +130,42 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 }
 
+# The class the snapshots are sealed under: -k's, or the word in the
+# class file, which Settings writes.  Read at each snapshot, so a
+# running snapd seals from the next one on.  A class that cannot be
+# used fails the snapshot: nothing is ever stored unsealed in its place.
+sealclass(): (string, string)
+{
+	if(class != nil)
+		return (class, nil);
+	fd := sys->open(SNAPDIR + "/class", Sys->OREAD);
+	if(fd == nil)
+		return (nil, nil);
+	buf := array[128] of byte;
+	n := sys->read(fd, buf, len buf);
+	if(n < 0)
+		return (nil, sprint("cannot read %s/class: %r", SNAPDIR));
+	(nil, w) := sys->tokenize(string buf[:n], " \t\n");
+	if(w == nil)
+		return (nil, SNAPDIR + "/class names no class");
+	return (hd w, nil);
+}
+
 snapshot(): string
 {
 	full := capacitycheck();
-	(score, err) := vacput();
+	(k, kerr) := sealclass();
+	if(kerr != nil)
+		return status("snapshot failed: " + kerr);
+	(score, err) := vacput(k);
 	if(err != nil)
 		return status("snapshot failed: " + err);
 	if(score == nil || score == "")
 		return status("snapshot failed: vacput produced no score");
 
 	line := sprint("%s %s\n", stamp(), score);
+	if(k != nil)
+		line = sprint("%s %s %s\n", stamp(), score, k);
 	fd := sys->open(SNAPDIR + "/log", Sys->OWRITE);
 	if(fd == nil)
 		fd = sys->create(SNAPDIR + "/log", Sys->OWRITE, 8r600);
@@ -152,16 +180,23 @@ snapshot(): string
 	fd = nil;
 
 	if(audit != nil)
-		audit->log("snapd", "snapshot", "trees=" + jointrees(",") + " score=" + score);
+	{
+		sealed := "";
+		if(k != nil)
+			sealed = " class=" + audit->value(k);
+		audit->log("snapd", "snapshot", "trees=" + jointrees(",") + " score=" + score + sealed);
+	}
 	if(full != nil)
 		full = "; warning: " + full;
+	if(k == nil)
+		full += "; not encrypted";
 	return status("ok " + stamp() + " " + score + full);
 }
 
 # run vacput with stdout captured to a scratch file; returns
 # "vac:<score>" and why it failed, if it did. Completion is signalled on a channel — no
 # reliance on pipe-EOF across fd groups (which proved leak-prone).
-vacput(): (string, string)
+vacput(k: string): (string, string)
 {
 	cmd := load Command "/dis/vacput.dis";
 	if(cmd == nil)
@@ -182,7 +217,7 @@ vacput(): (string, string)
 	sys->write(p[1], skip, len skip);
 	p[1] = nil;
 	donec := chan of string;
-	spawn vacputproc(cmd, p[0], ofd, donec);
+	spawn vacputproc(cmd, k, p[0], ofd, donec);
 	p[0] = nil;
 	ofd = nil;
 	err := <-donec;
@@ -209,7 +244,7 @@ vacput(): (string, string)
 	return (nil, nil);
 }
 
-vacputproc(cmd: Command, ifd, ofd: ref Sys->FD, donec: chan of string)
+vacputproc(cmd: Command, k: string, ifd, ofd: ref Sys->FD, donec: chan of string)
 {
 	sys->pctl(Sys->NEWFD, ifd.fd :: ofd.fd :: 2 :: nil);
 	sys->dup(ofd.fd, 1);
@@ -218,7 +253,10 @@ vacputproc(cmd: Command, ifd, ofd: ref Sys->FD, donec: chan of string)
 	ifd = nil;
 	err: string;
 	{
-		cmd->init(nil, "vacput" :: "-x" :: "-a" :: addr :: revtrees());
+		argv := revtrees();
+		if(k != nil)
+			argv = "-k" :: k :: argv;
+		cmd->init(nil, "vacput" :: "-x" :: "-a" :: addr :: argv);
 	} exception e {
 	"fail:*" =>
 		err = e[len "fail:":];

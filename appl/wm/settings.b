@@ -284,6 +284,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 	netch = chan[8] of string;
 	speechch = chan[8] of string;
 	dskch = chan[8] of string;
+	snpch = chan[8] of string;
 
 	category = startcat;
 	listfirst = mobile && !asked;
@@ -327,6 +328,9 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			tk->cmd(top, "update");
 		r := <-dskch =>
 			dskresult(r);
+			tk->cmd(top, "update");
+		r := <-snpch =>
+			snpresult(r);
 			tk->cmd(top, "update");
 		<-themech =>
 			reloadcolors();
@@ -1736,22 +1740,439 @@ speechtest()
 SNAPON: con "/usr/inferno/snapshots/on";
 SNAPLOG: con "/usr/inferno/snapshots/log";
 
+SNAPCLASS: con "/usr/inferno/snapshots/class";
+Snapclass: con "snapshots";	# the class Settings makes
+Snapperiod: con 90;	# days a key is used: the whole tree is stored again under each new one
+Snapkeep: con 365;	# days it is kept after
+
+# A copy kept elsewhere, as offsite(8) lists it.
+Scopy: adt {
+	kind:	string;
+	dir:	string;
+	state:	string;
+	when:	int;
+	lack:	big;
+};
+snp_copies: array of ref Scopy;
+snp_sel: int;
+snp_msg: string;
+snp_keys: list of string;	# the ring's recovery keys, just made: shown until dismissed
+snp_busy: int;
+snp_view: int;	# 1: the copies
+snpch: chan of string;
+
 panelsnapshots()
 {
+	# keys just made are shown alone, whole, until they are written down
+	if(snp_keys != nil){
+		hdr("snph", "Write this down");
+		lbl("snpkm", fold(snp_msg));
+		i := 0;
+		for(k := snp_keys; k != nil; k = tl k){
+			(a, b) := halves(hd k);
+			hdr(sys->sprint("snpka%d", i), a);
+			hdr(sys->sprint("snpkb%d", i), b);
+			lbl(sys->sprint("snpkc%d", i++), " ");
+		}
+		lbl("snpkn", fold("They are not shown again. Without one of them, a snapshot older than the present key's days cannot be read, here or from any copy."));
+		btn("snpdone", "I have written them down", "snpdone");
+		return;
+	}
+	class := snapclass();
+	if(snp_view == 1 && class != ""){
+		panelcopies();
+		return;
+	}
+	snp_view = 0;
 	hdr("snph", "Snapshots (venti archive of /usr + config overlays)");
-	lbl("snpstat", snapstatus());
-	if(fileexists(SNAPON)) {
-		btn("snpdis", "Disable daily snapshots (relaunch required)", "snapdisable");
-		btn("snpnow", "Snapshot now", "snapnow");
-	} else
-		btn("snpen", "Enable daily snapshots (relaunch required)", "snapenable");
+	lbl("snpstat", fold(snapstatus()));
+	on := fileexists(SNAPON);
+	# Sealing needs the machine's own key kept from one session to the
+	# next, which factotum does only where there is a login password.
+	cankeep := eget2("/env/ventikeys") != "" && factotumsaves();
+	if(!on && class == ""){
+		# a first snapshot in clear would stay in the store for good:
+		# the ring is made before snapshots begin
+		if(cankeep){
+			btn("snpee", "Enable daily snapshots, encrypted (relaunch required)", "snpenenc");
+			btn("snpen", "Enable without encryption", "snapenable");
+		}else{
+			lbl("snpenc", fold("Snapshots here cannot be encrypted: this machine keeps no keys between sessions (it has no login password)."));
+			btn("snpen", "Enable daily snapshots, not encrypted (relaunch required)", "snapenable");
+		}
+	}else{
+		tk->cmd(top, "frame .content.snpbf -background " + c_bg);
+		if(on) {
+			dskbtn(".content.snpbf", "d", "Disable (relaunch required)", "snapdisable");
+			dskbtn(".content.snpbf", "n", "Snapshot now", "snapnow");
+		} else
+			dskbtn(".content.snpbf", "e", "Enable daily snapshots (relaunch required)", "snapenable");
+		tk->cmd(top, "pack .content.snpbf -side top -anchor w -pady 2");
+		hdr("snpeh", "Encryption");
+	}
+	if(!on && class == "")
+		;
+	else if(class == ""){
+		lbl("snpenc", fold("Not encrypted: whoever has this disk, or a copy of the store, reads every snapshot."));
+		if(cankeep)
+			btn("snpencb", "Encrypt snapshots", "snpencrypt");
+		else
+			lbl("snpenc2", fold("They cannot be: this machine keeps no keys between sessions (it has no login password)."));
+	}else{
+		(period, keep) := snapdays(class);
+		if(period < 0)
+			lbl("snpenc", fold("Sealed under class " + class + ", which the ring of keys does not have: snapshots fail until it does."));
+		else
+			lbl("snpenc", fold(sys->sprint("Sealed. A new key every %d days; a snapshot can be read for %d days after its key's last, and then the key can be destroyed.", period, keep)));
+		tk->cmd(top, "frame .content.snpdf -background " + c_bg);
+		snpfield(".content.snpdf", "snpper", "key used, days:");
+		snpfield(".content.snpdf", "snpkeep", "kept after, days:");
+		dskbtn(".content.snpdf", "b", "Change", "snpdays");
+		tk->cmd(top, "pack .content.snpdf -side top -anchor w -pady 2");
+		n := snapexpired();
+		if(n > 0){
+			lbl("snpexp", fold(sys->sprint("%d key(s) past their days. Destroyed, what they sealed can be read by nobody, from this store or any copy.", n)));
+			btn("snpexpb", "Destroy the keys past their days", "snpexpire");
+		}
+		snp_copies = snapcopies();
+		btn("snpcv", copiessummary(), "snpcopies");
+	}
+
 	hdr("snplh", "Recent snapshots");
 	recent := recentsnapshots();
 	if(recent == "")
 		recent = "(none yet)";
 	lbl("snplist", recent);
-	lbl("snphint", "Mount one read-only:  mount {vacfs -a tcp!127.0.0.1!17034 <score>} /n/snap");
-	lbl("snpres", "");
+	if(class != "")
+		lbl("snphint", fold("Scores are in /usr/inferno/snapshots/log. Read one: ventikeys unlock, then mount {vacfs -k <score>} /n/snap"));
+	else
+		lbl("snphint", fold("Mount one read-only: mount {vacfs -a tcp!127.0.0.1!17034 <score>} /n/snap"));
+	lbl("snpres", fold(snp_msg));
+}
+
+# the button that leads to the copies, saying how they stand
+copiessummary(): string
+{
+	ring := 0;
+	behind := 0;
+	for(i := 0; i < len snp_copies; i++){
+		c := snp_copies[i];
+		if(c.kind == "ring")
+			ring++;
+		if(c.state != "current")
+			behind++;
+	}
+	if(ring == 0)
+		return "Copies elsewhere: none of the keys yet";
+	if(behind > 0)
+		return sys->sprint("Copies elsewhere: %d of %d not up to date", behind, len snp_copies);
+	return sys->sprint("Copies elsewhere: %d, up to date", len snp_copies);
+}
+
+# The copies of the store and of the ring kept elsewhere: offsite(8)'s.
+panelcopies()
+{
+	hdr("snph", "Copies of the snapshots kept elsewhere");
+	lbl("snpci", fold("Sealed snapshots open only with the ring of keys, which is one file on this disk. Keep a copy of the keys on another disk or machine. The store can be copied too, to anyone: its keeper cannot read it."));
+	snp_copies = snapcopies();
+	if(len snp_copies == 0)
+		lbl("snpcn", "None yet.");
+	else{
+		if(snp_sel < 0 || snp_sel >= len snp_copies)
+			snp_sel = 0;
+		tk->cmd(top, sys->sprint("listbox .content.snplb -height %dh -font %s -selectmode browse" +
+			" -background %s -foreground %s -selectbackground %s -selectforeground %s",
+			dsklbrows(len snp_copies), SFONT, c_bg, c_fg, c_selbg, c_seltext));
+		for(i := 0; i < len snp_copies; i++)
+			tk->cmd(top, ".content.snplb insert end " + tk->quote(copyline(snp_copies[i])));
+		tk->cmd(top, sys->sprint(".content.snplb selection set %d", snp_sel));
+		tk->cmd(top, "pack .content.snplb -side top -anchor w -fill x -pady 2");
+		tk->cmd(top, "frame .content.snpcc -background " + c_bg);
+		dskbtn(".content.snpcc", "n", "Copy now", "snpsync");
+		dskbtn(".content.snpcc", "u", "Unlist", "snprm");
+		tk->cmd(top, "pack .content.snpcc -side top -anchor w -pady 2");
+	}
+	dskentry("snpdir", "a directory there:", 0);
+	tk->cmd(top, "frame .content.snpcb -background " + c_bg);
+	dskbtn(".content.snpcb", "k", "Copy the keys there", "snpaddring");
+	dskbtn(".content.snpcb", "s", "Copy the store there", "snpaddstore");
+	tk->cmd(top, "pack .content.snpcb -side top -anchor w -pady 2");
+	btn("snpback", "Back", "snpback");
+	lbl("snpres", fold(snp_msg));
+}
+
+# a label and a short entry, side by side in a row
+snpfield(row, name, prompt: string)
+{
+	tk->cmd(top, sys->sprint("label %s.%sl -anchor w -background %s -foreground %s -text %s",
+		row, name, c_bg, c_dim, tk->quote(prompt)));
+	tk->cmd(top, sys->sprint("entry .content.%s -width 5w -background %s -foreground %s", name, c_bg, c_fg));
+	tk->cmd(top, sys->sprint("pack %s.%sl -side left", row, name));
+	tk->cmd(top, sys->sprint("pack .content.%s -in %s -side left -padx 2", name, row));
+}
+
+# whether factotum has somewhere to save its keys (ventiring's question)
+factotumsaves(): int
+{
+	st := strip(readfile1("/mnt/factotum/secstore"));
+	return st != "" && st != "none";
+}
+
+# the class snapshots are sealed under: what snapd reads
+snapclass(): string
+{
+	(nil, w) := sys->tokenize(readfile1(SNAPCLASS), " \t\n");
+	if(w == nil)
+		return "";
+	return hd w;
+}
+
+# a class's rule, from the ring: class name period n keep n
+snapdays(class: string): (int, int)
+{
+	(out, nil) := runwait("ventikeys" :: "ls" :: nil, nil, 10000);
+	for(l := lines(out); l != nil; l = tl l){
+		(nf, f) := sys->tokenize(hd l, " ");
+		if(nf == 6 && hd f == "class" && hd tl f == class)
+			return (int hd tl tl tl f, int hd tl tl tl tl tl f);
+	}
+	return (-1, -1);
+}
+
+# keys past their time and not held, which expire lists and leaves
+snapexpired(): int
+{
+	(out, err) := runwait("ventikeys" :: "expire" :: nil, nil, 10000);
+	if(err != nil)
+		return 0;
+	n := 0;
+	for(l := lines(out); l != nil; l = tl l)
+		if(hd l != nil)
+			n++;
+	return n;
+}
+
+snapcopies(): array of ref Scopy
+{
+	(out, nil) := runwait("sh" :: "/lib/sh/offsite" :: nil, nil, 20000);
+	l: list of ref Scopy;
+	n := 0;
+	for(ll := lines(out); ll != nil; ll = tl ll){
+		(nf, f) := sys->tokenize(hd ll, " ");
+		if(nf != 5)
+			continue;
+		a := array[5] of string;
+		for(i := 0; i < 5; i++){
+			a[i] = hd f;
+			f = tl f;
+		}
+		l = ref Scopy(a[0], a[1], a[2], int a[3], big a[4]) :: l;
+		n++;
+	}
+	v := array[n] of ref Scopy;
+	for(; l != nil; l = tl l)
+		v[--n] = hd l;
+	return v;
+}
+
+copyline(c: ref Scopy): string
+{
+	what := "keys";
+	if(c.kind == "store")
+		what = "store";
+	s := what + "  " + c.dir + "  ";
+	case c.state {
+	"current" =>
+		s += "up to date";
+	"behind" =>
+		s += "BEHIND";
+		if(c.kind == "store")
+			s += sys->sprint(" by %bd KB", (c.lack + big 1023) / big 1024);
+	* =>
+		s += "not copied yet";
+	}
+	return s;
+}
+
+snpsay(s: string)
+{
+	snp_msg = s;
+	if(category == CatSnapshots)
+		buildpanel(CatSnapshots);
+}
+
+snpworker(what: string, argv: list of string, ms: int)
+{
+	(out, err) := runwait(argv, nil, ms);
+	snpch <-= what + "\n" + err + "\n" + out;
+}
+
+# a script for sh -c: each word quoted
+shq(s: string): string
+{
+	q := "'";
+	for(i := 0; i < len s; i++){
+		if(s[i] == '\'')
+			q += "'";
+		q[len q] = s[i];
+	}
+	return q + "'";
+}
+
+snpaction(verb: string)
+{
+	if(snp_busy){
+		flashstatus("still working on the last change");
+		return;
+	}
+	if(verb == "snpdone"){
+		snp_keys = nil;
+		snpsay(nil);
+		return;
+	}
+	if(verb == "snpcopies" || verb == "snpback"){
+		snp_view = verb == "snpcopies";
+		snpsay(nil);
+		return;
+	}
+	if(snp_view == 1 && len snp_copies > 0 && category == CatSnapshots){
+		s := tk->cmd(top, ".content.snplb curselection");
+		if(s != nil && s[0] != '!')
+			snp_sel = int s;
+	}
+	offsite := "sh /lib/sh/offsite ";
+	script: string;
+	ms := 60000;
+	case verb {
+	"snpencrypt" or "snpenenc" =>
+		# the ring if there is none (its recovery keys are its output),
+		# the class if it has not got it, and then snapd is told
+		script = sys->sprint("mkdir -p /usr/inferno/snapshots\n" +
+			"if {! ftest -f $ventikeys} {ventikeys init}\n" +
+			"have=`{ventikeys ls | grep '^class %s '}\n" +
+			"if {~ $#have 0} {ventikeys class %s %d %d}\n" +
+			"have=`{ventikeys ls | grep '^class %s '}\n" +
+			"if {~ $#have 0} {raise 'fail:no class'} {echo %s > %s}",
+			Snapclass, Snapclass, Snapperiod, Snapkeep, Snapclass, Snapclass, SNAPCLASS);
+		if(verb == "snpenenc")
+			script += "\ntouch " + SNAPON;
+	"snpdays" =>
+		per := strip(eget(".content.snpper"));
+		keep := strip(eget(".content.snpkeep"));
+		if(!isdays(per) || int per < 1 || !isdays(keep)){
+			snpsay("Days are whole numbers: a key is used for at least 1.");
+			return;
+		}
+		script = "ventikeys class " + shq(snapclass()) + " " + per + " " + keep;
+	"snpexpire" =>
+		script = "ventikeys expire -y";
+	"snpaddring" or "snpaddstore" =>
+		dir := strip(eget(".content.snpdir"));
+		if(dir == nil || hasblank(dir)){
+			snpsay("Name the directory, with no blanks.");
+			return;
+		}
+		kind := "ring";
+		if(verb == "snpaddstore")
+			kind = "store";
+		script = offsite + "add " + kind + " " + shq(dir) + " && " + offsite + "sync " + kind + " " + shq(dir);
+		ms = 600000;
+	"snpsync" =>
+		script = offsite + "sync";
+		ms = 600000;
+	"snprm" =>
+		if(snp_sel < 0 || snp_sel >= len snp_copies)
+			return;
+		c := snp_copies[snp_sel];
+		script = offsite + "rm " + c.kind + " " + shq(c.dir);
+	* =>
+		return;
+	}
+	snp_busy = 1;
+	snpsay("...");
+	spawn snpworker(verb, "sh" :: "-c" :: "load std\n" + script :: nil, ms);
+}
+
+isdays(s: string): int
+{
+	if(s == nil || len s > 5)
+		return 0;
+	for(i := 0; i < len s; i++)
+		if(s[i] < '0' || s[i] > '9')
+			return 0;
+	return 1;
+}
+
+# what\nerror\noutput
+snpresult(r: string)
+{
+	snp_busy = 0;
+	l := lines2(r);
+	what := hd l;
+	err := hd tl l;
+	out := tl tl l;
+	msg := "";
+	# a ring's recovery keys are shown whatever else went wrong: they
+	# are printed once, and the ring is there
+	if(what == "snpencrypt" || what == "snpenenc"){
+		for(o := out; o != nil; o = tl o)
+			if(iskey(hd o))
+				snp_keys = hd o :: snp_keys;
+		snp_keys = rev(snp_keys);
+	}
+	if(err != nil){
+		# the command's own words are its last line of output
+		msg = err;
+		for(o := out; o != nil; o = tl o)
+			if(hd o != nil)
+				msg = hd o;
+		if(snp_keys != nil)
+			msg = "The ring of keys is made, and these are its two recovery keys, each in two lines; but snapshots are not sealed yet: " + msg;
+		else if(has(msg, "not sealed"))
+			msg = "Not copied: the store still holds snapshots made before they were encrypted, which whoever keeps a copy could read. To copy it, begin a new store: disable snapshots, relaunch, move the folder venti out of .infernode, and enable them again.";
+	}else case what {
+	"snpenenc" =>
+		msg = "Snapshots are on, and sealed: close InferNode and relaunch to begin.";
+		if(snp_keys != nil)
+			msg += " These are the two recovery keys of the ring that opens them, each in two lines. Keep them in two places.";
+	"snpencrypt" =>
+		if(snp_keys != nil)
+			msg = "Snapshots are sealed from the next one on. These are the two recovery keys of the ring that opens them, each in two lines. Keep them in two places.";
+		else
+			msg = "Snapshots are sealed from the next one on, under the ring of keys there was already.";
+	"snpdays" =>
+		msg = "Changed, for the keys made from now on.";
+	"snpexpire" =>
+		msg = "Destroyed. What those keys sealed can no longer be read.";
+	"snpaddring" =>
+		msg = "The keys are copied there, and are again each time they change while it is attached.";
+	"snpaddstore" =>
+		msg = "The store is copied there, and what is added to it each hour while it is attached.";
+	"snpsync" =>
+		msg = "Up to date.";
+	"snprm" =>
+		msg = "No longer listed. The copy itself is as it was.";
+	}
+	snp_msg = msg;
+	if(category == CatSnapshots)
+		buildpanel(CatSnapshots);
+}
+
+has(s, sub: string): int
+{
+	for(i := 0; i + len sub <= len s; i++)
+		if(s[i:i+len sub] == sub)
+			return 1;
+	return 0;
+}
+
+lastline2(l: list of string): string
+{
+	last := "";
+	for(; l != nil; l = tl l)
+		if(hd l != nil)
+			last = hd l;
+	return last;
 }
 
 snapstatus(): string
@@ -1763,7 +2184,7 @@ snapstatus(): string
 		s = "disabled";
 	st := readfile1("/usr/inferno/snapshots/status");
 	if(st != "")
-		s += "; last: " + strip(st);
+		s += "; last: " + cutscore(strip(st));
 	store := eget2("/env/ventistore");
 	if(store != "") {
 		(ok, d) := sys->stat(store + "/data");
@@ -1773,20 +2194,57 @@ snapstatus(): string
 	return s;
 }
 
+cutscore(st: string): string
+{
+	out := "";
+	(nil, w) := sys->tokenize(st, " ");
+	for(; w != nil; w = tl w){
+		t := hd w;
+		if(len t > 24 && t[0:4] == "vac:"){
+			tail := "";
+			if(t[len t - 1] == ';')
+				tail = ";";
+			t = t[0:12] + "..." + tail;
+		}
+		if(out != "")
+			out += " ";
+		out += t;
+	}
+	return out;
+}
+
 recentsnapshots(): string
 {
 	a := readlines(SNAPLOG);
 	if(a == nil || len a == 0)
 		return "";
 	first := 0;
-	if(len a > 6)
-		first = len a - 6;
+	if(len a > 3)
+		first = len a - 3;
 	s := "";
 	for(i := len a - 1; i >= first; i--) {
 		if(s != "")
 			s += "\n";
-		s += a[i];
+		s += shortsnap(a[i]);
 	}
+	return s;
+}
+
+# a line of the log, date time score [class], with the score cut
+# short: whole, it is wider than the window
+shortsnap(line: string): string
+{
+	(nf, f) := sys->tokenize(line, " ");
+	if(nf < 3)
+		return line;
+	score := hd tl tl f;
+	if(len score > 20)
+		score = score[0:20] + "...";
+	s := hd f + " " + hd tl f + " " + score;
+	if(nf > 3)
+		s += " sealed";
+	else
+		s += " in clear";
 	return s;
 }
 
@@ -2521,6 +2979,10 @@ handleaction(a: string)
 	}
 	if(len tok > 3 && tok[0:3] == "dsk"){
 		dskaction(tok);
+		return;
+	}
+	if(len tok > 3 && tok[0:3] == "snp"){
+		snpaction(tok);
 		return;
 	}
 	case tok {
@@ -4658,7 +5120,16 @@ runcmd(pidc: chan of int, argv: list of string, input: string, c: chan of (strin
 		buf[0:] = buf[whole:cut + n];
 		cut += n - whole;
 	}
-	err := <-done;
+	# The output has ended, so the command's proc has gone, and it
+	# said how before it went, unless it left by exit, as sh -c does
+	# when its script succeeds: then there is nothing to wait for.
+	err: string;
+	alt {
+	err = <-done =>
+		;
+	* =>
+		;
+	}
 	c <-= (txt, err);
 }
 

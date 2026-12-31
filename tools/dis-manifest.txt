@@ -1540,6 +1540,7 @@ dis/veltro/veltro.dis
 dis/veltro/veltrosrv.dis
 dis/veltro/wallet9p.dis
 dis/veltro/wiki9p.dis
+dis/ventiblocks.dis
 dis/ventikeys.dis
 dis/ventisrv.dis
 dis/vid9p.dis

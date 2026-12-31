@@ -525,3 +525,46 @@ less at each boot and half the time at the first.
 *What would change it:* updates so close to a boot that the disk has not
 been written; loads seen to fail in the instant `mv` leaves; a tree so
 large that the check at boot is felt. The program itself was not kept.
+
+## 16. Backups someone else can keep
+
+*Asked:* the sealed snapshots (ventikeys(8)) copied to a disk in a drawer or
+a storage provider, who must not be able to read them, and read back on a new
+machine; and a second copy of the ring of keys, without which they are lost.
+
+*Weighed:* where the copy goes is a directory of the name space, whatever is
+mounted there, so it is no part of any program. The store's data file is only
+ever added to, so a copy is the bytes added since the last one:
+
+    ls -l; read -o; dd; cmp; mv                  # copy a range, check it, name it   have
+    cp; cmp; mv; sha1sum -2 384                  # the ring: one file, replaced      have
+    ventikeys -f copy slot                       # is the copy a ring?               have
+    where a block ends, and is it what it says   # nobody but the server knew        missing
+
+*Written:* that one piece, ventiblocks(8): the blocks of a data file, a line
+each, checked against their scores, with no key. It was cut as a listing and
+not as "a backup tool" because the listing has other uses the same day: the
+copy ends at the last whole block (`tail -1`), a store with blocks in clear
+is refused (`grep ' -$'`), the archives in a store are its root blocks
+(`awk '$3 == 1'`, which is how a new machine finds what to restore with no
+log), and whoever keeps a copy can verify it without being able to read it.
+The rest is `lib/sh/offsite`, a script.
+
+*Considered and left out:* an option of ventiblocks to write the blocks it
+lists (the copy in one pass): `read -o` and `dd` already copy a range, and the
+copy is read back and listed again from where it went, which a single pass
+would not do. A venti-to-venti copy by walking an archive from its root, as
+Plan 9's `venti/copy` does: a sealed archive's pointers are inside its sealed
+blocks, so the walk needs the keys, and the copy's keeper is exactly who must
+not have them. A copy by appending to one file: a destination that fills
+part way through leaves a file nothing can cut back, and write-once media
+and object stores take whole files only.
+
+*What the script had to learn,* each from a test: `sh -c` leaves by `exit`
+when its script succeeds, and Settings waited out its deadline for a status
+that was never sent; a variable is the whole script's, so a function's `r`
+was its caller's loop; `if {! a | b}` negates `a`, not the pipeline.
+
+*What would change it:* a store so large that hashing what is new each hour
+is felt; a destination reached over a link slow enough that reading the copy
+back costs more than trusting it.

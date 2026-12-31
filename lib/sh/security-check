@@ -253,6 +253,25 @@ if {~ $root ''} {
 	}
 }
 
+# Snapshots: sealed, and the ring that opens them copied elsewhere and
+# the copy current (offsite(8)).  Lose the ring and every sealed
+# snapshot is lost with it.
+if {ftest -e $root^/usr/inferno/snapshots/on} {
+	if {! ftest -s $root^/usr/inferno/snapshots/class} {
+		warn SNAPSHOTS 'snapshots are stored in clear: whoever has the store, or a copy of it, reads them (Settings, Snapshots)'
+	} {
+		pass SNAPSHOTS 'snapshots are sealed under class '^`{cat $root^/usr/inferno/snapshots/class}
+		rc=`{sh /lib/sh/offsite >[2] /dev/null | grep '^ring '}
+		if {~ $#rc 0} {
+			warn SNAPSHOTS-KEYS 'the ring of keys that opens the snapshots has no copy elsewhere: lose this disk and they are lost (offsite(8))'
+		} {sh /lib/sh/offsite >[2] /dev/null | grep '^ring .* current ' > /dev/null} {
+			pass SNAPSHOTS-KEYS 'a copy of the ring of keys kept elsewhere is current'
+		} {
+			warn SNAPSHOTS-KEYS 'no copy of the ring of keys kept elsewhere is current: run offsite sync with one attached (offsite(8))'
+		}
+	}
+}
+
 # Auditing is recommended for servers and agents. It is not yet mandatory for
 # general desktop installations.
 if {ftest -e $root^/mnt/audit/ctl} {

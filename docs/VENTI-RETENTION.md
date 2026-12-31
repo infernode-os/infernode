@@ -72,24 +72,59 @@ AES key made beside it.
 - 72 bytes a block, and about 34 µs to seal and as long to open 8 KB (x86-64).
 - Sealed blocks do not compress (`ventisrv -c` gains nothing).
 
+## Copies elsewhere
+
+A store on one disk is lost with the disk, and so is a ring. offsite(8)
+keeps copies of each in directories of the name space: a disk that is put
+away, another machine's export, a storage provider's.
+
+    bind /n/usb/backup /n/safe                    # a disk in a drawer      the user's
+    mount -k vault 'tcp!vault!564' /n/vault       # someone else's storage  the user's
+    ; offsite add ring /n/safe
+    ; offsite add store /n/vault/me
+    ; offsite sync
+
+The two are trusted with different things.
+
+**The store's copy** can be given to anyone. It is files `data.<offset>`, each
+the whole blocks stored since the one before; end to end they are the store's
+data file. Each is written under another name, read back from where it went,
+checked block by block, and then named, so nothing there is ever changed
+(write-once media and object stores will do) and a full or failing
+destination leaves the copy as it was. Its keeper sees what the table above
+says and no more; cannot change a block unseen, since a block is checked
+against its score wherever it is read; and can only lose it. A store with
+blocks in it that are not sealed is not copied unless asked (`add -p`).
+ventiblocks(8) is how any of that is seen: it lists and checks the blocks of
+a data file with no key, so the keeper can verify what they hold
+(`cat data.* | ventiblocks >/dev/null`) and the owner can find the archives
+in it (`awk '$3 == 1'`: a root block's score is the archive's).
+
+**The ring's copy** is one file, replaced whenever the ring changes. It is
+encrypted as the ring is. It must be trusted to forget: it holds one current
+copy, not a history, or expired keys come back. A recovery key is not a
+copy of the ring; both are needed.
+
+`offsite` with no argument says which copies are current and which behind,
+from this machine's own records, so it answers when a copy's disk is in a
+drawer. The login profile runs `offsite sync` each hour while snapshots are
+on; the security check warns when sealed snapshots have no current copy of
+their ring; Settings' Snapshots panel lists the copies and adds them.
+
 ## Restoring on a blank machine
 
-Three things are needed: the store (or a copy of it), the archive's score,
-and the keys. The keys are the ring's file **and** something that opens it: a
-recovery key, or a YubiKey given a slot. A recovery key alone opens nothing. A ring gains a key each period, so a copy
-made in January does not read what was archived in March.
+Three things are needed: a copy of the store, a copy of the ring, and
+something that opens the ring: a recovery key, or a YubiKey given a slot.
 
-    ; ventikeys=/n/usb/ventikeys
+    ; cat /n/usb/backup/data.* > /tmp/data
+    ; ventisrv -b -d /tmp/data -i /tmp/index 8589934592 8192
+    ; score=`{ventiblocks /tmp/data | awk '$3 == 1 {s = $5} END {print "vac:" s}'}
+    ; ventikeys=/n/usb/backup/ventikeys
     ; ventikeys recover        # type a recovery key
-    ; ventikeys unlock         # or touch the YubiKey
-    ; mount {vacfs -k vac:score} /n/old
+    ; vacget -k $score
 
-So the ring needs a second home: another machine or a USB stick, replaced
-whenever `ventikeys ls` shows a new key. It is encrypted, so the second home
-need not be trusted to keep it secret. It must be trusted to forget: it holds
-one current copy, not a history, or expired keys come back. **Nothing makes
-that copy yet, and nothing warns when it is old.** It is the first thing to
-settle before anything is sealed by default.
+`tests/host/offsite_test.sh` does this on a second machine and compares the
+files byte for byte.
 
 ## What opens the ring
 
@@ -116,8 +151,10 @@ files can open it: a YubiKey at `/mnt/2fa` today, a phone when one serves
 them. What the device gives is mixed with a part kept in the slot, so neither
 opens it alone. Nothing falls back from one slot to another unasked.
 
-There is no panel for it in Settings: nothing uses a ring unless it is set up
-by hand. The panel comes with sealed snapshots (stage 2).
+Settings' Snapshots panel makes the ring for snapshots (when it turns them
+on, or by "Encrypt snapshots"; its two recovery keys are shown once), sets the class's days, lists the keys
+past their time with a button that destroys them, and has the copies kept
+elsewhere. Slots for security keys are added with `ventikeys slot add`.
 
 ## What it does not promise
 
@@ -146,20 +183,34 @@ by hand. The panel comes with sealed snapshots (stage 2).
 
 ## Stages
 
-**Now.** `vacput -k`, `vacget -k`, `vacfs -k`, `ventikeys`. Nothing uses them
-unless asked.
+**Now.** `vacput -k`, `vacget -k`, `vacfs -k`, `ventikeys`; `snapd -k`, or the
+class Settings names in `/usr/inferno/snapshots/class`; ventiblocks(8) and
+offsite(8). Each hour the login profile has the machine forget the keys of
+periods that have ended (`ventikeys expire`) and brings the copies up to
+date. Settings turns snapshots on encrypted: its first button makes the ring
+and the class before any snapshot is taken, and shows the ring's recovery keys,
+which is why a person has to be there. Snapshots that were on already stay in
+clear until "Encrypt snapshots" is pressed, and the status and the security
+check say so. A machine with no login password keeps no keys between
+sessions, so it cannot seal with nobody there and is not offered it.
+Destroying a key stays a person's (`ventikeys expire -y`, or the panel's
+button).
 
-**Next**, each a change to what a machine does by itself, so the
-maintainer's decision:
+A store that already holds snapshots in clear keeps them: venti removes
+nothing. Sealing begins with the next snapshot, and such a store's copy is
+refused until it is asked for with `-p`, or the store is begun again.
 
-1. The ring's second copy (above).
-2. snapd: `-k class`, `ventikeys` set in the login profile, and the class's
-   days in Settings' Snapshots panel. Until then snapshots are not encrypted.
-3. The audit payload store (auditprov(2)), which has prompts and tool results
+**Next**
+
+1. The audit payload store (auditprov(2)), which has prompts and tool results
    in it: a class, and the ring outside `/usr/inferno/audit`.
-4. `ventikeys expire` run daily and its list shown, `-y` staying a person's.
+2. A board's snapshots: the profile starts snapd only on a hosted machine,
+   and a board's home is under `/usr`, where the ring must not be.
 
 **Only if**
 
 - Destroyed keys must be proof against the ring's own disk: the ring's secret
   in hardware that can forget it.
+- A store grows past what one file of whole history is worth: the copy's
+  files could then be cut at a size, which is one more awk over
+  ventiblocks(8)'s lines.

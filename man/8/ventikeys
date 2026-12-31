@@ -327,6 +327,9 @@ the ring while it is being changed
 .IR auditfs (4),
 .IR factotum (4),
 .IR vacfs (4),
+.IR offsite (8),
+.IR snapd (8),
+.IR ventiblocks (8),
 .IR ventisrv (8)
 .br
 .B /docs/VENTI-RETENTION.md
@@ -350,6 +353,8 @@ A slot taken away still opens an older copy of the ring.
 If a security key or a recovery key was stolen with such a copy, archive again under a new ring.
 .PP
 Lose the ring, or every slot, and everything sealed in a period that has ended is lost.
-A copy of the ring is wanted elsewhere, made again after each new key, and the copy before it removed; nothing does this.
+Keep a copy of the ring elsewhere, made again after each new key, the copy before it replaced:
+.IR offsite (8)
+does, and says when the copy is behind.
 .PP
 A hold is on keys, so it keeps everything in the class's period, not one person's files.

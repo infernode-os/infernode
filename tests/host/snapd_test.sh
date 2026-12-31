@@ -105,7 +105,7 @@ check()
 	done
 	echo "PASS: $what"
 }
-check "a snapshot kept" '^well ok$' '^well status ok .* vac:[0-9a-f]\{96\}$'
+check "a snapshot kept" '^well ok$' '^well status ok .* vac:[0-9a-f]\{96\}; not encrypted$'
 check "a store nearly full said in the status" '^full ok$' '^full status ok .* vac:[0-9a-f]\{96\}; warning: store at'
 check "one venti did not put on its disk has failed" '^cut failed$' '^cut status snapshot failed: syncing server'
 check "and has no score" '^vacput printed *$'

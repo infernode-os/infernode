@@ -9,6 +9,9 @@ snapd \- daily vac snapshots of /usr into the local venti store
 .B -a
 .I addr
 ] [
+.B -k
+.I class
+] [
 .B -p
 .I tree
 ] [
@@ -37,7 +40,8 @@ and endpoint configuration under
 are deliberately excluded from the default set. They may be selected
 explicitly with
 .BR -p ,
-but doing so places them in a score-addressed, unauthenticated store.
+but doing so places them in a score-addressed, unauthenticated store,
+readable by whoever has it unless the snapshots are sealed.
 Each snapshot appends one line \(em a timestamp and a
 .B vac:
 score \(em to
@@ -51,6 +55,23 @@ or extract files with
 .IR vacget (1).
 Identical content dedupes in the store, so a snapshot costs only what
 changed.
+.PP
+With
+.BR -k ,
+or when the file
+.B /usr/inferno/snapshots/class
+names a class (Settings \(-> Snapshots writes it), each snapshot is sealed under the key of that class in the ring
+.B $ventikeys
+(see
+.IR ventikeys (8)):
+the store, and any copy of it, holds nothing that can be read without the ring, and nothing at all once the key is destroyed.
+The log's line then ends with the class.
+The file is read at each snapshot.
+A class that cannot be used fails the snapshot; nothing is stored in clear in its place.
+With neither, snapshots are stored as they are and the status says
+.BR "not encrypted" .
+Copies of a sealed store and of its ring are kept elsewhere by
+.IR offsite (8).
 .PP
 Durability of
 .B /usr
@@ -87,4 +108,6 @@ venti port
 .IR ventisrv (8),
 .IR vacfs (4),
 .IR vacget (1),
-.IR auditprov (2)
+.IR auditprov (2),
+.IR offsite (8),
+.IR ventikeys (8)

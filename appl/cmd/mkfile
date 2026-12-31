@@ -221,6 +221,7 @@ TARG=\
 	vacfs.dis\
 	vacget.dis\
 	vacput.dis\
+	ventiblocks.dis\
 	ventikeys.dis\
 	ventisrv.dis\
 	vid9p.dis\

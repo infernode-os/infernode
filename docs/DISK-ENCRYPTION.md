@@ -23,7 +23,7 @@ key for the others that have a slot for one.
 | Storage | Protection |
 |---|---|
 | A data disk or partition on a board; a file used as a disk | `disk/crypt`, with any file system on it |
-| Venti archives | Sealed blocks (`vacput -k`, VENTI-RETENTION.md), which also expire. The store's own files can sit on a volume as well |
+| Venti archives | Sealed blocks (`vacput -k`, VENTI-RETENTION.md), which also expire: snapshots once Settings is asked to encrypt them, and copies of the store and its keys elsewhere by offsite(8). The store's own files can sit on a volume as well |
 | secstore, factotum's key file | Their own AES-256-GCM, as before |
 | A hosted machine's `~/.infernode` | The host's disk encryption (FileVault, BitLocker, LUKS). The host's own programs are expected to reach those files, so InferNode does not encrypt them a second time. `sh /lib/sh/hostcrypt` asks the host whether it is on, and the security check reports it (DISK-HOST) |
 | A board's boot partition | In clear: the firmware must read it. Nothing secret belongs there |

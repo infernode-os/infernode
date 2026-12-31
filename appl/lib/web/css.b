@@ -552,7 +552,7 @@ parse(s: string): ref Sheet
 		array[Nshared] of list of (string, ref Simple));
 	shared = t;
 	(defns, nsprefixes) = (NSany, nil);
-	sh := ref Sheet(rules(tokenize(s), 1));
+	sh := ref Sheet(rules(tokenize(s), 1), 0);
 	(defns, nsprefixes) = (NSany, nil);
 	if(shared == t)
 		shared = nil;
@@ -731,6 +731,14 @@ rules(v: array of ref Tok, top: int): array of ref Rule
 	return revrules(r);
 }
 
+inorder(r: list of ref Rule): array of ref Rule
+{
+	a := array[len r] of ref Rule;
+	for(i := 0; r != nil; r = tl r)
+		a[i++] = hd r;
+	return a;
+}
+
 revrules(r: list of ref Rule): array of ref Rule
 {
 	a := array[len r] of ref Rule;
@@ -766,7 +774,7 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 	sub: array of ref Rule;
 	if(inner && hasblk) {
 		if(parent != nil)
-			sub = revrules(blockrules(parent, blk));
+			sub = inorder(blockrules(parent, blk));
 		else
 			sub = rules(blk, 0);
 	}
@@ -822,11 +830,14 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 		}
 		if(k < len prelude)
 			return (nil, i);
-		sub = revrules(blockrules(scopeparent(), blk));
+		sub = inorder(blockrules(scopeparent(), blk));
 		return (ref Rule.Scope(roots, limits, sub), i);
-	"starting-style" or "document" =>
-		# @starting-style is the state before a transition (none here);
-		# @document is dead
+	"starting-style" =>
+		if(!hasblk || len prelude > 0)
+			return (nil, i);
+		return (ref Rule.Starting(sub), i);
+	"document" =>
+		# dead
 		return (nil, i);
 	"import" =>
 		if(hasblk || len prelude == 0)
@@ -1181,6 +1192,97 @@ callarg(a: array of ref Tok): int
 	return 1;
 }
 
+quirksheet(sh: ref Sheet)
+{
+	if(sh == nil || sh.quirk)
+		return;
+	sh.quirk = 1;
+	quirkrules(sh.rules);
+}
+
+quirkrules(l: array of ref Rule)
+{
+	for(i := 0; i < len l; i++)
+		pick r := l[i] {
+		Style =>	quirkdecls(r.decls);
+		Media =>	quirkrules(r.rules);
+		Supports =>	quirkrules(r.rules);
+		Layer =>	quirkrules(r.rules);
+		Container =>	quirkrules(r.rules);
+		Scope =>	quirkrules(r.rules);
+		Starting =>	quirkrules(r.rules);
+		}
+}
+
+quirkdecls(l: array of ref Decl)
+{
+	for(i := 0; i < len l; i++)
+		case l[i].name {
+		"background-color" or "border-color" or "border-top-color" or "border-right-color" or
+		"border-bottom-color" or "border-left-color" or "color" =>
+			l[i].val = quirkval(l[i].val, 1);
+		"background-position" or "border-spacing" or "border-top-width" or "border-right-width" or
+		"border-bottom-width" or "border-left-width" or "border-width" or "bottom" or "font-size" or
+		"height" or "left" or "letter-spacing" or "margin-right" or "margin-left" or "margin-top" or
+		"margin-bottom" or "margin" or "max-height" or "max-width" or "min-height" or "min-width" or
+		"padding-top" or "padding-right" or "padding-bottom" or "padding-left" or "padding" or
+		"right" or "text-indent" or "top" or "vertical-align" or "width" or "word-spacing" =>
+			l[i].val = quirkval(l[i].val, 0);
+		"clip" =>
+			v := l[i].val;
+			if(len v == 1 && v[0].kind == Kfunction && v[0].s == "rect")
+				l[i].val = array[] of {ref Tok(Kfunction, v[0].s, v[0].n, v[0].flag, quirkval(v[0].kids, 0))};
+		}
+}
+
+quirkval(v: array of ref Tok, colour: int): array of ref Tok
+{
+	r := v;
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		n: ref Tok;
+		if(colour)
+			n = quirkcolour(t);
+		else if(t.kind == Knumber && t.n != 0.0)
+			n = ref Tok(Kdimension, "px", t.n, t.flag, nil);
+		if(n == nil)
+			continue;
+		if(r == v) {
+			r = array[len v] of ref Tok;
+			r[0:] = v;
+		}
+		r[i] = n;
+	}
+	return r;
+}
+
+quirkcolour(t: ref Tok): ref Tok
+{
+	s := "";
+	case t.kind {
+	Kident =>
+		if(len t.s != 3 && len t.s != 6)
+			return nil;
+		s = t.s;
+	Knumber or Kdimension =>
+		if(!(t.flag & Fint) || t.n < 0.0 || t.n > 999999.0)
+			return nil;
+		s = string int t.n;
+		if(t.kind == Kdimension)
+			s += t.s;
+		if(len s > 6)
+			return nil;
+		while(len s < 6)
+			s = "0" + s;
+	* =>
+		return nil;
+	}
+	for(i := 0; i < len s; i++)
+		if(!ishex(s[i]))
+			return nil;
+	return ref Tok(Khash, s, 0.0, 0, nil);
+}
+
 parsedecls(s: string): array of ref Decl
 {
 	if(sys == nil)
@@ -1277,9 +1379,9 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 	comb := lead;
 	pseudo: string;
 	hasnest := 0;
-	# a selector in @scope's (<root>), or one with :scope in it among
+	# a selector in the (<root>) of an @scope in another, or one with :scope in it among
 	# its rules, is not implied to be under what '&' is
-	implied := parent != nil && (i == 1 || !noimply && (parent[0] != scopeparent()[0] || !deepscope(v)));
+	implied := parent != nil && (i == 1 || parent[0] != scopeparent()[0] || !noimply && !deepscope(v));
 	untyped: list of int;
 	for(;;) {
 		while(i < len v && v[i].kind == Kws)
@@ -1520,11 +1622,11 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 			s.combs = nc;
 		}
 	} else if(hasnest) {
-		# '&' outside a nested rule is :scope, which is the root here
+		# '&' outside a nested rule is :scope
 		for(k = 0; k < n; k++)
 			for(j := 0; j < len s.parts[k]; j++)
 				if(s.parts[k][j].kind == Spseudo && s.parts[k][j].name == "&")
-					s.parts[k][j].name = "root";
+					s.parts[k][j].name = "scope";
 	}
 	s.spec = specificity(s);
 	return s;

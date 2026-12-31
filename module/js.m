@@ -208,6 +208,7 @@ Js: module
 		# none: such a realm ends at its next allocation.
 		lowmem:	int;
 		memfree:	big;	# the bytes left of it when last looked at; 0 before
+		starts:	chan of int;	# one in it for each worker's realm that is starting, and no more than it holds
 	};
 
 	# The code of scripts the session's pages ran, kept for its later
@@ -307,6 +308,9 @@ Js: module
 			data:	string;
 		Frame =>		# the frame that is element node has loaded, or failed to
 			node:	int;
+		Framed =>	# e, of node nodes of the page that the frame that is element node shows (its scripts run here)
+			node:	int;
+			e:	ref Event;
 		Quit =>
 		}
 	};

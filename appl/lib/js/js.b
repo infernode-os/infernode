@@ -54,6 +54,8 @@ include "web/dom.m";
 	Doc: import dom;
 include "web/csp.m";
 	csp: Csp;
+include "jspq.m";
+	jspq: Jspq;
 
 include "web/originfs.m";
 	originfs: Originfs;
@@ -650,6 +652,21 @@ shutdown()
 	hostfns = nil;
 	jsjit = nil;
 	jitok = -1;
+	# what else is large, and waited for the collector: the patterns
+	# parsed, Unicode's tables, code kept to be used again
+	patcache = nil;
+	(jsre, jslex, jsparse) = (nil, nil, nil);
+	spareops = array[Nspare] of array of int;	# (a module instance may be made a fresh realm again)
+	sparepos = array[Nspare] of array of int;
+	nspare = 0;
+	(linesof, symregistry) = (nil, nil);
+	(iwi, iws, iwr) = (nil, nil, nil);
+	(pgi, pgs, pgm) = (nil, nil, nil);
+	img = nil;
+	(markmore, markspare) = (nil, nil);
+	(glexconst, glexconsts) = (nil, nil);
+	(mods, nmod) = (nil, 0);
+	curtab = nil;
 }
 
 test262()

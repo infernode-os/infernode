@@ -53,3 +53,30 @@ intersection-observer/v2/delay-test.html
 scroll-animations/view-timelines/view-timeline-range-large-subject.html
 scroll-animations/view-timelines/view-timeline-range.html
 web-animations/animation-model/keyframe-effects/effect-value-replaced-animations.html
+# keys of 2048 bits made, each a search for two primes that takes as long as it takes, against the page's time: one build passed and failed them
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?1-10
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?101-110
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?11-20
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?111-120
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?121-130
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?131-140
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?141-150
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?151-last
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?21-30
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?31-40
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?41-50
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?51-60
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?61-70
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?71-80
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?81-90
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?91-100
+WebCryptoAPI/generateKey/successes_RSA-PSS.https.any.html?1-10
+WebCryptoAPI/generateKey/successes_RSA-PSS.https.any.html?11-20
+WebCryptoAPI/generateKey/successes_RSA-PSS.https.any.html?21-30
+WebCryptoAPI/generateKey/successes_RSA-PSS.https.any.html?31-last
+WebCryptoAPI/generateKey/successes_RSASSA-PKCS1-v1_5.https.any.html?1-10
+WebCryptoAPI/generateKey/successes_RSASSA-PKCS1-v1_5.https.any.html?11-20
+WebCryptoAPI/generateKey/successes_RSASSA-PKCS1-v1_5.https.any.html?21-30
+WebCryptoAPI/generateKey/successes_RSASSA-PKCS1-v1_5.https.any.html?31-last
+# clones of large files and arrays through the database, against the page's time: passed three times alone, failed the fourth
+IndexedDB/nested-cloning-large.any.html

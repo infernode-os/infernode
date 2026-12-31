@@ -337,6 +337,54 @@ const refused = async (p) => { try { await p; } catch (e) { return e.name; } ret
 		});
 		check('its events', l, ['one\ntwo', '7']);
 	});
+	await test('geometry', () => {
+		const m = new DOMMatrix('rotate(90deg) translate(calc(5px + 5px), 0)'), near = (l) => [...l].map((x) => Math.round(x * 1000) / 1000 + 0);
+		check('a transform list', [near(m.toFloat64Array()), m.is2D], [[0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 10, 0, 1], true]);
+		check('matrices of any kind', [String(new DOMMatrix([1, 2, 3, 4, 5, 6])), String(new DOMMatrix().scale3d(2)), near(new DOMMatrix().rotateFromVector(0, 1).toFloat64Array()).slice(0, 2), new DOMMatrix().skewX(45).c.toFixed(3)],
+			['matrix(1, 2, 3, 4, 5, 6)', 'matrix3d(2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1)', [0, 1], '1.000']);
+		check('refused', [thrown(() => new DOMMatrix([1, 2])), thrown(() => new DOMMatrix('scale(1px)')), thrown(() => DOMMatrix.fromMatrix({a: 1, m11: 2})), thrown(() => DOMMatrix.fromMatrix({m13: 1, is2D: true})), thrown(() => String(new DOMMatrix([1, 0, 0, 1, NaN, 0])))],
+			['TypeError', 'SyntaxError', 'TypeError', 'TypeError', 'InvalidStateError']);
+		const n = new DOMMatrix();
+		n.m34 = 1;
+		n.m34 = 0;
+		check('once deep, deep', [n.is2D, n.isIdentity, new DOMMatrix([1, 1, 1, 1, 0, 0]).inverse().is2D], [false, true, false]);
+		check('a point through one', JSON.stringify(new DOMPoint(1, 2).matrixTransform({a: 2, f: 3})), '{"x":2,"y":5,"z":0,"w":1}');
+		const q = DOMQuad.fromRect({x: 1, y: 2, width: -3, height: 4});
+		q.p3.y = 20;
+		check('a quadrilateral', [JSON.stringify(q.getBounds()), q.p1 === q.p1], ['{"x":-2,"y":2,"width":3,"height":18,"top":2,"right":1,"bottom":20,"left":-2}', true]);
+		const l = $('list').getClientRects();
+		check('a list of rectangles', [String(l), l.length, l[0] === l.item(0), l.item(1), l[1] === undefined, [...l].length], ['[object DOMRectList]', 1, true, null, true, 1]);
+		const c = structuredClone(new DOMRectReadOnly(1, 2, 3, 4));
+		check('cloned', [c instanceof DOMRect, c instanceof DOMRectReadOnly, c.right], [false, true, 4]);
+	});
+	await test('a stream given away', async () => {
+		const c = new MessageChannel(), t = new TransformStream({transform(x, k) { k.enqueue(x + 1); }}), r = new ReadableStream({start(k) { k.enqueue(1); k.enqueue(2); k.close(); }});
+		const got = new Promise((done) => { c.port2.onmessage = (e) => done(e.data); });
+		c.port1.postMessage({t, r}, [t, r]);
+		const l = [], d = await got;
+		for await (const x of d.r.pipeThrough(d.t))
+			l.push(x);
+		check('goes on as it did', [l, d.t instanceof TransformStream], [[2, 3], true]);
+		check('not one in use', [thrown(() => { const s = new ReadableStream(); s.getReader(); structuredClone(s, {transfer: [s]}); }), thrown(() => structuredClone(new ReadableStream()))], ['DataCloneError', 'DataCloneError']);
+	});
+	await test('tasks by their priority', async () => {
+		const l = [], c = new TaskController({priority: 'background'}), say = (x) => () => l.push(x);
+		c.signal.onprioritychange = (e) => l.push(e.previousPriority);
+		const all = [scheduler.postTask(say('b'), {priority: 'background'}), scheduler.postTask(async () => { l.push('v'); await scheduler.yield(); l.push('on'); }), scheduler.postTask(say('w')), scheduler.postTask(say('u'), {priority: 'user-blocking'}), scheduler.postTask(say('c'), {signal: c.signal})];
+		c.setPriority('user-blocking');
+		await Promise.all(all);
+		check('in order', l, ['background', 'u', 'c', 'v', 'on', 'w', 'b']);
+		const p = scheduler.postTask(say('never'), {signal: AbortSignal.timeout(5), delay: 1000});
+		check('given up', [await refused(p), await refused(scheduler.postTask(say('x'), {priority: 'soon'}))], ['TimeoutError', 'TypeError']);
+	});
+	await test('interfaces', async () => {
+		const get = (o, k) => Object.getOwnPropertyDescriptor(o, k).get;
+		check('asked for what is not theirs', [thrown(() => get(DOMRect.prototype, 'x').call({})), thrown(() => get(Element.prototype, 'id').call({})), thrown(() => ShadowRoot.prototype.getHTML.call({})), await refused(StorageManager.prototype.estimate.call({}))],
+			['TypeError', 'TypeError', 'TypeError', 'TypeError']);
+		check('what they need', [Element.prototype.animate.length, setTimeout.length, Document.prototype.createElementNS.length, thrown(() => document.createElement()), thrown(() => new Permissions())], [1, 1, 2, 'TypeError', 'TypeError']);
+		check('names', [get(Element.prototype, 'className').name, get(HTMLInputElement.prototype, 'files').name, Element.prototype.append.name], ['get className', 'get files', 'append']);
+		check('permissions', [(await navigator.permissions.query({name: 'geolocation'})) instanceof PermissionStatus, await refused(navigator.permissions.query({name: 'nosuch'})), await refused(navigator.permissions.query())], [true, 'TypeError', 'TypeError']);
+	});
 	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
 	console.log(document.title);
 })();

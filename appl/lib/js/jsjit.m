@@ -18,7 +18,7 @@ Shape: adt {
 	keys:	array of int;
 	attrs:	array of int;
 	n:	int;
-	index:	array of list of (int, int);	# key to slot, when n is large
+	index:	array of int;	# key to slot, when n is large: slot+1 where keyhash says or after, 0 empty
 	trans:	list of (int, int, ref Shape);	# (key, attributes, shape)
 	owned:	int;
 	gen:	int;	# an owned shape's changes: an inline cache of one holds its gen too

@@ -38,6 +38,7 @@ Style: module
 		target:	int;		# element named by the URL fragment
 		scripting:	int;	# its scripts run (the scripting media feature: enabled)
 		pse:	ref Psest;	# what the pointer and the focus are on, when it is a scroll marker or button
+		devw, devh:	int;	# the screen's, for a page in a frame: 0, the viewport's
 	};
 	# (each its element and which pseudo-element of it: "scroll-marker",
 	# "scroll-button(inline-end)"; the focus's scroller, and whether it
@@ -565,6 +566,7 @@ Style: module
 		smtabs:	int;	# scroll-marker-group: tabs
 		snapstop:	int;	# scroll-snap-stop: always
 		initarget:	int;	# scroll-initial-target: nearest
+		pickshut:	cyclic ref St;	# its ::picker(select)'s where that is shown by none: what the list inherits from
 	};
 
 	# Scroll-driven animations (Scroll-driven Animations 1): the
@@ -748,6 +750,7 @@ Style: module
 		cq:	list of (string, array of ref Css->Tok);	# the @container conditions it is under: (name or nil, query)
 		scope:	ref Scope;	# the @scope it is under, or nil
 		prox:	int;	# of one that matched (a copy): how far up its scope's root is
+		start:	int;	# in an @starting-style
 	};
 	Prop: adt {	# a registered custom property (Properties and Values 1)
 		name:	string;
@@ -805,6 +808,10 @@ Style: module
 	# matcher its scripts' selectors were matched with, its transitions)
 	forgetdoc:	fn(d: ref Dom->Doc);
 	mediamatch:	fn(q: array of ref Css->Tok, env: ref Env): int;
+	# a source size's (HTML 4.8.4.2.2): whether its media condition (no
+	# media type) holds, and its length, not negative, in device pixels
+	mediacond:	fn(q: array of ref Css->Tok, env: ref Env): int;
+	sourcesize:	fn(t: ref Css->Tok, env: ref Env): (int, real);
 	supports:	fn(cond: array of ref Css->Tok): int;
 	color:	fn(v: array of ref Css->Tok): (int, int);	# (ok, RGBA)
 	wholenum:	fn(v: array of ref Css->Tok): (int, int);	# (ok, an <integer>, a calculation's rounded)
@@ -832,7 +839,7 @@ Style: module
 	holds:	fn(cond: string): int;	# whether a <supports-condition>, or a declaration alone, holds
 	exactcolour:	fn(t: ref Css->Tok, cur: int): ref Pcol;	# nil: no colour
 	fnprelude:	fn(v: array of ref Css->Tok): string;	# an @function's, "name\u0001returns\u0001a\u0001type\u0001d(default)|-..."; nil if it is none
-	property:	fn(prelude, blk: array of ref Css->Tok): ref Prop;	# @property's: nil if it is not a valid one
+	property:	fn(prelude, blk: array of ref Css->Tok, env: ref Env): ref Prop;	# @property's: nil if it is not a valid one
 	custom:	fn(s: ref Styles, st: ref St, name: string, what: int): string;	# Pg.custom's
 	exactof:	fn(st: ref St, nm: string): ref Pcol;	# nil: its pixel says it
 	exacttext:	fn(p: ref Pcol): string;	# as CSSOM writes it; nil: by its pixel

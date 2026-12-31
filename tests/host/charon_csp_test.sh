@@ -11,7 +11,9 @@
 # none), the page's own is shown; a <base> and a form that go elsewhere
 # are not followed.  Each refusal is told of in a securitypolicyviolation
 # event.  The same page under a policy that only reports is told of the
-# same and refused nothing, and one with no policy is told nothing.  Two
+# same and refused nothing, and one with no policy is told nothing.  A
+# policy's report-uri and report-to are sent what was refused, with no
+# fragment in an address, and a ReportingObserver is told.  Two
 # loopback servers.  Skipped without python3.
 
 . "$(dirname "$0")/common.sh"
@@ -65,9 +67,25 @@ onload = async () => {
 	document.title = [ran.join('+'), styled, sheets, own.naturalWidth + '/' + other.naturalWidth, base, told.sort().join('+')].join(' ');
 };
 </script></body>"""
+REPORTS = r"""<!doctype html><title>start</title>
+<script>
+let seen = 0;
+new ReportingObserver((l) => { for (const r of l) seen += r.type === 'csp-violation' && r.body.blockedURL.endsWith('/p.png'); }, {buffered: true}).observe();
+onload = () => setTimeout(async () => { document.title = 'observed ' + seen + ' ' + await (await fetch('/reported')).text(); }, 900);
+</script><img src="/p.png#frag">"""
 asked = []
+reported = []
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, f, *a): pass
+    def do_POST(self):
+        import json
+        b = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        b = b[0] if isinstance(b, list) else b
+        k = b.get('csp-report') or b['body']
+        blocked = k.get('blocked-uri') or k.get('blockedURL')
+        reported.append('%s:%s:%s' % (self.path, self.headers['Content-Type'].split('/')[1], blocked.split('/', 3)[3]))
+        self.send_response(204)
+        self.end_headers()
     def do_GET(self):
         mine = self.server is s
         if not mine:
@@ -76,6 +94,10 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == '/asked':
             t, b = 'text/html', ('<title>' + ' '.join(['asked:'] + sorted(set(asked))) + '</title>').encode()
             asked.clear()
+        elif p == '/reported':
+            t, b = 'text/plain', '+'.join(sorted(reported)).encode()
+        elif p == '/reports':
+            t, b = 'text/html', REPORTS.encode()
         elif mine and p in ('/page', '/report', '/none'):
             t = 'text/html'
             b = PAGE.replace('OTHER', 'http://127.0.0.1:%d' % other.server_address[1]).replace('FORM', 'true' if p == '/page' else 'false').encode()
@@ -90,6 +112,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(b)))
         if p == '/page':
             self.send_header('Content-Security-Policy', POLICY)
+        if p == '/reports':
+            self.send_header('Reporting-Endpoints', 'me="/to"')
+            self.send_header('Content-Security-Policy', "img-src 'none'; report-uri /uri, img-src 'none'; report-to me; report-uri /unused")
         if p == '/report':
             self.send_header('Content-Security-Policy-Report-Only', POLICY)
         self.end_headers()
@@ -114,7 +139,7 @@ load std
 bind -a '#I' /net
 ndb/cs
 webfs
-for i in page asked report asked none {
+for i in page asked report asked none reports {
 	/dis/tests/js/jspage.dis -k -w 3000 http://127.0.0.1:$port/^\$i
 }
 SH
@@ -141,5 +166,6 @@ check 2 "asked:" "what it refuses is not asked for"
 check 3 "inline+fetched+nonce+handler+eval+url 11111 3 8/8 elsewhere $reported" "one that reports refuses nothing"
 check 4 "asked: /p.png /s.js" "what is only told of is had"
 check 5 "inline+fetched+nonce+handler+eval+url 11111 3 8/8 elsewhere" "a page with no policy"
+check 6 "observed 2 /to:reports+json:p.png+/uri:csp-report:p.png" "a policy's reports are sent, and observed"
 [ $fail = 0 ] || { echo "$out" | tail -40; exit 1; }
 exit 0

@@ -291,6 +291,8 @@ def substitute(body, handler):
     t = re.sub(r'\{\{\s*\$(\w+)(?::([^}]*))?\s*\}\}', call, t)
     # (get-host-info.sub.js names the other host itself)
     t = t.replace("('www1.' + ORIGINAL_HOST)", "'" + OTHERHOST[0] + "'")
+    # (and common/security-features makes its https addresses in script)
+    t = t.replace('const httpsProtocol = "https";', 'const httpsProtocol = "http";')
     return t.encode('utf-8', 'surrogateescape')
 
 

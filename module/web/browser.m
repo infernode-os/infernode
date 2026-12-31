@@ -122,6 +122,9 @@ Browser: module
 		keyf:	ref Session;
 		navat:	int;	# when it last went somewhere, among the window's
 		made:	ref Page->Pg;	# a frame's, that one of its page's own words (srcdoc, about:blank)
+		box:	string;	# a frame's sandbox as it was sent to what it shows: its words, " " first; nil: none
+		nextbox:	string;	# and to what it is being sent to
+		runs:	ref Page->Pg;	# a frame's page whose scripts its page's run
 	# what each process's command carries while it runs: pid, approval, the person's own act
 
 		new:	fn(width, height: int): ref Session;

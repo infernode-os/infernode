@@ -66,8 +66,12 @@ page(src: string): ref Page
 	d := html->parsestring(src, "http://example.com/dir/page.html");
 	s := Styles.new();
 	for(n := 1; n < d.n; n++)
-		if(d.nodes[n].kind == Dom->Element && d.nodes[n].tag == Dom->Tstyle)
-			s.add(css->parse(d.textof(n)), Style->Author, d.url, 0);
+		if(d.nodes[n].kind == Dom->Element && d.nodes[n].tag == Dom->Tstyle) {
+			sh := css->parse(d.textof(n));
+			if(d.quirks == 1)
+				css->quirksheet(sh);
+			s.add(sh, Style->Author, d.url, 0);
+		}
 	return ref Page(d, style->compute(d, s, env));
 }
 
@@ -532,12 +536,35 @@ testConditions(t: ref T)
 		"<p id=a>a<p id=b>b<p id=c>c<p id=d style='color: green'>d<p id=e>e");
 	for(l = list of {"a", "b", "c", "d", "e"}; l != nil; l = tl l)
 		t.assertseq(col(st(p, hd l).color), "008000ff", "condition " + hd l);
+	# what is no query is not all, and so not its opposite either
+	p = page("<style>p { color: green } @media (width < = 5000px) { #a { color: red } } @media (color: 1.0) { #b { color: red } }" +
+		"@media (resolution: -1dppx) { #c { color: red } } @media (min-orientation: landscape) { #d { color: red } }" +
+		"@media (orientation > portrait) { #e { color: red } } @media (width: 0) { #f { color: red } }</style>" +
+		"<p id=a>a<p id=b>b<p id=c>c<p id=d>d<p id=e>e<p id=f>f");
+	for(l = list of {"a", "b", "c", "d", "e", "f"}; l != nil; l = tl l)
+		t.assertseq(col(st(p, hd l).color), "008000ff", "no such query " + hd l);
 	p = page("<style>#a { anchor-name: --one, --two; container-type: size scroll-state } #b { position-area: top left; float: inline-end }" +
 		"#c { float: inline-end; display: inline }</style><p id=a>a<p id=b>b<div dir=rtl><span dir=ltr><i id=c>c</i></span></div>");
 	t.asserteq(len st(p, "a").ancname, 2, "anchor-name: a list");
 	t.assert(st(p, "b").posarea != 0, "position-area");
 	t.asserteq(st(p, "b").float, Style->Fright, "float: inline-end in a left-to-right block");
 	t.asserteq(st(p, "c").float, Style->Fleft, "by the containing block's direction, not the inline parent's");
+}
+
+# lengths with no unit and colours with no hash, in quirks mode alone
+# (Quirks Mode 3.1, 3.2)
+testQuirks(t: ref T)
+{
+	body := "<style>#a { color: 008000 } #b { margin-left: 30 } #c { background-color: 008000 }</style>" +
+		"<p id=a>a<p id=b>b<p id=c>c<p id=d style='margin-left: 40'>d";
+	p := page(body);
+	t.assertseq(col(st(p, "a").color), "008000ff", "a colour with no hash in quirks mode");
+	t.assertseq(string st(p, "b").ml.px, "30", "a length with no unit");
+	t.assertseq(string st(p, "d").ml.px, "40", "... in a style attribute");
+	p = page("<!doctype html>" + body);
+	t.assertseq(col(st(p, "a").color), "000000ff", "none in standards mode: a colour");
+	t.assertseq(string st(p, "b").ml.px, "0", "... a length");
+	t.assertseq(string st(p, "d").ml.px, "0", "... in a style attribute");
 }
 
 testScripting(t: ref T)
@@ -750,7 +777,7 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:load";
 	}
 	testing->init();
-	env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil);
+	env = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil, 0, 0);
 	html->init();
 	css->init();
 	if((err := style->init()) != nil) {
@@ -782,6 +809,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("URLs", testURLs);
 	run("Element", testElement);
 	run("Newer", testNewer);
+	run("Quirks", testQuirks);
 	run("Restyle", testRestyle);
 	run("RestyleKids", testRestyleKids);
 

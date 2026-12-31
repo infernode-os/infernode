@@ -2519,3 +2519,31 @@ mirror's cache (`tmp/mirror`, the sites as they were when fetched) is
 not in the tree: fetched again the pages are other pages, so a figure
 here is compared with one taken from the same cache in the same
 sitting, never with a figure in this document.
+
+### Many workers: what a realm holds (2026-12-30)
+
+A page of twenty-six workers (web-platform-tests'
+`html/canvas/offscreen/compositing/*.w.html`) no longer fitted a 1 GB
+heap once the prelude had grown: each worker's realm held 32.5 MB.  It
+holds 26 now.  What was done, by `/dev/heaptypes` with eight idle
+workers:
+
+- **The allocator's quantum** (`emu/port/alloc.c`) is 64 bytes, as the
+  native kernel's is, and was 128: a slot array of one value took 128
+  bytes for 40.  3 MB a realm.  No difference in speed was measured.
+- **A shape's index** was an array of lists, a list cell for each key.
+  It is one array of int, open addressing, a slot's number plus one, a
+  third full at most when made (`reindex`); shapes along a chain still
+  share it, a slot past a shape's own `n` being another's.
+- **The prelude's own code** (one function of some 100,000 operations) is let
+  go once it has run from the session's image; it never runs again.
+- **The object and string tables** grow by half once they are past 32768
+  rows, not by doubling.
+- **Workers start two at a time** (`maystart`, `Js->Shared.starts`), and
+  not while the heap is nearly full: a realm starting holds more than one
+  started.  Either wait has an end.
+- **`shutdown` lets go of everything large.**  The patterns parsed and the
+  engine's own copies of `Jsre`, `Jslex` and `Jsparse` (Unicode's tables among
+  them) waited for the collector: 1.3 MB for each realm ended, 35 MB for
+  each such page, so the third or fourth in one session was refused memory.
+  After three of these pages the heap is 64 MB; it was 177.

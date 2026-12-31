@@ -311,6 +311,7 @@ TARG=\
 	mnt_unexpected.dis\
 	tool9call.dis\
 	exec_fd_probe.dis\
+	exec_ro_write_probe.dis\
 	load_heapfull.dis\
 	load_heapfull_mod.dis\
 	jit_4gb.dis\

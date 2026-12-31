@@ -6,6 +6,10 @@ Only the shell and the commands this task was granted are here: a command
 is a capability, granted by name (the path /dis/sleep.dis is sleep, with
 which to wait: exec 'sleep 25'). Without a grant, only the shell's own
 builtins run (echo, cd, load, ...); ls, cat and the rest do not exist.
+The files are those granted, to read or to write (a write to one granted to
+be read is refused).  A service granted to be read (/mnt/...) is not here:
+use read.  To count or search a large file, or another machine's, run awk or
+grep on it here rather than read it.
 For files use read/write/edit/list/find/grep; for Limbo, the limbo tool
 ("limbo compile <file.b>" checks a file compiles).
 

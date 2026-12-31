@@ -1132,15 +1132,16 @@ genwritepaths(bound: list of ref BoundPath): list of string
 execpaths(): list of string
 {
 	# Raw shell execution can write through the filesystem directly, bypassing
-	# write/edit's /tool/paths checks. Only expose explicit rw grants, which
-	# restrictns stages through cowfs via genwritepaths(), and the commands
-	# granted by name: what is given of /dis is an export that refuses every
-	# write (nsconstruct's lend), so a shell cannot change them.  (They were
-	# left out with the rest: no command could be granted, whatever
-	# exec's documentation said.)
+	# write/edit's /tool/paths checks. So it is shown only what something
+	# other than those checks guards: rw grants, which restrictns stages
+	# through cowfs via genwritepaths(); files granted to be read, which it
+	# lends by an export that refuses every write (lentgrant); and the
+	# commands granted by name, /dis being lent the same way.  Not a service
+	# granted to be read (/mnt/x): it is given with its control files, and
+	# only read's and write's checks keep an agent to reading it.
 	paths: list of string;
 	for(bp := boundpaths; bp != nil; bp = tl bp)
-		if((hd bp).perm == "rw" || iscommand((hd bp).path))
+		if((hd bp).perm == "rw" || iscommand((hd bp).path) || nsc->lentgrant((hd bp).path))
 			paths = (hd bp).path :: paths;
 	return paths;
 }
@@ -3454,9 +3455,9 @@ restrictwith(invokedtool: string, bound: list of ref BoundPath): string
 	# The path grants, from -p and from ctl.
 	# Called per-invocation from asyncexec(), so boundpaths always reflects
 	# the current state — paths bound via the GUI after startup are captured.
-	# Exec is special: it is raw shell authority, so read-only path grants are
-	# not exposed to it. Otherwise shell redirection can mutate a supposedly
-	# read-only tree. Explicit rw grants remain visible and are staged by cowfs.
+	# Exec is special: it is raw shell authority, so a read-only grant is
+	# exposed to it only where a server refuses the writes shell redirection
+	# would make (execpaths). Explicit rw grants are staged by cowfs.
 	allpaths: list of string;
 	if(invokedtool == "exec")
 		allpaths = execpaths();
@@ -4440,7 +4441,7 @@ evflush(tag: int)
 # ns: the name space a tool call gets, as ns(1) prints it.  It is made
 # as a call's is (asyncexec), by applynsrestriction, for read: a tool
 # that adds no paths of its own, so what is in it is the grants every
-# call has.  (exec is given only the rw grants; a few tools add their
+# call has.  (exec is not given services granted to be read; a few tools add their
 # own, as charon adds /mnt/charon.)  The call then leaves the name space
 # its view was made in for one holding the view alone, whose table is
 # empty (nsconstruct's builtns): what is read is the one it was made

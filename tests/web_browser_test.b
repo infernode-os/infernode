@@ -1640,6 +1640,49 @@ testEmptyHash(t: ref T)
 	scripts(t, "off");
 }
 
+# A page is done while its first script runs, however long that takes.
+# The page's loader waited for the script engine to start before it said
+# so, was then behind the script in the lock's queue, and a page whose
+# script ran twenty seconds was "loading" for twenty seconds.
+testLongScript(t: ref T)
+{
+	scripts(t, "on");
+	ev := sys->open(MNT + "/event", Sys->OREAD);
+	if(ev == nil)
+		t.fatal(sys->sprint("open event: %r"));
+	evc := chan of string;
+	pidc := chan of int;
+	spawn evreader(ev, evc, pidc);
+	rpid := <-pidc;
+	if((err := wr("ctl", "open " + DIR + "longscript.html")) != nil)
+		t.fatal("ctl: " + err);
+	tick := chan of int;
+	spawn ticker(tick, 60000);
+	said := loaded := 0;
+	ndone := 0;
+	for(going := 1; going; ) alt {
+	e := <-evc =>
+		if(e == nil)
+			going = 0;
+		else if(e == "done " + DIR + "longscript.html") {
+			said = sys->millisec();
+			ndone++;
+		} else if(e == "loaded " + DIR + "longscript.html") {
+			loaded = sys->millisec();
+			going = 0;
+		}
+	<-tick =>
+		going = 0;
+	}
+	kill(rpid);
+	ev = nil;
+	t.asserteq(ndone, 1, "the page said to be done once");
+	t.assert(loaded != 0, "its script ended and its load event was told");
+	t.assert(loaded - said > 2000, sys->sprint("done while its script of 4 s ran: %d ms before the end", loaded - said));
+	t.assertseq(rd("title"), "ran\n", "the script ran");
+	scripts(t, "off");
+}
+
 # the processes there are
 nprocs(): int
 {
@@ -2068,6 +2111,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LeaveLaying", testLeaveLaying);
 	run("LeaveStarting", testLeaveStarting);
 	run("EmptyHash", testEmptyHash);
+	run("LongScript", testLongScript);
 	run("Growing", testGrowing);
 	run("LayoutWhileAsked", testLayoutWhileAsked);
 	run("ScriptAsksWhileLaying", testScriptAsksWhileLaying);

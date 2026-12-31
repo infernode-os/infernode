@@ -845,7 +845,6 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 	"*" =>
 		sys->fprint(sys->fildes(2), "charon: %s: %s\n", u, e);
 	}
-	awaitrealm(s, g);
 	lock(s);
 	if(g != s.gen) {
 		unlock(s);
@@ -857,13 +856,12 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 	refresh(s, g, pg);
 }
 
-# A page is not done until its script engine has started: a session's
-# first takes seconds to, interpreted, and holds no lock as it does
-# (jsdom.b's page1), so that the page can be painted meanwhile.  Said
-# to be done sooner, it was read before a script of it had run.  What
-# waits here is in the lock's queue while the engine first holds it, so
-# has it before the page's scripts do: one that goes elsewhere at once
-# (location.hash) would have the page never said to be done.
+# A page is done, and painted, before its script engine has started: a
+# session's first takes seconds to, interpreted, and holds no lock as
+# it does (jsdom.b's page1).  What reads the page waits here until it
+# has: what is read then is what the page's scripts are making of it,
+# and not the page before a script of it had run.  Not for the scripts
+# themselves, which can run as long as they like.
 Maxbegin: con 60000;	# ms
 
 awaitrealm(s: ref Session, g: int)
@@ -1408,6 +1406,7 @@ absx(b: ref Box): int
 
 Session.text(s: self ref Session): string
 {
+	awaitrealm(s, s.gen);
 	freshen(s);
 	pg := s.pg;
 	if(pg == nil)
@@ -1529,6 +1528,7 @@ readerr(s: ref Session, pg: ref Pg, what, err: string)
 # with why, for an agent that wants them.
 Session.hidden(s: self ref Session): string
 {
+	awaitrealm(s, s.gen);
 	freshen(s);
 	pg := s.pg;
 	if(pg == nil)
@@ -1845,6 +1845,7 @@ Session.find(s: self ref Session, what: string): string
 {
 	if(what == "")
 		return "";
+	awaitrealm(s, s.gen);
 	freshen(s);
 	pg := s.pg;
 	if(pg == nil)
@@ -1872,6 +1873,7 @@ findlines(text, w: string): string
 
 Session.links(s: self ref Session): array of ref Link
 {
+	awaitrealm(s, s.gen);
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
@@ -2346,6 +2348,7 @@ nextin(d: ref Doc, n, top: int): int
 
 Session.fields(s: self ref Session): array of ref Field
 {
+	awaitrealm(s, s.gen);
 	pg := s.pg;
 	if(pg == nil)
 		return nil;
@@ -5018,6 +5021,7 @@ kindnames := array[] of {
 
 Session.dom(s: self ref Session, n: int, what: string): (string, string)
 {
+	awaitrealm(s, s.gen);
 	if(what == "box" || what == "role" || what == "label")
 		freshen(s);
 	pg := s.pg;
@@ -5860,6 +5864,8 @@ watchdog(r: ref Realm)
 		# click and event, two seconds a time, and the page's timers
 		# waited on it in their thousands (page-fuzz 902248).
 		if(realmgone(r.pid)) {
+			if(r.ended)
+				return;	# told to go, its page left (endrealm, which drops it)
 			toconsole(r.pg, "the page's scripts stopped: no memory for them");
 			dropealm(r);
 			return;

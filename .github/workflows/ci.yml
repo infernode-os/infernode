@@ -2103,9 +2103,11 @@ jobs:
             # its Limbo tests alone add up to 1396 s, 192 s more than on
             # master (wikifs, secstore_client, keyring_letgo and
             # keyring_msg are new, webclient_deadline 37 s longer), and
-            # bt_ns takes 113 s here.  The backstop bounds a hang, and the
-            # job has 75 minutes, as AMD64's does.
-            backstop: 2400
+            # bt_ns takes 113 s here.  At 2400 it was cut off on 2026-12-31
+            # with some 13 s of tests to go, nothing hung: signer took
+            # 107 s (34 the run before) and web_browser 318 (259).  The
+            # backstop bounds a hang, and the job has 75 minutes.
+            backstop: 3000
             gui: wm
             timeout: 75
           - arch: arm64

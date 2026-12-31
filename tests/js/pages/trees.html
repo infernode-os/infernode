@@ -1,0 +1,222 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>frames and trees</title>
+<!-- Ranges, markup parsed where it is put, and what a page's scripts do
+     in an empty frame, where Charon once gave another answer.  Checked
+     from inside, as batch.html is; the answers are Chromium's (open it
+     there), but for the touch in a shadow tree: DOM 2.9's, and WPT's. -->
+</head><body>
+<div id=dup></div><div id=dup class=b></div>
+<script>
+const results = [];
+let fails = 0;
+const $ = (id) => document.getElementById(id);
+function check(what, got, want) {
+	got = JSON.stringify(got), want = JSON.stringify(want);
+	const ok = got === want;
+	results.push(ok);
+	if (!ok)
+		(fails++, console.log('FAIL ' + what + ': ' + got + ', not ' + want));
+}
+async function test(what, f) {
+	try {
+		await f();
+	} catch (e) {
+		fails++;
+		results.push(false);
+		console.log('FAIL ' + what + ': ' + e + ' ' + (e && e.stack || ''));
+	}
+}
+const thrown = (f) => { try { f(); } catch (e) { return e.name; } return 'nothing'; };
+const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+const until = async (f) => { for (let k = 0; k < 200 && !f(); k++) await new Promise((r) => setTimeout(r, 25)); return f(); };
+const colour = (e) => getComputedStyle(e).color;
+const parsed = (s) => { const d = document.implementation.createHTMLDocument(''); d.body.innerHTML = s; return d.body.innerHTML; };
+const empty = () => { const f = document.createElement('iframe'); f.style.cssText = 'width: 100px; height: 50px; border: 0'; document.body.append(f); return f; };
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==';
+(async () => {
+	await test('ranges', () => {
+		const d = document.createElement('div'), r = document.createRange();
+		d.innerHTML = 'ab<b>cd</b>ef';
+		r.setStart(d.firstChild, 1);
+		r.setEnd(d.lastChild, 1);
+		r.insertNode(document.createElement('i'));
+		check('insertNode splits the text it is in', d.innerHTML, 'a<i></i>b<b>cd</b>ef');
+		check('and the range holds what was put in', [r.startOffset, r.endContainer === d.lastChild, r.toString()], [1, true, 'bcde']);
+		d.innerHTML = 'ab<b>cd</b>ef';
+		r.setStart(d, 1);
+		r.setEnd(d, 2);
+		r.surroundContents(document.createElement('u'));
+		check('surroundContents', [d.innerHTML, r.startOffset, r.endOffset], ['ab<u><b>cd</b></u>ef', 1, 2]);
+		r.setStart(d.firstChild, 1);
+		r.setEnd(d.querySelector('b').firstChild, 1);
+		check('not of part of an element', thrown(() => r.surroundContents(document.createElement('u'))), 'InvalidStateError');
+		check('nor in a document', thrown(() => { r.selectNodeContents(d); r.surroundContents(document); }), 'InvalidNodeTypeError');
+	});
+	await test('selectors', () => {
+		check('two of one id are both found', [document.querySelectorAll('#dup').length, document.querySelector('#dup.b') !== null], [2, true]);
+		const d = empty().contentDocument;
+		check(':root is a frame\'s own', d.querySelector(':root') === d.documentElement, true);
+	});
+	await test('markup by what it is put in', () => {
+		const put = (tag, s, get) => { const e = document.createElement(tag); e.innerHTML = s; return get ? get(e) : e.innerHTML; };
+		check('a row', put('tbody', '<tr><td>x'), '<tr><td>x</td></tr>');
+		check('a cell in a div', put('div', '<td>x'), 'x');
+		check('a cell in a row', put('tr', '<td>x<td>y'), '<td>x</td><td>y</td>');
+		check('a col', put('colgroup', '<col><td>x'), '<col>');
+		check('an option in a select', put('select', '<option>a<option>b'), '<option>a</option><option>b</option>');
+		check('words in a title', put('title', '<b>x', (e) => e.childNodes.length + e.textContent), '1<b>x');
+		check('a head and a body', put('html', '<title>x</title><p>y'), '<head><title>x</title></head><body><p>y</p></body>');
+		check('a form in a form', (() => { const f = document.createElement('form'), e = f.appendChild(document.createElement('div')); e.innerHTML = '<form><input></form>'; return e.innerHTML; })(), '<input>');
+		const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		s.innerHTML = '<clippath/><p>x</p>';
+		check('in an svg', [s.firstChild.localName, s.lastChild.localName, s.lastChild.namespaceURI], ['clipPath', 'p', 'http://www.w3.org/1999/xhtml']);
+	});
+	await test('frames for a moment', () => {
+		let had = 0;
+		for (let k = 0; k < 90; k++) {
+			const f = empty();
+			had += f.contentDocument ? 1 : 0;
+			f.remove();
+		}
+		check('ninety, one after another, each have a document', had, 90);
+	});
+	await test('what is put in a frame is fetched', async () => {
+		const f = empty(), d = f.contentDocument, i = d.createElement('img'), l = d.createElement('link');
+		let told = [];
+		i.onload = () => told.push('img');
+		l.onload = () => told.push('link');
+		i.src = PNG;
+		l.rel = 'stylesheet';
+		l.href = 'data:text/css,p{color:rgb(1,2,3)}';
+		d.body.append(i, d.createElement('p'));
+		d.head.append(l);
+		await until(() => told.length === 2);
+		check('and says when it has come', [told.sort(), i.complete, i.naturalWidth], [['img', 'link'], true, 1]);
+		check('and styles it', f.contentWindow.getComputedStyle(d.querySelector('p')).color, 'rgb(1, 2, 3)');
+	});
+	await test('a frame in quirks mode', () => {
+		const f = empty(), d = f.contentDocument, h = (s) => { d.body.innerHTML = s; return f.contentWindow.getComputedStyle(d.getElementById('t')).height; };
+		check('a height of the view\'s, less the margins of the body', h('<div><div id=t style="height: 100%"></div></div>'), '34px');
+		check('one worked out too', h('<div><div id=t style="height: calc(100% + 1px)"></div></div>'), '35px');
+		d.body.innerHTML = '<div id=t style="margin: 1px 2 3px">';
+		check('a length with no unit', f.contentWindow.getComputedStyle(d.getElementById('t')).marginLeft, '2px');
+		const e = document.createElement('div');
+		document.body.append(e);
+		e.innerHTML = '<style>#w { margin: 4px } #w { margin: 1px 2 }</style><p id=w>';
+		check('is none in the page, and all of the margin goes', getComputedStyle($('w')).margin, '4px');
+		e.remove();
+		d.open();
+		d.write('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd"><style>span { margin: 1px }</style><div id=t><span></span></div>');
+		d.close();
+		check('a line of nothing in limited quirks mode', [d.compatMode, f.contentWindow.getComputedStyle(d.getElementById('t')).height], ['CSS1Compat', '0px']);
+	});
+	await test('a parser of a frame\'s', () => {
+		const w = empty().contentWindow;
+		check('its documents have its address', new w.DOMParser().parseFromString('<p>', 'text/html').URL, 'about:blank');
+	});
+	await test('registries', () => {
+		const f = empty(), w = f.contentWindow, d = f.contentDocument;
+		check('a frame has its own', [w.customElements !== customElements, w.customElements === w.customElements, w.customElements.get('x-page')], [true, true, undefined]);
+		customElements.define('x-page', class extends HTMLElement {});
+		const e = d.body.appendChild(d.createElement('x-frame'));
+		class X extends w.HTMLElement {}
+		w.customElements.define('x-frame', X);
+		check('which makes what is in it', [e instanceof X, new X().ownerDocument === d, customElements.get('x-frame')], [true, true, undefined]);
+		check('and not the page\'s', d.createElement('x-page').constructor === customElements.get('x-page'), false);
+	});
+	await test('an address a page may say it has', () => {
+		const w = empty().contentWindow;
+		check('in an empty frame', [thrown(() => w.history.pushState(null, '', 'about:blank?x')), thrown(() => w.history.pushState(null, '', 'about:srcdoc'))], ['SecurityError', 'SecurityError']);
+		w.history.pushState(null, '', 'about:blank#x');
+		check('with a fragment', w.location.href, 'about:blank#x');
+	});
+	await test('the selection', () => {
+		const p = document.body.appendChild(document.createElement('p')), s = getSelection();
+		p.textContent = 'x';
+		s.selectAllChildren(p);
+		s.getRangeAt(0).selectNodeContents(document.createElement('div'));
+		check('a range taken out of the page is not its', s.rangeCount, 0);
+		p.remove();
+	});
+	await test('undone in a frame', () => {
+		const f = empty(), d = f.contentDocument;
+		d.body.innerHTML = '<div contenteditable>ab</div>';
+		const e = d.body.firstChild;
+		e.focus();
+		d.getSelection().setBaseAndExtent(e.firstChild, 0, e.firstChild, 2);
+		d.execCommand('bold');
+		const was = e.innerHTML;
+		d.execCommand('undo');
+		check('undo', [was, e.innerHTML], ['<b>ab</b>', 'ab']);
+	});
+	await test('a document opened again', () => {
+		const f = empty(), d = f.contentDocument;
+		let heard = 0;
+		d.addEventListener('x', () => heard++);
+		d.dispatchEvent(new Event('x'));
+		d.open();
+		d.dispatchEvent(new Event('x'));
+		d.close();
+		check('its listeners are gone', heard, 1);
+	});
+	await test('a frame by its name', () => {
+		const f = document.createElement('iframe');
+		f.name = 'inner';
+		document.body.appendChild(f);
+		f.contentWindow.name = 'called';
+		check('its window\'s name', [window.called === f.contentWindow, typeof window.inner], [true, 'undefined']);
+		f.remove();
+	});
+	await test('a scheme that is none', () => {
+		check('refused', thrown(() => { location.protocol = '\0'; }), 'SyntaxError');
+	});
+	await test('names of the engine\'s own', () => {
+		const e = document.body.appendChild(document.createElement('form'));
+		e.setAttribute('name', '_host');
+		document.body.appendChild(document.createElement('div')).attachShadow({mode: 'open'});
+		const p = document.createElement('p');
+		e.appendChild(p);
+		check('an element of one is put in', [p.parentNode === e, thrown(() => document.body.appendChild(e))], [true, 'nothing']);
+		e.remove();
+	});
+	await test('a touch in a shadow tree', () => {
+		const h = document.body.appendChild(document.createElement('div')), r = h.attachShadow({mode: 'open'}), i = r.appendChild(document.createElement('p'));
+		const seen = [];
+		for (const t of [i, h])
+			t.addEventListener('touchstart', (v) => seen.push(v.touches[0].target === t));
+		const t = new Touch({identifier: 1, target: i});
+		i.dispatchEvent(new TouchEvent('touchstart', {touches: [t], bubbles: true, composed: true}));
+		check('is its host\'s outside it', seen, [true, true]);
+	});
+	await test('xpath from an attribute no element has', () => {
+		const a = document.createAttribute('x'), r = document.evaluate('(//body | .)', a, null, 7, null);
+		check('it is a node', [r.snapshotLength], [1]);
+	});
+	await test('style sheets asked for in other ways', async () => {
+		const h = document.body.appendChild(document.createElement('div'));
+		h.innerHTML = '<div id=an style="anchor-name: --a; position: absolute; top: 20px; left: 30px; width: 40px; height: 50px"></div>' +
+			'<div id=by style="position: absolute; position-anchor: --a; inset: anchor(top) anchor(right) anchor(bottom) anchor(left)"></div>';
+		check('sides by an anchor, in a shorthand', [$('by').offsetWidth, $('by').offsetHeight], [40, 50]);
+		h.remove();
+		const sheet = 'data:text/css,%23dup{outline-width:3px;outline-style:solid}';
+		const s = document.createElement('style');
+		s.textContent = '@import url("' + sheet.replace('data', '\\64 ata') + '" referrer-policy(no-referrer));';
+		await new Promise((r) => { s.onload = s.onerror = r; document.head.appendChild(s); });
+		check('an import with a modifier and an escape', getComputedStyle($('dup')).outlineWidth, '3px');
+		s.remove();
+		const told = [];
+		for (const [k, v] of [['disabled', ''], ['type', 'text/plain'], ['media', 'print']]) {
+			const l = document.createElement('link');
+			l.rel = 'stylesheet';
+			l.href = sheet;
+			l.setAttribute(k, v);
+			l.onload = l.onerror = (e) => told.push(k + ' ' + e.type);
+			document.head.appendChild(l);
+		}
+		await new Promise((r) => setTimeout(r, 300));
+		check('links told of', told, ['media load']);
+	});
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+})();
+</script></body></html>

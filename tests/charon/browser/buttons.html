@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<title>buttons</title>
+<style>body{margin:0} div{height:100px;width:200px}</style>
+<div id=own></div><div id=not></div>
+<script>
+const said = [];
+for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'auxclick', 'contextmenu'])
+	addEventListener(t, (e) => {
+		if (t === 'contextmenu' && e.target === own)
+			e.preventDefault();
+		said.push(t + e.button + e.buttons);
+		document.title = said.join(' ');
+	});
+document.title = 'ready';
+</script>

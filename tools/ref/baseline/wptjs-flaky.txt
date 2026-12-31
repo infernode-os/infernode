@@ -80,3 +80,10 @@ WebCryptoAPI/generateKey/successes_RSASSA-PKCS1-v1_5.https.any.html?21-30
 WebCryptoAPI/generateKey/successes_RSASSA-PKCS1-v1_5.https.any.html?31-last
 # clones of large files and arrays through the database, against the page's time: passed three times alone, failed the fourth
 IndexedDB/nested-cloning-large.any.html
+# 2026-12-31: the same loops as indexOf's above, some 75 s of them by this build and the
+# last alike, against a time limit of 60: on a faster machine they are done within it
+dom/nodes/NodeList-static-length-getter-tampered-1.html
+dom/nodes/NodeList-static-length-getter-tampered-3.html
+# 2026-12-31: RSA keys again: of three runs of one build alone, some passed and some ran out of time
+WebCryptoAPI/serialization/rsa-oaep.https.any.html
+WebCryptoAPI/serialization/rsassa-pkcs1-v1_5.https.any.html

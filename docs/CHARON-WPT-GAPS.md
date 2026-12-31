@@ -2,11 +2,11 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29501 of 30885. Of the 1384 it fails, 687 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29502 of 30885. Of the 1383 it fails, 686 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 140 | 112 |
+| Bugs, known | 139 | 111 |
 | Not looked into yet (Chromium passes) | 174 | 174 |
 | Features Charon lacks | 391 | 276 |
 | Needs the user's decision (data, fonts) | 13 | 13 |
@@ -193,8 +193,6 @@ Charon passes 29501 of 30885. Of the 1384 it fails, 687 pass in Chrome or Edge (
 - Scroll-driven animations: a case of their ranges or triggers (2)
   - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-both.tentative.html`
   - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-none.tentative.html`
-- Sizes=auto of an image whose width changes (1)
-  - **C** `html/semantics/embedded-content/the-img-element/sizes/sizes-dynamic-002.html`
 - The gap between pages in the picture of a paged test (1)
   - **C** `css/css-anchor-position/anchor-position-005-print.html`
 - The order highlights' shadows are painted in across lines (2)

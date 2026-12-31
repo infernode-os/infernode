@@ -9,4 +9,5 @@ for (const e of [a, b, ab])
 		e.addEventListener(n, (v) => { if (v.target === e) say(e.id + ':' + n + (v.relatedTarget ? '<' + v.relatedTarget.id : '')); });
 b.addEventListener('mousemove', (v) => say('at' + v.clientX + ',' + v.pageY));
 sc.addEventListener('scroll', () => say('scrolled' + sc.scrollTop));
+setTimeout(() => document.title = 'ready');
 </script>

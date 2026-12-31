@@ -10776,7 +10776,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	else if((rh := ratioh(b, b.w)) >= 0 && b.st.minheight.kind == Style->Lauto)
 		ch = rh - vextra(b);	# from its width through its ratio: definite (Sizing 4 §5.3)
 	else if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && (b.parent.kind == Kblock || b.parent.kind == Kcell))
-		ch = cbh;	# the percentage height calculation quirk: through auto-height blocks to the nearest definite one, but not a cell's child; an anonymous block is passed through (CSS 2.2 §9.2.1.1)
+		ch = quirkpassed(b, cbh);	# the percentage height calculation quirk: through auto-height blocks to the nearest definite one, but not a cell's child; an anonymous block is passed through (CSS 2.2 §9.2.1.1)
 	bfc := isbfc(b) || b == l.root || fc == nil;	# the root holds the initial formatting context
 	if(bfc) {
 		fc = ref Fctx(nil, nil, nil, -16r3fffffff, Rect((0, 0), (0, 0)), nil, nil);
@@ -27485,7 +27485,7 @@ definiteh(b: ref Box): int
 		return max(0, stretchbh - vextra(b));	# stretched to a definite line or area (row-explicit-placement-008-ref)
 	st := b.st;
 	if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && (b.parent.kind == Kblock || b.parent.kind == Kcell))
-		return pcth;	# the percentage height calculation quirk: through auto-height blocks (not a cell's child); an anonymous block is passed through, as layblock1 has it (intrinsic-size-with-anonymous-block)
+		return quirkpassed(b, pcth);	# the percentage height calculation quirk: through auto-height blocks (not a cell's child); an anonymous block is passed through, as layblock1 has it (intrinsic-size-with-anonymous-block)
 	if(st.height.kind == Style->Lauto && st.aspect > 0.0 && b.kind != Kreplaced &&
 	   st.width.kind == Style->Lpx && st.width.pct == 0.0) {
 		# from a definite width through its aspect ratio (Sizing 4 §5.3)
@@ -33658,8 +33658,8 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		}
 		if(quirky && f.kind == Fspan && !vedged(f.box) && !texted(direct, f.box))
 			continue;
-		if(quirky && f.kind == Ftext && blanks(f.text))
-			continue;	# collapsed white space is no text to the quirk
+		if(quirky && f.kind == Ftext && f.w <= 0 && blanks(f.text))
+			continue;	# collapsed white space is no text to the quirk (a space kept between two images is)
 		if(a - shift > above)
 			above = a - shift;
 		if(d + shift > below)
@@ -35628,12 +35628,12 @@ blanks(t: string): int
 }
 
 # whether text on the line is directly in box k, not in a box within it
-# (white space alone, the quirk's collapsed white space, is not text)
+# (what is no width, the quirk's collapsed white space, is not text)
 directtext(frags: array of ref Frag, k: ref Box): int
 {
 	for(i := 0; i < len frags; i++) {
 		f := frags[i];
-		if(f.kind == Ftext && f.w > 0 && f.box != nil && f.box.parent == k && !blanks(f.text))
+		if(f.kind == Ftext && f.w > 0 && f.box != nil && f.box.parent == k)
 			return 1;
 	}
 	return 0;
@@ -35647,7 +35647,7 @@ directtexts(frags: array of ref Frag): array of list of ref Box
 	t := array[len frags + 1] of list of ref Box;
 	for(i := 0; i < len frags; i++) {
 		f := frags[i];
-		if(f.kind != Ftext || f.w <= 0 || f.box == nil || f.box.parent == nil || blanks(f.text))
+		if(f.kind != Ftext || f.w <= 0 || f.box == nil || f.box.parent == nil)
 			continue;
 		k := f.box.parent;
 		h := (k.node & 16r7fffffff) % len t;
@@ -35665,10 +35665,11 @@ texted(t: array of list of ref Box, k: ref Box): int
 	return 0;
 }
 
-# whether an inline box has a border, padding or margin above or below
+# whether an inline box has a border or padding before or after what is
+# in it: the line is then as high as it says (quirks/line-height-calculation)
 vedged(k: ref Box): int
 {
-	return k.bt != 0 || k.pt != 0 || k.mt != 0 || k.bb != 0 || k.pb != 0 || k.mb != 0;
+	return k.bl != 0 || k.pl != 0 || k.br != 0 || k.pr != 0;
 }
 
 # A fragment's ascent and descent around its baseline, half-leading
@@ -36615,8 +36616,30 @@ quirkbot := 0;
 # inside it, but not a cell's, a flex item's or a grid item's child
 quirkpass(b: ref Box): int
 {
-	return curdoc != nil && curdoc.quirks == 1 && b.kind == Kblock && b.st.height.kind == Style->Lauto &&
+	return curdoc != nil && curdoc.quirks == 1 && b.kind == Kblock && b.st.height.kind == Style->Lauto && !isabs(b) &&
 		!(b.parent != nil && (b.parent.kind == Kcell || b.parent.kind == Kflex || b.parent.kind == Kgrid));
+}
+
+# the body element, as DOM has it: the first of the document element's
+# children that is one of HTML's, whatever the document element is
+quirkbody(): int
+{
+	for(n := curdoc.nodes[curdoc.root()].first; n != 0; n = curdoc.nodes[n].next)
+		if((nd := curdoc.nodes[n]).kind == Dom->Element && nd.tag == Dom->Tbody && nd.ns == Dom->HTML)
+			return n;
+	return 0;
+}
+
+# what of h, its containing block's, that is: all, but for the html
+# element and its body, which fill what they are in less their margins,
+# borders and padding (3.6, 3.7)
+quirkpassed(b: ref Box, h: int): int
+{
+	if(h < 0 || curdoc == nil || curdoc.quirks != 1)
+		return h;
+	if(b.pse == 0 && b.node > 0 && (b.node == curdoc.root() || b.node == quirkbody()))
+		return max(0, h - b.mt - b.mb - vextra(b));
+	return h;
 }
 
 # quirks mode: an HTML table takes no decoration from outside it (Quirks

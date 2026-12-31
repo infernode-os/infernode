@@ -21,6 +21,11 @@ Html: module
 	parse:	fn(data: array of byte, charset, url: string): ref Dom->Doc;
 	parsestring:	fn(s, url: string): ref Dom->Doc;
 	parsescriptless:	fn(s, url: string): ref Dom->Doc;	# as where no script runs, whatever scripting says
+	# Markup as the content of an element there is (§13.4): one called
+	# name, of namespace ns; what it is comes under the html element.
+	# enc is its encoding attribute, if it is an annotation-xml.
+	Fscriptless, Finform, Fquirks:	con 1 << iota;	# no script runs there; it is in a form; its document is in quirks mode
+	parsefragment:	fn(s, url, name: string, ns, flags: int, enc: string): ref Dom->Doc;
 	# An XML document (application/xhtml+xml, image/svg+xml): no
 	# HTML parsing rules, CDATA sections, <x/> closes, namespaces map
 	# XHTML, SVG and MathML elements to theirs.  Not validating, and

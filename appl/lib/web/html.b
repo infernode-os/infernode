@@ -102,6 +102,7 @@ P: adt {
 	marks:	list of int;	# <?start name=..> and <?marker name=..>, the first last
 	patches:	list of ref Patch;
 	scripts:	int;	# (the scripting flag)
+	ctx:	int;		# the context element, of a fragment (§13.4): in no tree, and on no stack
 };
 
 # a <template for=name> being parsed, whose contents go where a marker of
@@ -149,9 +150,55 @@ parsewith(s, url: string, scripts: int): ref Doc
 	p := ref P(
 		Doc.new(url), normnl(s), 0, Sdata, nil,
 		Minitial, Minitial, nil, array[64] of int, 0, array[16] of ref Afe, 0,
-		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, scripts);
+		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, scripts, 0);
 	run(p);
 	return p.d;
+}
+
+# §13.4
+parsefragment(s, url, name: string, ns, flags: int, enc: string): ref Doc
+{
+	if(sys == nil)
+		init();
+	scripts := scriptingon && !(flags & Fscriptless);
+	p := ref P(
+		Doc.new(url), normnl(s), 0, Sdata, nil,
+		Minitial, Minitial, nil, array[64] of int, 0, array[16] of ref Afe, 0,
+		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, scripts, 0);
+	d := p.d;
+	if(flags & Fquirks)
+		d.quirks = 1;
+	p.ctx = d.create(Element, name, ns);
+	if(enc != nil)
+		d.setattr(p.ctx, "encoding", enc);
+	p.endname = "\u0001";	# (no end tag closes the context)
+	case htag(p, p.ctx) {
+	Ttitle or Ttextarea =>
+		p.state = Srcdata;
+	Tstyle or Txmp or Tiframe or Tnoembed or Tnoframes =>
+		p.state = Srawtext;
+	Tscript =>
+		p.state = Sscript;
+	Tnoscript =>
+		if(scripts)
+			p.state = Srawtext;
+	Tplaintext =>
+		p.state = Splaintext;
+	Ttemplate =>
+		p.tmodes = Mintemplate :: nil;
+	}
+	root := d.create(Element, "html", HTML);
+	d.append(1, root);
+	push(p, root);
+	if(flags & Finform)
+		p.form = d.create(Element, "form", HTML);	# (which one is not asked: Doc's own mark goes, below)
+	resetmode(p);
+	run(p);
+	# (a fragment's form is in no document, and has only what is in it: informof)
+	for(i := 1; i < d.n; i++)
+		if(d.nodes[i] != nil && d.hasattr(i, "\u0000form"))
+			d.delattr(i, "\u0000form");
+	return d;
 }
 
 parse(data: array of byte, cs, url: string): ref Doc
@@ -1516,7 +1563,7 @@ lextag(p: ref P): ref Tok
 		return comment(p, j+2);
 	if(j+7 <= n && lower(s[j:j+7]) == "doctype")
 		return doctype(p, j+7);
-	if(j+7 <= n && s[j:j+7] == "[CDATA[" && p.sp > 0 && p.d.nodes[cur(p)].ns != HTML) {
+	if(j+7 <= n && s[j:j+7] == "[CDATA[" && p.sp > 0 && p.d.nodes[adjusted(p)].ns != HTML) {
 		e := index(s, "]]>", j+7);
 		if(e < 0)
 			e = n;
@@ -1930,6 +1977,14 @@ cur(p: ref P): int
 	return p.stack[p.sp-1];
 }
 
+# the adjusted current node: the context, where nothing in it is open
+adjusted(p: ref P): int
+{
+	if(p.sp == 1 && p.ctx != 0)
+		return p.ctx;
+	return cur(p);
+}
+
 curtag(p: ref P): int
 {
 	if(p.sp == 0)
@@ -1974,23 +2029,26 @@ insertat(p: ref P, i, n: int)
 	p.stack[i] = n;
 }
 
-# a template open, but for the one innerHTML's markup is parsed in as its
-# context (dom.js's fragparsed), which is not on the stack (13.4);
-# a form in a table asks this, one in a body the other, as browsers have it
-intemplates(p: ref P): int
-{
-	for(i := 0; i < p.sp; i++)
-		if(htag(p, p.stack[i]) == Ttemplate && !p.d.hasattr(p.stack[i], "\u0001context"))
-			return 1;
-	return 0;
-}
-
 stackhas(p: ref P, tag: int): int
 {
 	for(i := 0; i < p.sp; i++)
 		if(htag(p, p.stack[i]) == tag)
 			return 1;
 	return 0;
+}
+
+# the same, or the context is one: for forms in a body, as browsers have it
+intemplates(p: ref P): int
+{
+	return stackhas(p, Ttemplate) || p.ctx != 0 && htag(p, p.ctx) == Ttemplate;
+}
+
+# where a comment outside the html element goes: the document, or a fragment's end
+outermost(p: ref P): int
+{
+	if(p.ctx != 0)
+		return p.stack[0];
+	return 1;
 }
 
 boundary(p: ref P, n, kind: int): int
@@ -2306,7 +2364,7 @@ insertelem(p: ref P, t: ref Tok): int
 informof(p: ref P, n: int)
 {
 	d := p.d;
-	if(d.hasattr(n, "form") && d.nodes[n].tag != Timg || stackhas(p, Ttemplate))
+	if(d.hasattr(n, "form") && d.nodes[n].tag != Timg || intemplates(p))
 		return;
 	for(a := d.nodes[n].parent; a != 0; a = d.nodes[a].parent)
 		if(a == p.form)
@@ -2564,7 +2622,10 @@ resetmode(p: ref P)
 {
 	for(k := p.sp-1; k >= 0; k--) {
 		last := k == 0;
-		case htag(p, p.stack[k]) {
+		n := p.stack[k];
+		if(last && p.ctx != 0)
+			n = p.ctx;
+		case htag(p, n) {
 		Ttd or Tth =>
 			if(!last) {
 				p.mode = Mincell;
@@ -2644,7 +2705,7 @@ useforeign(p: ref P, t: ref Tok): int
 {
 	if(p.sp == 0 || t.kind == Keof)
 		return 0;
-	n := cur(p);
+	n := adjusted(p);
 	nd := p.d.nodes[n];
 	if(nd.ns == HTML)
 		return 0;
@@ -2769,7 +2830,7 @@ initial(p: ref P, t: ref Tok)
 			return;
 		t = chartok(rest);
 	Kcomment =>
-		insertcomment(p, t.data, 1);
+		insertcomment(p, t.data, outermost(p));
 		return;
 	Kdoctype =>
 		n := p.d.create(Doctype, t.name, HTML);
@@ -2846,7 +2907,7 @@ beforehtml(p: ref P, t: ref Tok)
 	Kdoctype =>
 		return;
 	Kcomment =>
-		insertcomment(p, t.data, 1);
+		insertcomment(p, t.data, outermost(p));
 		return;
 	Kchars =>
 		(nil, rest) := wssplit(t.data);
@@ -3145,7 +3206,7 @@ bodystart(p: ref P, t: ref Tok)
 		p.skiplf = 1;
 		p.framesetok = 0;
 	Tform =>
-		tmpl := stackhas(p, Ttemplate);
+		tmpl := intemplates(p);
 		if(p.form != 0 && !tmpl)
 			return;
 		closepinbutton(p);
@@ -3235,6 +3296,8 @@ bodystart(p: ref P, t: ref Tok)
 		pop(p);
 		p.framesetok = 0;
 	Tinput =>
+		if(p.ctx != 0 && htag(p, p.ctx) == Tselect)
+			return;
 		if(inscope(p, Tselect, Sdefault))
 			popto(p, Tselect);
 		reconstruct(p);
@@ -3284,11 +3347,10 @@ bodystart(p: ref P, t: ref Tok)
 	Tselect =>
 		# (a select holds what markup says: there is no "in select"
 		# mode any more)
-		if((k := inscope(p, Tselect, Sdefault)) != 0) {
-			for(k = p.sp - 1; k > 0 && htag(p, p.stack[k]) != Tselect; k--)
-				;
-			if(!p.d.hasattr(p.stack[k], "\u0001context"))	# (innerHTML's: passed over)
-				popto(p, Tselect);
+		if(p.ctx != 0 && htag(p, p.ctx) == Tselect)
+			return;
+		if(inscope(p, Tselect, Sdefault)) {
+			popto(p, Tselect);
 			return;
 		}
 		reconstruct(p);
@@ -3351,18 +3413,12 @@ bodyend(p: ref P, t: ref Tok)
 	Tdetails or Tdialog or Tdir or Tdiv or Tdl or Tfieldset or Tfigcaption or
 	Tfigure or Tfooter or Theader or Thgroup or Tlisting or Tmain or Tmenu or
 	Tnav or Tol or Tpre or Tsearch or Tsection or Tselect or Tsummary or Tul =>
-		if(t.tag == Tselect) {
-			for(k := p.sp - 1; k > 0 && htag(p, p.stack[k]) != Tselect; k--)
-				;
-			if(k > 0 && p.d.hasattr(p.stack[k], "\u0001context"))
-				return;
-		}
 		if(!inscope(p, t.tag, Sdefault))
 			return;
 		genimplied(p, Tnone);
 		popto(p, t.tag);
 	Tform =>
-		if(!stackhas(p, Ttemplate)) {
+		if(!intemplates(p)) {
 			n := p.form;
 			p.form = 0;
 			if(n == 0 || !nodeinscope(p, n, Sdefault))
@@ -3502,7 +3558,7 @@ intable(p: ref P, t: ref Tok)
 			if(p.form != 0)
 				return;
 			f := insertelem(p, t);
-			if(!intemplates(p))
+			if(!stackhas(p, Ttemplate))
 				p.form = f;
 			pop(p);
 			return;
@@ -3862,7 +3918,7 @@ inframeset(p: ref P, t: ref Tok)
 	Kend =>
 		if(t.tag == Tframeset && curtag(p) != Thtml) {
 			pop(p);
-			if(curtag(p) != Tframeset)
+			if(p.ctx == 0 && curtag(p) != Tframeset)
 				p.mode = Mafterframeset;
 		}
 	}
@@ -3893,7 +3949,7 @@ afterafterbody(p: ref P, t: ref Tok)
 {
 	case t.kind {
 	Kcomment =>
-		insertcomment(p, t.data, 1);
+		insertcomment(p, t.data, outermost(p));
 		return;
 	Kdoctype =>
 		inbody(p, t);
@@ -3921,7 +3977,7 @@ afterafterframeset(p: ref P, t: ref Tok)
 {
 	case t.kind {
 	Kcomment =>
-		insertcomment(p, t.data, 1);
+		insertcomment(p, t.data, outermost(p));
 	Kdoctype =>
 		inbody(p, t);
 	Keof =>
@@ -3953,8 +4009,8 @@ outofforeign(p: ref P, t: ref Tok)
 	while(p.sp > 1) {
 		n := cur(p);
 		nd := p.d.nodes[n];
-		if(nd.ns == HTML || mathtextip(nd) || htmlip(p, n) || p.d.hasattr(n, "\u0001context"))
-			break;	# (or what innerHTML's markup is in, which stays)
+		if(nd.ns == HTML || mathtextip(nd) || htmlip(p, n))
+			break;
 		pop(p);
 	}
 	rules(p, t, p.mode);
@@ -3983,7 +4039,7 @@ foreign(p: ref P, t: ref Tok)
 			outofforeign(p, t);
 			return;
 		}
-		insertforeign(p, t, p.d.nodes[cur(p)].ns);
+		insertforeign(p, t, p.d.nodes[adjusted(p)].ns);
 	Kend =>
 		if(t.tag == Tp || t.tag == Tbr) {
 			outofforeign(p, t);
@@ -3997,8 +4053,6 @@ foreign(p: ref P, t: ref Tok)
 		for(k := p.sp-1; k > 0; k--) {
 			n = p.stack[k];
 			nd := p.d.nodes[n];
-			if(nd.ns != HTML && p.d.hasattr(n, "\u0001context"))
-				return;
 			if(lower(nd.name) == t.name) {
 				p.sp = k;
 				return;

@@ -21,6 +21,7 @@
 MAXFRAMES: con 16;	# in one window, however nested; past that a frame is a picture (Page's)
 MAXDEPTH: con 3;
 MAXHIDDEN: con 64;	# and of those with no box, which a page's scripts read
+MAXGONE: con 1024;	# and of those taken out of the page and not closed yet
 
 # the window's own page, of whichever frame
 topof(s: ref Session): ref Session
@@ -216,6 +217,22 @@ lazyframe(pg: ref Pg, n: int, boxes: list of ref Box): int
 boxnear(pg: ref Pg, b: ref Box): int
 {
 	return page->nearview(pg, absy(b), b.h);
+}
+
+# whether a script may have one more.  Those whose elements it has taken
+# out are closed as the page is next laid out (syncframes), and until
+# then do not count: a page that made and dropped a frame at a time had
+# 64 and then none.
+roomfor(s: ref Session, d: ref Doc): int
+{
+	n := nframes(topof(s));
+	if(n < MAXHIDDEN)
+		return 1;
+	gone := 0;
+	for(l := s.frames; l != nil; l = tl l)
+		if(!attachedto(d, (hd l).node))
+			gone++;
+	return gone <= MAXGONE && n - gone < MAXHIDDEN;
 }
 
 newframe(s: ref Session, d: ref Doc, n, w, h: int): ref Frame
@@ -467,6 +484,10 @@ framedto(r: ref Realm, s: ref Session, e: ref Event): ref Event
 			(ev.x, ev.y) = (ev.x + dx, ev.y + dy);
 	Wheel =>
 		(ev.x, ev.y) = (ev.x + dx, ev.y + dy);
+	Touch =>
+		(ev.x, ev.y) = (ev.x + dx, ev.y + dy);
+	Button =>
+		(ev.x, ev.y) = (ev.x + dx, ev.y + dy);
 	Move =>
 		(ev.x, ev.y) = (ev.x + dx, ev.y + dy);
 	}
@@ -535,19 +556,19 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 		}
 		# (one put in by this task: syncframes has not seen it, and
 		# what it was sent to was lost)
-		if(f == nil && nframes(topof(s)) < MAXHIDDEN && attachedto(d, n))
+		if(f == nil && roomfor(s, d) && attachedto(d, n))
 			newframe(s, d, n, 0, 0);
 		request(r, ref Req.Frame(n, url, ctype, body));
 		return (1, nil, nil);
 	"open" =>
 		if(f == nil) {
-			if(arg != "blank" || nframes(topof(s)) >= MAXHIDDEN || !attachedto(d, n))
+			if(arg != "blank" || !roomfor(s, d) || !attachedto(d, n))
 				return (0, nil, "no frame");
 			f = newframe(s, d, n, 0, 0);
 			f.src = "";	# (syncframes sends it where its element says)
 		}
 	}
-	if(f == nil && op == "stay" && nframes(topof(s)) < MAXHIDDEN && attachedto(d, n))
+	if(f == nil && op == "stay" && roomfor(s, d) && attachedto(d, n))
 		f = newframe(s, d, n, 0, 0);	# (one put in by this task)
 	if(f == nil)
 		return (0, nil, "no frame");
@@ -587,6 +608,7 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 		nostandin(c);
 		timed := c.pg.timed;
 		pr = newrealm(c, c.gen, c.pg);
+		c.pg.later = 1;
 		c.pg.timed = timed;	# (its animations are its page's own to run: it has no scripts)
 		pr.pid = -1;
 		pr.laygone = 1;
@@ -819,6 +841,12 @@ wheelframe(s: ref Session, f: ref Frame, x, y, dx, dy: int): int
 	pg := s.pg;
 	if(c.pg == nil || pg != nil && f.node < pg.doc.n && lower(pg.doc.attr(f.node, "scrolling")) == "no")
 		return 0;
+	return panned(c, dx, dy);
+}
+
+# the page of c scrolled by dx, dy, as far as it goes; 0 if it does not
+panned(c: ref Session, dx, dy: int): int
+{
 	(nx, ny) := (c.scrollx + dx, c.scroll + dy);
 	if(nx > (m := c.pagewidth() - c.width))
 		nx = m;

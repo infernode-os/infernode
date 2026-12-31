@@ -199,9 +199,9 @@ select:-charon-base { letter-spacing: inherit; word-spacing: inherit; text-trans
 	border: 1px solid currentColor; border-radius: 0.5em; padding-block: 0.25em; padding-inline: 0.5em;
 	display: inline-flex; gap: 0.5em; user-select: none; cursor: default;
 	min-inline-size: calc-size(auto, max(size, 24px)); min-block-size: calc-size(auto, max(size, 24px, 1lh)); }
-select:-charon-base:hover { background-color: color-mix(in lab, currentColor 10%, transparent); }
-select:-charon-base:active { background-color: color-mix(in lab, currentColor 20%, transparent); }
-select:-charon-base:disabled { background-color: transparent; border-color: currentColor; color: color-mix(in lab, currentColor 50%, transparent); }
+select:-charon-base:hover { background-color: color-mix(in oklab, currentColor 10%, transparent); }
+select:-charon-base:active { background-color: color-mix(in oklab, currentColor 20%, transparent); }
+select:-charon-base:disabled { background-color: transparent; border-color: currentColor; color: color-mix(in oklab, currentColor 50%, transparent); cursor: not-allowed; }
 select:-charon-base:is([multiple]:not([size="1"]), [size]:not([size="0"], [size="1"], [size=""])) { display: inline-block; border-radius: 0; padding: 0; gap: normal;
 	overflow: auto; min-inline-size: auto; min-block-size: auto; background-color: transparent; white-space: normal;
 	block-size: calc(max(24px, 1lh) * attr(size type(<integer>), 4) + 2px); }
@@ -210,8 +210,8 @@ select:-charon-base::picker-icon { content: counter(-charon-none, disclosure-ope
 select:-charon-base::picker(select) { appearance: none; position: fixed; inset: auto; margin: 0; box-sizing: border-box;
 	width: fit-content; height: fit-content; border: 1px solid; padding: 0; overflow: auto;
 	color: CanvasText; background-color: Canvas; min-inline-size: anchor-size(self-inline); min-block-size: 1lh;
-	max-block-size: stretch; position-area: block-end span-inline-end; position-try-order: most-block-size;
-	position-try-fallbacks: block-start span-inline-end, block-end span-inline-start, block-start span-inline-start;
+	max-block-size: stretch; position-area: self-block-end span-self-inline-end; position-try-order: most-block-size;
+	position-try-fallbacks: self-block-start span-self-inline-end, self-block-end span-self-inline-start, self-block-start span-self-inline-start;
 	user-select: text; }
 select:-charon-base:not(:open)::picker(select) { display: none; }
 select:-charon-base::picker(select)::backdrop { display: block; position: fixed; inset: 0; pointer-events: none !important; background: transparent; }
@@ -219,14 +219,15 @@ option:-charon-base { min-inline-size: 24px; min-block-size: max(24px, 1lh); pad
 	display: flex; align-items: center; gap: 0.5em; white-space: nowrap; }
 option:-charon-base::checkmark { content: '\2713' / ''; }
 option:-charon-base:not(:checked)::checkmark { visibility: hidden; }
-option:-charon-base:hover { background-color: color-mix(in lab, currentColor 10%, transparent); }
-option:-charon-base:active { background-color: color-mix(in lab, currentColor 20%, transparent); }
-select:-charon-base:not(:disabled) option:-charon-base:disabled { color: color-mix(in lab, currentColor 50%, transparent); }
-optgroup:-charon-base { font-weight: inherit; }
-optgroup:-charon-base::before, optgroup:-charon-base > legend { display: block; font-weight: bolder; padding: 0; padding-inline: 0.5em; min-block-size: 1lh; }
+option:-charon-base:hover { background-color: color-mix(in oklab, currentColor 10%, transparent); }
+option:-charon-base:active { background-color: color-mix(in oklab, currentColor 20%, transparent); }
+select:-charon-base:not(:disabled) option:-charon-base:disabled { color: color-mix(in oklab, currentColor 50%, transparent); }
+optgroup:-charon-base { font-weight: bolder; }
+optgroup:-charon-base::before, optgroup:-charon-base > legend { display: block; padding: 0; padding-inline: 0.5em; min-block-size: 1lh; }
 optgroup:-charon-base:has(> legend)::before { content: none; }
-select:-charon-base:not(:disabled) > optgroup:disabled::before, select:-charon-base:not(:disabled) > optgroup:disabled > legend { color: color-mix(in lab, currentColor 50%, transparent); }
-optgroup:-charon-base > option { font-weight: inherit; padding-inline-start: 0.5em; }
+select:-charon-base:not(:disabled) > optgroup:disabled::before, select:-charon-base:not(:disabled) > optgroup:disabled > legend { color: color-mix(in oklab, currentColor 50%, transparent); }
+optgroup:-charon-base option { font-weight: normal; }
+optgroup:-charon-base > option { padding-inline-start: 0.5em; }
 /* §15.5.13 the marquee element (its text does not scroll here) */
 marquee { display: inline-block; text-align: initial; overflow: hidden !important; }
 fieldset { margin-inline: 2px; border: groove 2px ThreeDFace; padding-block: 0.35em 0.625em; padding-inline: 0.75em; min-inline-size: min-content; }
@@ -300,5 +301,7 @@ m|mmultiscripts > m|mprescripts ~ m|*:nth-child(even) { math-shift: inherit; }
 
 /* one whose elements a script draws (HTML in canvas) */
 canvas[content="drawable" i] { isolation: isolate; }
+canvas[content="drawable" i] > :not(:modal, :popover-open, :fullscreen) { position: static !important; }
+canvas[content="drawable" i] [drawable] { isolation: isolate !important; }
 
 [contenteditable]:not([contenteditable="false" i]) { user-select: text; }

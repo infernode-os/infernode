@@ -380,7 +380,7 @@ begin0(from, url, method, reqctype: string, body: array of byte, width, height: 
 	}
 	# a redirected page's links are relative to where it is
 	p := document1(data, ctype, final, width, height, hdrfield(header, "content-language"), want,
-		(hdrfields(header, "content-security-policy"), hdrfields(header, "content-security-policy-report-only")));
+		(hdrfields(header, "content-security-policy"), hdrfields(header, "content-security-policy-report-only"), hdrfields(header, "reporting-endpoints")));
 	if(p == nil)
 		return (nil, "superseded");
 	return (p, nil);
@@ -456,13 +456,13 @@ images(p: ref Pg)
 # the document and its style sheets, laid out with no images yet
 document(data: array of byte, ctype, url: string, width, height: int): ref Pg
 {
-	return document1(data, ctype, url, width, height, nil, nil, (nil, nil));
+	return document1(data, ctype, url, width, height, nil, nil, (nil, nil, nil));
 }
 
 # lang: the Content-Language the server gave, the document's language
 # where no <meta> gives one (lang-selector-005)
 # want: nil is returned once it is no longer wanted
-document1(data: array of byte, ctype, url: string, width, height: int, lang: string, want: ref Want, cspl: (string, string)): ref Pg
+document1(data: array of byte, ctype, url: string, width, height: int, lang: string, want: ref Want, cspl: (string, string, string)): ref Pg
 {
 	if(unwanted(want))
 		return nil;
@@ -474,7 +474,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on" && !(fp != nil && noscripts(fp.doc, fe));
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting, nil), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0, 0, nil, nil, nil, 0, nil, ctype);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting, nil, 0, 0), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0, 0, nil, nil, nil, 0, nil, ctype, nil, nil, 0);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -484,8 +484,12 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 		p.doc = html->parsestring("<body style='margin:0'><img src=\"" + url + "\">", url);
 	} else if(isxml(ctype))
 		p.doc = html->parsexml(data, charset, url);
-	else
+	else {
+		# (a frame's that says none is its page's, of one origin: HTML 13.2.3.2)
+		if(fp != nil && html->declared(data, charset) == nil && mayread(fp.doc.url, url))
+			charset = fp.doc.charset;
 		p.doc = html->parse(data, charset, url);
+	}
 	d := p.doc;
 	policies(p, fp, cspl);
 	d.scripted = scripting && (fp == nil || want != nil && want.over != nil && (setting("framescripts") == "on" || setting("framescripts") == "same" && (url == hd want.over || mayread(hd want.over, url))));
@@ -553,9 +557,9 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 # p's document's policies: its server's (kept to, and only told of), its
 # own, and those of the page it is in where it was made of no answer of
 # a server's (HTML 7.1.4)
-policies(p, fp: ref Pg, l: (string, string))
+policies(p, fp: ref Pg, l: (string, string, string))
 {
-	(keep, tell) := l;
+	(keep, tell, ends) := l;
 	d := p.doc;
 	if(fp != nil && fp.doc.policies != nil) {
 		(scheme, nil) := splitscheme(p.url);
@@ -574,6 +578,8 @@ policies(p, fp: ref Pg, l: (string, string))
 		d.setattr(1, "\u0000cspro", tell);
 		csp->add(d, tell, 1, 0, p.url);
 	}
+	if(ends != nil)
+		d.setattr(1, "\u0000reports", ends);	# (where they may say reports go)
 	csp->metas(d, p.url);
 	if(keep != nil || tell != nil)
 		csp->hide(d);
@@ -586,9 +592,26 @@ let(p: ref Pg, what: string, urls: list of string): list of string
 		return urls;
 	r: list of string;
 	for(; urls != nil; urls = tl urls)
-		if(csp->url(p.doc, what, 0, hd urls, 0))
+		if(csp->url(p.doc, picturesrc(p.doc, what, hd urls), 0, hd urls, 0))
 			r = hd urls :: r;
 	return r;
+}
+
+# the directive picture u of d is under: an <object>'s or an <embed>'s
+# is that of what they show, whatever it is (CSP 3 6.1.9)
+picturesrc(d: ref Dom->Doc, what, u: string): string
+{
+	if(what != "img-src")
+		return what;
+	for(i := 1; i < d.n; i++)
+		if(((t := d.nodes[i].tag) == Dom->Tobject || t == Dom->Tembed) && d.nodes[i].kind == Dom->Element) {
+			a := "data";
+			if(t == Dom->Tembed)
+				a = "src";
+			if((s := d.attr(i, a)) != nil && d.encquery(style->resolveurl(d.url, s)) == u)
+				return "object-src";
+		}
+	return what;
 }
 
 # what has come, less what a server sent on to where the policies let nothing be had from
@@ -598,7 +621,7 @@ came(p: ref Pg, what: string, got: list of ref Got): list of ref Got
 		return got;
 	r: list of ref Got;
 	for(; got != nil; got = tl got)
-		if((hd got).final == nil || (hd got).final == (hd got).url || csp->url(p.doc, what, 0, (hd got).final, 1))
+		if((hd got).final == nil || (hd got).final == (hd got).url || csp->url(p.doc, picturesrc(p.doc, what, (hd got).url), 0, (hd got).final, 1))
 			r = hd got :: r;
 	return r;
 }
@@ -1706,7 +1729,7 @@ svgown(data: array of byte): array of byte
 			iw = 300;
 		if(ih <= 0)
 			ih = 150;
-		sub = document1(data, "application/xml;charset=utf-8", SVGSELF, iw, ih, nil, nil, (nil, nil));
+		sub = document1(data, "application/xml;charset=utf-8", SVGSELF, iw, ih, nil, nil, (nil, nil, nil));
 		if((urls := sub.wanted()) != nil) {
 			pics: list of ref Pic;
 			for(got := fetchall(SVGSELF, urls, ACCEPTIMAGE); got != nil; got = tl got)
@@ -2030,13 +2053,7 @@ framepg: ref Pg;
 # (Color Adjustment 1 §2.2)
 framegives(p, fp: ref Pg, n: int)
 {
-	d := p.doc;
-	if((b := d.find(1, Dom->Tbody)) != 0) {
-		if((w := fp.doc.attr(n, "marginwidth")) != nil && !d.hasattr(b, "marginwidth") && !d.hasattr(b, "leftmargin") && !d.hasattr(b, "rightmargin"))
-			d.setattr(b, "marginwidth", w);
-		if((h := fp.doc.attr(n, "marginheight")) != nil && !d.hasattr(b, "marginheight") && !d.hasattr(b, "topmargin") && !d.hasattr(b, "bottommargin"))
-			d.setattr(b, "marginheight", h);
-	}
+	p.doc.bodym = array[] of {fp.doc.attr(n, "marginwidth"), fp.doc.attr(n, "marginheight")};
 	if(fp.computed != nil && n < len fp.computed.st && (st := fp.computed.st[n]) != nil)
 		p.env.dark = st.dark;
 }
@@ -2156,11 +2173,11 @@ cspsource(l: list of string, at, own: string): int
 				w = w[i + 3:];
 			} else if(as != ss && !(ss == "http" && as == "https"))
 				continue;
-			for(i = 0; i < len w; i++)
-				if(w[i] == '/') {
-					w = w[0:i];	# (its path is nothing to an ancestor's)
-					break;
-				}
+			for(i = 0; i < len w && w[i] != '/'; i++)
+				;
+			if(i < len w - 1)
+				continue;	# (an ancestor is asked about by its origin, which has no path: one with a path is nobody's)
+			w = w[0:i];
 			(wh, wp) := hostport(w, ss);
 			h := ar;
 			while(len h > 0 && h[0] == '/')
@@ -3783,7 +3800,7 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 			urls = a[i].t1 :: urls;
 	got: list of ref Got;
 	if(urls != nil)
-		got = came(p, "style-src-elem", fetchall(p.url, urls, nil));
+		got = came(p, "style-src-elem", sheetsgot(p, urls));
 	# a sheet linked (or written inline) again is parsed once: the
 	# parsed form is never changed, and each use keeps its own place
 	# in the cascade.  (GitHub links some of its largest sheets five
@@ -3796,7 +3813,7 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 			key = u + " " + hint;
 		sh: ref Css->Sheet;
 		for(l := parsed; l != nil; l = tl l)
-			if((hd l).t0 == key) {
+			if((hd l).t0 == key && (hd l).t1.quirk == (d.quirks == 1)) {
 				sh = (hd l).t1;
 				break;
 			}
@@ -3808,11 +3825,15 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 		}
 		if(u == nil) {
 			sh = css->parse(text);
+			if(d.quirks == 1)
+				css->quirksheet(sh);
 			parsed = (key, sh) :: parsed;
 			p.styles.add(sh, Style->Author, d.url, owner);
 			continue;
 		}
 		(data, ctype, err) := fetched(got, u);
+		if(member(u, p.owed))
+			continue;
 		if(err != nil) {
 			p.errors = u + ": " + err :: p.errors;
 			continue;
@@ -3823,6 +3844,8 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 			continue;
 		}
 		sh = css->parse(html->cssdecode(data, param(ctype, "charset"), hint, d.charset));
+		if(d.quirks == 1)
+			css->quirksheet(sh);
 		parsed = (key, sh) :: parsed;
 		p.styles.add(sh, Style->Author, u, owner);
 	}
@@ -3844,9 +3867,11 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 		urls = p.styles.imports(p.env);
 		if(urls == nil)
 			break;
-		got = came(p, "style-src-elem", fetchall(p.url, let(p, "style-src-elem", urls), nil));
+		got = came(p, "style-src-elem", sheetsgot(p, let(p, "style-src-elem", urls)));
 		for(; urls != nil; urls = tl urls) {
 			(data, ctype, err) := fetched(got, hd urls);
+			if(member(hd urls, p.owed))
+				continue;
 			if(err != nil) {
 				p.errors = hd urls + ": " + err :: p.errors;
 				data = nil;
@@ -3855,6 +3880,54 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 		}
 		p.styles.idx = nil;
 	}
+	p.brought = nil;
+}
+
+# Sheets for p.  A script that asks for a style has them fetched in its
+# own name space, which gives nothing of another origin's that is not
+# sent for any (originfs): those are owed, had by the browser (bring)
+# and the page styled again.  A sheet of a CDN's that a script linked was
+# never there, if a script's was the first question asked after it.
+sheetsgot(p: ref Pg, urls: list of string): list of ref Got
+{
+	got: list of ref Got;
+	todo: list of string;
+	for(; urls != nil; urls = tl urls) {
+		for(l := p.brought; l != nil; l = tl l)
+			if((hd l).url == hd urls)
+				break;
+		if(l != nil)
+			got = hd l :: got;
+		else if(!member(hd urls, p.owed))
+			todo = hd urls :: todo;
+	}
+	if(todo == nil)
+		return got;
+	for(f := fetchall(p.url, todo, nil); f != nil; f = tl f) {
+		g := hd f;
+		if(g.err != nil && index(g.err, "blocked by CORS") >= 0)
+			p.owed = g.url :: p.owed;
+		got = g :: got;
+	}
+	return got;
+}
+
+Pg.bring(p: self ref Pg): int
+{
+	l := p.owed;
+	if(l == nil)
+		return 0;
+	got := fetchall(p.url, l, nil);
+	plockp(p);
+	for(; got != nil; got = tl got)
+		p.brought = hd got :: p.brought;
+	p.owed = nil;
+	p.sheetkey = nil;
+	p.sheetlist = nil;
+	p.doc.sheets++;
+	p.doc.gen++;
+	pdone(p);
+	return 1;
 }
 
 # ex and ch, measured in the fonts layout sets text in
@@ -4183,6 +4256,8 @@ palettevalues(p: ref Pg, rs: array of ref Css->Rule, base: string, fm: Fonts)
 				palettevalues(p, r.rules, base, fm);
 		Scope =>
 			palettevalues(p, r.rules, base, fm);
+		Starting =>
+			palettevalues(p, r.rules, base, fm);
 		Layer =>
 			palettevalues(p, r.rules, base, fm);
 		Import =>
@@ -4334,6 +4409,8 @@ ffvrules(p: ref Pg, rs: array of ref Css->Rule, layer: string,
 				(acc, layers, seq) = ffvrules(p, r.rules, layer, acc, layers, seq);
 		Scope =>
 			(acc, layers, seq) = ffvrules(p, r.rules, layer, acc, layers, seq);
+		Starting =>
+			(acc, layers, seq) = ffvrules(p, r.rules, layer, acc, layers, seq);
 		Layer =>
 			for(nl := r.names; nl != nil; nl = tl nl) {
 				full := hd nl;
@@ -4473,6 +4550,8 @@ fontrules(p: ref Pg, rs: array of ref Css->Rule, base: string, acc: list of ref 
 			if(style->supports(r.cond))
 				acc = fontrules(p, r.rules, base, acc);
 		Scope =>	# (what names something is the document's, not the scope's)
+			acc = fontrules(p, r.rules, base, acc);
+		Starting =>
 			acc = fontrules(p, r.rules, base, acc);
 		Layer =>
 			acc = fontrules(p, r.rules, base, acc);
@@ -5222,7 +5301,7 @@ extof(p: ref Pg, h: string): (string, string)
 # as it is there, the ids of it and of what it refers to made its own
 extmarkup(data: array of byte, at, id: string): string
 {
-	sub := document1(data, "application/xml;charset=utf-8", at, 300, 150, nil, nil, (nil, nil));
+	sub := document1(data, "application/xml;charset=utf-8", at, 300, 150, nil, nil, (nil, nil, nil));
 	if(id != "")
 		sub.target(id);
 	if((urls := sub.wanted()) != nil) {
@@ -7512,7 +7591,7 @@ curenv(): ref Env
 {
 	if(curpg != nil)
 		return curpg.env;
-	return ref Env(1024, 768, pxscale, 0, 0, 0, 0, 0, 0, 0, nil);
+	return ref Env(1024, 768, pxscale, 0, 0, 0, 0, 0, 0, 0, nil, 0, 0);
 }
 
 # ---- an svg's text (SVG 2 §11) ----
@@ -7966,6 +8045,28 @@ drawnroot(p: ref Pg, n: int): ref Layout->Box
 	(curpg, svgview, filterback) = (ocp, oview, oback);
 	pdone(p);
 	return root;
+}
+
+drawnat(p: ref Pg, canvas, n: int): array of real
+{
+	a: array of real;
+	plockp(p);
+	(ocp, oview, oback) := (curpg, svgview, filterback);
+	{
+		c := p.computed;
+		if(c != nil && canvas > 0 && n > 0 && canvas < len c.st && n < len c.st && c.st[canvas] != nil && c.st[n] != nil &&
+		   (k := drawntree(p, canvas)) != nil) {
+			(ok, at) := layout->drawnbox(k.root, n);
+			if(ok)
+				a = array[] of {real at.min.x, real at.min.y, real at.dx(), real at.dy(), zdpr(c.st[n]), real k.w, real k.h};
+		}
+	} exception {
+	"*" =>
+		a = nil;
+	}
+	(curpg, svgview, filterback) = (ocp, oview, oback);
+	pdone(p);
+	return a;
 }
 
 # A drawable element in a canvas, painted for a script to draw on it
@@ -9104,13 +9205,6 @@ NFETCH: con 6;	# fetches at once, as browsers do per host
 # JPEG or PNG.  Other fetches send no Accept, which is anything.
 ACCEPTIMAGE: con "image/webp,image/svg+xml,image/*,*/*;q=0.8";
 
-Got: adt {
-	url:	string;
-	data:	array of byte;
-	ctype:	string;
-	err:	string;
-	final:	string;	# where it came from, after redirects
-};
 
 # Fetch urls concurrently for the page at from, each distinct URL once,
 # saying accept (if not nil) is what will do.
@@ -9224,10 +9318,11 @@ fetchimage(p: ref Pg, url: string): (array of byte, string, string, string)
 	d := p.doc;
 	if(d.policies == nil)
 		return fetchimage1(url);
-	if(!csp->url(d, "img-src", 0, url, 0))
+	what := picturesrc(d, "img-src", url);
+	if(!csp->url(d, what, 0, url, 0))
 		return (nil, nil, REFUSED, url);
 	(data, ctype, err, final) := fetchimage1(url);
-	if(final != nil && final != url && !csp->url(d, "img-src", 0, final, 1))
+	if(final != nil && final != url && !csp->url(d, what, 0, final, 1))
 		return (nil, nil, REFUSED, url);
 	return (data, ctype, err, final);
 }
@@ -10041,15 +10136,15 @@ webfsp(url, method, reqctype: string, body: array of byte, accept: string, page:
 	bfd := sys->open(dir + "/body", Sys->OREAD);
 	if(bfd == nil)
 		return (nil, nil, sys->sprint("%s: %r", url), url, nil);
-	if(page && !showable(readstr(dir + "/contenttype")) && prefix(readstr(dir + "/status"), "2")) {
+	hdr: string;
+	if(page && (hfd := sys->open(dir + "/header", Sys->OREAD)) != nil)
+		hdr = string readall(hfd);
+	if(page && (!showable(readstr(dir + "/contenttype")) || attachment(hdr)) && prefix(readstr(dir + "/status"), "2")) {
 		final := readstr(dir + "/url");
 		if(final == "")
 			final = url;
 		t := readstr(dir + "/contenttype");
 		if(page == 2) {
-			hdr: string;
-			if((hfd := sys->open(dir + "/header", Sys->OREAD)) != nil)
-				hdr = string readall(hfd);
 			(path, size, err) := download(bfd, final, hdr);
 			if(err != nil)
 				return (nil, t, sys->sprint("%s is %s, which Charon does not show, and it was not saved: %s", final, t, err), final, nil);
@@ -10064,12 +10159,13 @@ webfsp(url, method, reqctype: string, body: array of byte, accept: string, page:
 		final = url;	# an older webfs
 	ctype := readstr(dir + "/contenttype");
 	# an error's body comes too: a page shows a 404's, nothing else does
+	# (and what its header says of it: a 404's policies, and who may frame it, hold for it)
+	header := hdr;
+	if(header == nil && (hf := sys->open(dir + "/header", Sys->OREAD)) != nil)
+		header = string readall(hf);
 	status := readstr(dir + "/status");
 	if(status != "" && !prefix(status, "2") && !(accept == ACCEPTIMAGE && prefix(ctype, "image/") && len data > 0))	# (a picture is shown whatever came with it)
-		return (data, ctype, status, final, nil);
-	header: string;
-	if((hfd := sys->open(dir + "/header", Sys->OREAD)) != nil)
-		header = string readall(hfd);
+		return (data, ctype, status, final, header);
 	return (data, ctype, nil, final, header);
 }
 
@@ -10120,6 +10216,26 @@ download(bfd: ref Sys->FD, url, header: string): (string, big, string)
 		return (nil, big 0, e);
 	}
 	return (path, size, nil);
+}
+
+# whether a response is to be saved and not shown (RFC 6266 4.2: any
+# disposition but inline).  A site that serves what its users sent it
+# says so of it, and it is not to be a page of that site's.
+attachment(header: string): int
+{
+	(nil, lines) := sys->tokenize(header, "\r\n");
+	for(; lines != nil; lines = tl lines) {
+		l := hd lines;
+		if(!prefix(lower(l), "content-disposition:"))
+			continue;
+		t := l[len "content-disposition:":];
+		for(i := 0; i < len t && t[i] != ';'; i++)
+			;
+		t = lower(squash(t[0:i]));
+		if(t != "" && t != "inline" && (sys->tokenize(t + ".", "=")).t0 == 1)	# (one that is only a name says nothing of it)
+			return 1;
+	}
+	return 0;
 }
 
 # Content-Disposition's filename, if the header has one
@@ -10431,7 +10547,7 @@ settings0()
 		ref Setting("fonts", array[] of {"web", "system"}, "web"),
 		ref Setting("effects", array[] of {"on", "off"}, "on"),
 		ref Setting("scripts", array[] of {"on", "off"}, "off"),
-		ref Setting("framescripts", array[] of {"on", "same", "off"}, "off"),
+		ref Setting("framescripts", array[] of {"on", "same", "off"}, "same"),
 		ref Setting("scrollbars", array[] of {"on", "off"}, "on"),
 	};
 }

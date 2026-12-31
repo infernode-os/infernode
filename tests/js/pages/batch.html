@@ -1,0 +1,141 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>batch</title>
+<!-- What a page's own scripts are told of the cascade, the parser,
+     events, editing and layout, where Charon once gave another answer.
+     Checked from inside, as web.html is; the answers are Chromium's
+     (open it there: it says PASS). -->
+<style>
+@media (min-width: 1px) { @layer late { #l { color: rgb(1, 1, 1) } } }
+@media (max-width: 1px) { @layer never { #l { color: rgb(2, 2, 2) } } }
+@layer never { #l { color: rgb(3, 3, 3) } }
+@layer { #an { color: rgb(1, 1, 1) } }
+@layer { #an { color: rgb(2, 2, 2) } }
+@scope (#sc) { p { color: rgb(1, 1, 1) } p { color: rgb(2, 2, 2) } }
+#ne { @media all { color: rgb(1, 1, 1); color: rgb(2, 2, 2) } @media all { & { color: rgb(3, 3, 3) } & { color: rgb(4, 4, 4) } } }
+#st { transition: opacity 1000s linear; opacity: 1; @starting-style { opacity: 0 } display: none }
+#st.on { display: block }
+#wrap { width: 60px; font: 20px/20px monospace }
+#hv:hover, #hv:focus-within { color: rgb(9, 9, 9) }
+#rel { position: relative }
+</style>
+</head><body>
+<div id=l>x</div><div id=an>x</div><div id=sc><p>x</p></div><div id=ne>x</div><div id=st>x</div>
+<div id=rel><span id=in>x</span></div>
+<div id=ed contenteditable></div>
+<script>
+const results = [];
+let fails = 0;
+const $ = (id) => document.getElementById(id);
+function check(what, got, want) {
+	got = JSON.stringify(got), want = JSON.stringify(want);
+	const ok = got === want;
+	results.push(ok);
+	if (!ok)
+		(fails++, console.log('FAIL ' + what + ': ' + got + ', not ' + want));
+}
+async function test(what, f) {
+	try {
+		await f();
+	} catch (e) {
+		fails++;
+		results.push(false);
+		console.log('FAIL ' + what + ': ' + e + ' ' + (e && e.stack || ''));
+	}
+}
+const thrown = (f) => { try { f(); } catch (e) { return e.name; } return 'nothing'; };
+const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+const until = async (f) => { for (let k = 0; k < 200 && !f(); k++) await new Promise((r) => setTimeout(r, 25)); return f(); };
+const colour = (e) => getComputedStyle(e).color;
+const parsed = (s) => { const d = document.implementation.createHTMLDocument(''); d.body.innerHTML = s; return d.body.innerHTML; };
+function edit(html, cmd, v) {
+	const e = $('ed');
+	e.innerHTML = html.replace('[', '<!--s-->').replace(']', '<!--e-->');
+	const at = (c) => { const w = document.createTreeWalker(e, 128); while (w.nextNode()) if (w.currentNode.data === c) { const n = w.currentNode, p = n.parentNode, k = [...p.childNodes].indexOf(n); n.remove(); return [p, k]; } return null; };
+	const s = at('s'), f = at('e') || s;
+	e.focus();
+	getSelection().setBaseAndExtent(...s, ...f);
+	for (const [c, a] of Array.isArray(cmd) ? cmd : [[cmd, v]])
+		document.execCommand(c, false, a);
+	return e.innerHTML;
+}
+(async () => {
+	await test('performance', () => {
+		const n = performance.getEntriesByType('navigation')[0];
+		check('nothing is timed before it is', [performance.timing.loadEventEnd, n.loadEventEnd, performance.getEntriesByType('visibility-state').length], [0, 0, 1]);
+	});
+	await test('the cascade', async () => {
+		check('a layer in a rule that does not apply is none', colour($('l')), 'rgb(3, 3, 3)');
+		check('layers with no name are each their own', colour($('an')), 'rgb(2, 2, 2)');
+		check('rules in @scope go in order', colour($('sc').firstChild), 'rgb(2, 2, 2)');
+		check('and in a nested group', colour($('ne')), 'rgb(4, 4, 4)');
+		const s = $('st');
+		s.className = 'on';
+		check('a style to start from', [getComputedStyle(s).opacity < 0.5, s.getAnimations().length], [true, 1]);
+		s.className = '';
+		const i = document.createElement('img');
+		i.width = 40;
+		i.style.width = 'revert';
+		document.body.append(i);
+		check('revert undoes an attribute', getComputedStyle(i).width !== '40px', true);
+		i.remove();
+	});
+	await test('a query that changes', async () => {
+		const f = document.createElement('iframe'), said = [];
+		f.style.width = '300px';
+		document.body.append(f);
+		const w = f.contentWindow, m = w.matchMedia('(max-width: 200px)');
+		m.onchange = (e) => said.push(e.type + ' ' + e.matches);
+		w.addEventListener('resize', () => said.push('resize'));
+		check('at first', m.matches, false);
+		await frame();
+		f.style.width = '100px';
+		await until(() => said.includes('change true'));
+		check('is told of, and the frame of its size', [...new Set(said)], ['resize', 'change true']);
+		f.remove();
+	});
+	await test('the parser', () => {
+		check('a script inside a comment inside a script', parsed('<script>a<!--<script>b<\/script>c--><\/script>d'), '<script>a<!--<script>b<\/script>c--><\/script>d');
+		check('</p> in svg', parsed('<svg><g></p>x'), '<svg><g></g></svg><p></p>x');
+		check('nothing in what is empty', [((e) => (e.append('x'), e.innerHTML))(document.createElement('br')), ((e) => (e.append('x'), e.outerHTML))(document.createElement('img'))], ['', '<img>']);
+	});
+	await test('objects are asked for their own', () => {
+		let told = 0;
+		addEventListener('beforeunload', () => told++);
+		check('location', thrown(() => location.reload.call({})), 'TypeError');
+		check('history', thrown(() => History.prototype.go.call({}, 0)), 'TypeError');
+		check('left alone', told, 0);
+	});
+	await test('offsets through a shadow tree', () => {
+		const h = document.createElement('div'), r = h.attachShadow({mode: 'open'});
+		r.innerHTML = '<div style="position: relative; padding: 5px"><slot></slot></div>';
+		h.innerHTML = '<b>x</b>';
+		document.body.append(h);
+		check('the parent is one the page has', h.firstChild.offsetParent === document.body, true);
+		h.remove();
+	});
+	await test('editing', () => {
+		check('what is typed for what was bold', edit('a<b>[bc]</b>d', [['delete'], ['insertText', 'x']]), 'a<b>x</b>d');
+		check('put in a bold word', edit('<b>a[]b</b>', 'insertHTML', '<i>x</i>'), '<b>a</b><i>x</i><b>b</b>');
+		check('paragraphs put in one', edit('<p>a[]b</p>', 'insertHTML', '<p>x</p><p>y</p>'), '<p>ax</p><p>yb</p>');
+		check('an element not to be edited goes', edit('[]<span contenteditable="false">x</span>y', 'forwardDelete'), 'y');
+		check('a paragraph split', edit('<p>a[]b</p>', 'insertParagraph'), '<p>a</p><p>b</p>');
+	});
+	await test('a caret where a line wraps', () => {
+		const e = $('ed');
+		e.id = 'wrap';
+		e.innerHTML = 'aaaa bbbb cccc';
+		const s = getSelection(), t = e.firstChild;
+		s.collapse(t, 7);
+		s.modify('move', 'backward', 'lineboundary');
+		check('home', s.focusOffset, 5);
+		s.modify('move', 'forward', 'lineboundary');
+		check('end', s.focusOffset, 10);
+		s.collapse(t, 6);
+		s.modify('move', 'forward', 'line');
+		check('down', s.focusOffset, 11);
+		e.id = 'ed';
+	});
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+})();
+</script></body></html>

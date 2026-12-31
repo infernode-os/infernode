@@ -4,6 +4,7 @@ TARG=\
 	jslex.dis\
 	jsparse.dis\
 	jscheck.dis\
+	jspq.dis\
 	jsre.dis\
 	js.dis\
 	jsjitt.dis\
@@ -31,6 +32,7 @@ DISBIN=$ROOT/dis/lib/js
 
 MODULES=\
 	jsjit.m\
+	jspq.m\
 
 <$ROOT/mkfiles/mkdis
 

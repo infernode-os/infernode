@@ -2167,7 +2167,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"pointer-events" =>
 		return (array[] of {"none", "auto", "visiblefill", "visiblestroke", "visible", "painted", "fill", "stroke", "all", "bounding-box"})[st.pointer];
 	"appearance" =>
-		if(st.base)
+		if(st.base || st.appearance == 4)	# (4: a ::picker(select)'s, which styleof does not make over)
 			return "base-select";
 		if(st.appearance == 3)
 			return "menulist-button";

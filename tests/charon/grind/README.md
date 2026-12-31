@@ -65,6 +65,22 @@ lists what fails; `sheet.sh OUT.png TESTS` puts several tests'
 differences in one picture; `diffpx.py N` names the pixels.  Set
 `W=$PWD/tmp/wptmore` for `one.sh`, `sheet.sh`, and unset it for the gate.
 
+## Script-checked pages
+
+`prelude.py` checks `lib/js` in seconds with node alone: run it after
+every edit there, before any page. `serve.py &` starts the tests' server
+and `page.sh PATH` shows one page's console and faults. `jscmp.py
+NEW/results.txt` says what a run of `tools/ref/wptjs.py` over some folders
+gained and lost against the last full run. Editing has a harness of its
+own, `tests/charon/editing/`.
+
+`prelude.py -o p.js` writes the joined prelude, which two more take with
+no emulator: `node idl.js p.js tmp/wptsrc/interfaces dom html` holds each
+interface to its IDL (members missing, argument counts, accessors' names,
+what answers for an object not its own), and `node node.js p.js
+tmp/wptsrc PATH...` runs testharness.js tests that ask nothing of a page
+(geometry, URLs, streams, XPath).
+
 ## Rules learned the hard way
 
 - Commit only what was gated: `gate.sh` fails if a snapshotted source

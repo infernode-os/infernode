@@ -343,6 +343,7 @@ TARG=\
 	shift_count_test.dis\
 	jit_test.dis\
 	js_engine_test.dis\
+	jspq_test.dis\
 	json_test.dis\
 	llmclient_think_gating_test.dis\
 	llmclient_reqshape_test.dis\
@@ -615,6 +616,7 @@ MODULES=\
 	$ROOT/appl/xenith/xenith.m\
 	$ROOT/appl/cmd/auth/factotum/authio.m\
 	distmod.m\
+	$ROOT/appl/lib/js/jspq.m\
 	$ROOT/appl/xenith/xfid.m
 
 SYSMODULES=\

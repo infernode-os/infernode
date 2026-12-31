@@ -2,8 +2,10 @@
 
 **Status: approved on 29 December 2026. Stages 1 and 2 are built
 (`appl/lib/web/frames.b`, `lib/js/frames.js`, jsdom.b's *frames*);
-stage 3 is not, and the setting that is to guard it (`framescripts`) is
-off.** Stage 2 is built more strictly than was proposed: a page's
+stage 3 is not. The scripts of a frame of the page's own origin run in
+the page's engine, by default since 30 December 2026 (the setting
+`framescripts`, whose value is `same`; below); another site's do not
+run.** Stage 2 is built more strictly than was proposed: a page's
 scripts hold a copy of a frame's document, not a handle to it. It changes
 what a page's scripts can reach, which is a security boundary, so the
 design comes before the code. The engine's own security design is
@@ -109,9 +111,10 @@ JS-ENGINE.md §6.3 already promises for cross-origin frames.
 
 ### Scripts of the page's own origin
 
-**Built after the approval, not part of it, and off** (the setting
-`framescripts` with the value `same`; `lib/js/framerun.js`,
-`appl/lib/js/jsglobal.b`). A frame of the page's own origin has its
+**Built after the approval and approved after it; on by default** (the
+setting `framescripts`: `same`, or `off` for none; `lib/js/framerun.js`,
+`appl/lib/js/jsglobal.b`). With the page's own scripts off
+(`scripts`), as Charon is shipped, a frame's are too. A frame of the page's own origin has its
 scripts run in the page's engine, under a global of their own: their
 names, their `window`, `document`, `parent` and events are the frame's,
 and the page and the frame may use each other's functions and variables,
@@ -125,10 +128,17 @@ that, and it is what old framesets and most same-origin frames expect.
   in a browser reach the page through `parent`. Another site's frame is
   as it was: its scripts do not run.
 - **A sandbox** without `allow-scripts` and `allow-same-origin` runs none.
-- **A policy.** A frame's page that came with a Content-Security-Policy
-  of its own runs none, since each script would have to be held to that
-  policy and not the page's. One written by the page (`srcdoc`,
-  `about:blank`) is held to the page's.
+- **A policy.** A frame's page that has a Content-Security-Policy of its
+  own, in its header (an error page's too) or a `<meta>`, runs none, since
+  each script would have to be held to that policy and not the page's.
+  What is made of the page's own words (`srcdoc`, `about:blank`, a `blob:`,
+  a written page) is held to the page's policy, its scripts as ones the
+  parser put in: `'strict-dynamic'` does not let them through.
+- **Whether a frame is in a sandbox** is what its element said as it was
+  sent to what it shows; taking the attribute off changes the next page,
+  not this one.
+- **Only markup**: a frame whose type is JSON, a style sheet or a script is
+  shown as before and runs nothing.
 - **What differs from a browser**: the frame's `Array`, `Object` and
   interfaces are the page's own; its scripts begin once its document is
   all there; its modules do not run; a script of its that does not end
@@ -170,6 +180,32 @@ page's scripts (`charon_frames/reach.html`) a frame of another origin,
 one redirected there, one that goes there while the page holds its
 document. Then web-platform-tests' iframe tests, held by
 `tools/ref/wptjsgate.py`.
+
+The scripts of the page's own origin have tests of their own there
+(`run.html`: they work; `guard.html`, `gated.html`: whose may not, and
+what they are held to), and had a review that read the code and not its
+author's account of it (30 December 2026). It found no way for another
+site's, a sandboxed or a `data:` page's scripts to run. It did find four
+ways past a policy or an `integrity` (`'strict-dynamic'` and a `srcdoc`; a
+`srcdoc`'s own `<meta>`; the header of an error page, which was not read;
+`integrity`, which was not looked at), and smaller ones: a redirected
+script not asked about again, a `blob:` frame, scripts that `innerHTML`
+made, written ones run twice, JSON run as markup, a string timer. Each is
+mended and has its test. Two were there whatever the setting is: a
+`javascript:` address in a frame was not held to the page's policy, and a
+policy that is a sandbox was not read. A page with such a policy, unless
+it allows both scripts and the page's origin, runs no scripts at all here:
+a browser would run them with an origin of nobody's.
+
+A second review, before the setting was turned on, found two more ways:
+a policy that a frame's own script puts into its document, which was read
+only as the frame began, and a file sent to be saved
+(`Content-Disposition: attachment`), whose scripts ran as a page's. It
+also found a sandbox set while a frame was starting, `noscript` in a
+frame with scripts, a sandbox's words for forms and the top page, and an
+`<iframe>`'s own `csp`. Each is mended and has its test. A frame with a
+policy of its own (a header's, a `<meta>`'s or `csp`'s) runs no scripts:
+two policies in one realm are not told apart here.
 
 Stage 3 will need messages with a wrong target origin, and a review of
 its own.

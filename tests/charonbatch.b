@@ -57,7 +57,7 @@ Command: module
 	init:	fn(nil: ref Draw->Context, args: list of string);
 };
 
-framescripts := "off";
+framescripts := "same";
 
 init(nil: ref Draw->Context, args: list of string)
 {

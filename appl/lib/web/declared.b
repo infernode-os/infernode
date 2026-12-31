@@ -1771,12 +1771,10 @@ background(q: ref Prop, r: ref R): (string, list of (string, string))
 			}
 		}
 		l := "";
-		if(c != nil && c != "transparent")
-			l = c;
 		if(t[0] != nil && t[0] != "none")
-			l = sp(l) + t[0];
+			l = t[0];
 		if(t[1] != nil && (t[1] != "0%" || t[2] != "0%" || t[3] != nil && t[3] != "auto")) {
-			l = sp(l) + t[1] + " " + t[2];
+			l = sp(l) + bothedges(t[1], t[2]);
 			if(t[3] != nil && t[3] != "auto")
 				l += " / " + t[3];
 		}
@@ -1793,6 +1791,8 @@ background(q: ref Prop, r: ref R): (string, list of (string, string))
 					l = sp(l) + k;
 			}
 		}
+		if(c != nil && c != "transparent")
+			l = sp(l) + c;
 		if(l == "")
 			l = "none";
 		if(i > 0)
@@ -1810,6 +1810,26 @@ background(q: ref Prop, r: ref R): (string, list of (string, string))
 	for(j := 0; j < len names; j++)
 		f = (names[j], a[j]) :: f;
 	return (s, rest(q.long, f));
+}
+
+# a position by its two axes: one an offset from an edge, the other is
+# from its own
+bothedges(x, y: string): string
+{
+	(nx, nil) := sys->tokenize(x, " ");
+	(ny, nil) := sys->tokenize(y, " ");
+	if(prefix(x, "calc(") || prefix(y, "calc("))
+		return x + " " + y;
+	if(nx == 2 && ny == 1 && !keyedge(y))
+		y = "top " + y;
+	else if(ny == 2 && nx == 1 && !keyedge(x))
+		x = "left " + x;
+	return x + " " + y;
+}
+
+keyedge(s: string): int
+{
+	return s[0] >= 'a' && s[0] <= 'z';
 }
 
 maskof(q: ref Prop, r: ref R): (string, list of (string, string))

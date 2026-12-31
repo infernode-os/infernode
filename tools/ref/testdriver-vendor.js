@@ -30,7 +30,12 @@
 			held &= ~m;
 		return hand('key', k, held | how);
 	};
-	T.send_keys = async (elem, keys) => {
+	// one sequence after another, as WebDriver performs them: a test that is
+	// done at its drop has its last release still to come, which would end the
+	// next test's drag, and one done at its key's going down has the key up
+	let last = Promise.resolve();
+	T.send_keys = (elem, keys) => last = last.catch(() => {}).then(() => typed(elem, keys));
+	const typed = async (elem, keys) => {
 		if (!elem.contains(document.activeElement) && !(elem.shadowRoot && elem.shadowRoot.activeElement))
 			elem.focus();
 		held = 0;
@@ -52,10 +57,6 @@
 	};
 	T.get_computed_role = (elem) => ask('role', elem);
 	T.get_computed_label = (elem) => ask('label', elem);
-	// one sequence after another, as WebDriver performs them: a test that is
-	// done at its drop has its last release still to come, which would end the
-	// next test's drag
-	let last = Promise.resolve();
 	T.action_sequence = (sources) => last = last.catch(() => {}).then(() => performed(sources));
 	const performed = async (sources) => {
 		const ticks = Math.max(0, ...sources.map((s) => s.actions.length));

@@ -26212,18 +26212,18 @@ slotwidth(sizes: string): int
 				"cover" =>	fit = 2;
 				}
 			if(fit) {
-				sh = sizelen(part[len part - 1]);
-				if(sh < 0.0 || sizelen(two) < 0.0)
+				hok, twok: int;
+				(hok, sh) = style->sourcesize(part[len part - 1], layenv);
+				(twok, nil) = style->sourcesize(two, layenv);
+				if(!hok || !twok)
 					continue;
 				part = trimtoks(part[0:len part - 1]);
 				cond = trimtoks(before[0:len before - 1]);
 			}
 		}
-		if(len cond > 0 && !style->mediamatch(cond, layenv))
+		(ok, v) := style->sourcesize(part[len part - 1], layenv);
+		if(!ok || len cond > 0 && !style->mediacond(cond, layenv))
 			continue;
-		v := sizelen(part[len part - 1]);
-		if(v < 0.0)
-			return SRCSETW;
 		slotpx = v;
 		slotfit = fit;
 		slothpx = sh;
@@ -26234,6 +26234,7 @@ slotwidth(sizes: string): int
 			w = 1;
 		return w;
 	}
+	slotpx = real layenv.width;
 	return SRCSETW;
 }
 
@@ -26246,168 +26247,6 @@ trimtoks(t: array of ref Css->Tok): array of ref Css->Tok
 	while(b > a && t[b-1].kind == Css->Kws)
 		b--;
 	return t[a:b];
-}
-
-# a sizes length in device pixels, or -1 for one not understood
-sizelen(t: ref Css->Tok): real
-{
-	case t.kind {
-	Css->Knumber =>
-		if(t.n == 0.0)
-			return 0.0;
-	Css->Kdimension =>
-		(ok, v) := unitlen(t.n, t.s);
-		if(ok && v >= 0.0)
-			return v;
-	Css->Kfunction =>
-		args := splitcomma(t.kids);
-		case t.s {
-		"calc" =>
-			if(len args == 1)
-				return sizecalc(args[0]);
-		"min" or "max" =>
-			r := -1.0;
-			for(k := 0; k < len args; k++) {
-				v := sizecalc(args[k]);
-				if(v < 0.0)
-					return -1.0;
-				if(r < 0.0 || t.s == "min" && v < r || t.s == "max" && v > r)
-					r = v;
-			}
-			return r;
-		"clamp" =>
-			if(len args == 3) {
-				lo := sizecalc(args[0]);
-				v := sizecalc(args[1]);
-				hi := sizecalc(args[2]);
-				if(lo < 0.0 || v < 0.0 || hi < 0.0)
-					return -1.0;
-				if(v > hi)
-					v = hi;
-				if(v < lo)
-					v = lo;
-				return v;
-			}
-		}
-	}
-	return -1.0;
-}
-
-splitcomma(t: array of ref Css->Tok): array of array of ref Css->Tok
-{
-	l: list of array of ref Css->Tok;
-	n := 0;
-	st := 0;
-	for(i := 0; i <= len t; i++)
-		if(i == len t || t[i].kind == Css->Kcomma) {
-			l = trimtoks(t[st:i]) :: l;
-			n++;
-			st = i + 1;
-		}
-	a := array[n] of array of ref Css->Tok;
-	for(; l != nil; l = tl l)
-		a[--n] = hd l;
-	return a;
-}
-
-# n of a unit, in device pixels: (understood, length)
-unitlen(n: real, u: string): (int, real)
-{
-	dpr := layenv.dpr;
-	if(dpr <= 0.0)
-		dpr = 1.0;
-	case u {
-	"px" =>	return (1, n * dpr);
-	"em" or "rem" =>	return (1, n * 16.0 * dpr);
-	"vw" =>	return (1, n * real layenv.width / 100.0);
-	"vh" =>	return (1, n * real layenv.height / 100.0);
-	"vmin" =>
-		m := layenv.width;
-		if(layenv.height < m)
-			m = layenv.height;
-		return (1, n * real m / 100.0);
-	"vmax" =>
-		m := layenv.width;
-		if(layenv.height > m)
-			m = layenv.height;
-		return (1, n * real m / 100.0);
-	}
-	return (0, 0.0);
-}
-
-# a calc() sum of products: lengths, numbers, + - * / and parentheses;
-# -1 for anything else (a percentage has no basis here)
-sizecalc(t: array of ref Css->Tok): real
-{
-	(v, i, ok) := sizesum(t, 0);
-	if(!ok || i != len t || v < 0.0)
-		return -1.0;
-	return v;
-}
-
-sizesum(t: array of ref Css->Tok, i: int): (real, int, int)
-{
-	(v, j, ok) := sizeprod(t, i);
-	while(ok) {
-		while(j < len t && t[j].kind == Css->Kws)
-			j++;
-		if(j >= len t || t[j].kind != Css->Kdelim || t[j].s != "+" && t[j].s != "-")
-			break;
-		op := t[j].s;
-		w: real;
-		(w, j, ok) = sizeprod(t, j + 1);
-		if(op == "+")
-			v += w;
-		else
-			v -= w;
-	}
-	return (v, j, ok);
-}
-
-sizeprod(t: array of ref Css->Tok, i: int): (real, int, int)
-{
-	(v, j, ok) := sizeterm(t, i);
-	while(ok) {
-		while(j < len t && t[j].kind == Css->Kws)
-			j++;
-		if(j >= len t || t[j].kind != Css->Kdelim || t[j].s != "*" && t[j].s != "/")
-			break;
-		op := t[j].s;
-		w: real;
-		(w, j, ok) = sizeterm(t, j + 1);
-		if(op == "*")
-			v *= w;
-		else if(w != 0.0)
-			v /= w;
-		else
-			ok = 0;
-	}
-	return (v, j, ok);
-}
-
-sizeterm(t: array of ref Css->Tok, i: int): (real, int, int)
-{
-	while(i < len t && t[i].kind == Css->Kws)
-		i++;
-	if(i >= len t)
-		return (0.0, i, 0);
-	x := t[i];
-	case x.kind {
-	Css->Knumber =>
-		return (x.n, i + 1, 1);
-	Css->Kblock =>
-		if(x.s == "(") {
-			(v, j, ok) := sizesum(x.kids, 0);
-			return (v, i + 1, ok && j == len x.kids);
-		}
-	Css->Kdimension =>
-		(ok, v) := unitlen(x.n, x.s);
-		return (v, i + 1, ok);
-	Css->Kfunction =>
-		v := sizelen(x);
-		return (v, i + 1, v >= 0.0);
-	}
-	return (0.0, i, 0);
 }
 
 isblank(c: int): int
@@ -31019,7 +30858,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				if(sw == k.w - 1 || sw == k.w + 1)
 					k.w = sw;
 			}
-			fr := ref Frag(Fatomic, ir(px), 0, k.w, k.h, 0, k, nil, nil, 0, 0, nil, it.level, 0, 0, px - real ir(px), ln.wstart - real ir(ln.wstart), 0.0, 0);
+			fr := ref Frag(Fatomic, ir(px), 0, k.w, k.h, 0, k, nil, nil, 0, 0, nil, it.level, 0, 0, px - real ir(px), ln.wstart - real ir(ln.wstart), 0.0, 0, 0);
 			if(combined(k) != "") {
 				fr.face = face(k.st);
 				fr.deco = it.deco;
@@ -31101,7 +30940,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				mlev := it.level;
 				if(!ln.content && mlev > ln.para)
 					mlev = ln.para;	# a neutral at the line's start: the paragraph's direction (UAX #9 N1, sos; text-indent-with-absolute-pos-child)
-				mark := ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, nil, mlev, 0, 0, 0.0, 0.0, 0.0, 0);
+				mark := ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, nil, mlev, 0, 0, 0.0, 0.0, 0.0, 0, 0);
 				ln.frags = mark :: ln.frags;
 				a := ref Abs(it.box, cbof(l, it.box), b, x0 + ir(ln.x), f.y, mark, b.st.dirrtl, nil, icbof(it.box), 0, 0, -2, nil);
 				ln.below = a :: ln.below;
@@ -31126,7 +30965,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				ln.below = a :: ln.below;
 				pend(l, a);
 				if(ln.open != nil)	# (in an inline box: it holds the box's first fragment here, takeopens)
-					ln.frags = ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, nil, it.level, 0, 0, 0.0, 0.0, 0.0, 0) :: ln.frags;
+					ln.frags = ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, nil, it.level, 0, 0, 0.0, 0.0, 0.0, 0, 0) :: ln.frags;
 			}
 		Ibreak =>
 			ln.content = 1;
@@ -32176,7 +32015,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	}
 	end += shift;
 	(ey, base) := ellipsisy(b, ln, fc);
-	ef := ref Frag(Ftext, end, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, nil, 0, 0, 0, 0.0, 0.0, fc.width(e), 0);
+	ef := ref Frag(Ftext, end, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, nil, 0, 0, 0, 0.0, 0.0, fc.width(e), 0, 0);
 	if(force)
 		ef.first = 2;	# line-clamp's block ellipsis: not of ::first-line
 	if(lastf != nil) {
@@ -32404,7 +32243,7 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 	else if(start == 16r7fffffff)
 		start = lim;
 	(ey, base) := ellipsisy(b, ln, fc);
-	ef := ref Frag(Ftext, start - ew, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, nil, 0, 0, 0, 0.0, 0.0, real ew, 0);
+	ef := ref Frag(Ftext, start - ew, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, nil, 0, 0, 0, 0.0, 0.0, real ew, 0, 0);
 	if(unr && gstart < 1e9) {
 		# against the glyphs it keeps, unrounded
 		g := gstart - fc.width(e);
@@ -32678,6 +32517,7 @@ hyphenate(ln: ref Ln)
 			continue;	# (an out-of-flow box's mark: hyphens-out-of-flow-002)
 		if(f.kind == Ftext && f.text == "\u00AD" && f.face != nil) {
 			f.text = hyphenchar(f);
+			f.hy = 1;
 			f.fw = f.face.width(f.text);
 			f.w = ir(f.fw);
 			ln.x += f.fw;
@@ -33341,7 +33181,7 @@ textfrag(ln: ref Ln, it: ref Item): ref Frag
 {
 	runstart(ln);
 	return ref Frag(Ftext, ir(ln.x), 0, ir(it.w), 0, 0, it.box, it.text, it.face, 0, 0, it.deco, it.level, ir(it.tls), it.hang,
-		ln.x - real ir(ln.x), ln.wstart - real ir(ln.wstart), it.w, 0);
+		ln.x - real ir(ln.x), ln.wstart - real ir(ln.wstart), it.w, 0, 0);
 }
 
 # the line's run begins with what is placed first on it: from the
@@ -33507,7 +33347,7 @@ span(ln: ref Ln, b: ref Box, last: int): ref Frag
 	ln.open = nil;
 	for(; r != nil; r = tl r)
 		ln.open = hd r :: ln.open;
-	return ref Frag(Fspan, ir(x), 0, ir(ln.x) - ir(x), 0, 0, b, nil, nil, first, last, nil, level, 0, 0, 0.0, 0.0, 0.0, 0);	# ends where the next content starts
+	return ref Frag(Fspan, ir(x), 0, ir(ln.x) - ir(x), 0, 0, b, nil, nil, first, last, nil, level, 0, 0, 0.0, 0.0, 0.0, 0, 0);	# ends where the next content starts
 }
 
 # the families after a web family f its unicode-range leaves the
@@ -48478,7 +48318,7 @@ selfind(root: ref Box, d: ref Doc, l: array of (int, int, int))
 			s.b = nonblank(t, b);
 			s.past = b >= 0 && b < len t && counts(t[b]);
 			s.e = nonblank(t, e);
-			s.gap = e > b && e > 0 && e <= len t && t[e-1] <= ' ';
+			s.gap = e > b && e > 0 && e <= len t && (t[e-1] <= ' ' || t[e-1] == 16rAD);
 		}
 		else
 			(s.b, s.e) = (b, e);	# (an input's: so much of its value)
@@ -48516,7 +48356,8 @@ selboxes(b: ref Box, ox, oy: int)
 				continue;
 			t := f.text;
 			k := s.seen;
-			s.seen += nonblank(t, len t);
+			if(!f.hy)
+				s.seen += nonblank(t, len t);
 			if(selecting && f.box.st.usersel == 2)
 				continue;	# (user-select: none)
 			fb := 0;
@@ -48527,7 +48368,7 @@ selboxes(b: ref Box, ox, oy: int)
 				(fb, fe) = (len t, 0);
 				(m, in) := (k, 0);
 				for(q := 0; q < len t; q++) {
-					if(counts(t[q])) {
+					if(!f.hy && counts(t[q])) {
 						in = m >= s.b && m < s.e;
 						m++;
 					} else if(q == 0 || !clusterext(t[q]))

@@ -3428,6 +3428,8 @@ parse_path_number(d: string, i, n: int): (real, int)
 		i++;
 	if(i < n && d[i] == '.') {
 		i++;
+		if(i >= n || d[i] < '0' || d[i] > '9')
+			return (0.0, orig);	# (a point has digits after it)
 		while(i < n && d[i] >= '0' && d[i] <= '9')
 			i++;
 	}

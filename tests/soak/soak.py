@@ -1108,17 +1108,18 @@ class Run:
     def h_churn(self):
         before = self.tcpconvs()
         n = self.iv['churn']; bad = 0
+        why = {}    # each error's text, counted: a timeout is the air's, a reset the board's
         for i in range(n):
             try:
                 c = socket.create_connection((self.info.addr, 8702), timeout=5); c.sendall(b'x'); c.close()
-            except OSError:
-                bad += 1
+            except OSError as e:
+                bad += 1; why[str(e)] = why.get(str(e), 0) + 1
         half = []
         for i in range(self.iv['half']):
             try:
                 half.append(socket.create_connection((self.info.addr, 8702), timeout=5))
-            except OSError:
-                bad += 1
+            except OSError as e:
+                bad += 1; why[str(e)] = why.get(str(e), 0) + 1
         self.stop.wait(60)
         for c in half:
             try:
@@ -1130,7 +1131,10 @@ class Run:
         self.churnres.append((before, after, bad))
         grew = after - before
         ok = bad == 0 and grew <= 4
-        return ok, '%d connects, %d half-open held 60 s, %d refused; board conversations %d -> %d' % (n, len(half), bad, before, after)
+        res = '%d connects, %d half-open held 60 s, %d refused; board conversations %d -> %d' % (n, len(half), bad, before, after)
+        if why:
+            res += ' (' + '; '.join('%dx %s' % (k, e) for e, k in sorted(why.items())) + ')'
+        return ok, res
 
     def h_latency(self):
         r = subprocess.run(['ping', '-q', '-c', '5', '-i', '0.2', '-W', '2', self.info.addr], capture_output=True, text=True)

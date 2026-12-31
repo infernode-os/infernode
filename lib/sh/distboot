@@ -4,7 +4,8 @@
 # release (dist(8), docs/UPDATES.md).  Run by the login profile, and by a
 # board's osinit:
 #
-#	run /lib/sh/distboot start	# before anything is bound on /dis
+#	run /lib/sh/distboot start	# before anything is bound on /dis or /lib
+#	run /lib/sh/distboot start alone	# a board's osinit: no lock, as nothing else runs yet, and nothing copied
 #	run /lib/sh/distboot done	# at the end: the boot completed
 #	run /lib/sh/distboot watch	# after it: releases as they are published
 #	run /lib/sh/distboot install tree release [time [list]]	# a release, from its tree
@@ -19,30 +20,45 @@
 # state directory ($distdir, default /usr/inferno/dist).
 #
 # start puts the copy at /mnt/dist, served by post -r (post(1)), which refuses
-# every change (a release changes by dist(8) alone), and that over /dis.  It comes
-# before anything is bound on /dis (legacy(2), Acme's commands), which it
-# would uncover: where /mnt/dist is there already, a login shell of a machine
+# every change (a release changes by dist(8) alone), and its dis, lib and other
+# directories over those of /.  It comes before anything is bound on those (legacy(2), Acme's
+# commands, the user's own files over /lib), which it would cover: where /mnt/dist is there already, a login shell of a machine
 # that is up, it changes nothing.  Where it cannot be, it says so, the
 # application's own tree runs, and no copy is marked as booted.
+#
+# Some of the /lib shipped is where the machine keeps its own: names (ndb/local),
+# dictionaries, speech models, compositions.  Those directories go behind the
+# release's: its files first, and the machine's still there, and made there.
 #
 load std
 if {~ $#distdir 0} {distdir=/usr/inferno/dist}
 if {ftest -f $distdir/on} {
 	if {~ $1 start} {
-		if {! ftest -f /mnt/dist/sh.dis} {
-			sh /lib/sh/dist $distdir lock
-			_dist=$status
+		if {! ftest -f /mnt/dist/dis/sh.dis} {
+			if {~ $2 alone} {_dist=''} {sh /lib/sh/dist $distdir lock; _dist=$status}
 			# one that waits runs what the other does, unless its own tree is newer
-			if {if {~ $_dist busy} {! sh /lib/sh/dist $distdir older} {sh /lib/sh/dist $distdir start}} {
+			if {if {~ $_dist busy} {! sh /lib/sh/dist $distdir older} {sh /lib/sh/dist $distdir start $2}} {
 				_dt=`{cat $distdir/run >[2] /dev/null}
 				if {! ~ $_dt a b} {status ''} {
 					_dp='#sdist'^${pid}
-					post -r dist^${pid} $distdir/$_dt/dis &
+					post -r dist^${pid} $distdir/$_dt &
 					for _i in 1 2 3 4 5 6 7 8 9 10 {if {! ftest -e $_dp/fs} {sleep 1}}
-					if {! mount -A $_dp/fs /mnt/dist || ! bind /mnt/dist /dis} {
-						echo dist: copy $_dt cannot be put over /dis: the tree of this application runs >[1=2]
+					if {mount -A $_dp/fs /mnt/dist} {
+						# those inside another first: after it they would be bound on themselves
+						for _i in ndb dict speech/models speech/voices speech matrix/compositions {
+							if {ftest -d /lib/$_i && ftest -d /mnt/dist/lib/$_i} {bind -ac /lib/$_i /mnt/dist/lib/$_i}
+						}
+					}
+					if {! ftest -f /mnt/dist/dis/sh.dis || ! bind /mnt/dist/lib /lib || ! bind /mnt/dist/dis /dis} {
+						echo dist: copy $_dt cannot be put over /dis and /lib: the tree of this application runs >[1=2]
 						if {! ~ $_dist busy} {echo none > $distdir/run}
-					} {status ''}
+					} {
+						# the rest of what a release has (dist's parts), but its mount points
+						for _i in `{sed 's,\./,,g' $distdir/$_dt/parts} {
+							if {! ~ $_i dis lib mnt && ftest -d /$_i} {bind /mnt/dist/$_i /$_i}
+						}
+						status ''
+					}
 				}
 			}
 			# started, for those that wait to see what this runs (dist's await)
@@ -51,11 +67,19 @@ if {ftest -f $distdir/on} {
 	} {~ $1 watch} {
 		if {ftest -f $distdir/from} {
 			_t=$2	# a {} in the background has arguments of its own
-			{
-				# this shell is not the one that booted, or found no loopback then
-				if {! ~ $#_dist 1 || ! ~ $_dist ''} {sh /lib/sh/dist $distdir hold}
-				sh /lib/sh/distwatch $distdir $_t
-			} >[2] /dev/cons &
+			_dw={
+				{
+					# this shell is not the one that booted, or found no loopback then
+					if {! ~ $#_dist 1 || ! ~ $_dist ''} {sh /lib/sh/dist $distdir hold}
+					sh /lib/sh/dist $distdir keep
+					sh /lib/sh/distwatch $distdir $_t
+				} >[2] /dev/cons &
+			}
+			# Its descriptor 3 puts a release's modules under the programs that run
+			# (relink(1)).  Opened here, before this returns: it opens once in the life
+			# of the emulator, and what is started later can never have it.
+			rescue 'bad redir' {{$_dw} >[3] /dev/null} {{$_dw} <>[3] /dev/relink >[2] /dev/null}
+			status ''
 		}
 	} {! ~ $1 done || ! ~ $_dist busy} {
 		sh /lib/sh/dist $distdir $*

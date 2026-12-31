@@ -207,6 +207,84 @@ testRclose(t: ref T)
 	t.asserteq(used(t), 0, "nor any cluster of it");
 }
 
+rename(old, new: string): int
+{
+	d := sys->nulldir;
+	d.name = new;
+	return sys->wstat(MNT+"/"+old, d);
+}
+
+read(fd: ref Sys->FD): string
+{
+	b := array[8192] of byte;
+	n := sys->pread(fd, b, len b, big 0);
+	if(n < 0)
+		return sys->sprint("%r");
+	return string b[0:n];
+}
+
+# a file renamed over another: put in its place at once, for a bind too, and
+# whoever has the old one open keeps it
+testReplace(t: ref T)
+{
+	volume(t);
+	put(t, "gap", "x");		# a free place before both, once removed
+	put(t, "prog", rep("a", 1500));
+	put(t, "prog.new", rep("b", 2000));
+	at := "/tmp/dossrv_test.at";
+	sys->create(at, Sys->OWRITE, 8r666);
+	if(sys->bind(MNT+"/prog", at, Sys->MREPL) < 0)
+		t.fatal(sys->sprint("bind: %r"));
+	(nil, was) := sys->stat(MNT+"/prog");
+	fd := sys->open(MNT+"/prog", Sys->OREAD);
+	fd2 := sys->open(MNT+"/prog", Sys->ORDWR);
+	sys->remove(MNT+"/gap");
+	t.asserteq(rename("prog.new", "prog"), 0, sys->sprint("rename over a file: %r"));
+	t.assertseq(get("prog"), rep("b", 2000), "the new one, by its name");
+	bfd := sys->open(at, Sys->OREAD);
+	t.assert(bfd != nil && read(bfd) == rep("b", 2000), "and by a bind made before");
+	(nil, d) := sys->stat(MNT+"/prog");
+	t.assert(d.qid.path == was.qid.path, "in the same place");
+	t.asserteq(sys->stat(MNT+"/prog.new").t0, -1, "its old name gone");
+	t.assertseq(read(fd), rep("a", 1500), "what was open is the old one");
+	t.asserteq(sys->pwrite(fd2, array of byte rep("c", 1000), 1000, big 1500), 1000, "and can be written");
+	t.assertseq(read(fd), rep("a", 1500)+rep("c", 1000), "by all who have it");
+	t.assertseq(get("prog"), rep("b", 2000), "and is not the new one");
+	t.asserteq(used(t), 4+5, "both have their clusters");
+	fd = nil;
+	t.asserteq(used(t), 4+5, "while one still has it");
+	fd2 = nil;
+	t.asserteq(used(t), 4, "then the old one's are free");
+	bfd = nil;
+
+	# over and over, with a reader each time, nothing is lost
+	for(i := 0; i < 50; i++){
+		n := 1 + i*37%3000;
+		put(t, "prog.new", rep("d", n));
+		fd = sys->open(MNT+"/prog", Sys->OREAD);
+		if(rename("prog.new", "prog") < 0)
+			t.fatal(sys->sprint("rename %d: %r", i));
+		if(get("prog") != rep("d", n))
+			t.fatal(sys->sprint("round %d: not what was put", i));
+		fd = nil;
+	}
+	t.asserteq(used(t), (1+49*37%3000+511)/512, "fifty times, no cluster lost");
+
+	# what is not replaced
+	put(t, "Other", "o");
+	t.asserteq(rename("prog", "other"), -1, "a name in another case refused");
+	t.assertseq(get("Other"), "o", "and as it was");
+	sys->create(MNT+"/dir", Sys->OREAD, Sys->DMDIR|8r777);
+	t.asserteq(rename("prog", "dir"), -1, "a directory refused");
+	t.asserteq(rename("dir", "prog"), -1, "a directory over a file refused");
+	ro := sys->nulldir;
+	ro.mode = 8r444;
+	sys->wstat(MNT+"/Other", ro);
+	t.asserteq(rename("prog", "Other"), -1, "a read-only file refused");
+	sys->unmount(nil, at);
+	sys->remove(at);
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -228,6 +306,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Case", testCase);
 	run("Open", testOpen);
 	run("RemoveOnClose", testRclose);
+	run("Replace", testReplace);
 
 	sys->unmount(nil, MNT);
 	sys->remove(IMG);

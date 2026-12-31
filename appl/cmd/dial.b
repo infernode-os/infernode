@@ -98,6 +98,10 @@ init(drawctxt: ref Draw->Context, argv: list of string)
 		sys->fprint(stderr(), "dial: cannot dial %s:: %r\n", addr);
 		raise "fail:errors";
 	}
+	# as mount(1) does: a far end gone without a word is found out, in
+	# the middle of the authentication too.  Not every network has it
+	if (c.cfd != nil)
+		sys->fprint(c.cfd, "keepalive");
 	user: string;
 	if (alg != nil) {
 		err: string;

@@ -413,6 +413,7 @@ rmcall(void)
 		unextend(f);
 	else
 		freeptrs(f, f->t);
+	R.PC = lr;
 	p = currun();
 	if(p->kill != nil){
 		/*
@@ -2780,7 +2781,12 @@ macmcal(void)
 	con((uvlong)rmcall, RTA);
 	BLR_REG(RTA);
 	LOADRREG();
-	mem(Ldw, O(REG, st), RREG, 30);
+	/*
+	 * back by the frame's lr, which rmcall left in R.PC: what X30 was,
+	 * but when the module was replaced while the built-in waited
+	 * (relink.c)
+	 */
+	mem(Ldw, O(REG, PC), RREG, 30);
 	mem(Ldw, O(REG, FP), RREG, RFP);
 	mem(Ldw, O(REG, MP), RREG, RMP);
 	RET_X30();

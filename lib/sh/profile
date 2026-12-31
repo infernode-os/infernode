@@ -84,9 +84,10 @@ fn ventisha1aside {
 }
 
 # ── The system tree (docs/UPDATES.md) ───────────────────────
-# /dis from the machine's own copy of the current release, on a machine
+# /dis and /lib from the machine's own copy of the current release, on a machine
 # that asked for updates; any other keeps the tree it shipped with.
-# Before anything is bound on /dis, and before anything that speaks to
+# Before anything is bound on /dis or /lib (the user's own files go over a
+# release's, not under), and before anything that speaks to
 # anyone is started: only /n's and the host's files are served by now.
 run /lib/sh/distboot start
 
@@ -594,6 +595,10 @@ if {ftest -f $userprofile} {run $userprofile}
 run /lib/sh/distboot done
 # Releases from here on, if the machine says from where and whose.
 run /lib/sh/distboot watch
+# The file that replaces modules under running programs opens to write
+# once (cons(3)): the watcher has it now, or it is opened and closed here,
+# and nothing started later can.  An open that is refused ends a script.
+if {ftest -e /dev/relink} {{rescue 'bad redir' {} {echo -n > /dev/relink}} >[2] /dev/null; status ''}
 
 # A board's desktop, started by its login shell (the console's, which
 # osinit runs) with this session's services, and once: another sh -l

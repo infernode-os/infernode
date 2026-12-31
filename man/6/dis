@@ -128,8 +128,11 @@ this section was within the data section.
 The dis file contains an exception handler section.
 .TP
 .BR  HASSIGS " (1<<7)"
-The dis file ends with a signature digest section, which follows the
-source path.
+A signature digest section follows the source path.
+.TP
+.BR  HASVARS " (1<<8)"
+The names and places of the module's variables and functions follow the
+digests.
 .RE
 .PP
 .IR Stack-extent ,
@@ -549,6 +552,41 @@ refuses a section whose count is not the number of link items and imports,
 or that is shorter than its count says.
 A loader that does not know the flag reads nothing past the handler section,
 and so loads the module as it would one without the section.
+.PP
+When
+.B HASVARS
+is set, the module's own variables and functions come next, for
+.IR relink (1)
+to tell what two versions of a module have in common:
+.IP
+.EX
+.ft I
+variable-section:
+	count variable ...
+variable:
+	name offset size digest
+function-section:
+	count function ...
+function:
+	name pc
+.ft R
+.EE
+.PP
+A
+.I name
+is UTF-8 ended by a zero byte, a function of an adt named
+.IR adt . function ;
+.IR count ,
+.IR offset ,
+.I size
+and
+.I pc
+are operands, the offset and size in bytes of the module's data.
+The
+.I digest
+is the first 16 bytes of the SHA-256 of a text that describes the
+variable's type.
+Loaders do not read this.
 .PP
 The digests make the type check between modules a check of the types.
 They do not make a module file safe to load: Dis has no verifier, and

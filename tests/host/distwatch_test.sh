@@ -42,16 +42,28 @@
 #     starting, and runs what it does (it ran the tree shipped); the first
 #     killed as it starts, the second starts in its place; the lock's key
 #     unreadable once is kept, a file that is no key replaced
+#  W  what a release costs: one that changes a file is had with some hundreds of
+#     reads of the store, not one for each block of it again and again (it was
+#     53000: over an hour from a store 80 ms away)
+#  H  a security release under a camera: a machine streams video to a client
+#     that checks every frame, its styx(2) with a flaw that ends the server
+#     of whoever's connection is attacked; the release that mends it is signed
+#     by one key, and nothing changes; by the other too, and the module is
+#     replaced in the servers that run (relink(1)), nobody doing anything: the
+#     same attack on one that was waiting since before breaks nothing, the
+#     stream has not stopped, and the audit log has what was replaced.
+#     G is H interpreted (-c0)
 # The parts run a few at once, each on ports and a directory of its own.
 # An emulator checks two whole trees as it starts, which took more than 40
 # seconds on a loaded CI machine: what waits for a start gives it 120.
 #
-# E, A, T, U, C, L, K, N or B runs that alone.  Skips (exit 77) with no emulator.
+# E, A, T, U, C, L, K, N, B, P, W, H or G runs that alone.  Skips (exit 77) with no emulator.
 #
 . "$(dirname "$0")/common.sh"
 [ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
 
 S=$ROOT/tmp/distwatch
+parts=$(sed -n 's/^\([a-z]*\)$/\1/p' "$ROOT/lib/dist/parts")
 pids=
 bad=0
 pass() { echo "PASS: $P: $1"; }
@@ -64,7 +76,7 @@ said() { grep -qE -- "$2" "$D/$1.out"; }
 count() { grep -cE -- "$2" "$D/$1.out"; }
 start() {	# name script args: an emulator of the test's, its pid in $pid
 	name=$1; shift
-	"$EMU" -c1 -r"$ROOT" /dis/sh.dis "$@" > "$D/$name.out" 2>&1 < /dev/null &
+	"$EMU" ${mode:--c1} -r"$ROOT" /dis/sh.dis "$@" > "$D/$name.out" 2>&1 < /dev/null &
 	pid=$!; pids="$pids $pid"
 }
 gone() { kill -9 "$1"; wait "$1" 2>/dev/null; }
@@ -120,9 +132,15 @@ E() {
 	if [ -r /proc/net/tcp ]; then
 		until_ 20 alive && pass "the connection is kept alive" || fail "the connection is kept alive"
 	fi
+	# a server that announces without end is given a look at a time, with a rest between
+	x=$(wc -l < "$D/reports")
+	tell flood 3000
+	sleep 3
+	x=$(($(wc -l < "$D/reports")-x))
+	[ $x -ge 1 ] && [ $x -le 9 ] && pass "3000 announcements in some ten seconds: a few looks" || fail "3000 announcements in some ten seconds: $x looks"
 	gone $one
-	refuses two 'release 3 has no lib/crypt/suite' "the first killed, the second takes over; a release without a piece of the core refused" publish 3
-	until_ 10 reported 'failed 3 running 2 .*release 3 has no lib/crypt/suite' && pass "the server is told, and why" || fail "the server is told, and why"
+	refuses two 'release 3 has no dis/lib/crypt/suite' "the first killed, the second takes over; a release without a piece of the core refused" publish 3
+	until_ 10 reported 'failed 3 running 2 .*release 3 has no dis/lib/crypt/suite' && pass "the server is told, and why" || fail "the server is told, and why"
 	tell archive 4; tell sign a 4
 	gone $srv
 	cp "$D/state/releases/a" "$D/a.log"
@@ -131,7 +149,7 @@ E() {
 }
 
 A() {
-	releases 1 2 4 5 6
+	releases 1 2 4 5 6 7
 	server a,z
 	machine st a
 	start one /tests/dist/watch.sh "#U*$D/st" 2
@@ -160,10 +178,13 @@ A() {
 	[ "$(count one '^runs release')" = 2 ] && pass "a release no signature covers" || fail "a release no signature covers"
 	refuses one 'release 5: its tree is not the list signed with it' "a tree that is not the list signed with it" publish 5
 	refuses one 'release 6: its tree is not the list signed with it' "or with no list" publish 6
+	refuses one 'release 7: its files are not those of the list' "or whose file is not what the list says" publish 7
+	cmp -s "$D/st/a/dis/ls.dis" "$ROOT/dis/ls.dis" && [ ! -e "$D/st/a/dis/ls.dis.new" ] && pass "the file as it was" || fail "the file as it was"
 	# a store without it: dialled again a little later, each time
 	echo "vac:$(printf '%096d' 7)" > "$D/state/score9"
 	tell sign a 9
-	refuses one 'vacfs|mount' "a release the store does not have" wake
+	refuses one 'no such score' "a release the store does not have" wake
+	until_ 10 reported 'retry 9 running 2 ' && ! reported 'failed 9 ' && pass "told as one that is tried again, not as failed" || fail "told as one that is tried again, not as failed"
 	until_ 20 again one 'release 9' 1 && pass "asked for again" || fail "asked for again"
 	# a store that refuses the block of a directory: a release without its
 	# files is not the one signed (they were taken for files it has not)
@@ -179,6 +200,7 @@ sys.exit(i < 0)
 PY
 		tell sign a 4
 		refuses one 'release 4: its tree cannot be read' "a store that refuses a directory of the release" wake
+		until_ 10 reported 'retry 4 running 2 .*cannot be read' && until_ 60 again one 'release 4: its tree cannot' 1 && pass "which is asked for again too" || fail "which is asked for again too"
 		python3 -I - "$D/state/data" "$D/data.true" <<'PY'
 import sys
 t = open(sys.argv[2], 'rb').read()
@@ -268,11 +290,18 @@ C() {
 	installed one 1 "a machine with a certificate"
 	until_ 10 reported '^alice ok 1 running 1$' && pass "installed, reported under its name" || fail "installed, reported under its name"
 	tell publish 3
-	until_ 40 reported '^alice failed 3 running 1 .*has no lib/crypt/suite' && pass "a failure too, and why" || fail "a failure too, and why"
+	until_ 40 reported '^alice failed 3 running 1 .*has no dis/lib/crypt/suite' && pass "a failure too, and why" || fail "a failure too, and why"
 	sleep 3
 	said two '^runs release' && fail "none: nothing had" || pass "none: nothing had"
 	said three '^runs release' && fail "another signer's: nothing had" || pass "another signer's: nothing had"
 	[ "$(count two 'mount failed')" = 1 ] && [ "$(count three 'authentication failed')" = 1 ] && pass "each said once" || fail "each said once"
+	# the store too: known by its score alone, the release was anybody's
+	with_timeout 30 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; bind -a '#I' /net; s=\`{cat $I/state/score1}; a=tcp!127.0.0.1!$((port+1))
+		fn try {if {dial \$2 \$3 \$a {mount {vacfs -a '#d/1' \$s} /mnt} >[2] /dev/null && ftest -f /mnt/dis/sh.dis} {echo \$1 had; unmount /mnt} {echo \$1 refused}}
+		try alice -k $I/keys/alice; try mallory -k $I/keys/mallory; echo halt > /dev/sysctl" < /dev/null > "$D/store.out" 2>&1
+	grep -q '^alice had' "$D/store.out" && grep -q '^mallory refused' "$D/store.out" && pass "the store: a certified machine is served, another signer's is not" || fail "the store: a certified machine is served, another signer's is not"
+	with_timeout 30 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; bind -a '#I' /net; mount {vacfs -a tcp!127.0.0.1!$((port+1)) \`{cat $I/state/score1}} /mnt; ftest -f /mnt/dis/sh.dis && echo had; echo ended; echo halt > /dev/sysctl" < /dev/null > "$D/bare.out" 2>&1
+	said bare '^had' && fail "nor one with no certificate" || pass "nor one with no certificate"
 	[ -s "$D/reports" ] && ! grep -qv '^alice ' "$D/reports" && ! said one hungup && pass "no other report" || fail "no other report"
 }
 
@@ -308,18 +337,18 @@ L() {
 	gone $one
 	until_ 40 said two '^signed by a' && pass "the first killed, the second takes over" || fail "the first killed, the second takes over"
 	gone $two
-	# every port taken: said
+	# every port taken: said, once each has been asked, ten seconds at a time, to boot and to watch
 	python3 -I "$ROOT/tests/host/distwatch/ports.py" all "$D/st/lock" & pids="$pids $!"
 	sleep 1
 	start three /tests/dist/watch.sh "#U*$D/st" 2
-	until_ 90 said three 'no loopback port to be had.* not watched' && pass "every port taken by other programs: said" || fail "every port taken by other programs: said"
+	until_ 200 said three 'no loopback port to be had.* not watched' && pass "every port taken by other programs: said" || fail "every port taken by other programs: said"
 }
 
 hash() { if command -v sha384sum > /dev/null; then sha384sum "$1"; else shasum -a 384 "$1"; fi | cut -d' ' -f1; }
 entry() { for k in "$@"; do printf ' %s=%s' "$k" "$(hash "$D/$k.pub")"; done; }
-# a look for every event so far, by the one machine there: one report for each, and for its connection
-looked() { tell wake; until_ 60 level; }
-level() { [ "$(wc -l < "$D/reports")" -gt "$(count server '^did (wake|swap|publish)')" ]; }
+# a look begun after all that was done so far, by the one machine there: the
+# first report after a wake may be of one that was under way, the second is not
+looked() { for i in 1 2; do x=$(wc -l < "$D/reports"); tell wake; until_ 60 newreport "$x" || return 1; done; }
 same() {	# set what: the machine st is at it still
 	looked || fail "$2: no look"
 	n=1; for f in "$D"/st/keys.*/set; do [ -s "$f" ] && n=$(basename "$(dirname "$f")" | sed 's/keys\.//'); done
@@ -449,33 +478,124 @@ B() {
 	[ "$(wc -c < "$D/st/lock")" -gt 100 ] && [ "$(grep -c '^lock <>$' "$D/key.out")" = 2 ] && pass "a file that is no key: another made" || fail "a file that is no key: another made"
 }
 
+# paused: what is published is held back, the machine goes on, and it is had once
+# they are resumed and the watcher told to look, as wm/settings does
+P() {
+	releases 1 2
+	server a
+	machine st a
+	cat > "$D/look.sh" <<'M'
+load std
+d=$1	# a {} in the background has arguments of its own
+{while {} {
+	if {ftest -e $d/looknow} {rm $d/looknow; sh /lib/sh/dist $d status; echo junk; {pctl forkns; mount -A '#sdistwatch/fs' /mnt; echo junk > /mnt/ctl}; sh /lib/sh/dist $d resume}
+	if {ftest -e $d/pausenow} {rm $d/pausenow; sh /lib/sh/dist $d pause; echo paused, status '<'^$"status^'>'}
+	sleep 1
+}} &
+run /tests/dist/watch.sh $1 2
+M
+	start one "$I/look.sh" "#U*$D/st"
+	tell publish 1
+	installed one 1 "a release, not paused"
+	touch "$D/st/pausenow"; until_ 10 said one "^paused, status <>" && [ -e "$D/st/paused" ] && pass "paused, by dist" || fail "paused, by dist"
+	tell publish 2
+	until_ 20 said one 'release 2 is held back: updates are paused' && pass "paused: the next is held back, saying so" || fail "paused: the next is held back, saying so"
+	until_ 10 reported 'paused 2 running 1 ' && pass "and the server told" || fail "and the server told"
+	sleep 3
+	said one '^runs release2' && fail "what ran goes on" || pass "what ran goes on"
+	touch "$D/st/looknow"
+	until_ 20 said one '^said .*held back' && said one '^watcher connected$' && pass "status has the watcher's word: connected, and what it last said" || fail "status has the watcher's word: connected, and what it last said"
+	installed one 2 "resumed and told to look: had, nothing being published"
+	said one 'look is all there is' && pass "nothing else taken" || fail "nothing else taken"
+}
+
+W() {
+	command -v python3 > /dev/null || { echo "SKIP: $P: no python3"; return; }
+	releases 1 2
+	server a
+	python3 -I "$ROOT/tests/host/venti/count.py" $((port+4)) $((port+1)) > "$D/count.out" 2>&1 & pids="$pids $!"
+	machine st a
+	echo "tcp!127.0.0.1!$port tcp!127.0.0.1!$((port+4))" > "$D/st/from"
+	start one /tests/dist/watch.sh "#U*$D/st" 2
+	for r in 1 2; do
+		tell publish $r
+		installed one $r "release $r"
+	done
+	until_ 60 sh -c "[ \"\$(grep -c '^read ' '$D/count.out')\" = 2 ]"
+	awk '$1 == "read" {n++; if($2 < 20 || $2 > 1000) bad = 1} END {exit bad || n != 2}' "$D/count.out" && pass "each with a few hundred reads" || fail "reads of the store: $(tr '\n' ' ' < "$D/count.out")"
+}
+
+H() {
+	command -v python3 > /dev/null || { echo "SKIP: $P: no python3"; return; }
+	LIMBO=$(ls "$ROOT"/*/*/bin/limbo 2>/dev/null | head -1)
+	[ -x "$LIMBO" ] || { echo "SKIP: $P: no native limbo"; return; }
+	m=${mode:--c1}
+	sed 's/if(count < 0 || count > len f-O)/if(count > len f-O)/' "$ROOT/appl/lib/styx.b" > "$D/styx.b"
+	cmp -s "$D/styx.b" "$ROOT/appl/lib/styx.b" && fail "styx.b has no such check to take out"
+	mkdir "$D/rel1"
+	for d in $parts; do [ $d = dis ] || ln -s "$S/rel1/$d" "$D/rel1/$d"; done
+	cp -r "$S/rel1/dis" "$D/rel1/dis"
+	(cd "$D" && "$LIMBO" -I"$ROOT/module" -o rel1/dis/lib/styx.dis styx.b) || fail "the flawed styx does not compile"
+	h=$(python3 -I -c 'import hashlib,sys; print(hashlib.sha384(open(sys.argv[1],"rb").read()).hexdigest())' "$D/rel1/dis/lib/styx.dis")
+	sed "s,^[0-9a-f]*\(.*\./dis/lib/styx\.dis\)\$,$h\1," "$S/rel1/list" | sed '/^whole$/d' | LC_ALL=C sort > "$D/rel1/list"; echo whole >> "$D/rel1/list"
+	releases 2
+	server a,b
+	machine st "a b"
+	: > "$D/st/audit"
+	# -w 5: a vid9p for each client, each keeping a minute of frames, filled the heap when the machine was slow
+	start one /tests/dist/watch.sh "#U*$D/st" 2 '' "load std; ndb/cs; listen -A tcp!127.0.0.1!$((port+5)) {vid9p -w 5 -r $I/clip.y4m}"
+	tell publish 1
+	installed one 1 "a release with a flaw in it"
+	python3 -I "$ROOT/tests/host/relink/stream.py" "$ROOT" ${m#-c} "$I" $((port+5)) "$D/one.out" > "$D/stream.log" 2>&1 & stream=$!
+	until_ 60 test -e "$D/ready" || fail "the stream did not start: $(tail -3 "$D/stream.log")"
+	tell archive 2
+	x=$(count one 'has not signed'); y=$(count one 'styx.dis: replaced')
+	tell sign a 2; tell wake
+	until_ 60 again one 'has not signed' "$x" && [ "$(count one 'styx.dis: replaced')" = "$y" ] && pass "signed by one of the two keys: nothing replaced" || fail "signed by one of the two keys: nothing replaced"
+	tell sign b 2; tell wake
+	installed one 2 "signed by both: installed"
+	until_ 60 again one 'styx.dis: replaced' "$y" && pass "and put in place of the one that runs" || fail "and put in place of the one that runs"
+	touch "$D/patched"
+	wait $stream || bad=1
+	grep -E '^(PASS|FAIL)' "$D/stream.log" | sed "s/: -c.: /: $P: /"
+	grep -qE '^(PASS|FAIL)' "$D/stream.log" || fail "the stream: $(tail -5 "$D/stream.log")"
+	[ "$(grep -c 'dist patched [0-9a-f]* release=2 /dis/lib/styx.dis: replaced' "$D/st/audit")" = 1 ] && pass "and the audit log has what was replaced" || fail "and the audit log has what was replaced"
+	grep -hE '^distwatch: .*modules replaced|^old ' "$D/one.out" | sed 's/^/  /'
+}
+G() { mode=-c0; H; }
+
 if [ -n "$PART" ]; then
 	P=$PART; D=$S/$P; I=/tmp/distwatch/$P
 	mkdir -p "$D"
 	trap 'kill -9 $pids 2>/dev/null' EXIT
 	trap 'exit 1' TERM INT HUP
-	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; B) port=17290;; esac
+	case $P in E) port=17230;; A) port=17240;; T) port=17250;; N) port=17260;; U) port=17263;; C) port=17266;; L) port=17270;; K) port=17280;; B) port=17290;; W) port=17300;; P) port=17310;; H) port=17320;; G) port=17340;; esac
 	$P
 	exit $bad
 fi
 
-rm -rf "$S"; mkdir -p "$S"
+rm -rf "$S"; mkdir -p "$S" "$ROOT/mnt/audit"	# a fresh clone has no such mount point
+links() { for d in $parts; do ln -s ../rel2/$d "$S/rel$1/$d"; done; }
 for r in 1 2 3 4; do
-	mkdir "$S/rel$r"; cp -r "$ROOT/dis" "$S/rel$r/dis"
+	mkdir -p "$S/rel$r/mnt/dist"; : > "$S/rel$r/mnt/dist/.gitkeep"
+	for d in $parts; do [ $d = mnt ] || cp -r "$ROOT/$d" "$S/rel$r/$d"; done
 	rm -f "$S/rel$r/dis/xenith/render/.gitkeep"
 	echo "release$r" > "$S/rel$r/dis/distmark"
 done
 rm "$S/rel3/dis/lib/crypt/suite/aes-256-gcm-sha384.dis"
 mkdir "$S/rel4/dis/only4"; echo here > "$S/rel4/dis/only4/only4.in"
-with_timeout 120 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; for r in 1 2 3 4 {sh /lib/sh/dist /tmp/distwatch list /tmp/distwatch/rel\$r/dis > /tmp/distwatch/rel\$r/list}; echo halt > /dev/sysctl" < /dev/null > /dev/null 2>&1
+with_timeout 120 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; for r in 1 2 3 4 {sh /lib/sh/dist /tmp/distwatch list /tmp/distwatch/rel\$r $(echo $parts) > /tmp/distwatch/rel\$r/list}; echo halt > /dev/sysctl" < /dev/null > /dev/null 2>&1
 # release 2 with the list of a tree that has a file more, as a store that
 # leaves one out and says nothing would show it; and with no list
-mkdir "$S/rel5" "$S/rel6"; ln -s ../rel2/dis "$S/rel5/dis"; ln -s ../rel2/dis "$S/rel6/dis"
-sed 's,\./ls\.dis$,&x,' "$S/rel2/list" > "$S/rel5/list"; : > "$S/rel6/list"
+mkdir "$S/rel5" "$S/rel6"; for r in 5 6; do links $r; done
+sed 's,\./dis/ls\.dis$,&x,' "$S/rel2/list" > "$S/rel5/list"; : > "$S/rel6/list"
+# and with the list of a tree whose ls is another file
+mkdir "$S/rel7"; links 7
+h=$(printf '%096d' 0); sed "s,^[0-9a-f]*\(.*\./dis/ls\.dis\)\$,$h\1," "$S/rel2/list" | LC_ALL=C sort | sed '/^whole$/d' > "$S/rel7/list"; echo whole >> "$S/rel7/list"
 rc=0
 trap 'kill $jobs 2>/dev/null; exit 1' TERM INT HUP
 # a few at a time: each is several emulators
-for batch in "${1:-E A T}" "U C L K N B"; do
+for batch in "${1:-E A T}" "U C L W" "K N B P" "H G"; do
 	for p in $batch; do
 		PART=$p with_timeout 400 sh "$0" > "$S/$p.log" 2>&1 &
 		eval "job$p=$!"; jobs="$jobs $!"

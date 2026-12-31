@@ -827,6 +827,12 @@ rremove(t: ref Tmsg.Remove): ref Rmsg
 	if(f == nil)
 		return e(Enofid);
 
+	if(f.old != nil){	# gone already: another file has its name
+		xfile(t.fid, Clunk);
+		sync();
+		return e(Eio);
+	}
+
 	if(!f.ptr.addr) {
 		if(debug)
 			chat("root...");
@@ -1049,13 +1055,28 @@ fixname(dir: ref Sys->Dir)
 		dir.name = badentname(dir.qid.path);
 }
 
+# the file of exactly this name in f, other than own, if it may be replaced; its sector held
+replaced(f: ref Xfile, name: string, own: ref Dosptr): ref Dosptr
+{
+	(r, dp) := searchdir(f, name, 0, 1, own);
+	if(r < 0)
+		return nil;
+	tf := ref *f;
+	tf.ptr = dp;
+	dir := dostat(tf);
+	if(dir.name == name && (dir.mode & (Sys->DMDIR|8r222)) == 8r222)
+		return dp;
+	putfileptr(dp);
+	return nil;
+}
+
 rwstat(t: ref Tmsg.Wstat): ref Rmsg
 {
 	f := xfile(t.fid, Asis);
 	if(f == nil)
 		return e(Enofid);
 
-	if(getfile(f) < 0)
+	if(f.old != nil || getfile(f) < 0)
 		return e(Eio);
 
 	dp := f.ptr;
@@ -1191,51 +1212,75 @@ rwstat(t: ref Tmsg.Wstat): ref Rmsg
 		pdp := ref Dosptr(dp.paddr, dp.poffset, 0, 0, 0, 0, nil, nil, parp, nil, 0);
 		pf.ptr = pdp;
 		#
-		# The short alias must be unique in the PARENT: pf.
-		# Searching f -- the file itself -- walked the file's
-		# data as if it were a directory, and on a fid whose
-		# sector had just been released that was a panic in
-		# fileclust before a single byte was renamed.
+		# A name that a file here has already is that file replaced, as
+		# a Unix host has it (mv(1)); stat(5) would have it an error, and
+		# a directory, a read-only file or a name in another case is.
 		#
-		(sname, need) := newname(pf, wdir.name, dp);
-		if(sname == nil){
-			putsect(parp);
-			return e(Enamelen);
-		}
-		islong := need > 1;
-		#
-		# Room for the new name BEFORE the old entry goes. A rename
-		# that cannot complete has to leave the file where it was;
-		# removing first and discovering the directory was full
-		# second is how a file on the card vanished. The file itself
-		# does not stand in its own way: a name may change its case.
-		#
-		(r0, nil) := searchdir(pf, wdir.name, need, 1, dp);
-		if(r0 < 0){
-			putsect(parp);
-			return e(searcherr(r0));
-		}
+		tdp := replaced(pf, wdir.name, dp);
+		if(tdp != nil && (int attr & DDIR) == 0){
+			entry := array[DOSDIRSIZE] of byte;
+			if(getfile(f) < 0){
+				putfileptr(tdp);
+				putsect(parp);
+				return e(Eio);
+			}
+			entry[0:] = dp.p.iobuf[dp.offset:dp.offset+DOSDIRSIZE];
+			rmentry(f.xf, dp);
+			putfile(f);
+			# the old name first: cut between, the clusters are lost and no file shares them
+			sync();
+			dp = tdp;
+			replace(f.xf, dp, entry);
+		}else{
+			if(tdp != nil)
+				putfileptr(tdp);
+			#
+			# The short alias must be unique in the PARENT: pf.
+			# Searching f -- the file itself -- walked the file's
+			# data as if it were a directory, and on a fid whose
+			# sector had just been released that was a panic in
+			# fileclust before a single byte was renamed.
+			#
+			(sname, need) := newname(pf, wdir.name, dp);
+			if(sname == nil){
+				putsect(parp);
+				return e(Enamelen);
+			}
+			islong := need > 1;
+			#
+			# Room for the new name BEFORE the old entry goes. A rename
+			# that cannot complete has to leave the file where it was;
+			# removing first and discovering the directory was full
+			# second is how a file on the card vanished. The file itself
+			# does not stand in its own way: a name may change its case.
+			#
+			(r0, nil) := searchdir(pf, wdir.name, need, 1, dp);
+			if(r0 < 0){
+				putsect(parp);
+				return e(searcherr(r0));
+			}
 
-		if(getfile(f) < 0){
-			putsect(parp);
-			return e(Eio);
-		}
-		rmentry(f.xf, dp);
-		putfile(f);
+			if(getfile(f) < 0){
+				putsect(parp);
+				return e(Eio);
+			}
+			rmentry(f.xf, dp);
+			putfile(f);
 
-		#
-		# search for dir entry again, since we may be able to use the old slot,
-		# and we need the sectors the new one's entries are in.
-		#
-		r := 0;
-		(r, dp) = searchdir(pf, wdir.name, need, 1, nil);
-		if(r < 0){
-			putsect(parp);
-			return e(Ephase);
-		}
-		if((r = mkdentry(pf.xf, dp, wdir.name, sname, islong, attr, start, length)) != 0){
-			putsect(parp);
-			return e(r);
+			#
+			# search for dir entry again, since we may be able to use the old slot,
+			# and we need the sectors the new one's entries are in.
+			#
+			r := 0;
+			(r, dp) = searchdir(pf, wdir.name, need, 1, nil);
+			if(r < 0){
+				putsect(parp);
+				return e(Ephase);
+			}
+			if((r = mkdentry(pf.xf, dp, wdir.name, sname, islong, attr, start, length)) != 0){
+				putsect(parp);
+				return e(r);
+			}
 		}
 		putsect(parp);
 
@@ -1614,6 +1659,12 @@ getfile(f: ref Xfile): int
 	dp := f.ptr;
 	if(dp.p!=nil)
 		panic("getfile");
+	if(f.old != nil){
+		f.old.t.refn++;
+		dp.p = f.old;
+		dp.d = nil;
+		return 0;
+	}
 	if(dp.addr < 0)	# removed, by another fid
 		return -1;
 	p := getsect(f.xf, dp.addr);
@@ -3385,6 +3436,7 @@ Xfile: adt {
 	qid: Sys->Qid;
 	xf: ref Xfs;
 	ptr: ref Dosptr;
+	old: ref Iosect;	# open as another file was put in its place: its entry, at 0 (replace)
 };
 
 Iosect: adt
@@ -3464,7 +3516,7 @@ iotrackinit(sectors: int)
 	freelist = nil;
 
 	for(i := 0;i < FIDMOD; i++)
-		xfiles[i] = ref Xfile(nil,0,0,0,Sys->Qid(big 0,0,0),nil,nil);
+		xfiles[i] = ref Xfile(nil,0,0,0,Sys->Qid(big 0,0,0),nil,nil,nil);
 
 	for(i = 0; i <= HIOB; i++)
 		hiob[i] = ref Iotrack;
@@ -4060,6 +4112,8 @@ xfile(fid, flag: int): ref Xfile
 
 clean(f: ref Xfile): ref Xfile
 {
+	if(f.old != nil)
+		dropold(f);
 	f.ptr = nil;
 	if(f.xf != nil) {
 		refxfs(f.xf, -1);
@@ -4092,6 +4146,52 @@ dosptrreloc(f: ref Xfile, dp: ref Dosptr, addr: int, offset: int)
 				(xdp.paddr, xdp.poffset) = (dp.addr, dp.offset);
 		}
 	}
+}
+
+#
+# The file whose entry is dp, its sector held, is now the one that entry
+# is of (the 32 bytes at an entry, a copy), in one write of dp's sector.
+# The entry keeps its place, so whoever has the name bound has the new
+# file; whoever has the old one open keeps that, on an entry in memory
+# alone, and its clusters are free when the last of them has done.
+#
+replace(xf: ref Xfs, dp: ref Dosptr, entry: array of byte)
+{
+	old := ref Iosect(nil, 0, ref Iotrack(0, xf, -1, nil, nil, nil, nil, 0, nil), array[DOSDIRSIZE] of byte);
+	old.iobuf[0:] = dp.p.iobuf[dp.offset:dp.offset+DOSDIRSIZE];
+	dp.p.iobuf[dp.offset+11:] = entry[11:DOSDIRSIZE];	# all but the name
+	dp.p.t.flags |= BMOD;
+	sync();	# before its clusters are another's
+	kept := 0;
+	for(i := 0; i < FIDMOD; i++)
+		for(p := xfiles[i]; p != nil; p = p.next){
+			if(p.xf != xf || p.ptr == nil || p.ptr.addr != dp.addr || p.ptr.offset != dp.offset)
+				continue;
+			if(p.flags & Omodes){
+				p.old = old;
+				p.ptr = ref *p.ptr;
+				p.ptr.addr = -2;	# nowhere
+				p.ptr.offset = 0;
+				p.ptr.prevs = p.ptr.nexts = nil;
+				kept = 1;
+			}else
+				p.ptr.iclust = p.ptr.clust = 0;
+		}
+	if(!kept)
+		freechain(xf, getstart(xf, Dosdir.arr2Dd(old.iobuf)));
+}
+
+# f has done with the file it had open when that was replaced
+dropold(f: ref Xfile)
+{
+	old := f.old;
+	f.old = nil;
+	for(i := 0; i < FIDMOD; i++)
+		for(p := xfiles[i]; p != nil; p = p.next)
+			if(p.old == old)
+				return;
+	if(f.xf != nil && f.xf.dev != nil)
+		freechain(f.xf, getstart(f.xf, Dosdir.arr2Dd(old.iobuf)));
 }
 
 #

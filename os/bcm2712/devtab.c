@@ -48,6 +48,7 @@ extern Dev benchdevtab;
 extern Dev vmdevtab;
 extern Dev drawdevtab;
 extern Dev srvdevtab;
+extern Dev dupdevtab;
 extern Dev ssldevtab;
 extern Dev archdevtab;
 extern Dev camdevtab;
@@ -78,6 +79,7 @@ Dev*	devtab[] =
 	&vmdevtab,		/* 'X' -- #X, the Dis VMs, one a core (#944) */
 	&drawdevtab,		/* 'i' -- #i, the draw device */
 	&srvdevtab,		/* 's' -- #s, names a Limbo program serves */
+	&dupdevtab,		/* 'd' -- #d, a process's open files by number */
 	&ssldevtab,		/* 'D' -- #D, SSL/TLS record layer; secstore's transport */
 	&archdevtab,		/* 'P' -- #P, the firmware's temperature and throttling flags (os/bcm/devarch.c) */
 	&camdevtab,		/* 'V' -- #V, the camera receiver */

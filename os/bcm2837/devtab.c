@@ -37,6 +37,7 @@ extern Dev bootdevtab;
 extern Dev benchdevtab;
 extern Dev drawdevtab;
 extern Dev srvdevtab;
+extern Dev dupdevtab;
 extern Dev vmdevtab;
 extern Dev etherdevtab;
 extern Dev ssldevtab;
@@ -65,6 +66,7 @@ Dev*	devtab[] =
 	&benchdevtab,		/* 'x' -- #x, microsecond timing for benchmarks */
 	&drawdevtab,		/* 'i' -- #i, the draw device */
 	&srvdevtab,		/* 's' -- #s, names a Limbo program serves */
+	&dupdevtab,		/* 'd' -- #d, a process's open files by number */
 	&vmdevtab,		/* 'X' -- #X, the Dis VMs, one a core (#944) */
 	&etherdevtab,		/* 'l' -- #l, the kernel Ethernet data path */
 	&ssldevtab,		/* 'D' -- #D, SSL/TLS record layer; secstore's transport */

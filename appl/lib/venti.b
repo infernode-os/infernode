@@ -29,6 +29,56 @@ init()
 	kr = load Keyring Keyring->PATH;
 }
 
+# A server that keeps its connection and says nothing is waited for for ever,
+# by whoever asked it.  With a limit it has ms for the whole of an answer, or up
+# to a half more, and then its connection is hung up, which ends the read here.
+# The limit is on a call and not on all there is to fetch: a slow link takes as
+# long as it needs.  It is the session's and not this module's: a program and
+# the vac(2) it reads through each have an instance of this module, with globals
+# of its own.  The watcher waits on the channel while nothing is asked.
+watcher(w: ref Watch, ctl: ref Sys->FD, ms: int)
+{
+	for(;;){
+		<-w.calls;
+		n := w.ncall;
+		for(t := 0; w.busy; t++){
+			if(n != w.ncall){
+				n = w.ncall;
+				t = 0;
+			}
+			if(t > 4){
+				w.late = sprint("venti: no answer in %d seconds", ms/1000);
+				sys->fprint(ctl, "hangup");
+				return;
+			}
+			sys->sleep(ms/4);
+		}
+	}
+}
+
+begin(w: ref Watch)
+{
+	if(w == nil)
+		return;
+	w.ncall++;
+	w.busy = 1;
+	alt {
+	w.calls <-= 1 =>
+		;
+	* =>
+		;
+	}
+}
+
+# the call is over: why it failed, if it was for want of an answer
+end(w: ref Watch): string
+{
+	if(w == nil)
+		return nil;
+	w.busy = 0;
+	return w.late;
+}
+
 # A block's score: what its address must be.  The reader computes it
 # from the bytes it was given, and takes the block only if it is the
 # score it asked for: the server, whoever it is, is trusted to keep
@@ -320,6 +370,16 @@ Vmsg.text(gm: self ref Vmsg): string
 
 Session.new(fd: ref Sys->FD): ref Session
 {
+	return Session.newlimit(fd, nil, 0);
+}
+
+Session.newlimit(fd, ctl: ref Sys->FD, ms: int): ref Session
+{
+	w: ref Watch;
+	if(ctl != nil){
+		w = ref Watch(chan[1] of int, 0, 0, nil);
+		spawn watcher(w, ctl, ms);
+	}
 	s := "venti-";
 	for(i := 0; i < len versions; i++){
 		if(i != 0)
@@ -328,18 +388,23 @@ Session.new(fd: ref Sys->FD): ref Session
 	}
 	s += "-libventi\n";
 	d := array of byte s;
-	if(sys->write(fd, d, len d) != len d)
+	begin(w);
+	version: string;
+	if(sys->write(fd, d, len d) == len d)
+		version = readversion(fd, "venti-", versions);
+	late := end(w);
+	if(version == nil){
+		if(late != nil)
+			sys->werrstr(late);
 		return nil;
-	version := readversion(fd, "venti-", versions);
-	if(version == nil)
-		return nil;
-	session := ref Session(fd, version);
+	}
+	session := ref Session(fd, version, w);
 	(r, e) := session.rpc(ref Vmsg.Thello(1, 0, version, nil, 0, nil, nil));
 	if(r == nil){
 		sys->werrstr("hello failed: " + e);
 		return nil;
 	}
-	return ref Session(fd, version);
+	return session;
 }
 
 Session.read(s: self ref Session, score: Score, etype: int, maxn: int): array of byte
@@ -397,9 +462,16 @@ Session.sync(s: self ref Session): int
 Session.rpc(s: self ref Session, m: ref Vmsg): (ref Vmsg, string)
 {
 	d := m.pack();
-	if(sys->write(s.fd, d, len d) != len d)
-		return (nil, "write failed");
-	(grm, err) := Vmsg.read(s.fd);
+	if(s.watch != nil && s.watch.late != nil)
+		return (nil, s.watch.late);
+	begin(s.watch);
+	grm: ref Vmsg;
+	err := "write failed";
+	if(sys->write(s.fd, d, len d) == len d)
+		(grm, err) = Vmsg.read(s.fd);
+	late := end(s.watch);
+	if(grm == nil && late != nil)
+		err = late;
 	if(grm == nil)
 		return (nil, err);
 	if(grm.tid != m.tid)
@@ -578,9 +650,9 @@ gbytes(a: array of byte, o: int): (array of byte, int)
 	if(o < 0 || o+1 > len a)
 		return (nil, -1);
 	n := int a[o];
-	if(1+n > len a)
-		return (nil, -1);
 	no := o+1+n;
+	if(no > len a)
+		return (nil, -1);
 	return (a[o+1:no], no);
 }
 

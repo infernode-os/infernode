@@ -74,9 +74,11 @@ mount -c -k /tmp/regh/keys/bob tcp!127.0.0.1!\$port /tmp/regh/x
 sh -c 'echo -n ''addr 6.6.6.6'' > ''/tmp/regh/x/tcp!mounter!1''' >[2] /dev/null
 echo R exported \`{cat /tmp/regh/m/index >[2=1]} >> \$out
 # regquery's answer longer than one read, of characters of two bytes
-mount -A -c {ndb/registry} /mnt/registry
-for i in \`{seq 1 60} {echo s\$i where '$E' persist 1 > /mnt/registry/new}
-ndb/regquery persist 1 > /tmp/regh/long
+# (mounted on a directory of the test's: a fresh tree has no /mnt/registry)
+mkdir -p /tmp/regh/r
+mount -A -c {ndb/registry} /tmp/regh/r
+for i in \`{seq 1 60} {echo s\$i where '$E' persist 1 > /tmp/regh/r/new}
+ndb/regquery -m /tmp/regh/r persist 1 > /tmp/regh/long
 echo R long \`{grep '$E' /tmp/regh/long | wc -l} >> \$out
 echo R done >> \$out
 echo halt > /dev/sysctl

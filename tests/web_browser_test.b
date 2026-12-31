@@ -1658,8 +1658,10 @@ result(t: ref T, name: string, ms: int): (string, int)
 	for(t0 := sys->millisec(); sys->millisec() - t0 < ms; ) {
 		if((n := nprocs()) > most)
 			most = n;
+		# (the title is the last page's until this one is shown)
+		here := chomp(rd("url")) == DIR + name;
 		title := chomp(rd("title"));
-		if(prefix(title, "R "))
+		if(here && prefix(title, "R "))
 			return (title, most);
 		sys->sleep(20);
 	}

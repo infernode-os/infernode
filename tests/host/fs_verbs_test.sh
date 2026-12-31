@@ -77,7 +77,7 @@ check $? "print, ls, size and bundle fail when they cannot write" "$out"
 
 if [ "$(id -u)" != 0 ]; then
 	chmod 0 "$D/t/sub/f2"
-	run 'st fs bundle t > /dev/null'
+	run "st sh -c 'fs bundle t > /dev/null'"
 	echo "$out" | grep -q '^failed$'; check $? "a file that cannot be read is a failure" "$out"
 	chmod 644 "$D/t/sub/f2"
 fi

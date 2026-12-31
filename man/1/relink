@@ -82,7 +82,17 @@ it prints each request and opens nothing.
 .IR dist (8)
 .SH BUGS
 A call that is waiting inside a function the new version changed
-finishes in the old version; a program whose own main module changed is
+finishes in the old version, and what it sets from then on is the old
+version's: one in the middle of a changed
+.B init
+leaves the new with only what had been set by then.
+.PP
+A module that the replaced one has loaded and keeps in an array, a list
+or an adt, not in a variable of its own, still calls by the old version's
+list of what it imports. If the new version's list is not the same, a call
+through it is an error, or is of another function.
+.PP
+A program whose own main module changed is
 restarted to have the new one.
 On the native kernel only the Dis VM that
 .I relink

@@ -423,8 +423,9 @@ A first line that ends in
 with nothing after it, only asks how many there are of each.
 Nothing is changed unless all of it can be; the error
 .B busy
-means a call into the module is half made, and the write can be made
-again.
+means a call into the module is half made, or is part way through a
+load, or something is part way through being freed; it is over in a
+moment, and the write can be made again.
 Reading the file gives what the last request did.
 The file changes the code of every program, those whose memory is
 private too, so it is opened for writing once in the life of the system,

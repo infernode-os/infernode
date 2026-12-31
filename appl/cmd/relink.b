@@ -275,6 +275,33 @@ inst(m: ref Mv, i: ref Dis->Inst): string
 	return s;
 }
 
+# what the code from pc to end catches, and where it goes for it: no
+# instruction says so
+handlers(m: ref Mv, pc, end: int): string
+{
+	s := "";
+	for(i := 0; i < len m.mod.handlers; i++){
+		h := m.mod.handlers[i];
+		if(h.pc1 < pc || h.pc1 >= end)
+			continue;
+		s += sys->sprint("%d-%d %d %d", h.pc1-pc, h.pc2-pc, h.eoff, h.ne);
+		if(h.t != nil){
+			s += " " + string h.t.size;
+			for(j := 0; j < len h.t.map; j++)
+				s += sys->sprint(".%2.2x", int h.t.map[j]);
+		}
+		for(j := 0; j < len h.etab; j++){
+			e := h.etab[j];
+			at := "none";
+			if(e.pc >= 0)
+				at = string (e.pc-pc);
+			s += sys->sprint(" %q:%s", e.s, at);
+		}
+		s += "\n";
+	}
+	return s;
+}
+
 # the functions that are the same in both
 code(o, n: ref Mv): string
 {
@@ -298,7 +325,7 @@ code(o, n: ref Mv): string
 			if((a.op == IMFRAME || a.op == IMCALL || a.op == IMSPAWN) && (a.addr&Dis->ARM) == Dis->AXIMM && !linked(o, n, a.mid, b.mid))
 				break;
 		}
-		if(p == k)
+		if(p == k && handlers(o, f.pc, o.ends[i]) == handlers(n, g.pc, n.ends[j]))
 			r += sys->sprint("c %d %d %d\n", f.pc, g.pc, k);
 	}
 	return r;

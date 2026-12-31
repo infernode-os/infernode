@@ -483,6 +483,18 @@ struct Carry
 	int	code;	/* o, w and n are instructions: the same in both */
 };
 
+/* what a relink under way holds, for relinkfail if it raises */
+typedef struct Relinking Relinking;
+struct Relinking
+{
+	Carry*	carry;
+	Module*	nm;
+	Module*	om;
+	struct Old*	old;
+	int	nold;
+	struct Seg*	seg;
+};
+
 struct Import
 {
 	int	sig;
@@ -650,7 +662,8 @@ extern	void		killcomm(Progq **p);
 extern	int		killprog(Prog*, char*);
 extern	int		killgrp(Prog*, char*, int);
 extern	int		killgrptree(Prog*, char*, int);
-extern	char*		relink(char*, char*, int);
+extern	char*		relink(Relinking*, char*, char*, int);
+extern	void		relinkfail(Relinking*);
 extern	Modlink*	linkmod(Module*, Import*, int);
 extern	Modlink*	mklinkmod(Module*, int);
 extern	Module*		load(char*);
@@ -674,6 +687,7 @@ extern	Module*		newmod(char*);
 extern	Module*		newdyncode(int, char*, Dir*);
 extern	void		newdyndata(Modlink*);
 extern	void	newgrp(Prog*);
+extern	void*		arraycpy(Array*);
 extern	void		newmp(void*, void*, Type*);
 extern	Prog*		newprog(Prog*, Modlink*);
 extern	void		newstack(Prog*);

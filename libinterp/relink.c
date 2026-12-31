@@ -25,8 +25,9 @@
  * new file has it.
  *
  * Nothing is changed unless all can be; "busy" is when a call into the
- * module is half made, its frame there and the call not, and is over in
- * a time slice.  The VM is held throughout.
+ * module is half made, its frame there and the call not, or is part way
+ * through an instruction that lets the VM go (a load), or something is
+ * part way through being destroyed; each is over in a moment.  The VM is held throughout.
  *
  * The list is made for one old file and one new, and says so by their
  * hashes: what is replaced is every module loaded from that old file,
@@ -333,6 +334,18 @@ within(void *p, uchar *mp, Module *m)
 }
 
 /*
+ * whether p is in m's code: a constant is in the instruction that has
+ * it, interpreted, or by it, compiled, and an operand is its address
+ */
+static int
+incode(void *p, Module *m)
+{
+	if(m->compiled)
+		return (uchar*)p >= (uchar*)m->prog && (uchar*)p < (uchar*)m->prog+m->jitsize;
+	return (uchar*)p >= (uchar*)m->prog && (uchar*)p < (uchar*)(m->prog+m->nprog);
+}
+
+/*
  * whether s's frames can go on in the new; with nmp, they do
  */
 static int
@@ -362,8 +375,7 @@ moveseg(Seg *s, Module *om, Module *nm, uchar *nmp, Carry *c, int nc)
 			return 0;
 		w = (uchar**)f;
 		for(k = NREG; k < (*t)->size/IBY2WD; k++)
-			if(!isptr(*t, k*IBY2WD) && (within(w[k], mp, om)
-			|| (om->compiled && w[k] >= codeat(om, 0) && w[k] < codeat(om, 0)+om->jitsize)))
+			if(!isptr(*t, k*IBY2WD) && (within(w[k], mp, om) || incode(w[k], om)))
 				return 0;
 		if(i+1 < s->n && within(w[REGRET], mp, om) && newaddr(w[REGRET], mp, mp, c, nc) == nil)
 			return 0;
@@ -434,7 +446,15 @@ segs(Module *om, Old *v, int nv, Seg *s, int max)
 							cs->stay = 1;
 						if(cs->builtin && om->compiled && !Retbylr)
 							cs->stay = 1;
-						if(p->ptr != nil && within(p->ptr, ml->MP, om))
+						/* or sends what is there: c <-= 1's is in the code */
+						if(p->ptr != nil && (within(p->ptr, ml->MP, om) || incode(p->ptr, om)))
+							cs->stay = 1;
+						/*
+						 * a built-in's result goes to the data: its C may have
+						 * the address in hand already, and stores there with
+						 * the VM let go (Sys_read), wherever ret says by then
+						 */
+						if(cs->builtin && within(((void**)up)[REGRET], ml->MP, om))
 							cs->stay = 1;
 					}
 					n++;
@@ -454,8 +474,71 @@ segs(Module *om, Old *v, int nv, Seg *s, int max)
 	return n;
 }
 
+/*
+ * nm's data as its file has it (newmp), but whole at every step: what is
+ * not yet counted is H, so that one given up part way (arraycpy raises
+ * with the heap full) can be destroyed.
+ */
+static void
+startmp(uchar *dst, uchar *src, Type *t)
+{
+	void *v, **d;
+	ulong o;
+
+	memmove(dst, src, t->size);
+	for(o = 0; o+IBY2WD <= t->size; o += IBY2WD)
+		if(isptr(t, o))
+			*(void**)(dst+o) = H;
+	for(o = 0; o+IBY2WD <= t->size; o += IBY2WD){
+		if(!isptr(t, o) || (v = *(void**)(src+o)) == H)
+			continue;
+		d = (void**)(dst+o);
+		if(D2H(v)->t == &Tarray)
+			*d = arraycpy(v);
+		else{
+			D2H(v)->ref++;
+			Setmark(D2H(v));
+			*d = v;
+		}
+	}
+}
+
+/* what relink1 has made, nothing being changed yet */
+static void
+unmade(Relinking *k)
+{
+	Old *v;
+	int i;
+
+	v = k->old;
+	for(i = 0; v != nil && i < k->nold; i++){
+		destroy(v[i].copy);
+		destroy(v[i].nmp);
+	}
+	free(v);
+	free(k->seg);
+	k->old = nil;
+	k->seg = nil;
+	k->nold = 0;
+}
+
+/*
+ * relink raised, with the heap full: what it had is given back
+ */
+void
+relinkfail(Relinking *k)
+{
+	unmade(k);
+	if(k->om != nil)
+		unload(k->om);
+	if(k->nm != nil)
+		unload(k->nm);
+	free(k->carry);
+	memset(k, 0, sizeof *k);
+}
+
 static char*
-relink1(Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
+relink1(Relinking *mk, Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
 {
 	Prog *p;
 	REG *r;
@@ -465,7 +548,7 @@ relink1(Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
 	Old *v;
 	Bhdr *bp, *base, *limit;
 	Modlink *ml;
-	Type *t;
+	Type *t, **ft;
 	char *e;
 	int i, j, k, n, max, ns;
 
@@ -499,10 +582,29 @@ relink1(Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
 				return "bad list of variables";
 	}
 
+	/*
+	 * Something is part way through being destroyed, by a Prog that has
+	 * let the VM go to close a file (or draw): what it has reached is in
+	 * the heap with no reference left, its own to free, and would be
+	 * taken here for a Modlink or data in use.  The collector waits for
+	 * it too (rungc1).
+	 */
+	if(!gcruns())
+		return "busy";
+
 	for(i = 0; (p = progn(i)) != nil; i++){
 		r = p == currun() ? &R : &p->reg;
 		t = uncalled(r);
 		if(t != nil && oldtype(om, t))
+			return "busy";
+		/*
+		 * One in the middle of an instruction of the module's that
+		 * lets the VM go, a load above all, cannot be moved, and what
+		 * it does next it would do to the old data: an init stopped at
+		 * its first load left the new with nothing set, for good.
+		 */
+		if(p != currun() && p->state == Prelease && r->M->m == om && r->FP != nil
+		&& (ft = frametype(r, (Frame*)r->FP)) != nil && oldtype(om, *ft))
 			return "busy";
 	}
 
@@ -518,7 +620,13 @@ relink1(Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
 	while(bp != nil){
 		if(bp->magic == MAGIC_A){
 			h = B2D(bp);
-			if(h->t == &Tmodlink && H2D(Modlink*, h)->m == om && n < max)
+			/*
+			 * One that is garbage, not yet swept, may have had its
+			 * data freed before it (gcdead, gc.c): a module that has
+			 * loaded $self is a cycle, which only the sweep frees.
+			 * Nothing calls by it, and it goes with the old module.
+			 */
+			if(h->t == &Tmodlink && !gcdead(H2D(void*, h)) && H2D(Modlink*, h)->m == om && n < max)
 				v[n++].ml = H2D(Modlink*, h);
 		}
 		bp = B2NB(bp);
@@ -532,11 +640,15 @@ relink1(Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
 	}
 
 	/* what is to be made is, before anything is changed */
-	e = nil;
-	for(i = 0; i < n && e == nil; i++){
+	for(i = 0; i < n; i++){
 		v[i].copy = H;
 		v[i].nmp = H;
 		v[i].mp = v[i].ml->MP;
+	}
+	mk->old = v;
+	mk->nold = n;
+	e = nil;
+	for(i = 0; i < n && e == nil; i++){
 		for(j = 0; j < v[i].ml->nlinks; j++){
 			for(a = om->ext; a->name != nil; a++)
 				if(a->u.pc == v[i].ml->links[j].u.pc)
@@ -547,6 +659,7 @@ relink1(Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
 	}
 	ns = segs(om, v, n, nil, 0);
 	sg = mallocz((ns+1)*sizeof(Seg), 1);
+	mk->seg = sg;
 	if(sg == nil)
 		e = "no memory";
 	else
@@ -573,8 +686,15 @@ relink1(Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
 			v[i].copy = H2D(Modlink*, h);
 			memmove(v[i].copy, v[i].ml, sizeof(Modlink)+(v[i].ml->nlinks-1)*sizeof(Modl));
 			om->ref++;
-			if(v[i].mp != H)
+			/*
+			 * Marked too: the copy is new, so the collector takes it
+			 * as looked at, and the Modlink that led to the old data
+			 * will not when it comes to it.
+			 */
+			if(v[i].mp != H){
 				D2H(v[i].mp)->ref++;
+				Setmark(D2H(v[i].mp));
+			}
 		}
 		for(j = 0; j < i; j++)
 			if(v[j].mp == v[i].mp && v[i].mp != H)
@@ -592,19 +712,16 @@ relink1(Module *om, Module *nm, Carry *c, int nc, int *nrel, int *nact)
 			h->t = nm->type[0];
 			h->t->ref++;
 			v[i].nmp = H2D(uchar*, h);
-			newmp(v[i].nmp, nm->origmp, h->t);
+			startmp(v[i].nmp, nm->origmp, h->t);	/* may raise: heap full */
 			e = carryover(om, nm, v[i].mp, v[i].nmp, c, nc);
 		}
 	}
 	if(e != nil){
-		for(i = 0; i < n; i++){
-			destroy(v[i].copy);
-			destroy(v[i].nmp);
-		}
-		free(v);
-		free(sg);
+		unmade(mk);
 		return e;
 	}
+	mk->old = nil;
+	mk->seg = nil;
 
 	for(i = 0; i < ns; i++){
 		if(!sg[i].stay){
@@ -714,9 +831,11 @@ hexhash(char *s, uchar *h)
  *	v old new n		a variable: n bytes at old in the old data, at new in the new
  *	c old new n		a function: n instructions from old, the same from new
  * The VM is held by the caller.  nil, or why not; said is what was done.
+ * It may raise, with the heap full: k, zero to begin with, has what is
+ * then to be given back (relinkfail).
  */
 char*
-relink(char *b, char *said, int nsaid)
+relink(Relinking *k, char *b, char *said, int nsaid)
 {
 	char *f[5], *l, *next, *e;
 	uchar oh[SHA384dlen], nh[SHA384dlen];
@@ -750,13 +869,14 @@ relink(char *b, char *said, int nsaid)
 	c = malloc(max*sizeof(Carry));
 	if(c == nil)
 		return exNomem;
+	k->carry = c;
 	nc = 0;
 	for(l = next; l != nil && *l != 0; l = next){
 		next = strchr(l, '\n');
 		if(next != nil)
 			*next++ = 0;
 		if(tokenize(l, f+1, 4) != 4 || (f[1][0] != 'v' && f[1][0] != 'c') || f[1][1] != 0){
-			free(c);
+			relinkfail(k);
 			return "relink: bad list";
 		}
 		c[nc].code = f[1][0] == 'c';
@@ -764,7 +884,7 @@ relink(char *b, char *said, int nsaid)
 		c[nc].w = strtoul(f[3], 0, 10);
 		c[nc].n = strtoul(f[4], 0, 10);
 		if(c[nc].o > 1<<30 || c[nc].w > 1<<30 || c[nc].n > 1<<30){
-			free(c);
+			relinkfail(k);
 			return "relink: bad list";
 		}
 		nc++;
@@ -779,9 +899,10 @@ relink(char *b, char *said, int nsaid)
 		nm = readmod(f[0], nil, 1);
 	}
 	if(nm == nil){
-		free(c);
+		relinkfail(k);
 		return "relink: cannot load the new module";
 	}
+	k->nm = nm;
 	nrel = nact = nmods = nother = 0;
 	e = nil;
 	if(memcmp(nm->hash, nh, SHA384dlen) != 0)
@@ -797,15 +918,16 @@ relink(char *b, char *said, int nsaid)
 			continue;
 		}
 		m->ref++;
-		e = relink1(m, nm, c, nc, &r, &a);
+		k->om = m;
+		e = relink1(k, m, nm, c, nc, &r, &a);
 		nrel += r;
 		nact += a;
 		nmods++;
 		mm = m->link;
+		k->om = nil;
 		unload(m);
 	}
-	unload(nm);
-	free(c);
+	relinkfail(k);	/* the list, and nm */
 	snprint(said, nsaid, "%s: replaced %d, by %d links; calls left in the old %d; of another version %d%s%s\n",
 		f[0], nmods, nrel, nact, nother, e? ": ": "", e? e: "");
 	return e;

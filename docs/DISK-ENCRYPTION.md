@@ -137,7 +137,8 @@ it has not been run on a board.
 2. Opening and locking a volume from Settings while a session runs: a
    mount made there is Settings' own. Settings' Disks panel lists the
    volumes, says whether each opens at login, adds and removes their
-   keys and makes a new one; a volume is opened at login, or in a shell.
+   keys (a recovery key, a security key, a password) and makes a new
+   one; a volume is opened at login, or in a shell.
 3. A faster constant-time AES for processors without AES instructions, if
    the measurements on the boards ask for it.
 4. The host's disk encryption is asked about on macOS and Windows by

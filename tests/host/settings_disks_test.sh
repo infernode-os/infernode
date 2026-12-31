@@ -13,6 +13,9 @@
 #  - "At login" kept and not kept (the key in factotum and out of it);
 #  - a wrong recovery key changes nothing, and Settings says why;
 #  - the key taken away again;
+#  - a password's slot added, by a recovery key and the password typed
+#    into the panel, which then opens the volume; one under 8
+#    characters adds nothing;
 #  - a new volume made of an empty file, listed, with gefs on it and two
 #    keys, its recovery keys shown and one of them opening it;
 #  - the second volume chosen in the list and unlisted, the volume
@@ -88,6 +91,27 @@ type `{sed 1q /tmp/akeys}
 click 228 164
 sleep 4
 check slots3 disk/crypt ls /tmp/a.img '|' grep '''^slot''' '|' wc -l
+# a password's slot, by a recovery key: the key first, the password after
+click 478 257
+type word
+click 410 231
+type `{sed 1q /tmp/akeys}
+click 495 283
+type correct-horse-9
+click 408 164
+sleep 6
+shot d3b
+check slots4 disk/crypt ls /tmp/a.img '|' grep '''^slot word password''' '|' wc -l
+check pwopens echo correct-horse-9 '|' disk/crypt keep -P /tmp/a.img '>[2=1];' disk/crypt ls /tmp/a.img '|' grep kept
+check pwforget disk/crypt forget /tmp/a.img '>[2=1];' disk/crypt ls /tmp/a.img '|' grep kept
+# one too short is refused before anything is asked of the volume
+click 478 257
+type short
+click 495 283
+type abc
+click 408 164
+sleep 2
+check slots5 disk/crypt ls /tmp/a.img '|' grep '''^slot''' '|' wc -l
 # a new volume
 click 460 305
 type /tmp/n.img
@@ -109,7 +133,7 @@ check list2 sh -n /lib/sh/volumes
 check still disk/crypt ls /tmp/n.img '|' grep '''^slot''' '|' wc -l
 EOF
 
-INFERNODE_HOSTCRYPT_FAKE="on LUKS" SDL_VIDEODRIVER=dummy with_timeout 240 "$EMU" -c1 -pheap=512m -pimage=512m -g1000x800 -r"$ROOT" \
+INFERNODE_HOSTCRYPT_FAKE="on LUKS" SDL_VIDEODRIVER=dummy with_timeout 300 "$EMU" -c1 -pheap=512m -pimage=512m -g1000x800 -r"$ROOT" \
 	/dis/sh.dis -c "bind -c /$T /tmp; wm/wm sh /tests/wm/disks.sh" </dev/null >"$LOG" 2>&1 || true
 
 grep -q '^R done' "$LOG" && pass "the driver finished" || fail "the driver did not finish"
@@ -121,11 +145,16 @@ is kept1 "kept yes" "At login: the volume's key kept"
 is kept2 "kept no" "and not kept again"
 is slots2 3 "a wrong recovery key changes nothing"
 is slots3 2 "the key taken away"
+is slots4 1 "a password's slot added from the panel"
+is pwopens "kept yes" "and the password typed there opens the volume"
+is pwforget "kept no" "(its key forgotten again)"
+is slots5 3 "a password under 8 characters adds nothing"
 is list1 2 "a new volume made and listed"
 is newvol 2 "with two recovery keys"
 is newfs "/tmp/n.img /tmp/mn gefs locked notkept" "and gefs on it"
 is list2 "/tmp/a.img /tmp/ma gefs locked notkept" "the second volume chosen in the list and unlisted"
 is still 2 "the volume itself as it was"
+if grep -q 'correct-horse' "$LOG"; then fail "the password is in the log"; else pass "the password is not in the log"; fi
 if grep -q -E '([0-9a-f]{4}-){16}[0-9a-f]{4}' "$LOG"; then fail "a recovery key is in the log"; else pass "no recovery key in the log"; fi
 
 # the shots: what is on the screen

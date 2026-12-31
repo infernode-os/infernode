@@ -2114,16 +2114,17 @@ paneldisks()
 		tk->cmd(top, "frame .content.dskc -background " + c_bg);
 		dskbtn(".content.dskc", "d", "Remove key", "dskdel");
 		dskbtn(".content.dskc", "u", "Unlist", "dskrm");
+		dskbtn(".content.dskc", "p", "Add password", "dskpw");
 		tk->cmd(top, "pack .content.dskc -side top -anchor w -pady 2");
 		lbl("dskal", "To change these give a recovery key, or none and");
 		lbl("dskal2", "touch a security key when it blinks.");
 		dskentry("dskkey", "recovery key:", 1);
 		dskentry("dskname", "name of the key to add or remove:", 0);
+		dskentry("dskpass", "password to add (8 characters or more):", 1);
 	}
-	hdr("dsknh", "New volume (opened at the next login)");
 	dskentry("dskdev", "device, which must be empty:", 0);
 	dskentry("dskdir", "directory its files appear at:", 0);
-	btn("dsknew", "Make an encrypted volume", "dsknew");
+	btn("dsknew", "Make a new encrypted volume", "dsknew");
 	lbl("dskres", fold(dsk_result));
 }
 
@@ -2333,6 +2334,8 @@ dskaction(verb: string)
 	key := strip(eget(".content.dskkey"));
 	name := strip(eget(".content.dskname"));
 	tk->cmd(top, ".content.dskkey delete 0 end");
+	pass := eget(".content.dskpass");
+	tk->cmd(top, ".content.dskpass delete 0 end");
 	auth: list of string;
 	input: string;
 	if(key != nil){
@@ -2345,7 +2348,7 @@ dskaction(verb: string)
 	"dskkeep" =>
 		what = "keep";
 		argv = "disk/crypt" :: "keep" :: append2(auth, v.dev :: nil);
-	"dskrec" or "dsksk" or "dskdel" =>
+	"dskrec" or "dsksk" or "dskdel" or "dskpw" =>
 		if(name == nil || hasblank(name)){
 			dsksay("Give the key a name, one word.");
 			return;
@@ -2357,6 +2360,16 @@ dskaction(verb: string)
 		"dsksk" =>
 			what = "seckey";
 			argv = "disk/crypt" :: "slot" :: "add" :: append2(auth, v.dev :: name :: nil);
+		"dskpw" =>
+			# a password is guessed at by whoever holds the disk: as
+			# long as keyslot(2) takes, and said to be the weakest key
+			if(len pass < 8){
+				dsksay("A password is 8 characters or more.");
+				return;
+			}
+			what = "password";
+			argv = "disk/crypt" :: "slot" :: "password" :: append2(auth, v.dev :: name :: nil);
+			input += pass + "\n";
 		"dskdel" =>
 			what = "del";
 			argv = "disk/crypt" :: "slot" :: "rm" :: append2(auth, v.dev :: name :: nil);
@@ -2440,6 +2453,8 @@ dskresult(r: string)
 				dsk_keys = hd o :: dsk_keys;
 	"seckey" =>
 		msg = "The security key now opens it.";
+	"password" =>
+		msg = "The password now opens it. Whoever has the disk can try passwords against it: a recovery or security key is stronger.";
 	"del" =>
 		msg = "That key no longer opens it.";
 	"keep" =>

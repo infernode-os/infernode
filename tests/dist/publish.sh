@@ -1,7 +1,7 @@
 #!/dis/sh
 # tests/host/distwatch_test.sh: the signers, the store and the server of the
 # releases, in one emulator.  $1: a directory with rel1, rel2 ... (each a
-# dis and its list); $2: the server's port, the store's the next, its write address the
+# dis and a lib, and their list); $2: the server's port, the store's the next, its write address the
 # one after; $3: the signers' names, a,b (with none, a server of what was
 # there: one started again).  Then a line of dir/req is a command:
 #	publish n	archived, signed for by each, and told
@@ -18,6 +18,12 @@ load std file2chan
 d=$1; port=$2; signers=$3; more=$4
 store=tcp!127.0.0.1!^`{echo $port | awk '{print $1+1}'}
 write=tcp!127.0.0.1!^`{echo $port | awk '{print $1+2}'}
+# with certificates the store is behind listen(1), as the server is
+if {ftest -e $d/keys/server} {
+	front=$store
+	store=tcp!127.0.0.1!^`{echo $port | awk '{print $1+3}'}
+	sh /tests/venti/front.sh $d/keys/server $front $store
+}
 mkdir -p $d/state /tmp/pub.^$port
 srv=/tmp/pub.^$port
 memfs $srv
@@ -74,7 +80,8 @@ fn sign {
 	put $1
 }
 fn wake {echo $1 > $srv/event}
-fn archive {cd $d/rel$1; vacput -a $write dis list > $d/state/score$1}
+fn flood {n=$1; for i in `{seq $n} {echo $i > $srv/event}}
+fn archive {cd $d/rel$1; vacput -a $write `{sed -n 's,^([a-z]+)$,\1,p' lib/dist/parts} list > $d/state/score$1}
 fn publish {archive $1; for k in $ks {sign $k $1}; wake $1}
 # a release in the log and no signature over it
 fn tell {k=$1; f=$d/state/score$2; echo dist release $2 `{cat $f} > /mnt/$1/log; put $1}

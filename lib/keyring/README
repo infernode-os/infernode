@@ -1,0 +1,3 @@
+A mount point: this machine's signer keys are kept in its user's own
+lib/keyring (on a host, ~/.infernode/lib/keyring), which the login
+profile binds here.  Nothing is written here, and no key is shipped.

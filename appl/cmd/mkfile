@@ -173,6 +173,7 @@ TARG=\
 	rngdump.dis\
 	rcmd.dis\
 	read.dis\
+	relink.dis\
 	rm.dis\
 	rng.dis\
 	runas.dis\

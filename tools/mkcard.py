@@ -18,9 +18,10 @@
 # contiguously in the order the tree is walked (sorted), no free-space
 # games. It is a writer only, and only of FAT32.
 #
-# Long names are always written for anything that is not already an
-# upper-case 8.3 name, which in an Inferno tree is everything: dossrv
-# reads the long entry. The short name beside it is the upper-cased
+# Long names are written for anything with a letter in it, as dossrv
+# does: it reads the long entry, and shows a name that has only the
+# short one in lower case (NOTICE was notice on every card made here,
+# and so not the file a release's list names). The short name beside it is the upper-cased
 # name when that is 8.3 (config.txt is CONFIG.TXT, which is all a Pi 3's
 # boot ROM can read) and a generated alias (NAME~1.EXT) otherwise.
 import os, struct, sys
@@ -102,7 +103,7 @@ def shortname(name, taken):
         s = pack83(base, ext)
         if s not in taken:
             taken.add(s)
-            return s, up != name
+            return s, up != name or name.lower() != name
     stem, dot, ext = name.rpartition(".")
     if not dot or not stem:
         stem, ext = name, ""

@@ -103,6 +103,12 @@ sleep 8
 write stream
 key q
 sleep 2
+# the same named: a file each read of which may wait for the next
+wm/page -s /tmp/page-stream.mmd &
+sleep 8
+write streamfile
+key q
+sleep 2
 
 # links (tests/page/links.pdf, at 160% its link to example.com is at
 # 200 300, to page 2 at 200 465, by name at 200 590 in the window):

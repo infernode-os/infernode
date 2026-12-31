@@ -6,3 +6,6 @@ out	"b\n"
 # what the handler raises is what is raised
 run	"load std; rescue '*' {echo $exception} {rescue a {raise b} {raise a}}"
 out	"b\n"
+# a | b `{c}, where a ends while c is run: its end was thrown away, and waited for
+run	"load std; echo a | cat - `{sleep 1; echo /dev/null} | sed `{sleep 1; echo s/a/b/}; echo done"
+out	"b\ndone\n"

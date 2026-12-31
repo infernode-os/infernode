@@ -1,0 +1,23 @@
+# What a release has (dist(8)): a line for each directory of the tree that
+# InferNode is shipped as.  One word is a part of every release.  A line that begins
+# with not is one that no release has, and why.  tests/host/dist_parts_test.sh
+# holds this to what .github/workflows/release.yml ships.
+#
+# A machine takes a release's parts from the list signed with it, not from the
+# copy of this it has, so what is added here reaches machines that have not got it.
+acme
+dis
+icons
+lib
+man
+mnt
+module
+xenith
+not	usr	the user's own
+not	services	the wiki keeps its pages there, webget its cache
+not	locale	timezone and location are the machine's settings
+not	fonts	66 MB, kept twice, that hardly ever change: a new or changed font goes in lib
+not	n	mount points: a new one goes in mnt
+not	appl	source
+not	mkfiles	source
+not	doc	papers

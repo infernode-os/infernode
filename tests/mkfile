@@ -109,6 +109,7 @@ TARG=\
 	ninep_bench.dis\
 	persist_ops.dis\
 	readfault.dis\
+	relinkdrive.dis\
 	crossbench.dis\
 	ninep_msize_test.dis\
 	export_hostile_test.dis\

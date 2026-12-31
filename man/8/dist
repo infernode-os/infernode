@@ -19,6 +19,12 @@ dist, distboot, distwatch \- the machine's own copies of the system tree, and re
 .br
 .B run /lib/sh/distboot status
 .PP
+.B sh /lib/sh/enrol
+[
+.B -c
+]
+.I server code
+.PP
 .B sh /lib/sh/dist
 .I dir request
 [
@@ -31,7 +37,11 @@ dist, distboot, distwatch \- the machine's own copies of the system tree, and re
 .SH DESCRIPTION
 .I Dist
 keeps up to two copies of the system tree
-.RB ( /dis )
+.RB ( /dis ,
+.B /lib
+and the other directories that
+.B /lib/dist/parts
+names)
 in
 .I dir
 (default
@@ -43,27 +53,47 @@ if it is exactly that: every file with its hash, and no other file.
 .I Install
 makes a copy the
 .IR tree ,
-any directory named from the root, and calls it
+any directory with a
+.B dis
+and a
+.B lib
+in it, named from the root, and calls it
 .IR release ,
 one word.
-A tree with a file or directory that cannot be read, or without one of the core's pieces
-.RB ( /lib/sh/core ),
-is not installed.
-On a Linux or macOS host the running copy is changed while it runs.
+What else is in the directory is not looked at.
+A tree with a file or directory that cannot be read, or without one of the pieces its own
+.B lib/sh/core
+names, is not installed.
+On a Linux or macOS host, and on a board whose card is served by
+.IR dossrv (4),
+.B kfs
+or
+.IR gefs (4),
+the running copy is changed while it runs.
 Every new file is written first, beside the one it is for, and then each is
 moved into its place by
 .IR mv (1).
 The next program started, and the next module loaded by any program in
 any name space, is the release's;
-a module already loaded goes on, and an open file is the one opened.
+an open file is the one opened.
 Directories stay the ones they were, so what is bound over them stays.
 .PP
-Anywhere else
-.RB ( dossrv ,
-.B kfs
-and
-.IR gefs (4)
-on a board, and Windows) a file cannot be replaced under a bind of it or a
+A module that running programs have loaded is replaced in them too
+.RI ( relink (1)),
+once the release is in and by the watcher alone: their next call into it is
+the release's code, with the data the module had, and nothing is restarted.
+What could not be, as the new version has another set of variables, say, or a
+program is still in a function that changed, goes on in the old code until the
+program is started again.
+.B "Dist status"
+has a line
+.B old
+for each such module, with the reason, and the console and the audit log
+.RB ( dist
+.BR patched )
+one for each replaced.
+.PP
+Anywhere else (Windows) a file cannot be replaced under a bind of it or a
 program that has it open, so the release goes into the copy that does not
 run, and is started at the next restart.
 .PP
@@ -113,8 +143,14 @@ It mounts the copy chosen on
 read-only
 .RB ( "post -r" ,
 .IR post (1)),
-and binds that over
-.BR /dis ,
+and binds its
+.B dis
+and
+.B lib
+over
+.B /dis
+and
+.BR /lib ,
 before anything else is bound there.
 If it cannot, it says so and the application's own tree runs.
 .IR Osinit 's
@@ -138,6 +174,61 @@ One that starts while that one is still starting waits, two minutes at most, to
 see which copy that is.
 A port that some other program has is passed over for the next, of three made from
 the key; with none to be had the console says that releases are not watched for.
+.SS What a release has
+.B /lib/dist/parts
+has a line for each directory InferNode is shipped as: a part of every release, or
+.B not
+and why.
+A machine takes a release's parts from the names in its list, not from that file, so
+a part it has never heard of is installed too.
+Each is put over the machine's own directory of that name, if it has one.
+.B Mnt
+is mount points: those the machine's
+.B /mnt
+has not are made there, and nothing of the machine's is copied.
+A release with a directory that is never InferNode's to replace, such as
+.B usr
+or
+.BR tmp ,
+is refused, whoever signed it.
+A part the machine did not run before is seen from the next start.
+.PP
+What is not in a release is as InferNode was installed: the user's files, the
+wiki's pages, the time zone, the fonts, and the emulator or kernel itself.
+.SS What is this machine's own in /lib
+The user's own files, which the login profile binds over parts of
+.B /lib
+(on a host, from
+.BR ~/.infernode/lib ),
+go over a release's as they do over the tree shipped.
+A user's file over one of
+.B /lib/sh
+or
+.BR /lib/veltro/nsaudit ,
+which would hide the release's rules, is said at each boot.
+.PP
+Some directories of the
+.B /lib
+shipped are where a machine keeps things:
+.BR ndb ,
+.BR dict ,
+.BR speech ,
+.BR matrix/compositions .
+They are bound after the release's, so what is there is still seen, and new
+files are made there.
+Dictionaries and speech models are not copied.
+.PP
+Anything else put by hand in the
+.B /lib
+shipped, or in another part, such as a certificate, is not seen once a release runs.
+The first release installed says what there was.
+Keep it in a directory of your own, and bind that in your own profile
+.RB ( lib/profile
+in your home, which the login runs):
+.IP
+.EX
+bind -a /usr/inferno/lib/certs /lib/certs
+.EE
 .SS Releases as they are published
 .I Watch
 starts
@@ -174,8 +265,13 @@ as soon as a release is installed or is not:
 .B ok
 (it runs),
 .B restart
-(it runs at the next one) or
-.BR failed ;
+(it runs at the next one),
+.B failed
+or
+.B retry
+(the venti did not give all of it: it is asked for again
+.I seconds
+later, and then after twice as long each time, up to 32 times that);
 the release, or
 .B -
 if none could be read; the word
@@ -184,42 +280,124 @@ and what does; and, unless all is well, why.
 .IP
 .EX
 ok 43 running 43
-failed 43 running 42 dist: release 43: its tree cannot be read
+retry 43 running 42 dist: release 43: its tree cannot be read
 .EE
 .PP
 and the venti the archive of each release: its
 .BR dis ,
+its
+.BR lib ,
 and
 .BR list ,
-that tree's files and their hashes, as
+their files and hashes, as
 .B sh /lib/sh/dist
 .I dir
 .B list
 .I tree
-prints them.
+.I part ...
+prints them
+(with no names after it, those of the whole
+.IR tree ).
 A release whose tree is not its list is not installed.
 .IP
 .EX
-sh /lib/sh/dist /tmp list /n/43/dis > /n/43/list
-cd /n/43; vacput -a tcp!store!17035 dis list
+cd /n/43; parts=`{sed -n 's,^([a-z]+)$,\e1,p' lib/dist/parts}
+sh /lib/sh/dist /tmp list /n/43 $parts > list
+vacput -a tcp!store!17035 $parts list
 .EE
 .PP
 If the state directory has a file
 .BR cert ,
 a certificate as
 .IR getauthinfo (8)
-makes, the connection to the file server is authenticated with it and
+makes, the connections to the file server and to the venti are authenticated with it and
 encrypted
 .RB ( dial
 .BR -k ,
 .IR listen (1)):
-the server then knows whose machine each report is from.
+the server then knows whose machine each report is from, and both can refuse
+who is not theirs
+.RI ( ventisrv (8)
+has how a venti does).
 Nothing polls: the watcher waits in a read of
 .BR event ,
 and looks when it connects and each time that returns.
-A connection lost is dialled again a minute
-.RI ( seconds )
-later.
+After a look it rests a minute
+.RI ( seconds ),
+and what is announced meanwhile is one look; a connection lost is dialled again
+as long after.
+So no server can keep a machine busy.
+.PP
+A certificate with less than half a year to go is replaced:
+after a look the watcher reads
+.BR code
+from the file server, if it is there, and does
+.B "enrol -c"
+with what it says.
+The old certificate is good until the new one is in its place.
+.SS Pausing
+.B sh /lib/sh/dist
+.I dir
+.B pause
+has no release installed until
+.BR resume ,
+which has the watcher look again a rest later: what is published meanwhile is
+reported to the server as
+.BR paused ,
+and what runs goes on.
+.PP
+The watcher posts
+.RI ( post (1))
+.BR #sdistwatch/fs ,
+with a file
+.B ctl
+whose first line is
+.B connected
+or
+.BR "not connected" ,
+the rest the last it said;
+.B look
+written to it hangs up, so that the next look is a rest away.
+.B Status
+has both as
+.B watcher
+and
+.BR said .
+.IR Wm/settings 's
+Updates panel is these commands with buttons.
+.SS Enrolment
+.IP
+.EX
+sh /lib/sh/enrol \fIserver\fP \fIcode\fP
+.EE
+.PP
+makes the state directory for a machine that has been given a
+.IR code :
+an account of
+.IR logind (8)'s
+on the host of the file server
+.I server
+.RB ( tcp!host!port ),
+its name and its password in one, eight letters and digits and sixteen more,
+however they are grouped.
+The machine makes a key of its own, which
+.IR getauthinfo (8)
+has certified; the code itself is not sent, and a server that does not know it is found out.
+Then it asks the file server, by that certificate, for
+.BR from ,
+its addresses, and for the public halves of the release keys, each taken only if it is the one
+.B /lib/dist/keys
+says, by its SHA-384:
+that file came with InferNode, so who runs the servers cannot name keys of their own.
+Keys already in the state directory stay.
+.B On
+is made last.
+A code may be good for one use: if that is as far as it goes, the certificate is kept in
+.BR cert.new ,
+and the same command goes on from there.
+With
+.B -c
+first the certificate is replaced and nothing else done.
 .PP
 A log is used as far as its last signature, and no further.
 It must hold what was last seen of it, which is kept in
@@ -284,7 +462,7 @@ Install a release from a venti archive:
 .IP
 .EX
 mount {vacfs -a tcp!store!17034 vac:\fIscore\fP} /n/rel
-run /lib/sh/distboot install /n/rel/dis 43
+run /lib/sh/distboot install /n/rel 43
 .EE
 .PP
 Use one for this name space alone, installing nothing:
@@ -293,12 +471,12 @@ Use one for this name space alone, installing nothing:
 bind -b /n/rel/dis /dis
 .EE
 .SH FILES
-.TF "/usr/inferno/dist/a/dis, a/list"
+.TF "/usr/inferno/dist/a/dis, a/lib, a/list"
 .TP
 .B /usr/inferno/dist/on
 updates are asked for
 .TP
-.B /usr/inferno/dist/a/dis, a/list
+.B /usr/inferno/dist/a/dis, a/lib, a/list
 a copy and its list
 .TP
 .B /usr/inferno/dist/a/ok, a/try1
@@ -309,6 +487,15 @@ where releases come from, whose they are (the set of keys used is the highest
 .I n
 that is whole), whose this machine is, and what has
 been seen
+.TP
+.B /usr/inferno/dist/paused
+no release is installed while it is there
+.TP
+.B /lib/dist/parts
+what a release has
+.TP
+.B /lib/dist/keys
+the release keys a machine is enrolled with, by their SHA-384
 .TP
 .B /usr/inferno/dist/lock, port, starting
 the key of the emulator that has the copies, where it is, and there until it has
@@ -325,6 +512,7 @@ a copy to run
 .IR fs (1),
 .IR listen (1),
 .IR mv (1),
+.IR relink (1),
 .IR sha1sum (1),
 .IR vacfs (4),
 .IR ventisrv (8),
@@ -343,9 +531,27 @@ A list says that a copy is whole, not who made it: someone who can write
 .I dir
 can write both.
 .br
+The login profile and
+.I distboot start
+run before a release is there, and are the ones shipped, but on a board, where
+.I osinit
+runs
+.I start
+and the profile is the release's.
+.br
+A file of the
+.B /lib
+shipped that was edited, and not added, is the release's again and nothing says so;
+nor does a board, or Windows, say what was added.
+.br
 One
 .I install
 at a time by hand: only the watcher has a lock.
+And it replaces nothing in the programs that run: only the watcher can.
+.br
+Of several emulators running from one copy, the programs of the one that
+watches have their modules replaced; those of the others load the release's as
+they are started.
 .br
 Nothing is forced to the disk.
 The power lost within half a minute or so of a boot's end, while a release

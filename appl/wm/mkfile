@@ -124,6 +124,7 @@ SYSMODULES=\
 	parread.m\
 	visrec.m\
 	audit.m\
+	env.m\
 
 DISBIN=$ROOT/dis/wm
 

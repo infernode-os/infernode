@@ -20,6 +20,8 @@ implement VentiVerifyTest;
 #   LyingWrite    another score for a written block: refused
 #   OldFormat     a server speaking Plan 9's venti-02 (SHA-1 scores): refused
 #                 at the handshake, not misread
+#   Messages      bytes that are no message, each kind cut, lengthened and
+#                 changed (-n of them, -s seed): an error, not an exception
 #
 
 include "sys.m";
@@ -33,6 +35,11 @@ include "keyring.m";
 include "venti.m";
 	venti: Venti;
 	Vmsg, Score, Session: import venti;
+
+include "daytime.m";
+
+include "rand.m";
+	rand: Rand;
 
 include "testing.m";
 	testing: Testing;
@@ -48,6 +55,8 @@ SRCFILE: con "/tests/venti_verify_test.b";
 passed := 0;
 failed := 0;
 skipped := 0;
+rounds := 20000;
+seed := 0;
 
 run(name: string, testfn: ref fn(t: ref T))
 {
@@ -247,6 +256,52 @@ testOldFormat(t: ref T)
 	t.asserteq(Venti->Scoresize, 48, "scores are SHA-384's 48 bytes");
 }
 
+testMessages(t: ref T)
+{
+	d := array[40] of {* => byte 7};
+	s := blkscore(d);
+	ms := array[] of {
+		(ref Vmsg.Thello(1, 0, "384", "u", 0, array[3] of {* => byte 1}, array[4] of {* => byte 2})).pack(),
+		(ref Vmsg.Rhello(0, 0, "sid", 0, 0)).pack(),
+		(ref Vmsg.Tread(1, 0, s, 0, 40)).pack(),
+		(ref Vmsg.Rread(0, 0, d)).pack(),
+		(ref Vmsg.Twrite(1, 0, 0, d)).pack(),
+		(ref Vmsg.Rwrite(0, 0, s)).pack(),
+		(ref Vmsg.Rerror(0, 0, "an error")).pack(),
+		(ref Vmsg.Tsync(1, 0)).pack(),
+	};
+	rand->init(seed);
+	t.log(sys->sprint("seed %d", seed));
+	taken := 0;
+	for(i := 0; i < rounds; i++) {
+		m := ms[rand->rand(len ms)];
+		n := len m;
+		if(rand->rand(2))
+			n = 4+rand->rand(len m+8);
+		b := array[n] of {* => byte rand->rand(256)};
+		if(n < len m)
+			b[0:] = m[0:n];
+		else
+			b[0:] = m;
+		for(k := rand->rand(4); k > 0; k--)
+			b[2+rand->rand(n-2)] = byte rand->rand(256);
+		# mostly the size it has: another is refused at once
+		if(rand->rand(8)) {
+			b[0] = byte ((n-2)>>8);
+			b[1] = byte (n-2);
+		}
+		{
+			(nil, v) := Vmsg.unpack(b);
+			if(v != nil)
+				taken++;
+		} exception e {
+		"*" =>
+			t.fatal(sys->sprint("message %d of seed %d, type %d, %d bytes: raised %s", i, seed, int b[2], n, e));
+		}
+	}
+	t.assert(taken > 0 && taken < rounds, sys->sprint("%d of %d taken", taken, rounds));
+}
+
 contains(s, sub: string): int
 {
 	for(i := 0; i + len sub <= len s; i++)
@@ -265,9 +320,21 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:cannot load testing";
 	}
 	testing->init();
+	rand = load Rand Rand->PATH;
+	seed = (load Daytime Daytime->PATH)->now();
 	for(a := args; a != nil; a = tl a)
-		if(hd a == "-v")
+		case hd a {
+		"-v" =>
 			testing->verbose(1);
+		"-n" or "-s" =>
+			if(tl a == nil)
+				break;
+			if(hd a == "-n")
+				rounds = int hd tl a;
+			else
+				seed = int hd tl a;
+			a = tl a;
+		}
 	venti = load Venti Venti->PATH;
 	if(venti == nil) {
 		sys->fprint(sys->fildes(2), "cannot load %s: %r\n", Venti->PATH);
@@ -283,6 +350,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("HonestWrite", testHonestWrite);
 	run("LyingWrite", testLyingWrite);
 	run("OldFormat", testOldFormat);
+	run("Messages", testMessages);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

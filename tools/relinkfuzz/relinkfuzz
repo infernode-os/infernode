@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+#
+# relinkfuzz -- a module replaced under the programs that have it loaded
+# (/dev/relink, libinterp/relink.c, relink(1)), by random versions of it,
+# while programs call it, wait in it, load it and are killed in it.
+#
+#	tools/relinkfuzz/relinkfuzz [-n runs] [-s seed] [-j jobs] [-t secs]
+#		[-m modes] [-p workers] [-P pools] [-x what] [-W waits]
+#		[-K kinds] [-a] [-N] [-k] [-v]
+#
+# Each seed is a family of nine versions of one module (gen.py says how
+# they differ), compiled by the native limbo; tests/relinkfuzz.b, in an
+# emu for each mode, replaces one with another for so many seconds and
+# checks what is answered.  A crash is the least of what can go wrong: a
+# program that goes on in the wrong code, or with a variable lost, does
+# not crash.  A run fails when
+#
+#	signal	emu died by a signal
+#	crash	a crash signature or a broken Prog in its output, or a new
+#		report in the sanitizers' log
+#	wrong	the driver said FAIL
+#	hang	no "relinkfuzz: done" in secs + 90 (twice that with -a)
+#	ended	emu exited of itself without it
+#	compile	limbo did not compile a version: the generator's fault
+#
+# A failed run keeps its versions, output and any report in
+# $ROOT/tmp/relinkfuzz/fail/<seed><mode>/; -n 1 -s <seed> makes the same
+# versions and choices again, though not the timing.
+#
+#	-n	seeds (10); 0 for no end
+#	-s	first seed (the time)
+#	-j	emus at once (the CPUs / 2)
+#	-t	seconds of replacing (20)
+#	-m	modes, ';'-separated emu flags ("-c0;-c1")
+#	-p	programs that call it throughout (4)
+#	-P	emu's pool options, as -P="-pheap=6m": memory runs out, and
+#		calls may fail for want of it, but nothing else may
+#	-x	what to leave out, to find what a failure needs (tests/relinkfuzz.b):
+#		a is the replacing itself, the control
+#	-W	only these ways of waiting, as recv,alt (gen.py's WAITS)
+#	-K	only these kinds of function, as exc,case (gen.py's k_ functions)
+#	-a	the sanitizers' emu (tools/sanemu build)
+#	-N	without variables that hold handles of a loaded module inside
+#		an array, a list or an adt
+#	-k	keep going after a failure
+#	-v	the driver says what became of each request and wait
+#
+# Exit status: 0 no failure, 1 a failure, 2 a setup error.
+#
+
+import argparse
+import concurrent.futures
+import glob
+import os
+import platform
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True
+import gen
+
+T = os.path.join(ROOT, "tmp", "relinkfuzz")
+LOG = os.path.join(ROOT, "tmp", "sanemu", "log")
+CRASH = re.compile(r"panic|SEGV|BUS: addr|sys: trap|ERROR: AddressSanitizer|runtime error: (?!left shift|load of misaligned)|bad op|illegal instruction|double free|corrupted|alloc:D2B|BUG: |BAD PC|Broken")
+
+
+def sanenv():
+	out = subprocess.run([os.path.join(ROOT, "tools", "sanemu"), "env"], capture_output=True, text=True).stdout
+	env = dict(os.environ)
+	for l in out.splitlines():
+		k, _, v = l.partition("=")
+		env[k] = v
+	return env
+
+
+def limbo():
+	p = shutil.which("limbo")
+	if p:
+		return p
+	for p in glob.glob(os.path.join(ROOT, "*", "*", "bin", "limbo")):
+		if os.access(p, os.X_OK):
+			return p
+	sys.exit("relinkfuzz: no native limbo (build the tree first)")
+
+
+def one(seed, mode, a, emu, env, comp):
+	name = "%d%s" % (seed, mode.replace(" ", ""))
+	d = os.path.join(T, name)
+	shutil.rmtree(d, ignore_errors=True)
+	os.makedirs(os.path.join(d, "cur"))
+	n = gen.write(seed, d, nest=not a.N, waits=a.W.split(",") if a.W else None, kinds=a.K.split(",") if a.K else None)
+	shutil.copy(os.path.join(ROOT, "dis", "tests", "relinkfuzzdep.dis"), os.path.join(d, "dep.dis"))
+	for i in range(n):
+		r = subprocess.run([comp, "-I" + os.path.join(ROOT, "module"), "-o", "mod.dis", "mod.b"],
+			cwd=os.path.join(d, "v%d" % i), capture_output=True, text=True)
+		if r.returncode != 0:
+			return name, d, "compile", "v%d: %s" % (i, (r.stdout + r.stderr)[:300]), "", []
+	cmd = [emu] + mode.split() + (a.P.split() if a.P else []) + ["-r" + ROOT, "/dis/sh.dis", "-c",
+		"/dis/tests/relinkfuzz.dis -s %d -t %d -p %d %s%s /tmp/relinkfuzz/%s; echo halt > /dev/sysctl" % (seed, a.t, a.p, "-l " if a.P else "", ("-x " + a.x if a.x else "") + (" -v" if a.v else ""), name)]
+	limit = (a.t + 90) * (2 if a.a else 1)
+	before = set(glob.glob(os.path.join(LOG, "*")))
+	p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+		env=env, start_new_session=True)
+	hung = False
+	try:
+		out, _ = p.communicate(timeout=limit)
+	except subprocess.TimeoutExpired:
+		os.killpg(p.pid, signal.SIGKILL)
+		out, _ = p.communicate()
+		hung = True
+	text = out.decode("utf-8", "replace")
+	reports = []
+	for f in sorted(set(glob.glob(os.path.join(LOG, "*"))) - before if a.a else []):
+		if f.endswith(".%d" % p.pid):	# others run beside this one
+			with open(f, errors="replace") as fh:
+				reports.append(fh.read())
+	bad = [l for l in text.splitlines() if CRASH.search(l)]
+	wrong = [l for l in text.splitlines() if l.startswith("FAIL")]
+	kind, why = None, ""
+	if p.returncode < 0 and not hung:
+		kind, why = "signal", "emu died by signal %d; %s" % (-p.returncode, bad[0][:200] if bad else "")
+	elif bad:
+		kind, why = "crash", bad[0][:200]
+	elif reports:
+		kind, why = "crash", "sanitizer: " + next((l for l in reports[0].splitlines() if "rror" in l), "")[:200]
+	elif wrong:
+		kind, why = "wrong", wrong[0][:300]
+	elif hung:
+		kind, why = "hang", "no done in %ds" % limit
+	elif "relinkfuzz: done" not in text:
+		kind, why = "ended", (text.splitlines() or [""])[-1][:200]
+	return name, d, kind, why, text, reports
+
+
+def main():
+	ap = argparse.ArgumentParser()
+	ap.add_argument("-n", type=int, default=10)
+	ap.add_argument("-s", type=int, default=None)
+	ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+	ap.add_argument("-t", type=int, default=20)
+	ap.add_argument("-m", default="-c0;-c1")
+	ap.add_argument("-p", type=int, default=4)
+	ap.add_argument("-P", default=None)
+	ap.add_argument("-x", default=None)
+	ap.add_argument("-W", default=None)
+	ap.add_argument("-K", default=None)
+	ap.add_argument("-a", action="store_true")
+	ap.add_argument("-N", action="store_true")
+	ap.add_argument("-v", action="store_true")
+	ap.add_argument("-k", action="store_true")
+	a = ap.parse_args()
+	if a.a:
+		emu, env = os.path.join(ROOT, "tmp", "sanemu", "o.emu"), sanenv()
+	else:
+		emu, env = os.environ.get("EMU") or os.path.join(ROOT, "emu", {"Darwin": "MacOSX"}.get(platform.system(), "Linux"), "o.emu"), dict(os.environ)
+	for f in (emu, os.path.join(ROOT, "dis", "tests", "relinkfuzz.dis"), os.path.join(ROOT, "dis", "relink.dis")):
+		if not os.path.exists(f):
+			print("relinkfuzz: no %s (build it first)" % f)
+			return 2
+	comp = limbo()
+	seed = a.s if a.s is not None else int(time.time()) % 1000000
+	modes = [m.strip() for m in a.m.split(";") if m.strip()]
+	print("relinkfuzz: seeds from %d, %s, %s, %d at once, %ds each" % (seed, "sanitizers' emu" if a.a else "emu", a.m, a.j, a.t), flush=True)
+
+	def work():
+		s = seed
+		while a.n == 0 or s < seed + a.n:
+			for m in modes:
+				yield s, m
+			s += 1
+
+	counts, failed, total, stop, todo = {}, 0, 0, False, work()
+	with concurrent.futures.ThreadPoolExecutor(max_workers=a.j) as ex:
+		pend = set()
+		while True:
+			while not stop and len(pend) < a.j:
+				w = next(todo, None)
+				if w is None:
+					break
+				pend.add(ex.submit(one, w[0], w[1], a, emu, env, comp))
+			if not pend:
+				break
+			done, pend = concurrent.futures.wait(pend, return_when=concurrent.futures.FIRST_COMPLETED)
+			for fu in done:
+				name, d, kind, why, text, reports = fu.result()
+				counts[kind or "pass"] = counts.get(kind or "pass", 0) + 1
+				tally = next((l[12:] for l in text.splitlines() if l.startswith("relinkfuzz: ") and "replaced" in l), "")
+				total += int(tally.split()[0]) if tally else 0
+				if not kind:
+					print("%s: pass: %s" % (name, tally), flush=True)
+					shutil.rmtree(d, ignore_errors=True)
+					continue
+				failed += 1
+				keep = os.path.join(T, "fail", name)
+				shutil.rmtree(keep, ignore_errors=True)
+				os.makedirs(os.path.dirname(keep), exist_ok=True)
+				shutil.move(d, keep)
+				for f, s in [("out", text), ("why", "%s %s\n" % (kind, why))] + [("report%d" % i, r) for i, r in enumerate(reports)]:
+					with open(os.path.join(keep, f), "w") as fh:
+						fh.write(s)
+				print("FAIL %s: %s: %s\n  kept in %s" % (name, kind, why, keep), flush=True)
+				stop = stop or not a.k
+	print("relinkfuzz: %d replacements; %s" % (total, " ".join("%s %d" % kv for kv in sorted(counts.items()))))
+	return 1 if failed else 0
+
+
+if __name__ == "__main__":
+	sys.exit(main())

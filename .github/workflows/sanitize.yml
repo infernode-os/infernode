@@ -107,6 +107,12 @@ jobs:
       if: success() || failure()
       run: python3 tools/sysfuzz -a -n 12 -s 300 -j 2 -t 30
 
+    - name: relinkfuzz
+      if: success() || failure()
+      run: |
+        # seeds of its own each night: the date's
+        python3 tools/relinkfuzz/relinkfuzz -a -n 10 -s "$(date +%Y%m%d)00" -j 2 -t 20 -N -k
+
     - name: Keep the reports
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -117,5 +123,6 @@ jobs:
           tmp/sanemu/suite-c0.txt
           tmp/sanemu/suite-c1.txt
           tmp/sysfuzz/fail/
+          tmp/relinkfuzz/fail/
         if-no-files-found: ignore
         retention-days: 14

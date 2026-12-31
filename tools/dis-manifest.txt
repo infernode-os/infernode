@@ -1255,6 +1255,8 @@ dis/tests/random_fail_test.dis
 dis/tests/rcpu_tree_test.dis
 dis/tests/readfault.dis
 dis/tests/relinkdrive.dis
+dis/tests/relinkfuzz.dis
+dis/tests/relinkfuzzdep.dis
 dis/tests/readjpg_test.dis
 dis/tests/readwebp_test.dis
 dis/tests/realconv_test.dis

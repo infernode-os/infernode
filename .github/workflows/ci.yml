@@ -910,6 +910,16 @@ jobs:
         # seeds found exportfs's freed queue tail and rmcall's stale pc.
         python3 tools/sysfuzz -n 6 -s 100 -j 2 -t 15
 
+    - name: Run module replacement fuzzing (fixed seeds)
+      run: |
+        # A module replaced (relink(1)) while programs call it, wait in it,
+        # load it and are killed in it; then with the heap full
+        # (tools/relinkfuzz). Seed 1 to 4 each ended the emulator before
+        # relink.c's faults were mended. -N: a module held in an array, a
+        # list or an adt, which relink does not follow yet, is left out.
+        python3 tools/relinkfuzz/relinkfuzz -n 4 -s 1 -j 2 -t 10 -N
+        python3 tools/relinkfuzz/relinkfuzz -n 2 -s 2303 -j 2 -t 3 -N -P=-pheap=12m
+
     - name: Run yacc fuzzing (kept cases, fixed seeds)
       run: |
         # Both yaccs (tools/yaccfuzz): the faults mended, then random and

@@ -332,6 +332,16 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **An agent's `exec` can send a command's output to a file.** `cmd > file`
+  failed with "cannot open wait file", wherever the file was: the process
+  the shell starts for a redirection has no wait file in a confined name
+  space. It now runs its command itself. `>`, `>>`, `<` and `>[2=1]` work
+  on what the call may write or read, and elsewhere are refused as before.
+  Several commands in one redirected `{}` still are not run (#1806).
+- **On the native kernel a UDP connect could wait for ever.** Closing a UDP
+  conversation let go of its lock before the close was done, so another
+  process could be given it, and then be set back to idle as it connected
+  (#1808).
 - **A POST could fail because an earlier connection had just closed.**
   webclient keeps a connection for the next request to the same server. A
   server that closes it as the next request is sent loses that request, and

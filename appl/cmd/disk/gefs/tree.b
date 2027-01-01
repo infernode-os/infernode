@@ -518,7 +518,83 @@ updateleaf(t: ref Tree, up, p: ref Path)
 	p.nl = setb(p.nl, t, n);
 }
 
-updatepiv(t: ref Tree, up, p, pp: ref Path)
+#
+# What becomes of a pivot whose only child has gone, emptied by deletes.
+# There may be messages for it yet: its own that the child did not take,
+# and the parent's, which are newer. A pivot with no child cannot hold
+# them -- setb drops it, as empty -- and they were lost with it: files
+# just made beside many just removed. 9front's has the same. So they are
+# applied here, to nothing, and what comes of them is its new child: a
+# leaf, under as many pivots as keep the leaves at one depth.
+#
+# n is the new pivot, empty; down, how far below it the leaves are.
+#
+regrow(t: ref Tree, up, p, pp: ref Path, n: ref Blk, down: int)
+{
+	b := p.b;
+	lf := newblk(t, Tleaf);
+	i := 0;
+	j := up.lo;
+	w: ref Kvp;
+	ok := 0;
+	for(;;){
+		if(i == p.lo)
+			i += pp.npull;
+		# in order of key, and of age: ours are the older
+		m: Msg;
+		ours := i < b.nbuf;
+		if(ours)
+			m = getmsg(b, i);
+		if(j < up.hi){
+			u: Msg;
+			if(up.ins != nil)
+				u = up.ins[j];
+			else
+				u = getmsg(up.b, j);
+			if(!ours || keycmp(u.k, m.k) < 0){
+				m = u;
+				ours = 0;
+			}
+		}else if(!ours)
+			break;
+		if(ours)
+			i++;
+		else{
+			j++;
+			p.pullsz += msgsz(m);
+		}
+		if(w != nil && keycmp(w.k, m.k) == 0){
+			if(ok && isfreeing(w, m))
+				freebp(t, unpackbp(w.v, 0));
+			ok = apply(w, m);
+			continue;
+		}
+		if(ok)
+			setval(lf, w.k, w.v);
+		w = cpkvp(m.k, m.v);
+		ok = m.op == Oinsert;
+		if(!ok && m.op != Oclearb && m.op != Oclobber)
+			broke(Efs+": broken entry");
+	}
+	if(ok)
+		setval(lf, w.k, w.v);
+	c := setb(nil, t, lf);
+	for(; c != nil && down > 1; down--){
+		q := newblk(t, Tpivot);
+		(k, nil) := firstkey(c);
+		setptr(q, k, c.bp, blkfill(c));
+		c = setb(nil, t, q);
+	}
+	if(c != nil){
+		(k, nil) := firstkey(c);
+		setptr(n, k, c.bp, blkfill(c));
+	}
+	p.npull = j - up.lo;
+	p.op = POmod;
+	p.nl = setb(p.nl, t, n);
+}
+
+updatepiv(t: ref Tree, up, p, pp: ref Path, down: int)
 {
 	b := p.b;
 	n := newblk(t, b.ty);
@@ -531,6 +607,10 @@ updatepiv(t: ref Tree, up, p, pp: ref Path)
 			m := getval(b, i);
 			setval(n, m.k, m.v);
 		}
+	}
+	if(n.nval == 0){
+		regrow(t, up, p, pp, n, down);
+		return;
 	}
 	i = 0;
 	j := up.lo;
@@ -873,7 +953,7 @@ flush(t: ref Tree, path: array of ref Path, npath: int): ref Path
 				pp.npull = p.npull;
 				return pp;
 			}
-			updatepiv(t, up, p, pp);
+			updatepiv(t, up, p, pp, npath-1 - pi);
 			rp = p;
 		}else
 			splitpiv(t, up, p, pp);

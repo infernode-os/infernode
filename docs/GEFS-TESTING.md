@@ -9,6 +9,7 @@ Run one of these again when the code it covers has changed, not before a release
 | test | what it holds gefs to | time |
 |---|---|---|
 | `gefs_test` | files, directories, snapshots, a restart; the check at each step | seconds |
+| `gefs_tree_test` | the tree against a model, through fills and mass removes, with 16 KB blocks and with 4 KB ones for more levels | 11 s |
 | `gefs_flush_test` | 6 device flushes a commit, and none between commits | seconds |
 | `gefs_hostsync_test` | the host is given the writes and flushes in gefs's order; a failed flush leaves it read only; a big write is flushed as it goes | seconds |
 | `gefs_full_test` | a full disk refuses writes, commits, can be emptied, and gives its room back; with a snapshot holding it too | under a minute |
@@ -30,7 +31,13 @@ More cases than CI's: `GEFS_SEED=1000 GEFS_CASES=300 tests/host/gefs_damage_test
 
 ## Done
 
-Commits are on `fix/gefs-hdd-flushes` (`a7a02af4d`, `502576c88`) and `test/gefs-full-and-damaged` (`00fbf0b4b`).
+Commits are on `fix/gefs-hdd-flushes` (`a7a02af4d`, `502576c88`), `test/gefs-full-and-damaged` (`00fbf0b4b`) and `fix/gefs-lost-messages` (the tree's fix: "T" below).
+
+### Lost files: found by the soak, 2027-01-02
+
+**Before T, gefs could lose files with no error, and a check said ok.** When removes emptied the only child of a pivot, the pivot was dropped as empty, along with the newer messages it had just taken from its parent: files and directories made at about the same time as many others were removed. 9front's `updatepiv` and `setb` (11952) do the same, by reading; it has not been tried there.
+
+The soak's three clients each lost a directory they had just made, 1.7 h in. On that disk the directories' parent records and files were there, and their names were not. `gefs_tree.b` then lost a key in 6 of 10 runs of a minute, and seeds 4 and 7 do within 30000 operations. Since T: those seeds, 10 runs of about 190000 operations, and seeds 101-107 at 170000 with both block sizes, lose nothing. A fuzzer of small scattered changes alone had not found it in 1.4 million.
 
 ### Simulated power cuts
 
@@ -39,6 +46,7 @@ Commits are on `fix/gefs-hdd-flushes` (`a7a02af4d`, `502576c88`) and `test/gefs-
 | 2027-01-01 | `a7a02af4d` | 132: seeds 1-40, 101-140, 201-240 with a longer workload that fills log blocks (49 to 64 of them); 501-512 as in CI | all recover |
 | 2027-01-01 | `502576c88` | 120: seeds 301-340, 401-440, 501-540, the longer workload | all recover |
 | 2027-01-01 | `00fbf0b4b` | 72, on 192 MB disks that had filled | all recover |
+| 2027-01-02 | T | 44: seeds 601-622, 701-722 | all recover |
 | 2027-01-01 | the same with `tailstage` disabled, as a control | 40 | 5 fail, so the test does see torn logs |
 
 These take the drive to honour a flush. **No real power cut has been done.**
@@ -49,7 +57,7 @@ These take the drive to honour a flush. **No real power cut has been done.**
 
 ### 9front
 
-2027-01-01, `00fbf0b4b` with 9front 11952 (amd64), 512 MB disks: each side checks, reads, changes and snapshots the other's disks, and deletes the other's snapshots; 609 files, among them 60 MB, empty, long and UTF-8 names, and the users file. No difference found. **Not tried:** a disk left by a power cut on the other side, a full disk, one over 512 MB.
+2027-01-01, `00fbf0b4b` with 9front 11952 (amd64), 512 MB disks: each side checks, reads, changes and snapshots the other's disks, and deletes the other's snapshots; 609 files, among them 60 MB, empty, long and UTF-8 names, and the users file. No difference found; and again with T on 2027-01-02. **Not tried:** a disk left by a power cut on the other side, a full disk, one over 512 MB.
 
 ### Soaks
 
@@ -59,7 +67,8 @@ These take the drive to honour a flush. **No real power cut has been done.**
 | 2026-11-16 | the same (`pi5-20261116-1608`) | 48 h | 94 of 94 cycles |
 | 2026-11-18 | the same (`pi5-20261118-1907`) | 48 h | 94 of 94 cycles |
 | 2027-01-01 | x86-64 host, 1 GB in tmpfs, `gefs_soak.py`, `00fbf0b4b` | 5.6 h | nothing wrong in gefs: 260 times full, 2471 snapshots, 413 checks in use, 5 kills, 11 offline checks. Ended by a fault of the script: its three clients died at the first full disk of each stretch, so this was not a test of clients beside a full disk |
-| 2027-01-02 | the same, the script corrected | 12 h | RUNNING: to be filled in |
+| 2027-01-02 | the same, the script corrected | 1.7 h | **found the lost files**, above |
+| 2027-01-02 | the same, with T | 12 h | RUNNING: to be filled in |
 
 **The failures of 2026-11-13 were not gefs's.** At 18:02 the network went, and `soak.py` held its loads again over new sessions while the old ones went on running: from then on there were two of each, and the cycle counts in `soak.log` go back and forth between them (18, 2, 19, 20, 3, 4, 21). The second load's setup reamed the same partitions and started second servers on them, under the first's. Two servers on one disk wreck it, as gefs(4) says. kfs's log has its second ream, then tag errors; gefs's ends with `file system read only`. Done again on purpose on 2027-01-01: with a second ream and server on the disk, gefs went read only with the same message in the second cycle; one server alone ran the same ten cycles clean. `soak.py` has kept to one instance since `b0d9873cf` and `b55982b34` (2026-12-04). The saved failures did not say what had failed, as only their last 2000 bytes were kept; they now keep their first lines too.
 

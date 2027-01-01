@@ -1317,7 +1317,8 @@ fsopen(m: ref Tmsg.Open): ref Amsg
 	if(f.mode != -1)
 		error(Einuse);
 	if((m.mode & Sys->OTRUNC) && !(f.dent.d.mode & Sys->DMAPPEND)){
-		if(!fs.rdonly && !roomfree())
+		# but ctl is how a snapshot is deleted, to make room
+		if(!fs.rdonly && (f.dent.d.qpath & Qmagic) == big 0 && !roomfree())
 			error(Efull);
 		ao = ref Amsg;
 		f.dent.trunc++;

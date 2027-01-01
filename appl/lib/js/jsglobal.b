@@ -136,8 +136,8 @@ framedvars(d: ref Data.Env, g: ref Gdecl)
 			throwerr(SyntaxError, "identifier '" + atomstr[g.funcs[i].t0] + "' has already been declared");
 }
 
-# src, a script, in the global whose environment is e
-runframed(e: int, src, file: string): V
+# src, a script, in the global whose environment is e; refer, what import() in it is of if not file
+runframed(e: int, src, file, refer: string): V
 {
 	(prog, err) := jsparse->parse(src, 0, 0);
 	if(err != nil)
@@ -148,6 +148,8 @@ runframed(e: int, src, file: string): V
 		c := compilescript(p, src, 0, 0);
 		framedin = 0;
 		setfile(c, file);
+		if(refer != nil)
+			setrefer(c, refer);
 		keepcode(c);
 		nb := sp;
 		need := nb + c.nregs + 8;

@@ -216,6 +216,184 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 		await new Promise((r) => setTimeout(r, 300));
 		check('links told of', told, ['media load']);
 	});
+	await test('frames in a frame', () => {
+		const f = document.body.appendChild(document.createElement('iframe')), d = f.contentDocument;
+		const i = d.createElement('iframe');
+		i.setAttribute('marginwidth', '33');
+		d.body.appendChild(i);
+		const b = i.contentDocument.body;
+		b.innerHTML = '<p style="width: 50px; height: 20px"></p>';
+		check('its page has a style and a layout', [getComputedStyle(b).marginLeft, b.firstChild.offsetWidth, b.firstChild.getBoundingClientRect().left], ['33px', 50, 33]);
+		f.remove();
+	});
+	await test('a form asked for again by its own submit event', () => {
+		const e = document.body.appendChild(document.createElement('form')), b = e.appendChild(document.createElement('button'));
+		let n = 0;
+		e.addEventListener('submit', (v) => { n++; e.requestSubmit(); b.click(); v.preventDefault(); });
+		e.requestSubmit();
+		b.click();
+		check('is told of once each time', n, 2);
+		e.remove();
+	});
+	await test('custom elements in what is written', () => {
+		const f = document.body.appendChild(document.createElement('iframe')), w = f.contentWindow, d = w.document, l = [];
+		class E extends w.HTMLElement {
+			constructor() { super(); l.push(thrown(() => d.write('x')), thrown(() => d.open()), thrown(() => d.close())); }
+			attributeChangedCallback(k) { l.push(k, thrown(() => d.write('x'))); }
+			static observedAttributes = ['title'];
+		}
+		d.open();
+		w.customElements.define('w-e', E);
+		d.write('<body><w-e title=t></w-e>');
+		d.close();
+		check('are made as it is closed, and may not write', l, ['InvalidStateError', 'InvalidStateError', 'InvalidStateError', 'title', 'InvalidStateError']);
+		check('and it is as it was', d.body.innerHTML, '<w-e title="t"></w-e>');
+		f.remove();
+	});
+	await test('a page edited whole', () => {
+		const f = document.body.appendChild(document.createElement('iframe')), d = f.contentDocument;
+		d.documentElement.setAttribute('contenteditable', '');
+		d.body.innerHTML = 'abc';
+		f.contentWindow.getSelection().selectAllChildren(d.documentElement);
+		d.execCommand('delete');
+		check('keeps its body', [!!d.body, d.body && d.body.textContent], [true, '']);
+		f.remove();
+	});
+	await test('where the pointer came from', () => {
+		const a = $('dup'), b = document.body;
+		const over = new MouseEvent('mouseover', {relatedTarget: b}), out = new MouseEvent('mouseout', {relatedTarget: b});
+		a.dispatchEvent(over), a.dispatchEvent(out);
+		check('fromElement, toElement', [over.fromElement === b, over.toElement === a, out.fromElement === a, out.toElement === b, new PointerEvent('pointerover', {relatedTarget: b}).fromElement], [true, true, true, true, null]);
+		const m = new PointerEvent('pointermove', {coalescedEvents: [new PointerEvent('pointermove', {clientX: 3})]});
+		a.dispatchEvent(m);
+		check('the moves it stands for', m.getCoalescedEvents().map((e) => e.clientX), [3]);
+	});
+	const framed = async (srcdoc, style = '') => {
+		const f = document.createElement('iframe');
+		f.style.cssText = 'border: 0; width: 300px; height: 100px;' + style;
+		if (srcdoc !== null)
+			f.srcdoc = srcdoc;
+		const l = new Promise((r) => { f.onload = r; });
+		document.body.appendChild(f);
+		await l;
+		return f;
+	};
+	const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+	const PIC = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="W" height="4"/>';
+	await test('a frame\'s size, to its media queries and its pictures', async () => {
+		const f = await framed(`<picture><source media="(max-width: 150px)" srcset='${PIC.replace('W', 3).replace(/ /g, '%20')}'><img src='${PIC.replace('W', 7)}'></picture>`);
+		const w = f.contentWindow, i = w.document.querySelector('img'), m = w.matchMedia('(max-width: 150px)'), l = [];
+		check('its picture has come when it has loaded', [i.complete, i.naturalWidth], [true, 7]);
+		w.addEventListener('resize', () => l.push('resize'));
+		m.addEventListener('change', () => l.push('change ' + m.matches));
+		i.onload = () => l.push('load ' + i.naturalWidth);
+		f.style.width = '100px';
+		await wait(400);
+		check('made narrower, each is told', l, ['resize', 'change true', 'load 3']);
+		f.remove();
+	});
+	await test('what is seen of a frame\'s', async () => {
+		const f = await framed('<body style="margin: 0"><div style="height: 150px"></div><p style="margin: 0; height: 20px">'), d = f.contentDocument, l = [];
+		f.scrollIntoView();
+		const o = new IntersectionObserver((e) => l.push(...e.map((x) => x.isIntersecting + ' ' + x.intersectionRect.height + ' ' + x.rootBounds.width)));
+		o.observe(d.querySelector('p'));
+		await wait(150);
+		d.scrollingElement.scrollTop = 60;
+		await wait(200);
+		check('is told of as it scrolls', l, ['false 0 ' + innerWidth, 'true 10 ' + innerWidth]);
+		o.disconnect();
+		f.remove();
+	});
+	await test('a popover whose page changes', async () => {
+		const f = await framed(''), p = document.body.appendChild(document.createElement('div'));
+		p.popover = 'auto';
+		p.addEventListener('beforetoggle', () => f.contentDocument.body.append(p), {once: true});
+		check('moved as it opens, it does not', [thrown(() => p.showPopover()), p.matches(':popover-open')], ['InvalidStateError', false]);
+		p.showPopover();
+		f.remove();
+		p.hidePopover();
+		check('and hides though its frame has gone', p.matches(':popover-open'), false);
+	});
+	await test('document.open of a frame', async () => {
+		const f = await framed(''), d = f.contentDocument;
+		d.open();
+		check('has the page\'s address, and is loading', [d.URL, d.readyState, d.compatMode], [document.URL.replace(/#.*/, ''), 'loading', 'CSS1Compat']);
+		d.write('<div><template shadowrootmode=open><b>x</b></template></div>');
+		check('a declared shadow tree is one', d.querySelector('div').shadowRoot.innerHTML, '<b>x</b>');
+		d.close();
+		check('and it is done', d.readyState, 'complete');
+		d.open();
+		const x = d.appendChild(d.createElement('x'));
+		d.write('<!doctype html><p>y');
+		check('what a script put there is not parsed over', [d.childNodes.length, d.firstChild === x], [1, true]);
+		const q = d.implementation.createDocument(null, 'a');
+		check('not of an XML document', thrown(() => q.open()), 'InvalidStateError');
+		f.remove();
+	});
+	await test('the same words said again', async () => {
+		const f = await framed('<p>one');
+		f.contentDocument.body.textContent = 'changed';
+		const l = new Promise((r) => { f.onload = r; });
+		f.srcdoc = '<p>one';
+		await l;
+		check('load again', f.contentDocument.body.textContent, 'one');
+		f.remove();
+	});
+	await test('window[n]', async () => {
+		const n = window.length, f = document.body.appendChild(document.createElement('iframe')), g = document.createElement('iframe');
+		document.body.insertBefore(g, f);
+		check('is in the order they came', [window.length - n, window[n] === f.contentWindow, window[n + 1] === g.contentWindow], [2, true, true]);
+		f.remove();
+		g.remove();
+	});
+	await test('a message of undefined', async () => {
+		const f = await framed(''), l = [];
+		f.contentWindow.onmessage = (e) => l.push(e.data);
+		f.contentWindow.postMessage(undefined, '*');
+		await wait(50);
+		check('is undefined', [l.length, l[0]], [1, undefined]);
+		f.remove();
+	});
+	await test(':defined, of an element with an is', () => {
+		const e = document.body.appendChild(document.createElement('div', {is: 'x-later'}));
+		const was = e.matches(':defined');
+		customElements.define('x-later', class extends HTMLDivElement {}, {extends: 'div'});
+		check('once it is', [was, e.matches(':defined')], [false, true]);
+		e.remove();
+	});
+	await test('a sticky box in a frame', async () => {	// (the page round it laid out since)
+		const f = await framed('<!doctype html><style>body{margin:0;height:3000px}div{position:sticky;top:0;height:20px}</style><div></div>');
+		const s = f.contentDocument.querySelector('div'), p = document.body.appendChild(document.createElement('p'));
+		const at = () => s.getBoundingClientRect().top, l = [at()];
+		p.offsetHeight;
+		f.contentWindow.scrollTo(0, 500);
+		l.push(at());
+		p.style.height = '50px';
+		p.offsetHeight;
+		l.push(at());
+		check('stays where it sticks', l, [0, 0, 0]);
+		p.remove();
+		f.remove();
+	});
+	await test('a frame put in a frame', async () => {
+		const f = await framed('<p>out'), d = f.contentDocument, g = d.createElement('iframe'), l = [];
+		g.onload = () => l.push(g.contentDocument.body.textContent);
+		g.srcdoc = '<p>in';
+		d.body.appendChild(g);
+		l.push(g.contentDocument.readyState, g.contentWindow.innerWidth > 0);	// (looked at before it has come)
+		for (let i = 0; i < 100 && l.length < 3; i++)
+			await wait(50);
+		check('is told of once its page has come', l, ['complete', true, 'in']);
+		f.remove();
+	});
+	await test('a document in no window written, changed and written', () => {
+		const d = new DOMParser().parseFromString('<body></body>', 'text/html');
+		d.write('one');
+		d.body.innerHTML = '';
+		d.write('two');
+		d.write('three');
+		check('has what the change left', d.body.innerHTML, 'twothree');
+	});
 	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
 	console.log(document.title);
 })();

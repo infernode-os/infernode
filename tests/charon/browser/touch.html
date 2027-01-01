@@ -1,12 +1,15 @@
 <!DOCTYPE html>
 <title>fingers</title>
 <style>body{margin:0;height:3000px} div{height:100px;width:200px} #s{overflow:auto} #s p{margin:0;height:400px} #n{touch-action:none}</style>
-<div id=a></div><div id=s><p>scrolls</p></div><div id=n></div><div id=k></div>
+<div id=a></div><div id=s><p>scrolls</p></div><div id=n></div><div id=k></div><input type=range id=r min=0 max=100 value=0 style="position:absolute;left:0;top:450px;width:200px;margin:0"><div id=c style="position:absolute;left:0;top:500px;touch-action:none"></div>
 <script>
 let said = [];
 const say = (s) => document.title = (said.push(s), said.join(' '));
 const of = (e) => e.type + (e.touches ? e.touches.length + '' + e.changedTouches.length : '') + (e.pointerType ? ':' + e.pointerType[0] : '');
 for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'touchcancel', 'mousedown', 'mouseup', 'click'])
 	addEventListener(t, (e) => { say(of(e)); if (e.target === k && t === 'touchstart') e.preventDefault(); }, {passive: false});
+c.addEventListener('pointermove', () => c.remove());	// (the finger is its no more)
+c.addEventListener('lostpointercapture', () => say('lost!'));
+document.addEventListener('lostpointercapture', (e) => { if (e.target === document) say('lost'); });
 document.title = 'ready';
 </script>

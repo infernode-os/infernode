@@ -600,7 +600,11 @@ navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int
 		unlock(s);
 		return;
 	}
-	supersede(s);
+	# (a page still bringing in its pictures goes on: a script's
+	# location.hash as it loaded left them unfetched)
+	filling := prefix(s.status, "loading images ") && samedoc(s, url, method, hist);
+	if(!filling)
+		supersede(s);
 	g := s.gen;
 	if(s.pg != nil && (r := realmof(s)) != nil)
 		r.g = g;	# a fragment keeps the page and its scripts
@@ -618,7 +622,8 @@ navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int
 			at = Point(0, target1(s, s.pg, frag));
 		s.at = at;
 		(s.scrollx, s.scroll) = (at.x, at.y);
-		s.status = "done";
+		if(!filling)
+			s.status = "done";
 		if(moved && (r = realmof(s)) != nil)
 			spawn tellhist(r, ref Event.History(url, s.state, len s.back, len s.back + 1 + len s.fwd, s.hseq));
 		unlock(s);
@@ -749,6 +754,20 @@ loader(s: ref Session, g: int, want: ref Page->Want, url, method, ctype: string,
 		(url, method, ctype, body) = ("about:blank", "about", nil, array of byte s.srcdoc);
 	}
 	(pg, err) := gorestricted(url, method, ctype, body, s.width, s.height, 0, want);
+	if(pg == nil && err == Page->NOCONTENT) {
+		if(s.pg != nil) {	# (HTML 7.4.5: the page shown stays)
+			lock(s);
+			here := g == s.gen;
+			if(here)
+				s.status = "done";
+			unlock(s);
+			if(here)
+				framenothing(s);
+			return;
+		}
+		url = "about:blank";
+		(pg, err) = gorestricted(url, "GET", nil, nil, s.width, s.height, 0, want);
+	}
 	made: ref Pg;
 	if(method == "about")
 		made = pg;
@@ -4645,19 +4664,8 @@ clickon(s: ref Session, x, y, told: int): string
 		fault(s, "a scroll marker", e);
 	}
 	unlock(s);
-	if(slider != nil) {
-		# a slider goes to where it is clicked, along the line it is in
-		(got, r) := s.boxof(n);
-		if(!got)
-			return nil;
-		at := x - r.min.x;
-		if(slider.w == r.dy() && slider.w != r.dx()) {
-			at = y - r.min.y;
-			if(slider.st.wmode == Style->WMslr)
-				at = r.max.y - y;
-		}
-		return s.set(n, layout->slideto(slider, at));
-	}
+	if(slider != nil)
+		return slid(s, slider, x, y);
 	if(!ok) {
 		if(told)
 			return nil;
@@ -4675,6 +4683,48 @@ clickon(s: ref Session, x, y, told: int): string
 	}
 	event(s, "update");
 	return nil;
+}
+
+# a slider goes to where it is clicked, along the line it is in
+slid(s: ref Session, b: ref Box, x, y: int): string
+{
+	(got, r) := s.boxof(b.node);
+	if(!got)
+		return nil;
+	at := x - r.min.x;
+	if(b.w == r.dy() && b.w != r.dx()) {
+		at = y - r.min.y;
+		if(b.st.wmode == Style->WMslr)
+			at = r.max.y - y;
+	}
+	return s.set(b.node, layout->slideto(b, at));
+}
+
+# the slider at x, y, if one is there
+sliderat(s: ref Session, x, y: int): ref Box
+{
+	pg := s.pg;
+	if(pg == nil || !trylock(s, 500))
+		return nil;
+	b: ref Box;
+	{
+		pg.take();
+		{
+			(nil, b) = layout->boxat(pg.root, Point(x, y));
+		} exception e {
+		"*" =>
+			pg.give();
+			raise e;
+		}
+		pg.give();
+	} exception e {
+	"*" =>
+		fault(s, "a slider", e);
+	}
+	unlock(s);
+	if(b == nil || b.node <= 0 || b.kind != Layout->Kreplaced || kindof(pg.doc, b.node) != "range" || disabled(pg.doc, b.node))
+		return nil;
+	return b;
 }
 
 Session.click(s: self ref Session, n: int): string
@@ -7337,7 +7387,14 @@ himage(id, n: int): (int, int, int)
 	failed := 0;
 	if(d.nodes[n].ns == Dom->SVG && (sh := imgsources(d, n)) != nil && len hd sh > 5 && (hd sh)[0:5] == "data:")
 		return (1, 0, 0);	# (it is where it is)
-	for(sl := imgsources(d, n); sl != nil; sl = tl sl) {
+	sl := imgsources(d, n);
+	if(d.nodes[n].ns == Dom->HTML && tag == Dom->Timg && sl != nil && (tl sl != nil || !d.hasattr(n, "src") && !d.hasattr(n, "srcset"))) {
+		if((cu := layout->imgchosen(d, n, r.pg.env)) != nil)
+			sl = cu :: nil;	# (the one it shows alone)
+		else
+			return (2, 0, 0);	# (a <picture>'s sources, and none for this page)
+	}
+	for(; sl != nil; sl = tl sl) {
 		u := resolve(d.url, hd sl);
 		for(pl := r.pg.pics; pl != nil; pl = tl pl) {
 			pic := hd pl;
@@ -9793,6 +9850,10 @@ Session.touch(s: self ref Session, how, id, x, y: int)
 		if((act & 12) == 0) {
 			if(hears(c) != nil && !f.strayed)
 				return;
+			# what a slider does not scroll moves it
+			if(f.lx != vx || f.ly != vy)
+				if((b := sliderat(c, f.x + f.dx + c.scrollx, f.y + f.dy + c.scroll)) != nil && b.node == f.node)
+					slid(c, b, cx, cy);
 			if(f.lx != f.x || f.ly != f.y)	# (scrolling, and this way it may not)
 				(f.lx, f.ly) = (vx, vy);
 			return;

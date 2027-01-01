@@ -185,7 +185,7 @@ wantframes(s: ref Session, pg: ref Pg): (list of ref Frame, list of ref Frame)
 		n++;
 	}
 	pg.stills = stills;
-	if(d.scripted && realmof(s) != nil)
+	if(d.scripted && realmof(s) != nil || standin(s) != nil && hasframes(d))
 		for(i := 1; i < d.n && n < MAXHIDDEN; i++)
 			if(d.nodes[i].kind == Dom->Element && isframeel(d.nodes[i]) && frameof(s, i) == nil && attachedto(d, i)) {
 				f := newframe(s, d, i, 0, 0);
@@ -226,13 +226,27 @@ boxnear(pg: ref Pg, b: ref Box): int
 roomfor(s: ref Session, d: ref Doc): int
 {
 	n := nframes(topof(s));
+	depth := 0;
+	for(p := s; p.parent != nil; p = p.parent)
+		depth++;
+	if(depth >= MAXDEPTH)
+		return 0;
 	if(n < MAXHIDDEN)
 		return 1;
-	gone := 0;
-	for(l := s.frames; l != nil; l = tl l)
-		if(!attachedto(d, (hd l).node))
-			gone++;
+	gone := ngone(s, d);
+	if((t := topof(s)) != s && t.pg != nil)
+		gone += ngone(t, t.pg.doc);
 	return gone <= MAXGONE && n - gone < MAXHIDDEN;
+}
+
+# s's frames that are no longer in its document d, and those in them
+ngone(s: ref Session, d: ref Doc): int
+{
+	n := 0;
+	for(l := s.frames; l != nil; l = tl l)
+		if((hd l).node >= d.n || !attachedto(d, (hd l).node))
+			n += 1 + nframes((hd l).s);
+	return n;
 }
 
 newframe(s: ref Session, d: ref Doc, n, w, h: int): ref Frame
@@ -240,7 +254,7 @@ newframe(s: ref Session, d: ref Doc, n, w, h: int): ref Frame
 	c := Session.new(w, h);
 	c.parent = s;
 	c.pnode = n;
-	f := ref Frame(n, c, framesrc(d, n), nil, 1, 0, 0, 0, 0, 0, 0, 0);
+	f := ref Frame(n, c, framesrc(d, n), nil, 1, 0, 0, 0, 0, 0, 0, 0, 0);
 	s.frames = f :: s.frames;
 	return f;
 }
@@ -264,7 +278,9 @@ openframe(s: ref Session, pg: ref Pg, f: ref Frame)
 		return;
 	}
 	c.srcdoc = nil;
-	if((src == "" || src == "about:blank" || lower(scheme(src)) == "blob") && realmof(s) != nil) {
+	if(len src > 11 && lower(src[0:11]) == "about:blank" && (src[11] == '#' || src[11] == '?'))
+		src = "about:blank";	# (its scripts have the rest: framerec, frames.js)
+	if((src == "" || src == "about:blank" || lower(scheme(src)) == "blob") && (realmof(s) != nil || src == "" && standin(s) != nil)) {
 		# its scripts have it (hframe), as they left it
 		if(!f.blank) {
 			lock(s);
@@ -326,7 +342,7 @@ up(s: ref Session, e: string)
 	}
 	case hd w {
 	"done" or "error" or "stopped" =>
-		if(!f.blank)
+		if(!f.blank && !f.nothing)
 			spawn framedone(p, f);
 	}
 }
@@ -343,6 +359,30 @@ frameerror(s: ref Session, e: string)
 	if(p.pg != nil && (f := frameof(p, s.pnode)) != nil && f.s == s)
 		p.pg.errors = e :: p.pg.errors;
 	unlock(p);
+}
+
+# What frame c was sent to has no page: it shows what it did, and its
+# page's scripts, which were waiting for it, are told that alone (c's
+# lock not held).
+framenothing(c: ref Session)
+{
+	p := c.parent;
+	if(p == nil) {
+		event(c, "stopped");
+		return;
+	}
+	lock(p);
+	f := frameof(p, c.pnode);
+	if(f != nil && f.s == c) {
+		f.nothing = 1;
+		if(c.pg != nil && c.pg.url == "about:blank")
+			f.blank = 2;	# (theirs still)
+	} else
+		f = nil;
+	unlock(p);
+	event(c, "stopped");
+	if(f != nil && (realmof(p) != nil || standin(p) != nil))
+		tellframe(p, f.node);
 }
 
 # frame f of p has loaded: it is given its document's height if it is to
@@ -364,7 +404,7 @@ framedone(p: ref Session, f: ref Frame)
 	unlock(p);
 	if(sized)
 		event(p, "update");
-	if(realmof(p) != nil)
+	if(realmof(p) != nil || standin(p) != nil)
 		tellframe(p, f.node);
 }
 
@@ -396,12 +436,15 @@ sizeone(pg: ref Pg, n: int, sub: ref Pg, reply: chan of string)
 # a page's scripts told that its frame has loaded: when they can be told
 tellframe(p: ref Session, node: int)
 {
-	r := realmof(p);
+	e: ref Event = ref Event.Frame(node);
+	for(top := p; top.parent != nil && realmof(top) == nil; top = top.parent)
+		e = ref Event.Framed(top.pnode, e);	# (a frame's in a frame's page)
+	r := realmof(top);
 	t := chan[1] of int;
-	while(r != nil && realmof(p) == r && !r.ended) {
+	while(r != nil && realmof(top) == r && !r.ended) {
 		spawn timeout(t, 2000);
 		alt {
-		r.events <-= ref Event.Frame(node) =>
+		r.events <-= e =>
 			return;
 		<-t =>
 			;
@@ -508,32 +551,54 @@ ofitspage(c: ref Session): int
 	return c.made == c.pg || prefix(c.pg.url, "about:");
 }
 
+# the frames of s's that its scripts held let go, those in them first;
+# whether any was changed
+letgo(s: ref Session): int
+{
+	any := 0;
+	for(l := s.frames; l != nil; l = tl l) {
+		f := hd l;
+		if(!f.held)
+			continue;
+		changed := letgo(f.s);
+		f.held = 0;
+		if(f.s.pg != nil && f.s.pg.doc.gen != f.gen)
+			changed = 1;
+		unlock(f.s);
+		if(changed) {
+			any = f.dirty = 1;
+			spawn syncframes(f.s);	# (a frame in it may be to show something else)
+		}
+	}
+	return any;
+}
+
 hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 {
 	r := realmbyid(id);
 	if(r == nil || r.parent != nil || (s := r.s) == nil || s.pg != r.pg)
 		return (0, nil, "the page has gone");
 	if(op == "done") {
-		for(l := s.frames; l != nil; l = tl l) {
-			f := hd l;
-			if(!f.held)
-				continue;
-			f.held = 0;
-			changed := f.s.pg != nil && f.s.pg.doc.gen != f.gen;
-			unlock(f.s);
-			if(changed) {
-				f.dirty = 1;
-				alt {
-				r.reqs <-= ref Req.Changed =>
-					;
-				* =>
-					;
-				}
+		if(letgo(s))
+			alt {
+			r.reqs <-= ref Req.Changed =>
+				;
+			* =>
+				;
 			}
-		}
 		return (1, nil, nil);
 	}
 	d := r.pg.doc;
+	# a frame in a frame's page: its document, where every page from
+	# the scripts' to it is of their origin.  Where it goes, and whether
+	# scripts run in it, is not theirs to say.
+	if(s.parent != nil) {
+		if(op != "load" && op != "open" && (op != "blank" || framesrc(d, n) != "") || arg != nil && arg != "blank")
+			return (0, nil, "a frame's frame");
+		for(p := s; p.parent != nil; p = p.parent)
+			if(!mayreach(p.parent, p))
+				return (0, nil, "a frame's frame");
+	}
 	if(n < 1 || n >= d.n || d.nodes[n].kind != Dom->Element || !isframeel(d.nodes[n]))
 		return (0, nil, "not a frame");
 	f := frameof(s, n);
@@ -572,6 +637,11 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 		f = newframe(s, d, n, 0, 0);	# (one put in by this task)
 	if(f == nil)
 		return (0, nil, "no frame");
+	if(op == "again") {	# (its element says the same once more: syncframes sends it there)
+		f.src = "\u0001";
+		request(r, ref Req.Changed);
+		return (1, nil, nil);
+	}
 	if(op == "stay") {
 		# (not to be loaded when it is seen: nor by syncframes, as one it has not looked at)
 		f.src = framesrc(d, n);
@@ -579,6 +649,10 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 		return (1, nil, nil);
 	}
 	c := f.s;
+	if(op == "load" && f.nothing) {
+		f.nothing = 0;
+		return (0, nil, "nothing");	# (it shows what it did)
+	}
 	if(!f.held) {
 		lock(c);
 		f.held = 1;
@@ -594,13 +668,17 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 		f.blank = 1;	# (the next to open it finds it new)
 		return (1, nil, nil);
 	}
-	if(op == "open" && arg == "blank" && c.pg == nil) {
+	if(op == "open" && arg == "blank" && (c.pg == nil || s.parent != nil && !f.blank && c.pg.url == "about:blank" && (framesrc(d, n) == "" || !prefix(c.status, "loading")))) {
+		if(c.pg != nil)
+			supersede(c);	# (loaded as its page's own, before the scripts asked for it)
 		blankpage(s, f);
 		how = "new";
 	} else if(op == "open" && arg == "blank" && f.blank == 1) {
 		f.blank = 2;	# (made by syncframes, and not yet anyone's)
 		how = "new";
 	}
+	if(op == "load" && s.parent != nil && (c.pg == nil || f.blank && framesrc(d, n) != "" || prefix(c.status, "loading")))
+		return (0, nil, "loading");	# (framedone tells of it)
 	if(!mayreach(s, c))
 		return (0, nil, "another origin's");
 	pr := standin(c);

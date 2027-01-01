@@ -12,6 +12,7 @@ Page: module
 {
 	PATH:	con "/dis/lib/web/page.dis";
 	WEBFS:	con "/mnt/web";
+	NOCONTENT:	con "no content";	# the error of a page the server has none of (204, 205): what was shown stays
 
 	init:	fn(d: ref Draw->Display): string;
 	motion:	fn(): int;	# style->motion, of the same

@@ -80,6 +80,12 @@ scripts still do not run.
 - **A frame that has gone to another site** is another page to the host:
   the copy of the old one no longer goes with it, and is laid out and
   drawn nowhere.
+- **A frame in a frame** has its document given too, where the host finds
+  every page from the one whose scripts ask down to it of the page's
+  origin, by the same comparison at each step (`hframe`, frames.b):
+  another site's between them, a redirect or a sandbox at any step ends
+  it. That is all it has: its scripts do not run, and the page's cannot
+  send it anywhere but by what its element says.
 - For any other frame `contentDocument` is null, and `contentWindow` has
   `postMessage`, `closed`, `length` and nothing else.
 
@@ -141,8 +147,13 @@ that, and it is what old framesets and most same-origin frames expect.
   shown as before and runs nothing.
 - **What differs from a browser**: the frame's `Array`, `Object` and
   interfaces are the page's own; its scripts begin once its document is
-  all there; its modules do not run; a script of its that does not end
-  is stopped as the page's is, with the page's.
+  all there; a script of its that does not end is stopped as the page's
+  is, with the page's.
+- **Its modules** run too, by the same leave: compiled under its global
+  (jsmod.b's `Mod.top`), each file once for each window, fetched as the
+  page's are and, for a page of the frame's own from a server, held to no
+  policy of the page's, as its other scripts are. One that has come to
+  have a policy of its own runs no more of them, nor an `import()`.
 
 ## What the loader must check, from stage 1
 

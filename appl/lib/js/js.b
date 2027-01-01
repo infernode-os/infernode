@@ -506,6 +506,32 @@ setfile(c: ref Code, name: string)
 		setfile(c.funcs[i], name);
 }
 
+# what an import() in c is of (Code.refer)
+setrefer(c: ref Code, u: string)
+{
+	c.refer = u;
+	for(i := 0; i < len c.funcs; i++)
+		setrefer(c.funcs[i], u);
+}
+
+# and in c, code its caller made of a string: what one in that is
+refersto(c: ref Code): string
+{
+	if(c.refer != nil)
+		return c.refer;
+	if(c.modid > 0)
+		return mods[c.modid].url;
+	return c.file;
+}
+
+# the same of what is making a string into code now
+madeby(): string
+{
+	if(jobrefer != nil || nframe == 0)
+		return jobrefer;
+	return refersto(code);
+}
+
 # a script's code, kept for its template objects' sake while it may run again
 keepcode(c: ref Code)
 {

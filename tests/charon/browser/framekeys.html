@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>framekeys</title></head>
+<body>
+<input id="a" value="one">
+<iframe id="f" srcdoc="<p></p>"></iframe>
+<input id="b">
+<script>
+// keys go in the frame that has the focus, and Tab in and out of it
+onload = () => {
+	const d = frames[0].document;
+	d.body.innerHTML = '<input id="i"><button id="j">j</button>';
+	const tell = () => { document.title = [a.value, d.getElementById('i').value, d.activeElement.id, b.value, document.activeElement.id].join('|'); };
+	for (const w of [window, frames[0]])
+		for (const t of ['input', 'focusin'])
+			w.document.addEventListener(t, () => setTimeout(tell, 0));
+	a.focus();
+	tell();
+};
+</script></body></html>

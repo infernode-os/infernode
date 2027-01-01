@@ -739,6 +739,12 @@ declared(data: array of byte, transport: string): string
 		return "utf-16le";
 	if(transport != nil && (tcs := canoncs(transport)) != nil)
 		return tcs;
+	if(len data >= 6) {	# <?x in two bytes each
+		if(string data[0:6] == "<\0?\0x\0")
+			return "utf-16le";
+		if(string data[0:6] == "\0<\0?\0x")
+			return "utf-16be";
+	}
 	# the first kilobyte, and on to the head's end (after-1kb)
 	for(n := 1024;; n *= 4) {
 		if(n > len data)

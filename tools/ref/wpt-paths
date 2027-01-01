@@ -46,3 +46,9 @@ css/css-easing/testcommon.js
 cors/support.js
 fullscreen/trusted-click.js
 visual-viewport/viewport_support.js
+cookies/resources
+workers/modules/dedicated-worker-import-csp.html
+workers/modules/shared-worker-import-csp.html
+workers/resources/import-remote-origin-empty-worker-script.sub.js
+worklets/resources
+webrtc/RTCPeerConnection-helper.js

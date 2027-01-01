@@ -10495,8 +10495,8 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"defined" =>
 		# a custom element once its class is there (dom.js); with no
 		# scripts, none waits for one
-		if(!d.scripted || nd.ns != Dom->HTML || nd.tag != Dom->Tnone || !customname(nd.name))
-			return 1;
+		if(!d.scripted || nd.ns != Dom->HTML || (nd.tag != Dom->Tnone || !customname(nd.name)) && !d.hasattr(n, "is") && !d.hasattr(n, "\u0000is"))
+			return 1;	# (one of HTML's own waits for one if it was made with an is)
 		return d.hasattr(n, "\u0000defined");
 	"indeterminate" =>
 		return isindeterminate(d, n);
@@ -15154,7 +15154,7 @@ sharekey(d: ref Doc, n: int, parent: ref St, matched: list of ref Entry): string
 			"mathcolor" or "mathbackground" or "mathsize" or "dir" or "mathvariant" or "displaystyle" or "scriptlevel" or	# (mathhints)
 			"style" or "width" or "height" or "bgcolor" or "align" or "valign" or "border" or
 			"color" or "face" or "size" or "type" or "background" or "text" or "cellspacing" or
-			"cellpadding" or "hspace" or "vspace" or "nowrap" or "noshade" or "cols" or "rows" or "rules" or
+			"cellpadding" or "clear" or "bordercolor" or "frame" or "frameborder" or "hspace" or "vspace" or "nowrap" or "noshade" or "cols" or "rows" or "rules" or
 			"start" or "reversed" or "transform" or "transform-origin" or "clip-path" or "filter" =>
 				k += "|" + (hd l).t0 + "=" + (hd l).t1;
 			* =>
@@ -15946,7 +15946,7 @@ declared(d: ref Doc, s: ref Styles, env: ref Env, n: int, pse: string, names: li
 		if(h != nil && od == d && og == d.gen && oc == d.nchanged && on == n && op == pse && os == s && oe == env && ost == pstate) {
 			# (nor what all sets: a keyword, for one none names the same nothing)
 			for(l := names; l != nil; l = tl l)
-				if(hasname(h[strhash(hd l, len h)], hd l) || isdrawn(hd l))	# (an SVG's attributes are read for what is asked: svghint)
+				if(hasname(h[strhash(hd l, len h)], hd l) || isdrawn(hd l) && insvg(d, n))	# (an SVG's attributes are read for what is asked: svghint)
 					break;
 			if(l == nil) {
 				askfor = nil;
@@ -18453,6 +18453,21 @@ svghints(d: ref Doc, n: int): string
 			s += hd al + ":" + v + ";";
 		}
 	return s;
+}
+
+# whether element n, or one its style comes down from, is SVG's
+insvg(d: ref Doc, n: int): int
+{
+	f := dom->flat(d);
+	while(n > 0) {
+		if(d.nodes[n].ns == Dom->SVG)
+			return 1;
+		q := parentel(d, n);
+		if(f != nil && f.parent[n] != 0)
+			q = f.parent[n];
+		n = q;
+	}
+	return 0;
 }
 
 isdrawn(s: string): int
@@ -22505,8 +22520,8 @@ badlength(nm: string, x: array of ref Tok): int
 			if(ctx == nil)
 				ctx = ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil, 0, 0), 0, nil, 400, 0, 1.0, 0, nil);
 			(ok, nil) := length(x[k:k+1], ctx);
-			if(!ok)
-				return 1;
+			if(!ok || (e := calcexpr1(x[k], ctx)) != nil && isnum(e))
+				return 1;	# (calc(2) is a number, no length)
 		}
 	return 0;
 }
@@ -30149,7 +30164,7 @@ hints(d: ref Doc, n: int): list of ref Decl
 		if(nd.tag == Dom->Tcolgroup && rules == "groups" || rules == "cols" || rules == "all")
 			s += "border-left-width:1px;border-left-style:solid;border-right-width:1px;border-right-style:solid;";
 	Dom->Timg or Dom->Tobject or Dom->Tvideo or Dom->Tcanvas or Dom->Tiframe or Dom->Tembed or Dom->Tinput =>
-		if(nd.tag == Dom->Tiframe && d.hasattr(n, "frameborder") && atoi(d.attr(n, "frameborder")) == 0)
+		if(nd.tag == Dom->Tiframe && d.hasattr(n, "frameborder") && atoi(unsigned(d.attr(n, "frameborder"))) == 0)
 			s += "border-width:0;";
 		if(nd.tag != Dom->Tinput || lower(d.attr(n, "type")) == "image") {
 			dn := n;
@@ -30486,6 +30501,15 @@ trimstr(s: string): string
 	while(e > i && (s[e-1] == ' ' || s[e-1] == '\t' || s[e-1] == '\n' || s[e-1] == '\r' || s[e-1] == '\f'))
 		e--;
 	return s[i:e];
+}
+
+# a number's digits, whatever sign it has
+unsigned(s: string): string
+{
+	s = trimstr(s);
+	if(len s > 1 && (s[0] == '-' || s[0] == '+'))
+		return s[1:];
+	return s;
 }
 
 atoi(s: string): int

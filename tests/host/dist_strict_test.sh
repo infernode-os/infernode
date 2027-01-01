@@ -84,6 +84,7 @@ ok "  and a program signed by nobody runs" gives ' ran' try $I/other/unsigned.di
 stop; rm "$D/st/unsigned"; boot; ok "turned on again" gives '^strict on on$' status
 # by hand, with no keys said: they are those of the copies here
 rm -f "$D/st/bad"
+do_ sh /lib/sh/dist "#U*$D/st" pause	# or the watcher would be putting its own there
 do_ run /lib/sh/distboot install $I/rel1 1; ok "one put there by hand with no signed module is refused" until_ 60 said m '^dist: release 1: a module of it is not signed'
 do_ run /lib/sh/distboot install $I/rel3 3; ok "a signed one put there by hand installs" installed 3
 stop; boot; ok "it restarts on that one" said m '^up mark release3'

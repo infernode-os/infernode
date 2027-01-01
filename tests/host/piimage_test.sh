@@ -25,6 +25,11 @@
 #	distributed under;
 #	firmware that does not match its manifest is refused, and no image
 #	is left behind;
+#	a tracked file missing from the working tree refuses the card (the
+#	copy was a pipeline whose reading side's status was lost: the card
+#	was made without the file, and said to be a card);
+#	a symbolic link in a tree that goes on the card refuses it (it was
+#	followed, and a file from outside the tree went on the card);
 #	fsck.fat, where there is one, finds nothing wrong.
 #
 # The firmware is stand-in bytes under manifests made here, and the
@@ -44,7 +49,14 @@ failed() { echo "FAIL: $1"; fail=1; }
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/piimage.XXXXXX")
 untracked=lib/ndb/piimage-test-untracked
-trap 'rm -rf "$tmp"; rm -f "$ROOT/$untracked"' EXIT INT TERM
+# a tracked file taken away for one build, and a link made for another
+gone=fonts/misc/README
+link=dis/piimage-test-link
+restore() {
+	[ -f "$tmp/gone" ] && mv "$tmp/gone" "$ROOT/$gone"
+	rm -f "$ROOT/$link"
+}
+trap 'restore; rm -rf "$tmp"; rm -f "$ROOT/$untracked"' EXIT INT TERM
 
 # stand-in firmware and a manifest for it, in tools/pi-firmware.sh's format
 commit=0123456789abcdef0123456789abcdef01234567
@@ -289,6 +301,62 @@ for board in rpi3bplus rpizero2w rpi4b rpi5; do
 	fi
 	rm -f "$img"
 done
+
+# a tracked file that is not in the working tree: refused, nothing left
+if git ls-files --error-unmatch "$gone" >/dev/null 2>&1 && [ -f "$gone" ]; then
+	mv "$gone" "$tmp/gone"
+	if sh tools/mkpiimage.sh --size 256 --firmware "$tmp/fw" --manifest "$tmp/manifest" \
+		--radio-manifest "$tmp/radiomanifest" --bt-manifest "$tmp/btmanifest" \
+		rpi4b "$tmp/kernel.img" "$tmp/gone.img" > "$tmp/gone.log" 2>&1; then
+		failed "a card was made without $gone, a tracked file missing from the working tree"
+	elif [ -e "$tmp/gone.img" ]; then
+		failed "a build refused for a missing file left an image behind"
+	elif grep -q 'could not read the tracked lib/, fonts/ and icons/' "$tmp/gone.log"; then
+		pass "a tracked file missing from the working tree refuses the card"
+	else
+		failed "the refusal does not say why: $(tail -2 "$tmp/gone.log" | tr '\n' ' ')"
+	fi
+	mv "$tmp/gone" "$gone"
+	rm -f "$tmp/gone.img"
+else
+	echo "SKIP: $gone is not a tracked file here"
+fi
+
+# a symbolic link in dis/, to a file outside the tree: refused, and what
+# it leads to is on no card
+echo "PIIMAGE-TEST-A-FILE-OUTSIDE-THE-TREE" > "$tmp/outside"
+ln -s "$tmp/outside" "$link"
+if sh tools/mkpiimage.sh --size 256 --firmware "$tmp/fw" --manifest "$tmp/manifest" \
+	--radio-manifest "$tmp/radiomanifest" --bt-manifest "$tmp/btmanifest" \
+	rpi4b "$tmp/kernel.img" "$tmp/link.img" > "$tmp/link.log" 2>&1; then
+	if grep -q 'PIIMAGE-TEST-A-FILE-OUTSIDE-THE-TREE' "$tmp/link.img"; then
+		failed "a symbolic link in dis/ was followed: a file from outside the tree is on the card"
+	else
+		failed "a card was made of a tree with a symbolic link in it"
+	fi
+elif [ -e "$tmp/link.img" ]; then
+	failed "a build refused for a symbolic link left an image behind"
+elif grep -q 'piimage-test-link is a symbolic link' "$tmp/link.log"; then
+	pass "a symbolic link in a tree that goes on the card refuses it"
+else
+	failed "the refusal does not say why: $(tail -2 "$tmp/link.log" | tr '\n' ' ')"
+fi
+rm -f "$link" "$tmp/link.img"
+# mkcard.py without --nolinks is as it was for the boards' test cards: a
+# link is followed, and one that leads nowhere left out
+mkdir -p "$tmp/lt" && echo hello > "$tmp/lt/a.txt" && ln -s "$tmp/outside" "$tmp/lt/in" && ln -s /nonexistent/x "$tmp/lt/dangling"
+if python3 tools/mkcard.py "$tmp/lt.img" 64 "/t=$tmp/lt" > "$tmp/lt.log" 2>&1 &&
+   grep -q 'PIIMAGE-TEST-A-FILE-OUTSIDE-THE-TREE' "$tmp/lt.img"; then
+	pass "mkcard.py without --nolinks follows a link, as the test cards' callers have it"
+else
+	failed "mkcard.py without --nolinks: $(tail -1 "$tmp/lt.log")"
+fi
+if python3 tools/mkcard.py --nolinks "$tmp/lt2.img" 64 "/t=$tmp/lt" > "$tmp/lt.log" 2>&1 || [ -e "$tmp/lt2.img" ]; then
+	failed "mkcard.py --nolinks made a card of a tree with links"
+else
+	pass "mkcard.py --nolinks refuses a link, and one that leads nowhere"
+fi
+rm -f "$tmp/lt.img" "$tmp/lt2.img"
 
 # firmware that is not what the manifest says: refused, nothing left
 echo "not the firmware" > "$tmp/fw/start4.elf"

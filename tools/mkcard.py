@@ -6,7 +6,13 @@
 #
 # Arguments after the size (in MB) are mkrootfs.py's manifest syntax:
 # /dest=src copies a file or, recursively, a directory; /dest= makes an
-# empty directory. The result is what a Raspberry Pi's card looks like
+# empty directory. With --nolinks before the image's name, a symbolic
+# link anywhere in a directory copied is refused: a card has no links,
+# so a link is followed and what it leads to, which may be outside the
+# tree, is what the card gets (tools/mkpiimage.sh asks for this; a
+# release's card holds the tree and nothing else). Without it a link is
+# followed, and one that leads nowhere left out.
+# The result is what a Raspberry Pi's card looks like
 # to os/init/osinit.b -- partition at sector 2048, dis/ lib/ fonts/
 # icons/ usr/ in its root -- and boots the board, QEMU's raspi3b
 # (-drive if=sd) and QEMU's virt (-device virtio-blk-device) alike.
@@ -40,6 +46,8 @@ class Node:
         self.clus = 0
         self.nclus = 0
 
+NOLINKS = False
+
 def die(msg):
     sys.stderr.write("mkcard: %s\n" % msg)
     sys.exit(1)
@@ -67,8 +75,11 @@ def addtree(root, dest, src):
         d = parent.kids.setdefault(name, Node(name, True))
         for ent in sorted(os.listdir(src)):
             p = os.path.join(src, ent)
-            if os.path.islink(p) and not os.path.exists(p):
-                continue
+            if os.path.islink(p):
+                if NOLINKS:
+                    die("%s is a symbolic link" % p)
+                if not os.path.exists(p):
+                    continue
             addtree(root, dest.rstrip("/") + "/" + ent, p)
         return
     try:
@@ -184,8 +195,12 @@ def nentries(node, isroot):
     return n
 
 def main():
+    global NOLINKS
+    if len(sys.argv) > 1 and sys.argv[1] == "--nolinks":
+        NOLINKS = True
+        del sys.argv[1]
     if len(sys.argv) < 3:
-        die("usage: mkcard.py out.img size-in-MB [/dest=src | /dir=] ...")
+        die("usage: mkcard.py [--nolinks] out.img size-in-MB [/dest=src | /dir=] ...")
     out, mb = sys.argv[1], int(sys.argv[2])
     total = mb * 1024 * 1024 // SEC
     psecs = total - PSTART
@@ -213,6 +228,8 @@ def main():
         dest, eq, src = spec.partition("=")
         if not eq or not dest.startswith("/"):
             die("bad spec %r: want /dest=src or /dir=" % spec)
+        if NOLINKS and src != "" and os.path.islink(src):
+            die("%s is a symbolic link" % src)
         addtree(root, dest, src)
 
     # assign clusters, depth first, every file and directory contiguous

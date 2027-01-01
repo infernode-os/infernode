@@ -53,11 +53,15 @@
 #     (tools/verify-dis-build.sh); acme/ and xenith/ hold the commands
 #     each binds before /dis (win, adiff, Mail, Agent, ...);
 #   - lib/, fonts/ and icons/: the files git tracks and nothing else, so
-#     that a developer's own configuration (lib/ndb/llm, keys) cannot
-#     reach an image built from their tree;
+#     that a developer's own untracked configuration (lib/ndb/llm, keys)
+#     cannot reach an image built from their tree. The names are git's
+#     and the content the working tree's: a tracked file changed and not
+#     committed goes as it is, and one that is missing refuses the card;
 #   - usr/inferno, the home a hosted tree carries, as git tracks it but
 #     for keyring/default (a test key): it is the machine's writable
 #     home, and the first boot makes its secstore account under it.
+# A symbolic link in any of these refuses the card: a card has no links,
+# and following one would put a file from outside the tree on it.
 # No file boot reads as a setting (skiplogon, wifi, netconsole, rootpath,
 # camera, cpulisten, bt, btkeys, vms, usbquirks): a new card
 # starts the login screen and offers nothing on the network.
@@ -189,20 +193,37 @@ for l in $LICENCES; do
 	[ -f "$ROOT/os/bcm/card/$l" ] || die "no os/bcm/card/$l"
 done
 
+# The files of a list (names ended by NUL, relative to the tree) into
+# $STAGE/tree. Each step's status is looked at: as one pipeline, git's
+# and the reading tar's were lost, and a card was made without a tracked
+# file that was missing from the working tree.
+# (tar, not cp --parents: macOS's cp has no --parents.)
+copylist() {	# copylist <list> <what>
+	(cd "$ROOT" && tar --null -T "$1" -cf "$STAGE/tree.tar") \
+		|| die "could not read $2 (is a tracked file missing from the working tree?)"
+	tar -xf "$STAGE/tree.tar" -C "$STAGE/tree" || die "could not copy $2"
+	rm -f "$STAGE/tree.tar"
+}
+
 # lib/, fonts/ and icons/ as git has them.
 mkdir -p "$STAGE/tree"
-# (tar, not cp --parents: macOS's cp has no --parents.)
-(cd "$ROOT" && git ls-files -z -- lib fonts icons | tar --null -T - -cf -) | tar -xf - -C "$STAGE/tree" \
-	|| die "could not copy the tracked lib/, fonts/ and icons/"
+git -C "$ROOT" ls-files -z -- lib fonts icons > "$STAGE/files" \
+	|| die "git could not list the tracked lib/, fonts/ and icons/"
+[ -s "$STAGE/files" ] || die "git tracks nothing in lib/, fonts/ and icons/"
+copylist "$STAGE/files" "the tracked lib/, fonts/ and icons/"
 
 # usr/inferno, the home a hosted tree has (profile, plumbing, namespace,
 # charon's config; empty keyring/, secstore/ and tmp/), as git has it --
 # less keyring/default, a test key: a key on every card would be the
 # same key on every board. Without /usr/inferno the first boot could not
 # make its secstore account at all.
-(cd "$ROOT" && git ls-files -z -- usr/inferno | tr '\0' '\n' \
-	| grep -v -e '^usr/inferno/keyring/' -e '/\.gitkeep$' | tr '\n' '\0' | tar --null -T - -cf -) \
-	| tar -xf - -C "$STAGE/tree" || die "could not copy the tracked usr/inferno"
+git -C "$ROOT" ls-files -z -- usr/inferno > "$STAGE/files" \
+	|| die "git could not list the tracked usr/inferno"
+[ -s "$STAGE/files" ] || die "git tracks nothing in usr/inferno"
+tr '\0' '\n' < "$STAGE/files" | grep -v -e '^usr/inferno/keyring/' -e '/\.gitkeep$' \
+	| tr '\n' '\0' > "$STAGE/files.usr"
+[ -s "$STAGE/files.usr" ] || die "nothing of usr/inferno is left to copy"
+copylist "$STAGE/files.usr" "the tracked usr/inferno"
 mkdir -p "$STAGE/tree/usr/inferno/keyring" "$STAGE/tree/usr/inferno/secstore" "$STAGE/tree/usr/inferno/tmp"
 
 set -- "/infernode8.img=$KERNEL" \
@@ -227,5 +248,5 @@ set -- "$@" "/dis=$ROOT/dis" "/acme=$ROOT/acme" "/xenith=$ROOT/xenith" \
 	"/lib=$STAGE/tree/lib" "/fonts=$STAGE/tree/fonts" \
 	"/icons=$STAGE/tree/icons" "/usr=$STAGE/tree/usr"
 
-python3 "$ROOT/tools/mkcard.py" "$OUT" "$SIZE" "$@" || die "mkcard failed"
+python3 "$ROOT/tools/mkcard.py" --nolinks "$OUT" "$SIZE" "$@" || die "mkcard failed"
 echo "mkpiimage: $OUT is a card for the $BOARD ($SOC)"

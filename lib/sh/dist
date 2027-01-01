@@ -219,9 +219,31 @@ fn put {
 	for f in $gone {if {ftest -f $c/$f} {rm $c/$f}}	# not one that is a directory now
 	echo $3 > $c/release
 	echo $4 > $c/date
+	signers $c $2
 	cp new $c/list
 	# no list on what is not it: that would be said to run, and be as it should
 	if {good $1} {status ''} {drop $1/list $1/release; status bad}
+}
+# The public keys that copy $1's modules are signed with (sign(3)), kept with it: the
+# machine's may be others by the time it starts from it.  They are those of the copy it was
+# made from, or the ones distwatch trusted the release by ($distsigners).  None, if its
+# modules are not signed: a machine is not held to signatures by a release that has none.
+fn signers {	# copy tree
+	if {has $1/signers} {rm -r $1/signers}
+	k=$distsigners
+	if {~ $2 a b} {k=(); if {has $2/signers} {k=`{ls $2/signers}}}
+	if {! ~ $#k 0 && signed $1} {
+		mkdir $1/signers
+		cp $k $1/signers
+	}
+}
+# Whether every module of this copy is signed
+fn signed {
+	of=$1	# a block has arguments of its own
+	filesof $of | sed -n 's,^\./(.*\.dis)$,'^$of^'/\1,p' > mods
+	u=(x); if {ftest -s mods} {u=`{{auth/dissign -n `{cat mods} || echo unreadable} >[2] /dev/null | sed 1q}}
+	drop mods
+	~ $#u 0
 }
 # A release's mount points, made in the machine's own /mnt, where it has them not
 fn points {
@@ -504,6 +526,14 @@ fn watcher {
 	{pctl forkns; if {ftest -e '#sdistwatch/fs' && mount -A '#sdistwatch/fs' /mnt} {cd /mnt; sh -c $c}} >[2] /dev/null < /dev/null
 }
 fn pause {if {! > paused} {say the state directory cannot be written; raise fail:pause}; status ''}
+# Modules held to their signatures (sign(3)) from the next start, or not
+fn strict {	# on | off
+	if {~ $1 on} {if {has unsigned && ! rm unsigned} {raise fail:strict}} {~ $1 off} {
+		if {! > unsigned} {say the state directory cannot be written; raise fail:strict}
+	} {say strict on, or strict off; raise fail:usage}
+	if {ftest -e /mnt/audit/log} {echo dist strict next'='$1 > /mnt/audit/log}
+	status ''
+}
 # what was published meanwhile is looked for a rest later
 fn resume {if {has paused && ! rm paused} {raise fail:resume}; watcher 'echo look > ctl'; status ''}
 fn status_ {
@@ -515,6 +545,10 @@ fn status_ {
 	}}
 	if {has bad} {echo bad ${read1 bad}}
 	if {has paused} {echo paused}
+	# whether modules are held to their signatures: now, and from the next start
+	now=off; if {! ~ `{cat '#Σ/signerctl' >[2] /dev/null} 0 ()} {now=on}
+	next=on; if {has unsigned} {next=off}
+	if {! has $r/signers} {echo strict $now $next unsigned} {echo strict $now $next}
 	# programs with a module of the release before: they have the new one when started again
 	if {has left} {sed 's/^/old /' left}
 	watcher 'cat ctl' | awk 'NR == 1 {print "watcher", $0} NR > 1 {l = $0} END {if(NR > 1) print "said", l}'
@@ -525,7 +559,7 @@ fn status_ {
 	}
 }
 
-if {~ $op start} {start} {~ $op done} {done} {~ $op status} {status_} {~ $op keep} {r=${read1 run}; if {has $r/ok && replaces} {keep $r}} {~ $op pause} {pause} {~ $op resume} {resume} {~ $op lock} {await} {~ $op hold} {hold} {~ $op install && ! ~ $#release 0} {
+if {~ $op start} {start} {~ $op done} {done} {~ $op status} {status_} {~ $op keep} {r=${read1 run}; if {has $r/ok && replaces} {keep $r}} {~ $op pause} {pause} {~ $op resume} {resume} {~ $op strict} {strict $tree} {~ $op lock} {await} {~ $op hold} {hold} {~ $op install && ! ~ $#release 0} {
 	# by hand, it is the owner's word, as of now
 	if {~ $#time 0} {time=`{date -n}}
 	install $tree $release $time $signed

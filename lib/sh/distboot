@@ -57,6 +57,18 @@ if {ftest -f $distdir/on} {
 						for _i in `{sed 's,\./,,g' $distdir/$_dt/parts} {
 							if {! ~ $_i dis lib mnt && ftest -d /$_i} {bind /mnt/dist/$_i /$_i}
 						}
+						# from here on a module is loaded only if it is signed (sign(3)),
+						# unless the machine's owner has turned that off.  The keys go in
+						# together: after the first, a command it did not sign would not run
+						if {ftest -d $distdir/$_dt/signers} {
+							if {ftest -e $distdir/unsigned} {
+								echo dist: strict mode is off: modules are loaded whoever made them >[1=2]
+							} {
+								if {! cat $distdir/$_dt/signers/* > '#Σ/signerkey' || ! echo lock > '#Σ/signerctl'} {
+									echo dist: modules are not held to their signatures: the keys could not be set >[1=2]
+								}
+							}
+						}
 						status ''
 					}
 				}

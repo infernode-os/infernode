@@ -734,8 +734,8 @@ writeobj(m: ref Mod): array of byte
 		oop(o, SMAGIC);
 		oop(o, len m.sign);
 		obytes(o, m.sign);
-	}
-	oop(o, XMAGIC);
+	} else
+		oop(o, XMAGIC);
 	rt := m.rt & ~(HASLDT|HASEXCEPT|HASSIGS|HASVARS);
 	if(m.imports != nil)
 		rt |= HASLDT;

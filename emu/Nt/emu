@@ -11,6 +11,7 @@ dev
 	prof
 	srv
 	dup
+	sign
 	ssl
 #	cap
 	fs

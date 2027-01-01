@@ -216,6 +216,7 @@ fn look {
 					if {ftest -s /tmp/vacerr} {show /tmp/vacerr} {show /tmp/storeerr}
 					raise store
 				}
+				distsigners=(); for k in $keys {distsigners=($distsigners $kd/$k)}
 				run /lib/sh/distboot install /tmp/rel $name $time /tmp/rel/list > /tmp/inst >[2=1]
 				s=$status
 				show /tmp/inst

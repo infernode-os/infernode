@@ -48,9 +48,13 @@ extern vlong		osusectime(void);
 /*
  * alg[1] issued[4] expires[4] footprint[2] signer[n] sig[m]
  *
- * What is signed is what Keyring->sign signs: SHA-384 of the rest of the
- * file, then "signer expires".  Issued and footprint are not covered by
- * it, so they are 0.
+ * What is signed, as Keyring->sign and factotum's sign protocol sign it, is
+ * the text "dis sha384 <hash>", the hash of the rest of the file in
+ * hexadecimal, then "signer expires".  The text says what the signature is
+ * for: a key that signs other things (an auditfs(4) log) signs no module by
+ * it.  Factotum gives all it signs the expiry 1, so that none is a
+ * certificate for logging in with; here 1 is no expiry, as 0 is.
+ * Issued and footprint are not covered, so they are 0.
  */
 int
 verifysigner(uchar *sign, int len, uchar *data, ulong ndata)
@@ -59,7 +63,7 @@ verifysigner(uchar *sign, int len, uchar *data, ulong ndata)
 	ulong expires, now;
 	int r, n, i;
 	uchar buf[128], digest[SHA384dlen];
-	char *b64;
+	char *b64, text[16+2*SHA384dlen];
 	void *s;
 	DigestState *ds;
 	SigAlgVec *sa;
@@ -67,7 +71,7 @@ verifysigner(uchar *sign, int len, uchar *data, ulong ndata)
 	Skeyset *sigs;
 
 	sigs = up->env->sigs;
-	if(sigs == nil)
+	if(sigs == nil || sigs->nkey == 0)
 		return 1;	/* not enforcing signed modules */
 	sig.p = sign;
 	sig.ep = sign+len;
@@ -82,7 +86,7 @@ verifysigner(uchar *sign, int len, uchar *data, ulong ndata)
 		return 0;
 	now = osusectime()/1000000;
 	expires = G32(buf);
-	if(expires != 0 && now >= expires)
+	if(expires > 1 && now >= expires)
 		return 0;
 	if(vc(&sig) != 0 || vc(&sig) != 0)
 		return 0;
@@ -102,7 +106,11 @@ verifysigner(uchar *sign, int len, uchar *data, ulong ndata)
 	free(b64);
 	if(s == nil)
 		return 0;
-	ds = sha384(data, ndata, nil, nil);
+	sha384(data, ndata, digest, nil);
+	i = snprint(text, sizeof(text), "dis sha384 ");
+	for(r = 0; r < SHA384dlen; r++)
+		i += snprint(text+i, sizeof(text)-i, "%.2ux", digest[r]);
+	ds = sha384((uchar*)text, i, nil, nil);
 	if(ds == nil){
 		(*sa->sigfree)(s);
 		return 0;
@@ -126,7 +134,7 @@ mustbesigned(char *path, uchar *code, ulong length, Dir *dir)
 	USED(code); USED(length);
 if(0)print("load %s: %d %C\n", path, up->env->sigs!=nil, dir==nil?'?':dir->type);
 	/* allow only signed modules and those in #/; already loaded modules are reloaded from cache */
-	return up->env->sigs != nil && (dir == nil || dir->type != '/');
+	return up->env->sigs != nil && up->env->sigs->nkey > 0 && (dir == nil || dir->type != '/');
 }
 
 static int
@@ -272,6 +280,18 @@ signstat(Chan *c, uchar *db, int n)
 	return devstat(c, db, n, signdir, nelem(signdir), devgen);
 }
 
+static Skeyset*
+newsigs(void)
+{
+	Skeyset *sigs;
+
+	sigs = mallocz(sizeof(*sigs), 1);
+	if(sigs == nil)
+		error(Enomem);
+	sigs->r.ref = 1;
+	return sigs;
+}
+
 static Chan*
 signopen(Chan *c, int omode)
 {
@@ -293,6 +313,14 @@ signopen(Chan *c, int omode)
 	case Qkey:
 		if(omode != OREAD && !iseve())
 			error(Eperm);
+		/*
+		 * A set with no key yet restricts nothing.  It is made when
+		 * the file is opened, so that what the first program of the
+		 * system opens is the set of all that it starts, whichever
+		 * of them writes the keys.
+		 */
+		if(omode != OREAD && up->env->sigs == nil)
+			up->env->sigs = newsigs();
 		break;
 	}
 
@@ -388,13 +416,8 @@ signwrite(Chan *c, void *va, long n, vlong offset)
 			nexterror();
 		}
 		sigs = up->env->sigs;
-		if(sigs == nil){
-			sigs = malloc(sizeof(*sigs));
-			if(sigs == nil)
-				error(Enomem);
-			sigs->r.ref = 1;
-			up->env->sigs = sigs;
-		}
+		if(sigs == nil)		/* opened by another, with a set of its own */
+			sigs = up->env->sigs = newsigs();
 		qlock(&sigs->l);
 		if(waserror()){
 			qunlock(&sigs->l);
@@ -427,7 +450,7 @@ signwrite(Chan *c, void *va, long n, vlong offset)
 		if(n != 4 || memcmp(va, "lock", 4) != 0)
 			error(Ebadctl);
 		sigs = up->env->sigs;
-		if(sigs == nil)
+		if(sigs == nil || sigs->nkey == 0)
 			error("no keys");
 		qlock(&sigs->l);
 		sigs->flags |= Skeylock;

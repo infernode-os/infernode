@@ -8,7 +8,7 @@ St: module { init: fn(nil: ref Draw->Context, args: list of string); };
 Any: module { };
 Cmd: module { init: fn(nil: ref Draw->Context, args: list of string); };
 D: con "/tmp/s/";
-pass, fail: int;
+pass, fail, raw: int;
 rd(f: string): array of byte { fd := sys->open(f, Sys->OREAD); if(fd == nil) return nil; (nil, d) := sys->fstat(fd); b := array[int d.length] of byte; if(sys->readn(fd, b, len b) != len b) return nil; return b; }
 wr(f: string, b: array of byte) { fd := sys->create(f, Sys->OWRITE, 8r644); if(fd == nil || sys->write(fd, b, len b) != len b) raise "fail:write " + f; }
 op4(v: int): array of byte { return array[] of {byte (16rC0 | ((v>>24)&16r3F)), byte (v>>16), byte (v>>8), byte v}; }
@@ -16,7 +16,9 @@ op4(v: int): array of byte { return array[] of {byte (16rC0 | ((v>>24)&16r3F)), 
 sign(sk: ref Keyring->SK, exp: int, b: array of byte): array of byte
 {
 	d := b[4:];
-	c := kr->sign(sk, exp, kr->sha384(d, len d, nil, nil), "sha384");
+	h384 := array[Keyring->SHA384dlen] of byte; kr->sha384(d, len d, h384, nil); tx := "dis sha384 "; for(k := 0; k < len h384; k++) tx += sys->sprint("%.2x", int h384[k]);
+	if(raw) tx = "release " + tx;
+	c := kr->sign(sk, exp, kr->sha384(array of byte tx, len tx, nil, nil), "sha384");
 	(nil, l) := sys->tokenize(kr->certtostr(c), "\n");
 	last := ""; for(; l != nil; l = tl l) last = hd l;
 	sig := b64->dec(last); o := array of byte sk.owner;
@@ -60,6 +62,8 @@ init(nil: ref Draw->Context, nil: list of string)
 	want("signed by a key not installed", sign(other, 0, u), 0);
 	want("expired signature", sign(sk, 1000000000, u), 0);
 	want("signature not yet expired", sign(sk, 2000000000, u), 1);
+	want("factotum's expiry, 1", sign(sk, 1, u), 1);
+	raw = 1; want("the key's signature on another kind of text", sign(sk, 0, u), 0); raw = 0;
 	want("another module's signature", (array[len g] of byte)[0:0], 0);
 	x := cp(sign(sk, 0, u2)); x = join(x[0:len x-(len u2-4)], u[4:]); want("one module's signature put on another", x, 0);
 	want("old SHA-1/RSA algorithm number", set(g, 8, 2), 0);

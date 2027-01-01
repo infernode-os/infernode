@@ -2138,6 +2138,8 @@ handleaction(a: string)
 	"updenrol" =>	updenrol(eget(".content.updcode"));
 	"updpause" =>	updpause(1);
 	"updresume" =>	updpause(0);
+	"updstricton" =>	updstrict(1, "", "");
+	"updstrictoff" =>	updstrict(0, eget(".content.updspass"), eget(".content.updspin"));
 	"secenroll" =>	doenroll2fa();
 	"secaddkey" =>	doaddkey2fa();
 	"secdisable" =>	dodisable2fa();
@@ -3145,6 +3147,7 @@ flashstatus(msg: string)
 updch: chan of (int, string, string);	# which panel it was for, what was run, what it said
 updgen := 0;		# this panel: an answer for an earlier one is not shown
 updbusy := 0;		# enrol is at work
+updstrictbusy := 0;	# strict mode is being changed
 updsaid := "";		# what became of the last thing asked for
 
 # the state directory, as the login profile names it (on a host, from its device)
@@ -3178,6 +3181,7 @@ panelupdates()
 			btn("updres", "Resume updates", "updresume");
 		else
 			btn("updpau", "Pause updates", "updpause");
+		updstrictpanel(texists(d + "/unsigned"));
 	}
 	if(asked)
 		hdr("updch", "A new code for this machine");
@@ -3219,6 +3223,88 @@ updenrol(s: string)
 	updbusy = 1;
 	setpanellbl("updres1", "Asking the server...");
 	spawn runsh(updgen, "enrol", "sh" :: "/lib/sh/enrol" :: l);
+}
+
+# Strict mode: modules are loaded only if signed (sign(3)).  The keys are set,
+# and locked, as InferNode starts (distboot), so a change here is for the next start.
+# Less protection is asked for with what the user logs in with.
+updstrictpanel(off: int)
+{
+	hdr("updsh", "Strict mode");
+	lbl("updsnow", "...");
+	if(off){
+		btn("updson", "Turn on strict mode", "updstricton");
+		return;
+	}
+	lbl("updswhy", updfold("Only programs signed by InferNode's publisher run. With it off, any program can, one you were tricked into getting too. To turn it off, give your password."));
+	secentry("updspass", "password");
+	if(twofaslot != nil && twofaslot->is2fa(getuser2fa()))
+		secentry("updspin", "YubiKey PIN (blank if it has none), then touch the key");
+	btn("updsoff", "Turn off strict mode", "updstrictoff");
+}
+
+updstrict(on: int, pass, pin: string)
+{
+	if(updstrictbusy)
+		return;
+	if(!on && pass == ""){
+		setpanellbl("updres1", "Your password is needed to turn it off.");
+		return;
+	}
+	updstrictbusy = 1;
+	if(!on){
+		setpanellbl("updres1", "Checking...");
+		tk->cmd(top, ".content.updspass delete 0 end");
+		tk->cmd(top, ".content.updspin delete 0 end");
+	}
+	spawn updstrictproc(updgen, on, pass, pin);
+}
+
+updstrictproc(gen, on: int, pass, pin: string)
+{
+	if(!on && (err := isowner(pass, pin)) != nil){
+		updch <-= (gen, "strictoff", "-" + err);
+		return;
+	}
+	(op, what) := ("strictoff", "off");
+	if(on)
+		(op, what) = ("stricton", "on");
+	runsh(gen, op, "sh" :: "/lib/sh/dist" :: upddir() :: "strict" :: what :: nil);
+}
+
+# nil if this is the password of the account, and its second factor is here, if it has one
+isowner(pass, pin: string): string
+{
+	secstore := load Secstore Secstore->PATH;
+	if(secstore == nil)
+		return sys->sprint("cannot load secstore: %r");
+	secstore->init();
+	user := getuser2fa();
+	c := secstore->mkcreds(user, pass);
+	if(c == nil)
+		return "the password could not be checked";
+	err: string;
+	{
+		(conn, srv, diag) := secstore->connect6(Twofaslot->Addr, c);
+		if(conn == nil || srv == nil){
+			err = "the password was not accepted";
+			if(diag != nil)
+				err += " (" + diag + ")";
+		}
+		conn = nil;
+		if(err == nil && twofaslot != nil && twofaslot->is2fa(user)){
+			(dk, e) := twofaslot->unlock(user, c, "", pin);
+			if(dk == nil)
+				err = "the YubiKey was not accepted: " + e;
+			for(i := 0; i < len dk; i++)
+				dk[i] = byte 0;
+		}
+	} exception e {
+	"*" =>
+		err = "the password could not be checked: " + e;
+	}
+	secstore->erasecreds(c);
+	return err;
 }
 
 updpause(on: int)
@@ -3347,6 +3433,18 @@ updresult(gen: int, what, said: string)
 			buildpanel(CatUpdates);
 		return;
 	}
+	if(what == "stricton" || what == "strictoff"){
+		updstrictbusy = 0;
+		if(!ok)
+			updsaid = "Nothing was changed: " + strip(said);
+		else if(what == "stricton")
+			updsaid = "Strict mode will be on the next time InferNode starts.";
+		else
+			updsaid = "Strict mode will be off the next time InferNode starts. Until then it is as it was.";
+		if(category == CatUpdates)
+			buildpanel(CatUpdates);
+		return;
+	}
 	if(what == "enrol"){
 		updbusy = 0;
 		(nil, l) := sys->tokenize(said, "\n");
@@ -3371,11 +3469,34 @@ updresult(gen: int, what, said: string)
 		}
 		return;
 	}
-	if(category == CatUpdates && gen == updgen)
+	if(category == CatUpdates && gen == updgen){
 		setpanellbl("updstat", updwords(said));
+		setpanellbl("updsnow", updfold(strictwords(said)));
+	}
 }
 
 # dist's status (dist(8)) in sentences
+strictwords(s: string): string
+{
+	for((nil, l) := sys->tokenize(s, "\n"); l != nil; l = tl l){
+		(n, f) := sys->tokenize(hd l, " ");
+		if(n < 3 || hd f != "strict")
+			continue;
+		now := hd tl f;
+		next := hd tl tl f;
+		if(now == "on" && next == "on")
+			return "Strict mode is on.";
+		if(now == "on")
+			return "Strict mode is on, and will be off from the next start.";
+		if(next == "off")
+			return "Strict mode is off: InferNode runs programs whoever made them.";
+		if(n > 3)
+			return "Strict mode is not on yet: the release that runs has no signed programs. It comes on with the first that has.";
+		return "Strict mode is off now, and will be on from the next start.";
+	}
+	return "It is not known whether strict mode is on.";
+}
+
 updwords(s: string): string
 {
 	out := "";

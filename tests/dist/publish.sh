@@ -10,6 +10,7 @@
 #	swap k file	what is served as k's log
 #	change k n name=hash ...	the keys' next set, signed by k
 #	signers k ...	who signs for a release from here on
+#	signdis k n	every module of release n signed by k (dissign), and its list made again
 #	half h file	what is served as the public key of that hash
 # $4: names of more keys, a,b, that do not sign for releases yet
 # Each signer has a factotum and a log of its own (a redirected {} is a
@@ -93,6 +94,15 @@ fn change {
 	k=$1; echo dist keys ${tl $*} > /mnt/$k/log
 	echo checkpoint > /mnt/$k/ctl
 	put $k
+}
+fn signdis {
+	k=$1; t=$d/rel$2
+	{
+		pctl forkns
+		bind '#sfactotum.'^$k /mnt/factotum
+		auth/dissign `{fs print '{select {and {not {mode +d}} {match -ar ''\.dis$''}} {walk '^$t^'/dis}}'}
+	} < /dev/null
+	sh /lib/sh/dist $d list $t `{sed -n 's,^([a-z]+)$,\1,p' $t/lib/dist/parts} > $t/list
 }
 fn signers {ks=$*}
 fn half {if {~ $2 -} {rm $srv/keys/$1} {cp $2 $srv/keys/$1}}

@@ -6,6 +6,7 @@ DIRS=\
 TARG=\
 	changelogin.dis\
 	countersigner.dis\
+	dissign.dis\
 	convpasswd.dis\
 	createsignerkey.dis\
 	keyfs.dis\

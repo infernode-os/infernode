@@ -718,6 +718,32 @@ v=`{cat $BT/status | grep '^links '}
 if {! ~ $"v 'links 0'} {
 	raise 'fail:the link outlived its serial port: '^$"v
 }
+
+# The controller's ACL buffers come back whole when a peer hangs up
+# with our data still queued for it. The mock, as a controller does,
+# drops a packet for a handle it no longer has and reports nothing for
+# it: bt9p pumped a dead link's queued packets out after the
+# Disconnection Complete and lost a credit for each (an idle Zero 2 W
+# showed 7 of its 8, 1 Jan 2027). Idle, the count is the mock's 8.
+v=`{cat $BT/status | grep '^acl '}
+if {! ~ $"v 'acl mtu 1021 credits 8'} {
+	raise 'fail:credits before the hang-up test: '^$"v
+}
+for (i in 1 2 3) {
+	{
+		id=`{read 10}
+		echo 'connect 94:bb:43:44:61:04!rfcomm1' >[1=0]
+		cat /dis/bt9p.dis > $BT/$id/data >[2] /dev/null &
+		sleep 0
+		echo 'drop 94:bb:43:44:61:04' > $MNT/chan/btmockctl
+		sleep 1
+	} <> $BT/clone
+}
+sleep 2
+v=`{cat $BT/status | grep '^acl '}
+if {! ~ $"v 'acl mtu 1021 credits 8'} {
+	raise 'fail:ACL credits lost to a peer that hung up with data queued: '^$"v
+}
 v=`{cat /mnt/audit/log}
 if {! ~ $"v 'bt9p connect peer=94:bb:43:44:61:04 port=rfcomm1 outgoing'*} {
 	raise 'fail:the serial connect was not audited: '^$"v

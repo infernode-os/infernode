@@ -4139,25 +4139,34 @@ appendb(l: list of array of byte, b: array of byte): list of array of byte
 }
 
 # ACL packets go out as the controller has room, Read_Buffer_Size's
-# count at a time, Number Of Completed Packets giving room back
+# count at a time, Number Of Completed Packets giving room back.
+#
+# A packet for a handle with no link up is dropped here, not sent. A
+# link's last frames (L2CAP's and RFCOMM's closing, an echo's last
+# write) were queued as it went down, and the Disconnection Complete
+# that credits its room back then pumped them out: the controller
+# drops a packet for a handle it no longer has and never reports it
+# completed, so each took a credit until the next link on that handle
+# went down. An idle Zero 2 W showed 7 credits of its 8 (1 Jan 2027),
+# and 6 on an earlier day.
 aclpump()
 {
 	while(aclcredits > 0 && aclq != nil){
 		p := hd aclq;
 		aclq = tl aclq;
-		if(hci.send(p) < 0)
+		(h, nil) := bthci->aclheader(p);
+		if(linkbyhandle(h) == nil || hci.send(p) < 0)
 			continue;
 		aclcredits--;
-		(h, nil) := bthci->aclheader(p);
 		sent(h, 0);
 	}
 	while(leaclcredits > 0 && leaclq != nil){
 		p := hd leaclq;
 		leaclq = tl leaclq;
-		if(hci.send(p) < 0)
+		(h, nil) := bthci->aclheader(p);
+		if(linkbyhandle(h) == nil || hci.send(p) < 0)
 			continue;
 		leaclcredits--;
-		(h, nil) := bthci->aclheader(p);
 		sent(h, 1);
 	}
 }

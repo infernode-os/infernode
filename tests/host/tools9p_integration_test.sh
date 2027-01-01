@@ -44,6 +44,10 @@ echo -e "${BOLD}tools9p 9P protocol tests${NC}"
 echo ""
 
 [[ -x "$EMU" ]] || { echo "ERROR: emu not found at $EMU" >&2; exit 1; }
+
+# The stand-in control files are made here, not in the source tree
+scratchroot || exit 1
+trap 'rm -rf "$SCRATCHDIR"' EXIT
 [[ -f "$ROOT/dis/veltro/tools9p.dis" ]] || {
     skip "tools9p.dis not found (run: cd appl/cmd && mk install)";
     echo "Total: $PASSED passed, $FAILED failed, $SKIPPED skipped"; exit 0; }
@@ -54,7 +58,7 @@ emu_c() {
     local name="$1" tout="$2" cmd="$3"
     local log="/tmp/.t9ptest-${name}.log"
     timeout "$tout" "$EMU" -r"$ROOT" "$SH" -c \
-        "path=(/dis/veltro /dis/cmd /dis .); $cmd" \
+        "$SCRATCHNS; path=(/dis/veltro /dis/cmd /dis .); $cmd" \
         </dev/null >"$log" 2>&1
     local rc=$?
     # What an emulator built with SDL says of a host with no display

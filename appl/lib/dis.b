@@ -244,11 +244,13 @@ readobj(disfile: string): (ref Mod, string)
 	m.magic = operand();
 	if(m.magic == SMAGIC) {
 		n := operand();
+		if(n < 0 || n > objlen-disptr){
+			disobj = nil;
+			return (nil, "corrupt signature");
+		}
 		m.sign = disobj[disptr:disptr+n];
 		disptr += n;
-		m.magic = operand();
-	}
-	if(m.magic != XMAGIC){
+	} else if(m.magic != XMAGIC){
 		disobj = nil;
 		return (nil, "bad magic number");
 	}

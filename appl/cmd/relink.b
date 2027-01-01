@@ -669,7 +669,10 @@ ask(ctl: ref Sys->FD, r: string): (string, string)
 	b := array of byte r;
 	e := "";
 	# busy: a call into the module half made, over in a time slice, or
-	# (and why) one that has to finish first, which may never
+	# (and why) one that has to finish first, which may never.  That is
+	# waited for by the clock: beside busy programs on a slow machine a
+	# try can take a second, and two hundred took minutes
+	t0 := sys->millisec();
 	for(i := 0; i < 200; i++){
 		if(sys->write(ctl, b, len b) == len b){
 			buf := array[1024] of byte;
@@ -681,6 +684,8 @@ ask(ctl: ref Sys->FD, r: string): (string, string)
 		e = sys->sprint("%r");
 		if(len e < 4 || e[:4] != "busy")
 			return (e, nil);
+		if(len e > 6 && i >= 4 && sys->millisec()-t0 >= 1000)
+			break;
 		sys->sleep(5);
 	}
 	if(len e > 6)

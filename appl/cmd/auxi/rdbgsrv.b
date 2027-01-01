@@ -16,6 +16,9 @@ RDbgSrv: module
 	init: fn(nil: ref Draw->Context, argv: list of string);
 };
 
+# the size of a message is the two ends' to agree: more than the kernel's mount offers
+Maxmsg: con 128*1024+Styx->IOHDRSZ;
+
 debug:=	0;
 dev:=	"/dev/eia0";
 speed:=	38400;
@@ -164,7 +167,7 @@ copymsg(f: ref Sys->FD, t: ref Sys->FD, dir: string, pidc: chan of int)
 	
 	{
 		for(;;) {
-			(msg, err) := styx->readmsg(f, 0);
+			(msg, err) := styx->readmsg(f, Maxmsg);
 			if(msg == nil){
 				sys->fprint(stderr(), "%s: %s: read error: %s\n", progname, dir, err);
 				quit("error");

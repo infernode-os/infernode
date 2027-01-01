@@ -389,6 +389,56 @@ KFSOK = ('^checking file system|^check free list|^lo = [0-9]+; hi = [0-9]+$'
 # goes each way. 512 KB takes ~50 s at bt9p's 115200 and ~5 s at 3 Mbaud.
 BTDATA_CH = 3
 BTDATA_KB = 512
+
+# The RFCOMM echo round, as source: run here, or sent to --bt-host over ssh
+# (python3 -), where it prints its result as one JSON line. The Jetson's
+# Bluetooth (a Realtek RTL8822CE on Realtek's rtk_btusb 3.1 with its
+# rtk_btcoex) drops the link within seconds of a one-way upload: 20 of 22
+# rounds to a Zero 2 W, against 0 of 9 from an Intel AX200 to the same
+# board with the same kernel (1 Jan 2027). As the peer it measured itself.
+BTECHO = r'''
+import socket, threading, time, json
+def btecho(bdaddr, ch, kb):
+    n = kb * 1024
+    pat = bytes(((i * 7 + (i >> 8) + (i >> 16)) & 255) for i in range(n))
+    s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+    s.settimeout(30)
+    try:
+        s.connect((bdaddr, ch))
+    except OSError as e:
+        s.close()
+        return False, 'rfcomm connect: %s' % e
+    werr = []
+    def writer():
+        off = 0
+        try:
+            while off < n:
+                off += s.send(pat[off:off + 990])
+        except OSError as e:
+            werr.append('write at %d: %s' % (off, e))
+    t0 = time.time()
+    w = threading.Thread(target=writer, daemon=True); w.start()
+    got = bytearray(); rerr = None
+    try:
+        while len(got) < n and time.time() - t0 < 600:
+            b = s.recv(65536)
+            if not b:
+                rerr = 'the board closed after %d bytes' % len(got)
+                break
+            got += b
+    except OSError as e:
+        rerr = 'read after %d bytes: %s' % (len(got), e)
+    dt = time.time() - t0
+    s.close(); w.join(5)
+    bad = next((i for i in range(len(got)) if got[i] != pat[i]), -1)
+    note = '%d/%d KB echoed in %.0f s (%.1f KB/s)' % (len(got) // 1024, kb, dt, len(got) / 1024 / max(dt, 0.001))
+    if bad >= 0:
+        nb = sum(1 for i in range(len(got)) if got[i] != pat[i])
+        return False, '%s; wrong from byte %d (%d bytes differ)' % (note, bad, nb)
+    if werr or rerr or len(got) != n:
+        return False, '%s; %s' % (note, '; '.join(werr + ([rerr] if rerr else [])) or 'short')
+    return True, note
+'''
 # hci(3)'s status counts that are a finding whenever they rise
 HCIBAD = ('framing', 'parity', 'overrun', 'dropped', 'badtype', 'refused', 'resets')
 
@@ -542,9 +592,9 @@ unmount /tmp/soak/gefs/m; unmount /tmp/soak/gefs/a; unmount /tmp/soak/gefs/d''')
 	while {ftest -e /tmp/soak/btquiet} {sleep 2}
 	ftest -e /net/bt/lescan && { cat /net/bt/lescan > /dev/null >[2] /tmp/soak/bt-scan/err || bad bt-scan lescan }
 	tick bt-scan; sleep 20''', needs=['bt']),
-    L('bt', 'from the Jetson: l2ping x20 every 10 min (hci0 reserved)', host='bt', needs=['bt', 'bdaddr']),
-    L('bt-data', 'from the Jetson: an RFCOMM echo of %d KB through the board\'s bt9p, every byte checked, every 10 min (hci0 reserved)' % (BTDATA_KB,),
-      host='bt-data', needs=['bt', 'bdaddr']),
+    L('bt', 'from the Bluetooth peer (--bt-host, else the Jetson): l2ping x20 every 10 min (its radio reserved)', host='bt', needs=['bt', 'bdaddr', 'btpeer']),
+    L('bt-data', 'from the Bluetooth peer (--bt-host, else the Jetson): an RFCOMM echo of %d KB through the board\'s bt9p, every byte checked, every 10 min (its radio reserved)' % (BTDATA_KB,),
+      host='bt-data', needs=['bt', 'bdaddr', 'btpeer']),
     L('hci', 'the radio\'s line through #H (hci(3)): its status every 2 min; a framing, parity, overrun, dropped, bad-type or refused count risen, '
       'lost framing, a reset or the device closed fails, as does no traffic while bt-scan runs', host='hci', needs=['bt', 'hci']),
     L('wifi', '32 MB pushed to the Wi-Fi address every 10 min', host='wifi', needs=['wifi']),
@@ -693,6 +743,7 @@ class Run:
         r['vm'] = ('vm' in dev and 'vm' in have, '#X and /dis/vm.dis')
         r['bt'] = ('up 1' in out, '/net/bt up' if 'up 1' in out else '/net/bt not up (no /n/dos/bt?)')
         r['bdaddr'] = (self.info.bdaddr is not None, 'Bluetooth address in ~/pitools/boards')
+        r['btpeer'] = self.btpeer()
         # the radio's line through #H, with bt9p on it rather than on #t's eia
         onh = re.search(r'^transport \S*hci0/data', out, re.M) is not None
         r['hci'] = ('#H/hci0/status' in dev and onh,
@@ -1207,11 +1258,36 @@ class Run:
         except OSError:
             pass
 
+    def btpeer(self):
+        """the Bluetooth peer the bt loads run from: --bt-host over ssh
+        (paired with the board, l2ping by sudo -n), else this host's hci0"""
+        h = self.a.bt_host
+        if not h:
+            return (os.path.exists('/sys/class/bluetooth/hci0'), "the Jetson's hci0")
+        try:
+            r = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', h,
+                                'test -e /sys/class/bluetooth/hci0 && sudo -n true && echo PEEROK'],
+                               capture_output=True, text=True, timeout=30)
+            ok = 'PEEROK' in r.stdout
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        return (ok, '%s over ssh: hci0 and sudo -n' % h if ok else '%s over ssh: not reachable, or no hci0 or sudo -n' % h)
+
+    def btlock(self):
+        # the peer's radio, one round at a time, whichever session asks
+        return self.hres.take('hci0' if not self.a.bt_host else 'hci0@' + self.a.bt_host)
+
+    def btrun(self, argv, timeout):
+        if self.a.bt_host:
+            argv = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', self.a.bt_host] + argv
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+
     def h_bt(self):
-        lk = self.hres.take('hci0')
+        lk = self.btlock()
         self.btquiet(True)
         try:
-            r = subprocess.run(['l2ping', '-i', 'hci0', '-c', '20', '-t', '5', self.info.bdaddr], capture_output=True, text=True, timeout=180)
+            argv = ['l2ping', '-i', 'hci0', '-c', '20', '-t', '5', self.info.bdaddr]
+            r = self.btrun((['sudo', '-n'] if self.a.bt_host else []) + argv, 180)
         finally:
             self.btquiet(False)
             self.hres.give(lk)
@@ -1221,51 +1297,29 @@ class Run:
 
     def h_btdata(self):
         """BTDATA_KB of a pattern to the board's RFCOMM echo, read back and
-        compared; the writer and reader run at once, as a link is used"""
-        n = BTDATA_KB * 1024
-        pat = bytes(((i * 7 + (i >> 8) + (i >> 16)) & 255) for i in range(n))
-        lk = self.hres.take('hci0')
+        compared; the writer and reader run at once, as a link is used. From
+        the Bluetooth peer: here, or --bt-host with BTECHO sent over ssh"""
+        lk = self.btlock()
         self.btquiet(True)
         try:
-            s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
-            s.settimeout(30)
+            if not self.a.bt_host:
+                g = {}
+                exec(BTECHO, g)
+                return g['btecho'](self.info.bdaddr, BTDATA_CH, BTDATA_KB)
+            prog = BTECHO + 'print(json.dumps(btecho(%r, %d, %d)))\n' % (self.info.bdaddr, BTDATA_CH, BTDATA_KB)
             try:
-                s.connect((self.info.bdaddr, BTDATA_CH))
-            except OSError as e:
-                s.close()
-                return False, 'rfcomm connect: %s' % e
-            werr = []
-            def writer():
-                off = 0
-                try:
-                    while off < n:
-                        off += s.send(pat[off:off + 990])
-                except OSError as e:
-                    werr.append('write at %d: %s' % (off, e))
-            t0 = time.time()
-            w = threading.Thread(target=writer, daemon=True); w.start()
-            got = bytearray(); rerr = None
+                r = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', self.a.bt_host, 'python3', '-'],
+                                   input=prog, capture_output=True, text=True, timeout=700)
+            except subprocess.TimeoutExpired:
+                return False, 'rfcomm echo from %s: no answer in 700 s' % self.a.bt_host
             try:
-                while len(got) < n and time.time() - t0 < 600:
-                    b = s.recv(65536)
-                    if not b:
-                        rerr = 'the board closed after %d bytes' % len(got)
-                        break
-                    got += b
-            except OSError as e:
-                rerr = 'read after %d bytes: %s' % (len(got), e)
-            dt = time.time() - t0
-            s.close(); w.join(5)
+                ok, note = json.loads(r.stdout.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                return False, 'rfcomm echo from %s: %s' % (self.a.bt_host, (r.stdout + r.stderr).strip()[-160:])
+            return bool(ok), note
         finally:
             self.btquiet(False)
             self.hres.give(lk)
-        bad = next((i for i in range(len(got)) if got[i] != pat[i]), -1)
-        note = '%d/%d KB echoed in %.0f s (%.1f KB/s)' % (len(got) // 1024, BTDATA_KB, dt, len(got) / 1024 / max(dt, 0.001))
-        if bad >= 0:
-            return False, '%s; wrong from byte %d' % (note, bad)
-        if werr or rerr or len(got) != n:
-            return False, '%s; %s' % (note, '; '.join(werr + ([rerr] if rerr else [])) or 'short')
-        return True, note
 
     def h_hci(self):
         """hci(3)'s status: no error count risen since the last look, framing
@@ -1892,6 +1946,9 @@ def main():
     p.add_argument('--loads', type=lambda s: s.split(','), default=None)
     p.add_argument('--skip', type=lambda s: s.split(','), default=[])
     p.add_argument('--elf', help='the running kernel\'s ELF, to name memtags call sites')
+    p.add_argument('--bt-host', default=None,
+                   help='an ssh host whose Bluetooth (paired with the board, sudo -n for l2ping) the bt and bt-data loads run from; '
+                        'default this host\'s hci0. The Jetson\'s Realtek drops one-way links (docs/SOAK.md)')
     a = p.parse_args()
     run = Run(a)
     signal.signal(signal.SIGTERM, lambda *x: run.stop.set())

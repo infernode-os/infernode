@@ -64,7 +64,9 @@ if {ftest -f $distdir/on} {
 							if {ftest -e $distdir/unsigned} {
 								echo dist: strict mode is off: modules are loaded whoever made them >[1=2]
 							} {
-								if {! cat $distdir/$_dt/signers/* > '#Σ/signerkey' || ! echo lock > '#Σ/signerctl'} {
+								# by name: the directory's own has a * in it on a host
+								_dp=(); for _i in `{ls $distdir/$_dt/signers | sed 's,.*/,,'} {_dp=($_dp $distdir/$_dt/signers/$_i)}
+								if {~ $#_dp 0 || ! cat $_dp > '#Σ/signerkey' || ! echo lock > '#Σ/signerctl'} {
 									echo dist: modules are not held to their signatures: the keys could not be set >[1=2]
 								}
 							}

@@ -42,7 +42,7 @@ t=$(date +%s)
 tell signdis a 1; tell signdis a 2; tell signdis a 3; tell signdis c 4
 echo "  four releases signed in $(($(date +%s)-t)) s"
 # 1 as releases were before there were signatures
-with_timeout 100 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; auth/dissign -s \`{fs print '{select {and {not {mode +d}} {match -ar ''\\.dis\$''}} {walk $I/rel1/dis}}'}; sh /lib/sh/dist $I list $I/rel1 $(echo $parts) > $I/rel1/list; echo stripped; echo halt > /dev/sysctl" < /dev/null > "$D/strip.out" 2>&1
+with_timeout 100 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "load std; auth/dissign -s \`{fs print '{select {and {not {mode +d}} {match -ar ''\\.dis\$''}} {walk $I/rel1}}'}; sh /lib/sh/dist $I list $I/rel1 $(echo $parts) > $I/rel1/list; echo stripped; echo halt > /dev/sysctl" < /dev/null > "$D/strip.out" 2>&1
 cp "$D/a.pub" "$D/st/keys/a"; cp "$D/b.pub" "$D/st/keys/b"; touch "$D/st/on"
 echo "tcp!127.0.0.1!$port tcp!127.0.0.1!$((port+1))" > "$D/st/from"
 cp "$ROOT/dis/date.dis" "$D/other/unsigned.dis"; cp "$D/rel4/dis/date.dis" "$D/other/wrongkey.dis"; cp "$D/rel2/dis/date.dis" "$D/other/signed.dis"
@@ -67,6 +67,10 @@ tell publish 3; ok "the next signed release installs under strict mode" installe
 ok "  and programs are its" gives '^mark release3' mark
 ok "  and it replaced modules in the programs that run" until_ 60 said m 'modules replaced in running programs: [0-9]+'
 grep 'modules replaced' "$D/m.out" | sed 's/^/  /'
+tell publish 4; ok "a release whose modules another key signed is refused" until_ 60 said m '^dist: release 4: a module of it is not signed'
+ok "  and what ran still does" gives '^mark release3' mark
+ok "  strictly" gives 'refused' try $I/other/unsigned.dis
+tell publish 1; ok "one with no signed module is refused too" until_ 60 said m '^dist: release 1: a module of it is not signed'
 stop; boot; ok "it restarts on that" said m '^up mark release3'
 ok "strict mode is still on" gives '^strict on on$' status
 stop

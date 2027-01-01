@@ -206,6 +206,17 @@ fn put {
 			say release $3: its files are not those of the list signed with it
 			raise fail:list
 		}
+		if {strictly $c} {
+			for f in $changed {if {~ $f *.dis} {echo $c/$f.new}} > mods
+			if {ftest -s mods} {
+				sk=$distsigners; if {~ $#sk 0} {sk=`{ls $c/signers}}
+				if {! signed $sk} {
+					for f in $changed {drop $c/$f.new}
+					say release $3: a module of it is not signed: `{echo $u | sed 's/\.new$//'}
+					raise fail:unsigned
+				}
+			}
+		}
 		if {~ $was was} {
 			# the modules it replaces, for the programs that have them (relink(1)):
 			# the other copy is not of this one's release
@@ -226,24 +237,31 @@ fn put {
 }
 # The public keys that copy $1's modules are signed with (sign(3)), kept with it: the
 # machine's may be others by the time it starts from it.  They are those of the copy it was
-# made from, or the ones distwatch trusted the release by ($distsigners).  None, if its
-# modules are not signed: a machine is not held to signatures by a release that has none.
+# made from, or the ones distwatch trusted the release by ($distsigners).  None, if a
+# module is not signed by one of them: it is not held to signatures then (distboot).
 fn signers {	# copy tree
 	if {has $1/signers} {rm -r $1/signers}
 	k=$distsigners
 	if {~ $2 a b} {k=(); if {has $2/signers} {k=`{ls $2/signers}}}
-	if {! ~ $#k 0 && signed $1} {
-		mkdir $1/signers
-		cp $k $1/signers
+	if {! ~ $#k 0} {
+		filesof $1 | sed -n 's,^\./(.*\.dis)$,'^$1^'/\1,p' > mods
+		if {signed $k} {
+			mkdir $1/signers
+			cp $k $1/signers
+		}
 	}
 }
-# Whether every module of this copy is signed
+# Whether each module that mods names is signed by one of these keys; $u is one that is not
 fn signed {
-	of=$1	# a block has arguments of its own
-	filesof $of | sed -n 's,^\./(.*\.dis)$,'^$of^'/\1,p' > mods
-	u=(x); if {ftest -s mods} {u=`{{auth/dissign -n `{cat mods} || echo unreadable} >[2] /dev/null | sed 1q}}
+	u=mods; kf=()
+	for k_ in $* {kf=($kf -k $k_)}
+	if {ftest -s mods} {u=`{{auth/dissign -n $kf `{cat mods} || echo unreadable} | sed 1q}}
 	drop mods
 	~ $#u 0
+}
+# A machine that is held to signatures takes no release that would end that
+fn strictly {	# running
+	has $1/signers && ! has unsigned
 }
 # A release's mount points, made in the machine's own /mnt, where it has them not
 fn points {
@@ -429,7 +447,13 @@ fn install {	# tree release time list
 			echo release $2 is running
 		} {raise fail:install}
 	} {
-		if {put $o $1 $2 $3 $4} {echo release $2 starts at the next restart} {raise fail:install}
+		if {! put $o $1 $2 $3 $4} {raise fail:install}
+		if {strictly $r && ! has $o/signers} {
+			drop $o/list
+			say release $2: a module of it is not signed: $u
+			raise fail:unsigned
+		}
+		if {status ''} {echo release $2 starts at the next restart} {raise fail:install}
 	}
 }
 

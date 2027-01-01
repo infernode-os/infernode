@@ -100,7 +100,7 @@ fn signdis {
 	{
 		pctl forkns
 		bind '#sfactotum.'^$k /mnt/factotum
-		auth/dissign `{fs print '{select {and {not {mode +d}} {match -ar ''\.dis$''}} {walk '^$t^'/dis}}'}
+		auth/dissign `{fs print '{select {and {not {mode +d}} {match -ar ''\.dis$''}} {walk '^$t^'}}'}
 	} < /dev/null
 	sh /lib/sh/dist $d list $t `{sed -n 's,^([a-z]+)$,\1,p' $t/lib/dist/parts} > $t/list
 }

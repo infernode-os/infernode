@@ -18,7 +18,16 @@ os.makedirs(tree + "/sign")
 for m in "v1", "v2", "st":
 	subprocess.run([limbo, "-I" + root + "/module", "-I" + here, "-o", f"{tree}/sign/{m}.dis", f"{here}/{m}.b"], check=True)
 open(tree + "/skip", "w").close()
-subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "256", f"/dis={tree}/dis", f"/lib={tree}/lib", "/usr=", f"/sign={tree}/sign", f"/skiplogon={tree}/skip"],
+# run by the user's own profile: once the login is through, nothing can have
+# /dev/relink, which opens once (lib/sh/profile)
+open(tree + "/profile", "w").write("""load std
+memfs -m 200000000 /tmp
+mkdir -p /tmp/s
+cp /n/dos/sign/v1.dis /n/dos/sign/v2.dis /tmp/s
+/n/dos/sign/st.dis
+echo SIGN^END
+""")
+subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "256", f"/dis={tree}/dis", f"/lib={tree}/lib", "/usr=", f"/usr/inferno/lib/profile={tree}/profile", f"/sign={tree}/sign", f"/skiplogon={tree}/skip"],
 	check=True, stdout=subprocess.DEVNULL)
 p = subprocess.Popen([qemu] + extra.split() + ["-kernel", img, "-display", "none", "-serial", "stdio", "-drive", f"file={card},if=none,format=raw,id=sd",
 	"-device", "virtio-blk-device,drive=sd"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -33,12 +42,8 @@ def waitfor(what, secs):
 		time.sleep(.2)
 	return what in buf
 try:
-	if waitfor(b"running headless", 300):
-		time.sleep(3)
-		p.stdin.write(b"memfs -m 200000000 /tmp; mkdir -p /tmp/s; cp /n/dos/sign/v1.dis /n/dos/sign/v2.dis /tmp/s; /n/dos/sign/st.dis; echo SIGN^END\r")
-		p.stdin.flush()
-		waitfor(b"SIGNEND", 1200)
-		time.sleep(1)
+	waitfor(b"SIGNEND", 1200)
+	time.sleep(1)
 finally:
 	p.kill()
 	p.wait()

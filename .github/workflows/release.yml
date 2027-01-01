@@ -13,12 +13,58 @@ concurrency:
 
 jobs:
   # ─────────────────────────────────────────────
+  # Gate: a tag run is of a version tag on a commit of master
+  # ─────────────────────────────────────────────
+  # A tag can be put on any commit by whoever may push one, and the tag was
+  # the whole of the authority to release: its commit was built, signed and
+  # attested whatever branch it was on, or none.  Every job below waits for
+  # this one.  A manual run from a branch passes: it makes no release, and
+  # what it signs is for the environment "release" to allow.
+  gate:
+    name: Release gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0               # ancestry needs the history
+        persist-credentials: false
+
+    - name: The tag is a version and its commit is on master
+      run: |
+        if [ "$GITHUB_REF_TYPE" != tag ]; then
+          echo "not a tag run: nothing is published from it"
+          exit 0
+        fi
+        if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?'; then
+          echo "::error::the tag is not a version (v1.2.3, v1.2.3-rc1): nothing is released from it"
+          exit 1
+        fi
+        git rev-parse -q --verify refs/remotes/origin/master >/dev/null ||
+          git fetch --no-tags origin '+refs/heads/master:refs/remotes/origin/master'
+        if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+          git fetch --no-tags --unshallow origin '+refs/heads/master:refs/remotes/origin/master'
+        fi
+        if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+          echo "::error::the checkout is shallow: whether the commit is on master cannot be decided"
+          exit 1
+        fi
+        if ! git merge-base --is-ancestor HEAD refs/remotes/origin/master; then
+          echo "::error::the tagged commit is not on master: nothing is released from it"
+          exit 1
+        fi
+        echo "$GITHUB_REF_NAME is $(git rev-parse --short HEAD), on master"
+
+  # ─────────────────────────────────────────────
   # Linux AMD64: Headless emulator + toolchain
   # ─────────────────────────────────────────────
   linux-amd64:
     name: Linux AMD64
+    needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 80   # the test suite alone takes 21 to 25 minutes (ci.yml)
     permissions:
       contents: read
     env:
@@ -26,17 +72,39 @@ jobs:
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false   # no step pushes: the token is not left in .git/config for the tree's scripts
 
     - name: Extract version from tag
       id: version
-      run: v=${GITHUB_REF_NAME#v}; echo "version=${v//\//-}" >> "$GITHUB_OUTPUT"   # a branch's / (manual runs) would make paths
+      run: |
+        # A ref's name is its pusher's to choose and git takes nearly any
+        # character in one.  It was pasted from here into later steps'
+        # scripts, where a tag named with a $(...) in it ran as a command.
+        # A tag is a version or the run stops here; a branch (a manual run)
+        # has its other characters made "-", as its "/" was, so that it
+        # names files.  Later steps read $RELEASE_VERSION from the
+        # environment and no step's script has the name pasted into it.
+        if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?'; then
+            echo "::error::the tag is not a version (v1.2.3, v1.2.3-rc1): nothing is built from it"
+            exit 1
+          fi
+        fi
+        v=${GITHUB_REF_NAME#v}
+        v=${v//[!0-9A-Za-z._-]/-}
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        echo "RELEASE_VERSION=$v" >> "$GITHUB_ENV"
 
     - name: Stamp build version
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         BUILD_DATE=$(date +%Y%m%d)
         SHORT_SHA=${GITHUB_SHA::8}
         sed -i "s|InferNode 0.1|InferNode ${VERSION} build ${BUILD_DATE}-${SHORT_SHA}|" include/version.h
+        # sed succeeds when it changes nothing: a version.h that had moved
+        # on from 0.1 gave packages that say the old version
+        grep -q "InferNode ${VERSION} build " include/version.h || { echo "::error::include/version.h was not stamped: it no longer says InferNode 0.1"; exit 1; }
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
@@ -99,17 +167,36 @@ jobs:
         mkdir -p tmp
 
         echo "Running test suite inside Inferno emulator..."
-        timeout 60 ./emu/Linux/o.emu -c1 -r . /tests/runner.dis -v > test-output.txt 2>&1 || true
+        # As ci.yml runs it.  This step cut the runner off after 60 s, which
+        # no run of the suite fits in, and then passed on the first bare
+        # PASS line in the output, which every test file prints for itself:
+        # a release was gated by whichever test happened to run first.
+        # emu never exits of itself, so it runs in the background until the
+        # runner's own "Total:" line; the backstop only bounds a hang.
+        ./emu/Linux/o.emu -c1 -r . /tests/runner.dis -v > test-output.txt 2>&1 &
+        EMU_PID=$!
+        START=$SECONDS
+        while kill -0 $EMU_PID 2>/dev/null; do
+          grep -q "^Total:" test-output.txt 2>/dev/null && break
+          [ $((SECONDS-START)) -ge 2100 ] && { echo "Backstop hit (2100s) with no Total: line — possible hang."; break; }
+          sleep 2
+        done
+        kill -9 $EMU_PID 2>/dev/null || true
+        wait $EMU_PID 2>/dev/null || true
 
         cat test-output.txt
 
-        if grep -q "^PASS$" test-output.txt; then
-          echo "Tests passed."
-        elif grep -q "^FAIL$" test-output.txt; then
-          echo "Tests failed."
+        # Gating: the suite must finish (the runner's Total: line) and
+        # fail nothing.
+        if ! grep -q "^Total:" test-output.txt; then
+          echo "::error::The suite did not finish within the backstop. Last test started:"
+          grep "^=== RUN" test-output.txt | tail -1 || true
           exit 1
-        else
-          echo "No test result found in output — tests may not have run."
+        fi
+        grep "^Total:" test-output.txt | tail -1
+        if grep -q "^--- FAIL:" test-output.txt; then
+          echo "::error::Failing tests:"
+          grep "^--- FAIL:" test-output.txt
           exit 1
         fi
 
@@ -143,7 +230,7 @@ jobs:
 
     - name: Package archive
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         STAGE="infernode-${VERSION}-linux-amd64"
         mkdir -p "$STAGE/emu/Linux" "$STAGE/Linux/amd64/bin"
 
@@ -243,7 +330,9 @@ jobs:
         # start page was in no package): fails the release if not.
         sh tests/host/release_smoke_test.sh "$STAGE" emu/Linux/o.emu .
 
-        tar czf "${STAGE}.tar.gz" -C "$STAGE" .
+        # owned by root in the archive: it carried the runner's uid (1001), and
+        # unpacked by root the tree was then that local account's to change
+        tar czf "${STAGE}.tar.gz" --owner=0 --group=0 --numeric-owner -C "$STAGE" .
         echo "Archive: $(ls -lh ${STAGE}.tar.gz)"
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -257,8 +346,9 @@ jobs:
   # ─────────────────────────────────────────────
   linux-amd64-gui:
     name: Linux AMD64 GUI
+    needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 95   # the test suite alone takes 21 to 25 minutes (ci.yml)
     permissions:
       contents: read
     env:
@@ -266,17 +356,37 @@ jobs:
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false   # no step pushes: the token is not left in .git/config for the tree's scripts
 
     - name: Extract version from tag
       id: version
-      run: v=${GITHUB_REF_NAME#v}; echo "version=${v//\//-}" >> "$GITHUB_OUTPUT"   # a branch's / (manual runs) would make paths
+      run: |
+        # A ref's name is its pusher's to choose and git takes nearly any
+        # character in one.  It was pasted from here into later steps'
+        # scripts, where a tag named with a $(...) in it ran as a command.
+        # A tag is a version or the run stops here; a branch (a manual run)
+        # has its other characters made "-", as its "/" was, so that it
+        # names files.  Later steps read $RELEASE_VERSION from the
+        # environment and no step's script has the name pasted into it.
+        if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?'; then
+            echo "::error::the tag is not a version (v1.2.3, v1.2.3-rc1): nothing is built from it"
+            exit 1
+          fi
+        fi
+        v=${GITHUB_REF_NAME#v}
+        v=${v//[!0-9A-Za-z._-]/-}
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        echo "RELEASE_VERSION=$v" >> "$GITHUB_ENV"
 
     - name: Stamp build version
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         BUILD_DATE=$(date +%Y%m%d)
         SHORT_SHA=${GITHUB_SHA::8}
         sed -i "s|InferNode 0.1|InferNode ${VERSION} build ${BUILD_DATE}-${SHORT_SHA}|" include/version.h
+        grep -q "InferNode ${VERSION} build " include/version.h || { echo "::error::include/version.h was not stamped: it no longer says InferNode 0.1"; exit 1; }
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
@@ -364,17 +474,36 @@ jobs:
         mkdir -p tmp
 
         echo "Running test suite inside Inferno emulator..."
-        timeout 60 ./emu/Linux/o.emu -c1 -r . /tests/runner.dis -v > test-output.txt 2>&1 || true
+        # As ci.yml runs it.  This step cut the runner off after 60 s, which
+        # no run of the suite fits in, and then passed on the first bare
+        # PASS line in the output, which every test file prints for itself:
+        # a release was gated by whichever test happened to run first.
+        # emu never exits of itself, so it runs in the background until the
+        # runner's own "Total:" line; the backstop only bounds a hang.
+        ./emu/Linux/o.emu -c1 -r . /tests/runner.dis -v > test-output.txt 2>&1 &
+        EMU_PID=$!
+        START=$SECONDS
+        while kill -0 $EMU_PID 2>/dev/null; do
+          grep -q "^Total:" test-output.txt 2>/dev/null && break
+          [ $((SECONDS-START)) -ge 2100 ] && { echo "Backstop hit (2100s) with no Total: line — possible hang."; break; }
+          sleep 2
+        done
+        kill -9 $EMU_PID 2>/dev/null || true
+        wait $EMU_PID 2>/dev/null || true
 
         cat test-output.txt
 
-        if grep -q "^PASS$" test-output.txt; then
-          echo "Tests passed."
-        elif grep -q "^FAIL$" test-output.txt; then
-          echo "Tests failed."
+        # Gating: the suite must finish (the runner's Total: line) and
+        # fail nothing.
+        if ! grep -q "^Total:" test-output.txt; then
+          echo "::error::The suite did not finish within the backstop. Last test started:"
+          grep "^=== RUN" test-output.txt | tail -1 || true
           exit 1
-        else
-          echo "No test result found in output — tests may not have run."
+        fi
+        grep "^Total:" test-output.txt | tail -1
+        if grep -q "^--- FAIL:" test-output.txt; then
+          echo "::error::Failing tests:"
+          grep "^--- FAIL:" test-output.txt
           exit 1
         fi
 
@@ -417,7 +546,7 @@ jobs:
 
     - name: Package self-contained tarball
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         STAGE="infernode-${VERSION}-linux-amd64-gui"
         mkdir -p "$STAGE/bin" "$STAGE/resources"
 
@@ -532,7 +661,7 @@ jobs:
           ROOT="$ROOT" bash tests/host/upgrade_test.sh
         rm -rf "$RUNNER_TEMP/upgrade"
 
-        tar czf "${STAGE}.tar.gz" -C "$STAGE" .
+        tar czf "${STAGE}.tar.gz" --owner=0 --group=0 --numeric-owner -C "$STAGE" .
         echo "Archive: $(ls -lh ${STAGE}.tar.gz)"
 
         # Xenith: the same layout and runtime, with its own launcher,
@@ -544,7 +673,7 @@ jobs:
         cp Linux/xenith Linux/xenith.desktop "$XSTAGE/"
         chmod +x "$XSTAGE/xenith"
         cp MacOSX/Xenith.png "$XSTAGE/xenith.png"
-        tar czf "${XSTAGE}.tar.gz" -C "$XSTAGE" .
+        tar czf "${XSTAGE}.tar.gz" --owner=0 --group=0 --numeric-owner -C "$XSTAGE" .
         echo "Archive: $(ls -lh ${XSTAGE}.tar.gz)"
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -560,8 +689,9 @@ jobs:
   # ─────────────────────────────────────────────
   linux-arm64:
     name: Linux ARM64
+    needs: gate
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 80   # the test suite alone takes 21 to 25 minutes (ci.yml)
     permissions:
       contents: read
     env:
@@ -569,17 +699,37 @@ jobs:
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false   # no step pushes: the token is not left in .git/config for the tree's scripts
 
     - name: Extract version from tag
       id: version
-      run: v=${GITHUB_REF_NAME#v}; echo "version=${v//\//-}" >> "$GITHUB_OUTPUT"   # a branch's / (manual runs) would make paths
+      run: |
+        # A ref's name is its pusher's to choose and git takes nearly any
+        # character in one.  It was pasted from here into later steps'
+        # scripts, where a tag named with a $(...) in it ran as a command.
+        # A tag is a version or the run stops here; a branch (a manual run)
+        # has its other characters made "-", as its "/" was, so that it
+        # names files.  Later steps read $RELEASE_VERSION from the
+        # environment and no step's script has the name pasted into it.
+        if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?'; then
+            echo "::error::the tag is not a version (v1.2.3, v1.2.3-rc1): nothing is built from it"
+            exit 1
+          fi
+        fi
+        v=${GITHUB_REF_NAME#v}
+        v=${v//[!0-9A-Za-z._-]/-}
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        echo "RELEASE_VERSION=$v" >> "$GITHUB_ENV"
 
     - name: Stamp build version
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         BUILD_DATE=$(date +%Y%m%d)
         SHORT_SHA=${GITHUB_SHA::8}
         sed -i "s|InferNode 0.1|InferNode ${VERSION} build ${BUILD_DATE}-${SHORT_SHA}|" include/version.h
+        grep -q "InferNode ${VERSION} build " include/version.h || { echo "::error::include/version.h was not stamped: it no longer says InferNode 0.1"; exit 1; }
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
@@ -642,17 +792,36 @@ jobs:
         mkdir -p tmp
 
         echo "Running test suite inside Inferno emulator..."
-        timeout 60 ./emu/Linux/o.emu -c1 -r . /tests/runner.dis -v > test-output.txt 2>&1 || true
+        # As ci.yml runs it.  This step cut the runner off after 60 s, which
+        # no run of the suite fits in, and then passed on the first bare
+        # PASS line in the output, which every test file prints for itself:
+        # a release was gated by whichever test happened to run first.
+        # emu never exits of itself, so it runs in the background until the
+        # runner's own "Total:" line; the backstop only bounds a hang.
+        ./emu/Linux/o.emu -c1 -r . /tests/runner.dis -v > test-output.txt 2>&1 &
+        EMU_PID=$!
+        START=$SECONDS
+        while kill -0 $EMU_PID 2>/dev/null; do
+          grep -q "^Total:" test-output.txt 2>/dev/null && break
+          [ $((SECONDS-START)) -ge 1500 ] && { echo "Backstop hit (1500s) with no Total: line — possible hang."; break; }
+          sleep 2
+        done
+        kill -9 $EMU_PID 2>/dev/null || true
+        wait $EMU_PID 2>/dev/null || true
 
         cat test-output.txt
 
-        if grep -q "^PASS$" test-output.txt; then
-          echo "Tests passed."
-        elif grep -q "^FAIL$" test-output.txt; then
-          echo "Tests failed."
+        # Gating: the suite must finish (the runner's Total: line) and
+        # fail nothing.
+        if ! grep -q "^Total:" test-output.txt; then
+          echo "::error::The suite did not finish within the backstop. Last test started:"
+          grep "^=== RUN" test-output.txt | tail -1 || true
           exit 1
-        else
-          echo "No test result found in output — tests may not have run."
+        fi
+        grep "^Total:" test-output.txt | tail -1
+        if grep -q "^--- FAIL:" test-output.txt; then
+          echo "::error::Failing tests:"
+          grep "^--- FAIL:" test-output.txt
           exit 1
         fi
 
@@ -686,7 +855,7 @@ jobs:
 
     - name: Package archive
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         STAGE="infernode-${VERSION}-linux-arm64"
         mkdir -p "$STAGE/emu/Linux" "$STAGE/Linux/arm64/bin"
 
@@ -785,7 +954,7 @@ jobs:
         # start page was in no package): fails the release if not.
         sh tests/host/release_smoke_test.sh "$STAGE" emu/Linux/o.emu .
 
-        tar czf "${STAGE}.tar.gz" -C "$STAGE" .
+        tar czf "${STAGE}.tar.gz" --owner=0 --group=0 --numeric-owner -C "$STAGE" .
         echo "Archive: $(ls -lh ${STAGE}.tar.gz)"
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -799,8 +968,9 @@ jobs:
   # ─────────────────────────────────────────────
   linux-arm64-gui:
     name: Linux ARM64 GUI
+    needs: gate
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
+    timeout-minutes: 95   # the test suite alone takes 21 to 25 minutes (ci.yml)
     permissions:
       contents: read
     env:
@@ -808,17 +978,37 @@ jobs:
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false   # no step pushes: the token is not left in .git/config for the tree's scripts
 
     - name: Extract version from tag
       id: version
-      run: v=${GITHUB_REF_NAME#v}; echo "version=${v//\//-}" >> "$GITHUB_OUTPUT"   # a branch's / (manual runs) would make paths
+      run: |
+        # A ref's name is its pusher's to choose and git takes nearly any
+        # character in one.  It was pasted from here into later steps'
+        # scripts, where a tag named with a $(...) in it ran as a command.
+        # A tag is a version or the run stops here; a branch (a manual run)
+        # has its other characters made "-", as its "/" was, so that it
+        # names files.  Later steps read $RELEASE_VERSION from the
+        # environment and no step's script has the name pasted into it.
+        if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?'; then
+            echo "::error::the tag is not a version (v1.2.3, v1.2.3-rc1): nothing is built from it"
+            exit 1
+          fi
+        fi
+        v=${GITHUB_REF_NAME#v}
+        v=${v//[!0-9A-Za-z._-]/-}
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        echo "RELEASE_VERSION=$v" >> "$GITHUB_ENV"
 
     - name: Stamp build version
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         BUILD_DATE=$(date +%Y%m%d)
         SHORT_SHA=${GITHUB_SHA::8}
         sed -i "s|InferNode 0.1|InferNode ${VERSION} build ${BUILD_DATE}-${SHORT_SHA}|" include/version.h
+        grep -q "InferNode ${VERSION} build " include/version.h || { echo "::error::include/version.h was not stamped: it no longer says InferNode 0.1"; exit 1; }
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
@@ -906,17 +1096,36 @@ jobs:
         mkdir -p tmp
 
         echo "Running test suite inside Inferno emulator..."
-        timeout 60 ./emu/Linux/o.emu -c1 -r . /tests/runner.dis -v > test-output.txt 2>&1 || true
+        # As ci.yml runs it.  This step cut the runner off after 60 s, which
+        # no run of the suite fits in, and then passed on the first bare
+        # PASS line in the output, which every test file prints for itself:
+        # a release was gated by whichever test happened to run first.
+        # emu never exits of itself, so it runs in the background until the
+        # runner's own "Total:" line; the backstop only bounds a hang.
+        ./emu/Linux/o.emu -c1 -r . /tests/runner.dis -v > test-output.txt 2>&1 &
+        EMU_PID=$!
+        START=$SECONDS
+        while kill -0 $EMU_PID 2>/dev/null; do
+          grep -q "^Total:" test-output.txt 2>/dev/null && break
+          [ $((SECONDS-START)) -ge 1500 ] && { echo "Backstop hit (1500s) with no Total: line — possible hang."; break; }
+          sleep 2
+        done
+        kill -9 $EMU_PID 2>/dev/null || true
+        wait $EMU_PID 2>/dev/null || true
 
         cat test-output.txt
 
-        if grep -q "^PASS$" test-output.txt; then
-          echo "Tests passed."
-        elif grep -q "^FAIL$" test-output.txt; then
-          echo "Tests failed."
+        # Gating: the suite must finish (the runner's Total: line) and
+        # fail nothing.
+        if ! grep -q "^Total:" test-output.txt; then
+          echo "::error::The suite did not finish within the backstop. Last test started:"
+          grep "^=== RUN" test-output.txt | tail -1 || true
           exit 1
-        else
-          echo "No test result found in output — tests may not have run."
+        fi
+        grep "^Total:" test-output.txt | tail -1
+        if grep -q "^--- FAIL:" test-output.txt; then
+          echo "::error::Failing tests:"
+          grep "^--- FAIL:" test-output.txt
           exit 1
         fi
 
@@ -959,7 +1168,7 @@ jobs:
 
     - name: Package self-contained tarball
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         STAGE="infernode-${VERSION}-linux-arm64-gui"
         mkdir -p "$STAGE/bin" "$STAGE/resources"
 
@@ -1072,7 +1281,7 @@ jobs:
           ROOT="$ROOT" bash tests/host/upgrade_test.sh
         rm -rf "$RUNNER_TEMP/upgrade"
 
-        tar czf "${STAGE}.tar.gz" -C "$STAGE" .
+        tar czf "${STAGE}.tar.gz" --owner=0 --group=0 --numeric-owner -C "$STAGE" .
         echo "Archive: $(ls -lh ${STAGE}.tar.gz)"
 
         # Xenith: the same layout and runtime, with its own launcher,
@@ -1084,7 +1293,7 @@ jobs:
         cp Linux/xenith Linux/xenith.desktop "$XSTAGE/"
         chmod +x "$XSTAGE/xenith"
         cp MacOSX/Xenith.png "$XSTAGE/xenith.png"
-        tar czf "${XSTAGE}.tar.gz" -C "$XSTAGE" .
+        tar czf "${XSTAGE}.tar.gz" --owner=0 --group=0 --numeric-owner -C "$XSTAGE" .
         echo "Archive: $(ls -lh ${XSTAGE}.tar.gz)"
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1100,8 +1309,14 @@ jobs:
   # ─────────────────────────────────────────────
   macos:
     name: macOS ${{ matrix.label }}
+    needs: gate
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    # The Developer ID certificate and the notarisation password are used in
+    # the environment "release", where the repository's owner can ask for a
+    # reviewer and name the refs it takes: a tag, or a manual run, was
+    # otherwise the whole of the authority to sign with them.
+    environment: release
     permissions:
       contents: read
     strategy:
@@ -1124,17 +1339,37 @@ jobs:
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false   # no step pushes: the token is not left in .git/config for the tree's scripts
 
     - name: Extract version from tag
       id: version
-      run: v=${GITHUB_REF_NAME#v}; echo "version=${v//\//-}" >> "$GITHUB_OUTPUT"   # a branch's / (manual runs) would make paths
+      run: |
+        # A ref's name is its pusher's to choose and git takes nearly any
+        # character in one.  It was pasted from here into later steps'
+        # scripts, where a tag named with a $(...) in it ran as a command.
+        # A tag is a version or the run stops here; a branch (a manual run)
+        # has its other characters made "-", as its "/" was, so that it
+        # names files.  Later steps read $RELEASE_VERSION from the
+        # environment and no step's script has the name pasted into it.
+        if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?'; then
+            echo "::error::the tag is not a version (v1.2.3, v1.2.3-rc1): nothing is built from it"
+            exit 1
+          fi
+        fi
+        v=${GITHUB_REF_NAME#v}
+        v=${v//[!0-9A-Za-z._-]/-}
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        echo "RELEASE_VERSION=$v" >> "$GITHUB_ENV"
 
     - name: Stamp build version
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         BUILD_DATE=$(date +%Y%m%d)
         SHORT_SHA=${GITHUB_SHA::8}
         sed -i '' "s|InferNode 0.1|InferNode ${VERSION} build ${BUILD_DATE}-${SHORT_SHA}|" include/version.h
+        grep -q "InferNode ${VERSION} build " include/version.h || { echo "::error::include/version.h was not stamped: it no longer says InferNode 0.1"; exit 1; }
         echo "Version: $(cat include/version.h)"
 
     # On Intel, Homebrew builds these from source; what it built is cached
@@ -1235,29 +1470,9 @@ jobs:
           echo "ERROR: libfido2 not linked — FIDO2/YubiKey 2fa would ship as a stub"; exit 1
         fi
 
-    - name: Import signing certificate
-      env:
-        APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-        APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      run: |
-        echo "$APPLE_CERTIFICATE_P12" | base64 --decode > /tmp/certificate.p12
-        security create-keychain -p "" build.keychain
-        # A new keychain locks after 300 s idle; the bundle is packaged
-        # between here and signing, and on the Intel leg that took longer
-        # (v0.10.1): codesign then waited on a password prompt until the
-        # job's timeout. No timeout and no lock on sleep.
-        security set-keychain-settings build.keychain
-        security default-keychain -s build.keychain
-        security unlock-keychain -p "" build.keychain
-        security import /tmp/certificate.p12 -k build.keychain \
-          -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productsign
-        security set-key-partition-list -S apple-tool:,apple: -s -k "" build.keychain
-        security find-identity -v -p codesigning build.keychain
-        rm /tmp/certificate.p12
-
     - name: Package self-contained app bundle
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         APP="InferNode.app"
         CONTENTS="$APP/Contents"
         MACOS="$CONTENTS/MacOS"
@@ -1368,6 +1583,31 @@ jobs:
           exit 1
         fi
 
+    # The certificate is imported here, after the last step that runs a
+    # script of the tree, and its keychain is deleted when the apps are
+    # signed.  It was imported before the bundle was packaged: the tag's
+    # own copies of the packaging, smoke and upgrade tests then ran beside
+    # an unlocked keychain holding the Developer ID key.
+    - name: Import signing certificate
+      env:
+        APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+        APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      run: |
+        echo "$APPLE_CERTIFICATE_P12" | base64 --decode > /tmp/certificate.p12
+        security create-keychain -p "" build.keychain
+        # A new keychain locks after 300 s idle, and codesign then waits on
+        # a password prompt until the job's timeout (v0.10.1, when the
+        # bundle was packaged between here and signing). No timeout and no
+        # lock on sleep.
+        security set-keychain-settings build.keychain
+        security default-keychain -s build.keychain
+        security unlock-keychain -p "" build.keychain
+        security import /tmp/certificate.p12 -k build.keychain \
+          -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productsign
+        security set-key-partition-list -S apple-tool:,apple: -s -k "" build.keychain
+        security find-identity -v -p codesigning build.keychain
+        rm /tmp/certificate.p12
+
     - name: Sign app bundles
       run: |
         IDENTITY="Developer ID Application: Synectify, Pte Ltd (TJ448C32Q3)"
@@ -1413,19 +1653,30 @@ jobs:
           codesign -dvv "$APP"
         done
 
-    - name: Create and notarize DMG
+    - name: Create DMGs
       env:
+        ARCH: ${{ matrix.arch }}
+      run: |
+        VERSION="$RELEASE_VERSION"
+        for name in InferNode Xenith; do
+          lower=$(echo "$name" | tr '[:upper:]' '[:lower:]')
+          DMG="${lower}-${VERSION}-macos-${ARCH}.dmg"
+
+          hdiutil create -volname "$name" \
+            -srcfolder "$name.app" -ov -format UDZO "$DMG"
+        done
+
+    - name: Notarize DMGs
+      env:
+        ARCH: ${{ matrix.arch }}
         APPLE_ID: ${{ secrets.APPLE_ID }}
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         for name in InferNode Xenith; do
           lower=$(echo "$name" | tr '[:upper:]' '[:lower:]')
-          DMG="${lower}-${VERSION}-macos-${{ matrix.arch }}.dmg"
-
-          hdiutil create -volname "$name" \
-            -srcfolder "$name.app" -ov -format UDZO "$DMG"
+          DMG="${lower}-${VERSION}-macos-${ARCH}.dmg"
 
           xcrun notarytool submit "$DMG" \
             --apple-id "$APPLE_ID" \
@@ -1444,6 +1695,10 @@ jobs:
           echo "DMG: $(ls -lh $DMG)"
         done
 
+    - name: Remove the signing keychain
+      if: always()
+      run: security delete-keychain build.keychain || true
+
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: infernode-macos-${{ matrix.arch }}-archive
@@ -1457,6 +1712,7 @@ jobs:
   # ─────────────────────────────────────────────
   macos-headless:
     name: macOS ${{ matrix.label }} headless
+    needs: gate
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -1481,17 +1737,37 @@ jobs:
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false   # no step pushes: the token is not left in .git/config for the tree's scripts
 
     - name: Extract version from tag
       id: version
-      run: v=${GITHUB_REF_NAME#v}; echo "version=${v//\//-}" >> "$GITHUB_OUTPUT"   # a branch's / (manual runs) would make paths
+      run: |
+        # A ref's name is its pusher's to choose and git takes nearly any
+        # character in one.  It was pasted from here into later steps'
+        # scripts, where a tag named with a $(...) in it ran as a command.
+        # A tag is a version or the run stops here; a branch (a manual run)
+        # has its other characters made "-", as its "/" was, so that it
+        # names files.  Later steps read $RELEASE_VERSION from the
+        # environment and no step's script has the name pasted into it.
+        if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?'; then
+            echo "::error::the tag is not a version (v1.2.3, v1.2.3-rc1): nothing is built from it"
+            exit 1
+          fi
+        fi
+        v=${GITHUB_REF_NAME#v}
+        v=${v//[!0-9A-Za-z._-]/-}
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        echo "RELEASE_VERSION=$v" >> "$GITHUB_ENV"
 
     - name: Stamp build version
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         BUILD_DATE=$(date +%Y%m%d)
         SHORT_SHA=${GITHUB_SHA::8}
         sed -i '' "s|InferNode 0.1|InferNode ${VERSION} build ${BUILD_DATE}-${SHORT_SHA}|" include/version.h
+        grep -q "InferNode ${VERSION} build " include/version.h || { echo "::error::include/version.h was not stamped: it no longer says InferNode 0.1"; exit 1; }
         echo "Version: $(cat include/version.h)"
 
     - name: Install build dependencies
@@ -1581,7 +1857,7 @@ jobs:
 
     - name: Package archive
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         STAGE="infernode-${VERSION}-macos-${{ matrix.arch }}"
         mkdir -p "$STAGE/emu/MacOSX" "$STAGE/MacOSX/$OBJTYPE/bin"
 
@@ -1680,7 +1956,9 @@ jobs:
         # start page was in no package): fails the release if not.
         sh tests/host/release_smoke_test.sh "$STAGE" emu/MacOSX/o.emu .
 
-        tar czf "${STAGE}.tar.gz" -C "$STAGE" .
+        # owned by root in the archive, not by the runner's account (bsdtar's
+        # spelling of the Linux jobs' --owner=0 --group=0 --numeric-owner)
+        tar czf "${STAGE}.tar.gz" --uid 0 --gid 0 --uname root --gname wheel -C "$STAGE" .
         echo "Archive: $(ls -lh ${STAGE}.tar.gz)"
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1694,6 +1972,7 @@ jobs:
   # ─────────────────────────────────────────────
   windows-amd64:
     name: Windows AMD64
+    needs: gate
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:
@@ -1704,17 +1983,28 @@ jobs:
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false   # no step pushes: the token is not left in .git/config for the tree's scripts
 
     - name: Extract version from tag
       id: version
       shell: pwsh
       run: |
-        $version = ("${{ github.ref_name }}" -replace '^v','') -replace '/','-'
+        # The ref's name is read from the environment, never pasted into a
+        # script, and a tag that is not a version stops the run: see the
+        # Linux job's step.
+        $ref = $env:GITHUB_REF_NAME
+        if ($env:GITHUB_REF_TYPE -eq "tag" -and $ref -cnotmatch '^v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?$') {
+          Write-Host "::error::the tag is not a version (v1.2.3, v1.2.3-rc1): nothing is built from it"
+          exit 1
+        }
+        $version = ($ref -replace '^v','') -replace '[^0-9A-Za-z._-]','-'
         # A manual run on a branch has no version; give it a numeric one, as
         # emu\Nt\build-launcher.ps1 reads "InferNode N.N" from version.h for
         # the launchers' VERSIONINFO and fails on "InferNode fix-...".
-        if ("${{ github.ref_type }}" -ne "tag") { $version = "0.0.0-$version" }
+        if ($env:GITHUB_REF_TYPE -ne "tag") { $version = "0.0.0-$version" }
         echo "version=$version" >> $env:GITHUB_OUTPUT
+        echo "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
 
     - name: Install build dependencies (win_bison via choco)
       shell: pwsh
@@ -1748,11 +2038,15 @@ jobs:
     - name: Stamp build version
       shell: pwsh
       run: |
-        $VERSION = "${{ steps.version.outputs.version }}"
+        $VERSION = $env:RELEASE_VERSION
         $BUILD_DATE = Get-Date -Format "yyyyMMdd"
         $SHORT_SHA = "${{ github.sha }}".Substring(0, 8)
         $versionFile = "${{ github.workspace }}\include\version.h"
         (Get-Content $versionFile) -replace 'InferNode 0.1', "InferNode $VERSION build $BUILD_DATE-$SHORT_SHA" | Set-Content $versionFile
+        if (-not (Select-String -Path $versionFile -SimpleMatch "InferNode $VERSION build " -Quiet)) {
+          Write-Host "::error::include\version.h was not stamped: it no longer says InferNode 0.1"
+          exit 1
+        }
         Write-Host "Version: $(Get-Content $versionFile)"
 
     - name: Download SDL3 development libraries
@@ -1856,7 +2150,7 @@ jobs:
     - name: Package archives (GUI + headless)
       shell: pwsh
       run: |
-        $VERSION = "${{ steps.version.outputs.version }}"
+        $VERSION = $env:RELEASE_VERSION
 
         # Stage the shared payload (toolchain + runtime tree + docs) common to
         # both bundles, then add the GUI- or headless-specific binaries.
@@ -2015,9 +2309,9 @@ jobs:
     - name: Release smoke test (Windows GUI, Xenith and headless packages)
       shell: bash
       run: |
-        sh tests/host/release_smoke_test.sh "infernode-${{ steps.version.outputs.version }}-windows-amd64-gui" o.emu.exe . gui
-        sh tests/host/release_smoke_test.sh "xenith-${{ steps.version.outputs.version }}-windows-amd64" o.emu.exe . gui
-        sh tests/host/release_smoke_test.sh "infernode-${{ steps.version.outputs.version }}-windows-amd64" o.emu.exe .
+        sh tests/host/release_smoke_test.sh "infernode-${RELEASE_VERSION}-windows-amd64-gui" o.emu.exe . gui
+        sh tests/host/release_smoke_test.sh "xenith-${RELEASE_VERSION}-windows-amd64" o.emu.exe . gui
+        sh tests/host/release_smoke_test.sh "infernode-${RELEASE_VERSION}-windows-amd64" o.emu.exe .
 
     # The packages on a Windows with nothing installed: a Server Core
     # container (no Visual C++ runtime, nothing this runner has added to
@@ -2027,7 +2321,7 @@ jobs:
     - name: Packages on a clean Windows (Server Core container)
       shell: pwsh
       run: |
-        $V = "${{ steps.version.outputs.version }}"
+        $V = $env:RELEASE_VERSION
         & .\tests\host\nt_clean_host_test.ps1 -Packages "infernode-$V-windows-amd64-gui", "xenith-$V-windows-amd64", "infernode-$V-windows-amd64"
         if ($LASTEXITCODE -ne 0) { exit 1 }
 
@@ -2051,6 +2345,7 @@ jobs:
   # baremetal.yml's, on every change to the kernel.
   raspberry-pi:
     name: Raspberry Pi card images
+    needs: gate
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
@@ -2060,17 +2355,37 @@ jobs:
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false   # no step pushes: the token is not left in .git/config for the tree's scripts
 
     - name: Extract version from tag
       id: version
-      run: v=${GITHUB_REF_NAME#v}; echo "version=${v//\//-}" >> "$GITHUB_OUTPUT"   # a branch's / (manual runs) would make paths
+      run: |
+        # A ref's name is its pusher's to choose and git takes nearly any
+        # character in one.  It was pasted from here into later steps'
+        # scripts, where a tag named with a $(...) in it ran as a command.
+        # A tag is a version or the run stops here; a branch (a manual run)
+        # has its other characters made "-", as its "/" was, so that it
+        # names files.  Later steps read $RELEASE_VERSION from the
+        # environment and no step's script has the name pasted into it.
+        if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?'; then
+            echo "::error::the tag is not a version (v1.2.3, v1.2.3-rc1): nothing is built from it"
+            exit 1
+          fi
+        fi
+        v=${GITHUB_REF_NAME#v}
+        v=${v//[!0-9A-Za-z._-]/-}
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        echo "RELEASE_VERSION=$v" >> "$GITHUB_ENV"
 
     - name: Stamp build version
       run: |
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
         BUILD_DATE=$(date +%Y%m%d)
         SHORT_SHA=${GITHUB_SHA::8}
         sed -i "s|InferNode 0.1|InferNode ${VERSION} build ${BUILD_DATE}-${SHORT_SHA}|" include/version.h
+        grep -q "InferNode ${VERSION} build " include/version.h || { echo "::error::include/version.h was not stamped: it no longer says InferNode 0.1"; exit 1; }
         echo "Version: $(cat include/version.h)"
 
     # clang is a cross compiler already (--target=aarch64-elf); lld and
@@ -2156,7 +2471,7 @@ jobs:
     - name: Build the card images
       run: |
         set -e
-        VERSION="${{ steps.version.outputs.version }}"
+        VERSION="$RELEASE_VERSION"
 
         # CI guard: refuse to ship testing-only harness files. See CLAUDE.md
         # ring-fence rule. Here the stage is what the images are made of.
@@ -2219,12 +2534,15 @@ jobs:
   # ─────────────────────────────────────────────
   release:
     name: Create Release
-    needs: [linux-amd64, linux-amd64-gui, linux-arm64, linux-arm64-gui, macos, macos-headless, windows-amd64, raspberry-pi]
+    needs: [gate, linux-amd64, linux-amd64-gui, linux-arm64, linux-arm64-gui, macos, macos-headless, windows-amd64, raspberry-pi]
     # only a version tag publishes: a manual run from a branch builds and
     # tests the packages, and stops here
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # What signs, attests and publishes runs in the environment "release":
+    # its owner can ask for a reviewer there and name the tags it takes.
+    environment: release
     permissions:
       contents: write
       id-token: write       # cosign keyless signing via Sigstore
@@ -2232,10 +2550,29 @@ jobs:
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false   # no step pushes: the token is not left in .git/config for the tree's scripts
 
     - name: Extract version from tag
       id: version
-      run: v=${GITHUB_REF_NAME#v}; echo "version=${v//\//-}" >> "$GITHUB_OUTPUT"   # a branch's / (manual runs) would make paths
+      run: |
+        # A ref's name is its pusher's to choose and git takes nearly any
+        # character in one.  It was pasted from here into later steps'
+        # scripts, where a tag named with a $(...) in it ran as a command.
+        # A tag is a version or the run stops here; a branch (a manual run)
+        # has its other characters made "-", as its "/" was, so that it
+        # names files.  Later steps read $RELEASE_VERSION from the
+        # environment and no step's script has the name pasted into it.
+        if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?'; then
+            echo "::error::the tag is not a version (v1.2.3, v1.2.3-rc1): nothing is built from it"
+            exit 1
+          fi
+        fi
+        v=${GITHUB_REF_NAME#v}
+        v=${v//[!0-9A-Za-z._-]/-}
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+        echo "RELEASE_VERSION=$v" >> "$GITHUB_ENV"
 
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
@@ -2271,12 +2608,16 @@ jobs:
         upload-artifact: false
 
     - name: Check the SBOM was made
-      run: test -s "artifacts/infernode-${{ steps.version.outputs.version }}-sbom.spdx.json"
+      run: test -s "artifacts/infernode-${RELEASE_VERSION}-sbom.spdx.json"
 
     - name: Generate checksums
       run: |
+        # os_list_infernode.json too: it is what Raspberry Pi Imager reads
+        # for the images' addresses and hashes, and it was published with
+        # neither a checksum nor a signature.
         cd artifacts
-        sha256sum infernode-* xenith-* > SHA256SUMS.txt
+        test -s os_list_infernode.json
+        sha256sum infernode-* xenith-* os_list_infernode.json > SHA256SUMS.txt
         cat SHA256SUMS.txt
 
     - name: Install cosign
@@ -2292,7 +2633,7 @@ jobs:
         # explicit --bundle path to produce a single .sigstore file per
         # artefact instead of separate .sig/.pem files.
         cd artifacts
-        for f in infernode-* xenith-* SHA256SUMS.txt; do
+        for f in infernode-* xenith-* os_list_infernode.json SHA256SUMS.txt; do
           cosign sign-blob --yes --bundle "${f}.sigstore" "$f"
         done
 
@@ -2324,7 +2665,8 @@ jobs:
         tag_name: ${{ github.ref_name }}
         name: InferNode ${{ steps.version.outputs.version }}
         draft: true
-        prerelease: false
+        # v1.2.3-rc1 is a pre-release: not what "latest" gives
+        prerelease: ${{ contains(github.ref_name, '-') }}
         generate_release_notes: true
         files: |
           artifacts/*
@@ -2390,11 +2732,13 @@ jobs:
 
           ```
           cosign verify-blob --bundle <file>.sigstore \
-            --certificate-identity-regexp 'github.com/infernode-os/infernode' \
+            --certificate-identity 'https://github.com/infernode-os/infernode/.github/workflows/release.yml@refs/tags/${{ github.ref_name }}' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>
           ```
 
-          See `SHA256SUMS.txt` for SHA-256 checksums of all archives.
+          The identity is this release's own: the release workflow, at this tag. A pattern such as `github.com/infernode-os/infernode` would also take a signature made by any other workflow, on any branch, or in another repository whose name begins the same.
+
+          See `SHA256SUMS.txt` for SHA-256 checksums of all archives and of `os_list_infernode.json`.
 
           ### Code signing
 

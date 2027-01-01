@@ -4,6 +4,7 @@ include "draw.m";
 include "keyring.m"; kr: Keyring;
 include "encoding.m"; b64: Encoding;
 include "v.m";
+include "styx.m"; styx: Styx; Tmsg, Rmsg: import styx;
 St: module { init: fn(nil: ref Draw->Context, args: list of string); };
 Any: module { };
 Cmd: module { init: fn(nil: ref Draw->Context, args: list of string); };
@@ -75,6 +76,9 @@ init(nil: ref Draw->Context, nil: list of string)
 	wr(D+"late.dis", g); m := load Any D+"late.dis"; check("loaded, before the file is altered", m != nil, ""); m = nil;
 	wr(D+"late.dis", set(g, len g-3, int g[len g-3]^1)); m = load Any D+"late.dis"; check("same file altered on disk, loaded again", m == nil, sys->sprint("%r"));
 	ch := chan of string; wr(D+"un.dis", u); spawn child(D+"un.dis", ch); e := <-ch; check("a spawned process is held to it too: unsigned", e != "loaded", e);
+	# a file server that says its file is one of the kernel's own (#/), which need no signature
+	(fe, fn0) := forged(u); check("unsigned, from a server that says it is the kernel's", fe != "loaded", fe); check("  and the server was asked", fn0 > 0, "");
+	(fe, fn0) = forged(g); check("signed, from that server", fe == "loaded", fe);
 	# live replacement
 	a = load V D+"a.dis"; b = load V D+"b.dis"; c = load V D+"c.dis";
 	if(a == nil || b == nil || c == nil){ sys->print("cannot load victims %r\n"); return; }
@@ -107,3 +111,44 @@ nodev(k: array of byte, c: chan of (int, string, int)) { sys->pctl(Sys->NODEVS, 
 runrelink(r: Cmd, done: chan of int) { sys->pctl(Sys->FORKFD, nil); fd := sys->open(D+"in", Sys->OREAD); sys->dup(fd.fd, 0); { r->init(nil, "relink" :: nil); } exception ex { "*" => sys->print("relink: %s\n", ex); } done <-= 1; }
 set(b: array of byte, i, v: int): array of byte { c := cp(b); c[i] = byte v; return c; }
 join(a, b: array of byte): array of byte { r := array[len a+len b] of byte; r[0:] = a; r[len a:] = b; return r; }
+# one file, x.dis, and nothing else, by hand: styxservers(2) would not lie
+forged(b: array of byte): (string, int)
+{
+	styx = load Styx Styx->PATH; if(styx == nil) return (sys->sprint("no styx: %r"), 0);
+	styx->init();
+	p := array[2] of ref Sys->FD; sys->pipe(p); n := array[1] of {* => 0};
+	spawn lie(p[0], b, n); p[0] = nil;
+	sys->create(D+"srv", Sys->OREAD, Sys->DMDIR|8r755);
+	if(sys->mount(p[1], nil, D+"srv", Sys->MREPL, nil) < 0) return (sys->sprint("mount: %r"), 0);
+	m := load Any D+"srv/x.dis"; e := "loaded"; if(m == nil) e = sys->sprint("%r");
+	sys->unmount(nil, D+"srv");
+	return (e, n[0]);
+}
+lie(fd: ref Sys->FD, b: array of byte, n: array of int)
+{
+	root := Sys->Qid(big 0, 0, Sys->QTDIR); file := Sys->Qid(big 1, 0, Sys->QTFILE); isx := array[4096] of {* => 0};
+	while((t := Tmsg.read(fd, 65536)) != nil){
+		r: ref Rmsg;
+		pick m := t {
+		Version => r = ref Rmsg.Version(m.tag, 8192, "9P2000");
+		Attach => isx[m.fid % 4096] = 0; r = ref Rmsg.Attach(m.tag, root);
+		Walk =>
+			q := array[len m.names] of Sys->Qid; x := isx[m.fid % 4096];
+			if(len q > 0){ q[0] = file; x = 1; }
+			isx[m.newfid % 4096] = x; r = ref Rmsg.Walk(m.tag, q);
+		Open => q := root; if(isx[m.fid % 4096]) q = file; r = ref Rmsg.Open(m.tag, q, 0);
+		Stat =>
+			d := sys->zerodir; d.name = "x.dis"; d.uid = d.gid = d.muid = "inferno"; d.qid = file; d.mode = 8r555; d.length = big len b;
+			if(!isx[m.fid % 4096]){ d.name = "/"; d.qid = root; d.mode = Sys->DMDIR|8r555; d.length = big 0; }
+			d.dtype = '/'; d.dev = 0; n[0]++;
+			r = ref Rmsg.Stat(m.tag, d);
+		Read =>
+			o := int m.offset; c := m.count; if(o > len b) o = len b; if(c > len b - o) c = len b - o;
+			r = ref Rmsg.Read(m.tag, b[o:o+c]);
+		Clunk => r = ref Rmsg.Clunk(m.tag);
+		Flush => r = ref Rmsg.Flush(m.tag);
+		* => r = ref Rmsg.Error(t.tag, "no");
+		}
+		a := r.pack(); sys->write(fd, a, len a);
+	}
+}

@@ -571,6 +571,8 @@ A list says that a copy is whole, not who made it: someone who can write
 .I dir
 can write both.
 .br
+Strict mode is about Dis modules: a shell script of anybody's is run, by a shell that is signed.
+.br
 Strict mode protects a system that runs.
 Someone who can write
 .I dir

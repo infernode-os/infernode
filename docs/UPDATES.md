@@ -526,7 +526,11 @@ falls back to its interpreter, since its compiler makes modules nobody signed.
 Pages are interpreted in any case. A check takes 0.10 to 0.15 ms a module on
 an Apple M-series Mac; a login loads 58.
 
-What it does not do: see section 8, its last row.
+What it does not do. It is about Dis modules: a shell script is not one, and a
+signed sh(1) runs any. A signature has no name or version in it: an older
+module of a release's, or another's, passes for one put in its place while
+the system runs, and the next start, which holds the copy to its list, does
+not run it. And see section 8, its last row.
 
 ## 7. What building it found
 

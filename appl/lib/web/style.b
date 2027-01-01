@@ -11495,7 +11495,7 @@ term(t: ref Tok, env: ref Env, media: int): int
 				return 1;
 			}
 	"named-feature" =>
-		return one == "anchor-position-follows-transforms";
+		return one == "anchor-position-follows-transforms" || one == "single-axis-scroll-container";
 	"font-format" =>
 		case one {
 		"opentype" or "truetype" or "woff" or "woff2" =>
@@ -22785,8 +22785,11 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		return fill(sub, r);
 	"grid-row" or "grid-column" =>
 		for(k := 0; k < len x; k++)
-			if(x[k].kind == Kdelim && x[k].s == "/")
+			if(x[k].kind == Kdelim && x[k].s == "/") {
+				if(ident(x[0:k]) == "span" || ident(x[k+1:]) == "span")
+					return nil;	# (gridline)
 				return (hd sub, x[0:k]) :: (hd tl sub, x[k+1:]) :: nil;
+			}
 		# a single <custom-ident> sets both; otherwise the end is auto
 		if(len x == 1 && x[0].kind == Kident)
 			return (hd sub, x) :: (hd tl sub, x) :: nil;
@@ -27688,6 +27691,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		a := alignment(nows(v));
 		if(a < 0 || a == ALanchor && nm != "align-self" && nm != "justify-self")
 			return 0;
+		if((a == ALleft || a == ALright) && nm[0] == 'a')
+			return 0;	# (only what is along the lines has a left and a right)
 		bit := 0;
 		case nm {
 		"justify-content" => st.justifycontent = a; bit = 2;
@@ -28456,6 +28461,8 @@ gridline(x: array of ref Tok): (int, Gline)
 			g.span = 1;	# (one worked out)
 		g.n = 0;
 	}
+	if(g.span && g.name == nil && len x < 2)
+		return (0, g);	# span alone is nothing (grid-placement-invalid-double-span-001)
 	return (1, g);
 }
 

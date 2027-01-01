@@ -301,3 +301,5 @@ html/canvas/offscreen/compositing/2d.composite.grid.filter.shadow.pattern.w.html
 webvtt/rendering/cues-with-video/processing-model/embedded_style_selectors.html
 # 2026-12-31: failed under the full run's load, passed alone 3x on the gated build
 webvtt/rendering/cues-with-video/processing-model/embedded_style_urls.html
+# 2027-01-01: failed under the full run's load, passed alone 4x on the gated build
+css/css-tables/paint/table-border-paint-caption-change.html

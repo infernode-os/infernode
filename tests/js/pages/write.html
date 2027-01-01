@@ -1,0 +1,76 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>write</title>
+<!-- What a page's scripts write into it as it loads (document.write),
+     which the parser takes up where the script stands, and sizes and
+     places of boxes across writing modes.  Checked from inside, as
+     web.html is; the answers are Chromium's (open it there: PASS). -->
+<style>
+.f { display: inline-flex; flex-direction: column; width: 40px; height: 300px }
+.f > div { flex: 0 0 250px }
+.up { writing-mode: vertical-lr; font: 20px/20px monospace; border: 0; padding: 0; margin: 0 }
+.k { width: 20px; height: 20px }
+.s { position: relative; overflow: scroll; scrollbar-width: none; width: 100px; height: 100px }
+.s > div { position: absolute; width: 150px; height: 150px; inset: 50px }
+#legacy { -webkit-margin-before: 3px; -webkit-border-start: 2px solid; -webkit-writing-mode: vertical-rl; -webkit-opacity: .5 }
+</style>
+<script>
+const results = [];
+let fails = 0;
+function check(what, got, want) {
+	got = JSON.stringify(got), want = JSON.stringify(want);
+	const ok = got === want;
+	results.push(ok);
+	if (!ok)
+		(fails++, console.log('FAIL ' + what + ': ' + got + ', not ' + want));
+}
+const tags = (e) => [...e.childNodes].map((n) => n.nodeType === 3 ? n.data.trim() : n.localName || '#' + n.nodeType).filter((s) => s !== '').join(' ');
+</script>
+</head>
+<script>
+// (written between the head and the body: it begins the body, and what follows is in what it leaves open)
+document.write('<body><section id=one><i');
+check('an unfinished tag is not there', document.getElementById('one').firstChild, null);
+check('nor what is after the script', document.getElementById('two'), null);
+document.write(' title="a');
+document.write('b">x');
+check('it is once it ends', document.querySelector('#one > i').title, 'ab');
+document.write('</i>&not');
+check('a reference that may go on waits', tags(document.getElementById('one')), 'i');
+document.write('in;<b>');
+check('and is the longer one', document.getElementById('one').childNodes[1].data, '∉');
+</script>in b</b><u>u</u></section>
+<div id=two><p>p<script>document.write('<em>1</em><script>document.write("<em>2</em>"); check("before what follows it", document.querySelectorAll("#two em").length, 2)<\/script><em>3</em>')</script>q</p></div>
+<table id=t><tr><td>a<script>document.write('</td><td>b')</script></td></tr></table>
+<div id=out></div>
+<script>
+check('the rest went on in what was left open', tags(document.getElementById('one')), 'i ∉ b u');
+check('and its script came into the b', document.querySelector('#one > b').textContent, 'in b');
+check('in order', [...document.querySelectorAll('#two em')].map((e) => e.textContent).join(''), '123');
+check('cells', document.getElementById('t').rows[0].cells.length, 2);
+new MutationObserver((l) => { window.told = (window.told || '') + ' ' + l.flatMap((r) => [...r.addedNodes]).map((n) => n.localName || n.data).join(' '); }).observe(document.getElementById('out').parentNode, {childList: true});
+document.write('<hr id=seen><template><b>t</b></template>');
+check('a template has its content', document.querySelector('template').content.firstChild.textContent, 't');
+
+const out = document.getElementById('out'), size = (e) => [e.offsetWidth, e.offsetHeight].join();
+const made = (html) => (out.innerHTML = html, out.querySelector('.x'));
+const col = size(made('<button class="up x">XXXX XX</button>')).split(',').map(Number);
+check('an upright button in a column gives way to its longest word', made('<div class=f><div></div><button class="up x" style="height:100%">XXXX XX</button></div>').offsetHeight < col[1], true);
+check('and no further', made('<div class=f><div style="flex-basis:290px"></div><button class="up x" style="height:200px">XXXX</button></div>').offsetHeight, made('<button class="up x">XXXX</button>').offsetHeight);
+for (const w of ['fit-content', 'min-content', 'max-content'])
+	check('canvas ' + w, size(made('<div class=k><canvas class=x width=30 height=60 style="height:100%;width:' + w + '"></canvas></div>')), '10,20');
+check('a flex basis of its content', made('<div style="display:flex;height:100px"><div class=x style="flex:0 0 min-content"><canvas width=10 height=10 style="height:100%"></canvas></div></div>').offsetWidth, 100);
+for (const [a, x, w] of [['start', 50, 200], ['center', 0, 150], ['end', 0, 150], ['safe end', 50, 200]]) {
+	const e = made('<div class=s><div class=x style="place-self:' + a + '"></div></div>');
+	check('longer than its insets leave, ' + a, [e.offsetLeft, e.offsetTop, e.parentNode.scrollWidth].join(), [x, x, w].join());
+}
+out.innerHTML = '<div id=legacy></div>';
+const cs = getComputedStyle(document.getElementById('legacy'));
+check('legacy names', [cs.marginBlockStart, cs.borderInlineStartWidth, cs.writingMode, cs.opacity].join(), '3px,2px,vertical-rl,0.5');
+out.innerHTML = '';
+onload = () => {
+	check('an observer is told of what was written', /hr/.test(window.told), true);
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+};
+</script>
+</body></html>

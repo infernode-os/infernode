@@ -103,7 +103,25 @@ P: adt {
 	patches:	list of ref Patch;
 	scripts:	int;	# (the scripting flag)
 	ctx:	int;		# the context element, of a fragment (§13.4): in no tree, and on no stack
+	# a parse that goes on as text comes (resume)
+	live:	int;		# its number: the end of s is not the end of the document
+	short:	int;		# the token begun needs more text than there is
+	paused:	int;		# the script whose end has just been parsed
+	levels:	list of ref Level;	# the last is the document's own text
 };
+
+# the text from one insertion point to the next: what script wrote, and
+# under it what follows that script
+Level: adt {
+	script:	int;
+	s:	string;
+	i:	int;
+	over:	int;	# the script has run
+	cr:	int;	# what was written ends in a carriage return (the document's own: what follows begins with one)
+};
+
+lives: list of ref P;
+nlives := 0;
 
 # a <template for=name> being parsed, whose contents go where a marker of
 # that name is and not in the page as a template's (HTML partial updates)
@@ -150,9 +168,238 @@ parsewith(s, url: string, scripts: int): ref Doc
 	p := ref P(
 		Doc.new(url), normnl(s), 0, Sdata, nil,
 		Minitial, Minitial, nil, array[64] of int, 0, array[16] of ref Afe, 0,
-		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, scripts, 0);
+		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, scripts, 0, 0, 0, 0, nil);
 	run(p);
 	return p.d;
+}
+
+# ---- a parse that goes on as scripts write ----
+
+# The markup is parsed again as far as the script, which makes the same
+# nodes with the same numbers: the parser's own state is then for d.
+resume(d: ref Doc, script: int): int
+{
+	if(d.src == nil || d.xml || script <= 0 || script >= d.n)
+		return 0;
+	p := ref P(
+		Doc.new(d.url), normnl(d.src), 0, Sdata, nil,
+		Minitial, Minitial, nil, array[64] of int, 0, array[16] of ref Afe, 0,
+		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, 1, 0, ++nlives, 0, 0, nil);
+	r: int;
+	do
+		r = runlive(p);
+	while(r > 0 && r != script);
+	if(r != script)
+		return 0;
+	for(i := 0; i < p.sp; i++)
+		if(!sameelem(p.d, d, p.stack[i]))
+			return 0;
+	for(i = 0; i < p.nafe; i++)
+		if(p.afe[i].node != 0 && !sameelem(p.d, d, p.afe[i].node))
+			return 0;
+	if(!sameelem(p.d, d, script) || p.head != 0 && !sameelem(p.d, d, p.head) || p.form != 0 && !sameelem(p.d, d, p.form))
+		return 0;
+	putback(p.d, d);
+	p.d = d;
+	p.levels = ref Level(script, "", 0, 0, 0) :: ref Level(0, p.s, p.i, 1, crat(d.src, p.i)) :: nil;
+	lives = p :: lives;
+	return p.live;
+}
+
+# whether character i of normnl(s) was a carriage return in s
+crat(s: string, i: int): int
+{
+	for(k := 0; k < len s; k++) {
+		if(i-- == 0)
+			return s[k] == '\r';
+		if(s[k] == '\r' && k + 1 < len s && s[k+1] == '\n')
+			k++;
+	}
+	return 0;
+}
+
+# What the markup after the script did to nodes of before it (a misnested
+# end tag moves them, text in a table goes before it) is undone in d, as
+# was has them, but for those that a script has changed since.
+putback(was, d: ref Doc)
+{
+	for(i := 1; i < was.n; i++)
+		if(moved(was, d, i))
+			break;
+	if(i >= was.n)
+		return;
+	f := parsewith(d.src, d.url, 1);
+	for(i = 1; i < was.n && i < f.n; i++)
+		if(was.nodes[i].kind == Element && d.nodes[i] != nil && !sameattrs(was.nodes[i].attrs, d.nodes[i].attrs) && sameattrs(d.nodes[i].attrs, f.nodes[i].attrs)) {
+			# (an <html> or <body> further on had more)
+			for(l := d.nodes[i].attrs; l != nil; l = tl l)
+				if(!has(was.nodes[i].attrs, (hd l).t0))
+					d.delattr(i, (hd l).t0);
+		} else if(was.nodes[i].kind == Text && d.nodes[i] != nil && d.nodes[i].text == f.nodes[i].text && d.nodes[i].text != was.nodes[i].text)
+			d.settext(i, was.nodes[i].text);
+	putkids(was, d, f, 1);
+}
+
+moved(was, d: ref Doc, i: int): int
+{
+	a := was.nodes[i];
+	b := d.nodes[i];
+	return b != nil && (a.parent != b.parent || a.kind == Text && a.text != b.text || a.kind == Element && !sameattrs(a.attrs, b.attrs));
+}
+
+has(l: list of (string, string), name: string): int
+{
+	for(; l != nil; l = tl l)
+		if((hd l).t0 == name)
+			return 1;
+	return 0;
+}
+
+putkids(was, d, f: ref Doc, n: int)
+{
+	for(c := was.nodes[n].last; c != 0; c = was.nodes[c].prev) {
+		if(c < f.n && d.nodes[c] != nil && d.nodes[c].parent != n && d.nodes[c].parent == f.nodes[c].parent) {
+			for(b := was.nodes[c].next; b != 0 && (d.nodes[b] == nil || d.nodes[b].parent != n); b = was.nodes[b].next)
+				;
+			d.insert(n, c, b);	# (which takes it from where it is)
+		}
+		putkids(was, d, f, c);
+	}
+}
+
+sameelem(a, b: ref Doc, n: int): int
+{
+	return n < b.n && b.nodes[n] != nil && b.nodes[n].kind == a.nodes[n].kind && b.nodes[n].name == a.nodes[n].name;
+}
+
+liveof(n: int): ref P
+{
+	for(l := lives; l != nil; l = tl l)
+		if((hd l).live == n)
+			return hd l;
+	return nil;
+}
+
+stop(live: int)
+{
+	l: list of ref P;
+	for(o := lives; o != nil; o = tl o)
+		if((hd o).live != live)
+			l = hd o :: l;
+	lives = l;
+}
+
+write(live, script: int, s: string): int
+{
+	p := liveof(live);
+	if(p == nil)
+		return -2;
+	for(l := p.levels; l != nil; l = tl l) {
+		v := hd l;
+		if(v.script != script || v.over)
+			continue;
+		if(s == "")
+			return 0;
+		if(v.cr && s[0] == '\n')
+			s = s[1:];
+		v.cr = len s > 0 && s[len s - 1] == '\r';
+		v.s = v.s[v.i:] + normnl(s);
+		v.i = 0;
+		if(l == p.levels)
+			return more(live);
+		return 0;
+	}
+	return -2;
+}
+
+ended(live, script: int)
+{
+	p := liveof(live);
+	if(p == nil)
+		return;
+	for(l := p.levels; l != nil; l = tl l)
+		if((hd l).script == script)
+			(hd l).over = 1;
+	while(tl p.levels != nil && (hd p.levels).over) {
+		v := hd p.levels;
+		p.levels = tl p.levels;
+		u := hd p.levels;
+		if(v.cr && u.i < len u.s && u.s[u.i] == '\n' && !u.cr)
+			u.i++;
+		if(v.i < len v.s) {
+			u.s = v.s[v.i:] + u.s[u.i:];
+			u.i = 0;
+		}
+	}
+}
+
+more(live: int): int
+{
+	p := liveof(live);
+	if(p == nil)
+		return -1;
+	v := hd p.levels;
+	(p.s, p.i) = (v.s, v.i);
+	r := runlive(p);
+	v.i = p.i;
+	if(r > 0)
+		p.levels = ref Level(r, "", 0, 0, 0) :: p.levels;
+	else if(v.over) {	# (the document's own: nothing more comes)
+		stop(live);
+		p.live = 0;
+		run(p);
+		return -1;
+	}
+	return r;
+}
+
+isopen(live, n: int): int
+{
+	p := liveof(live);
+	return p != nil && onstack(p, n) >= 0;
+}
+
+runlive(p: ref P): int
+{
+	while(!p.stopped) {
+		if(p.i >= len p.s)
+			return 0;
+		i := p.i;
+		p.short = p.paused = 0;
+		t := lex(p);
+		if(p.short) {
+			p.i = i;
+			return 0;
+		}
+		if(t.kind == Keof)
+			continue;	# (what was there was nothing: "</>")
+		taken(p, t);
+		if(p.paused)
+			return p.paused;
+	}
+	return 0;
+}
+
+# whether s[i:], which runs to the end of s, may be the start of t
+begins(s: string, i: int, t: string): int
+{
+	n := len s - i;
+	return n < len t && lower(s[i:]) == t[0:n];
+}
+
+# whether the character reference at the & of s[i] may go on past s's end
+refgoeson(s: string, i: int): int
+{
+	n := len s;
+	j := i + 1;
+	if(j < n && s[j] == '#') {
+		j++;
+		if(j < n && (s[j] == 'x' || s[j] == 'X'))
+			j++;
+	}
+	while(j < n && isalnum(s[j]))
+		j++;
+	return j >= n && n - i < 64;
 }
 
 # §13.4
@@ -164,7 +411,7 @@ parsefragment(s, url, name: string, ns, flags: int, enc: string): ref Doc
 	p := ref P(
 		Doc.new(url), normnl(s), 0, Sdata, nil,
 		Minitial, Minitial, nil, array[64] of int, 0, array[16] of ref Afe, 0,
-		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, scripts, 0);
+		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, scripts, 0, 0, 0, 0, nil);
 	d := p.d;
 	if(flags & Fquirks)
 		d.quirks = 1;
@@ -208,7 +455,10 @@ parse(data: array of byte, cs, url: string): ref Doc
 	cs = charset(data, cs);
 	if(len data >= 3 && data[0] == byte 16rEF && data[1] == byte 16rBB && data[2] == byte 16rBF)
 		data = data[3:];
-	d := parsestring(decode(data, cs), url);
+	src := decode(data, cs);
+	d := parsestring(src, url);
+	if(scriptingon && d.find(1, Tscript) != 0)
+		d.src = src;
 	d.charset = cs;
 	d.enc = enctable(cs);
 	d.lang = metalang(d);
@@ -1421,7 +1671,7 @@ lex(p: ref P): ref Tok
 	i := p.i;
 	if(s[i] == '<') {
 		t := lextag(p);
-		if(t != nil)
+		if(t != nil || p.short)
 			return t;
 		i++;	# a '<' that starts nothing is text
 	}
@@ -1429,6 +1679,12 @@ lex(p: ref P): ref Tok
 	st := p.i;
 	while(i < n && s[i] != '<') {
 		if(s[i] == '&') {
+			if(p.live && refgoeson(s, i)) {
+				text += s[st:i];
+				p.i = i;
+				p.short = text == "";
+				return chartok(text);
+			}
 			text += s[st:i];
 			r: string;
 			(r, i) = charref(s, i, 0);
@@ -1461,6 +1717,34 @@ lexraw(p: ref P, refs: int): ref Tok
 		if(k < n && !isspace(s[k]) && s[k] != '/' && s[k] != '>')
 			continue;
 		break;
+	}
+	if(p.live && (e >= n || e+2+len en >= n)) {
+		# (a script is no script till its end is there; other text
+		# is text up to what may be the end tag, or a reference)
+		from := i;	# (no longer than either may be)
+		if(n - 64 > i)
+			from = n - 64;
+		h := n;
+		k: int;
+		if(e < n)
+			h = e;
+		else if(p.state == Sscript)
+			h = i;
+		else
+			for(k = from; k < n; k++)
+				if(s[k] == '<' && begins(s, k, "</" + en + ">") || refs && s[k] == '&' && refgoeson(s, k)) {
+					h = k;
+					break;
+				}
+		if(refs)
+			for(k = from; k < h; k++)
+				if(s[k] == '&' && refgoeson(s, k))
+					h = k;
+		if(h == i) {
+			p.short = 1;
+			return nil;
+		}
+		e = h;
 	}
 	if(e == i) {
 		if(e+2+len en >= n) {
@@ -1544,14 +1828,18 @@ lextag(p: ref P): ref Tok
 	s := p.s;
 	n := len s;
 	i := p.i;
-	if(i+1 >= n)
+	if(i+1 >= n) {
+		p.short = p.live;
 		return nil;
+	}
 	c := s[i+1];
 	if(isalpha(c))
 		return tagtok(p, i+1, Kstart);
 	if(c == '/') {
-		if(i+2 >= n)
+		if(i+2 >= n) {
+			p.short = p.live;
 			return nil;
+		}
 		if(isalpha(s[i+2]))
 			return tagtok(p, i+2, Kend);
 		if(s[i+2] == '>') {
@@ -1565,14 +1853,20 @@ lextag(p: ref P): ref Tok
 	if(c != '!')
 		return nil;
 	j := i+2;
+	if(p.live && (begins(s, j, "--") || begins(s, j, "doctype") || begins(s, j, "[cdata["))) {
+		p.short = 1;
+		return nil;
+	}
 	if(j+1 < n && s[j] == '-' && s[j+1] == '-')
 		return comment(p, j+2);
 	if(j+7 <= n && lower(s[j:j+7]) == "doctype")
 		return doctype(p, j+7);
 	if(j+7 <= n && s[j:j+7] == "[CDATA[" && p.sp > 0 && p.d.nodes[adjusted(p)].ns != HTML) {
 		e := index(s, "]]>", j+7);
-		if(e < 0)
+		if(e < 0) {
 			e = n;
+			p.short = p.live;
+		}
 		p.i = e+3;
 		if(p.i > n)
 			p.i = n;
@@ -1603,6 +1897,10 @@ procinst(p: ref P, j: int): ref Tok
 		;
 	if(e >= n) {	# never ended: it is nothing
 		p.i = n;
+		if(p.live) {
+			p.short = 1;
+			return nil;
+		}
 		return lex(p);
 	}
 	p.i = e + 1;
@@ -1618,8 +1916,10 @@ bogus(p: ref P, j: int): ref Tok
 		e++;
 	t := ref Tok(Kcomment, nil, 0, nil, 0, nulls(p.s[j:e], 16rFFFD), nil, 0, 0, 0);
 	p.i = e+1;
-	if(p.i > len p.s)
+	if(p.i > len p.s) {
 		p.i = len p.s;
+		p.short = p.live;
+	}
 	return t;
 }
 
@@ -1641,6 +1941,7 @@ comment(p: ref P, j: int): ref Tok
 			if(e < 0) {
 				# (what would have begun its end is not in it: 13.2.5.50 to 52)
 				e = end = n;
+				p.short = p.live;
 				if(e - j >= 3 && s[e-3:e] == "--!")
 					e -= 3;
 				else
@@ -1671,8 +1972,10 @@ doctype(p: ref P, j: int): ref Tok
 	while(e < n && s[e] != '>')
 		e++;
 	p.i = e+1;
-	if(p.i > n)
+	if(p.i > n) {
 		p.i = n;
+		p.short = p.live;
+	}
 	t := ref Tok(Kdoctype, nil, 0, nil, 0, nil, nil, 0, 0, 0);
 	if(e == n)
 		t.quirks = 1;
@@ -1738,6 +2041,7 @@ tagtok(p: ref P, j, kind: int): ref Tok
 			j++;
 		if(j >= n) {	# EOF in tag: the tag is dropped
 			p.i = n;
+			p.short = p.live;
 			return ref Tok(Keof, nil, 0, nil, 0, nil, nil, 0, 0, 0);
 		}
 		if(s[j] == '>') {
@@ -2012,6 +2316,15 @@ pop(p: ref P)
 {
 	if(p.sp > 0)
 		p.sp--;
+	if(p.live && curtagged(p, Tscript) && !intemplates(p))
+		p.paused = p.stack[p.sp];
+}
+
+# whether the element just popped is a script, of HTML or SVG
+curtagged(p: ref P, tag: int): int
+{
+	nd := p.d.nodes[p.stack[p.sp]];
+	return nd.tag == tag && (nd.ns == HTML || nd.ns == SVG);
 }
 
 onstack(p: ref P, n: int): int
@@ -2685,18 +2998,23 @@ run(p: ref P)
 {
 	while(!p.stopped) {
 		t := lex(p);
-		if(p.skiplf) {
-			p.skiplf = 0;
-			if(t.kind == Kchars && len t.data > 0 && t.data[0] == '\n') {
-				t.data = t.data[1:];
-				if(t.data == "")
-					continue;
-			}
-		}
-		dispatch(p, t);
+		taken(p, t);
 		if(t.kind == Keof)
 			break;
 	}
+}
+
+taken(p: ref P, t: ref Tok)
+{
+	if(p.skiplf) {
+		p.skiplf = 0;
+		if(t.kind == Kchars && len t.data > 0 && t.data[0] == '\n') {
+			t.data = t.data[1:];
+			if(t.data == "")
+				return;
+		}
+	}
+	dispatch(p, t);
 }
 
 dispatch(p: ref P, t: ref Tok)
@@ -3653,6 +3971,8 @@ incolgroup(p: ref P, t: ref Tok)
 	case t.kind {
 	Kchars =>
 		(ws, rest) := wssplit(t.data);
+		if(rest != "" && curtag(p) != Tcolgroup)
+			(ws, rest) = (onlyws(t.data), "");	# (a template's: each other character is ignored)
 		insertchars(p, ws);
 		if(rest == "")
 			return;

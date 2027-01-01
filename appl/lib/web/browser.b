@@ -5376,6 +5376,7 @@ Realm: adt {
 	snapway:	int;	# how its next scroll snaps (hcomputed's snapway)
 	snapped:	Point;	# where the window would have
 	begun:	int;	# its engine is starting with the lock held, as it first takes it (awaitrealm)
+	live:	int;	# its page's parse, gone on with as its scripts write (html->resume)
 };
 
 Canvasreq: adt {
@@ -5508,7 +5509,7 @@ hasscripts(d: ref Doc): int
 newrealm(s: ref Session, g: int, pg: ref Pg): ref Realm
 {
 	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil,
-		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil, nil, 0, 0, chan[1] of int, pg.doc.gen, 0, 0, Point(0, 0), 0);
+		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil, nil, 0, 0, chan[1] of int, pg.doc.gen, 0, 0, Point(0, 0), 0, 0);
 	pg.timed = 1;	# (lib/js/animate.js)
 	if(pg.animated) {
 		# styled again, for its animations to be the realm's to keep
@@ -6072,7 +6073,7 @@ runjs(r: ref Realm): string
 		return sys->sprint("cannot load %s: %r", Js->PATH);
 	r.js = pjs;
 	h := ref Js->Host(r.id, envint("/env/jsstress"), envint("/env/jsprofile"), r.pg.doc, r.pg.url, r.events, grants(r.pg.url), realmtree(r.pid),
-		hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse,
+		hlock, hunlock, hchanged, hbox, hcomputed, hmedia, hmatch, hselect, hparse, hlive,
 		hviewport, helscroll, hnavigate, hscroll, hconsole, hloaded, hfocus, himage, htextrects, hnodeat, hrects, hbbox, hcanvas,
 		hworker, r.parent != nil, jsshared, hmaysend, hhistory, hidna, hframe, hfragment);
 	return pjs->page(h);
@@ -6324,6 +6325,8 @@ endrealm(s: ref Session)
 	if(r == nil)
 		return;
 	r.ended = 1;	# (before its pid is looked at: realmrun sets the one, then asks after the other)
+	if(r.live)
+		html->stop(r.live);
 	alt {
 	r.events <-= ref Event.Quit =>
 		;
@@ -9326,6 +9329,8 @@ used(r: ref Realm, n: int, st: ref Style->St, prop: string, pse: int): string
 			f = layout->widthfrac(b);	# (a script that sets it again has what it had: compute-kind-widget-no-fallback-props-001)
 		return cssom->length(real v + f);
 	"margin-top" or "margin-right" or "margin-bottom" or "margin-left" or "padding-top" or "padding-right" or "padding-bottom" or "padding-left" =>
+		if(b.orth != nil && prop[0] == 'p')
+			b = b.orth;	# (its shell has none)
 		if(b.st.xposed && (sd := sidesof(b, st)) != nil) {
 			i := 0;
 			case prop[len prop - 3:] {
@@ -9602,6 +9607,37 @@ hparse(id: int, markup: string, whole: int): ref Doc
 		if(d.nodes[i] != nil && d.hasattr(i, "\u0000form"))
 			d.delattr(i, "\u0000form");
 	return d;
+}
+
+# the page's parse gone on with (html.m's resume and what follows it); op
+# 0 takes it up at script n, 5 says the page is parsed
+hlive(id, op, n: int, s: string): int
+{
+	r := realmbyid(id);
+	if(r == nil)
+		return -2;
+	d := r.pg.doc;
+	case op {
+	0 =>
+		if(r.live == 0)
+			r.live = html->resume(d, n);
+		d.src = nil;
+		return r.live;
+	1 =>
+		return html->write(r.live, n, s);
+	2 =>
+		html->ended(r.live, n);
+		return 0;
+	3 =>
+		return html->more(r.live);
+	4 =>
+		return html->isopen(r.live, n);
+	5 =>
+		html->stop(r.live);
+		d.src = nil;
+		return 0;
+	}
+	return -2;
 }
 
 # markup as the content of an element of that name (html.m's parsefragment)

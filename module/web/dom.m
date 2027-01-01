@@ -132,6 +132,7 @@ Dom: module
 		csptold:	list of ref Told;	# what they have refused, the last first
 		enc:	array of int;	# by character, its code in charset (0 none); nil, UTF-8
 		bodym:	array of string;	# marginwidth and marginheight of the frame it is shown in, nil if in none (HTML 15.3.2)
+		src:	string;		# the markup it was parsed from, while a script of it may write into that (Html's resume); nil after
 		encquery:	fn(d: self ref Doc, url: string): string;	# url, its query in charset, as an address the document gives is sent (URL 4.4)
 		new:	fn(url: string): ref Doc;
 		create:	fn(d: self ref Doc, kind: int, name: string, ns: int): int;

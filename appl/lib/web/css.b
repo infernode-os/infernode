@@ -1019,6 +1019,44 @@ revdecls(l: list of ref Decl): array of ref Decl
 	return a;
 }
 
+# the property that one of the -webkit- names Chromium still takes means,
+# nm itself for any other; style(2) knows the rest of them by name
+unprefixed(nm: string): string
+{
+	if(len nm < 9 || nm[0:8] != "-webkit-")
+		return nm;
+	s := nm[8:];
+	case s {
+	"border-image" or "column-count" or "column-gap" or "column-rule" or "column-rule-color" or "column-rule-style" or "column-rule-width" or
+	"column-span" or "column-width" or "columns" or "font-feature-settings" or "hyphenate-character" or "opacity" or "shape-image-threshold" or
+	"shape-margin" or "text-emphasis" or "text-emphasis-color" or "text-emphasis-position" or "text-emphasis-style" or "text-orientation" or
+	"writing-mode" or "line-break" or "text-size-adjust" or "print-color-adjust" =>
+		return s;
+	"logical-height" =>	return "block-size";
+	"logical-width" =>	return "inline-size";
+	"max-logical-height" =>	return "max-block-size";
+	"max-logical-width" =>	return "max-inline-size";
+	"min-logical-height" =>	return "min-block-size";
+	"min-logical-width" =>	return "min-inline-size";
+	"column-break-after" =>	return "break-after";
+	"column-break-before" =>	return "break-before";
+	"column-break-inside" =>	return "break-inside";
+	}
+	# margin-before and its kin: the block's start; border-before-color
+	for(l := list of {"margin-", "padding-", "border-"}; l != nil; l = tl l) {
+		p := hd l;
+		if(len s <= len p || s[0:len p] != p)
+			continue;
+		t := s[len p:];
+		for(w := list of {("before", "block-start"), ("after", "block-end"), ("start", "inline-start"), ("end", "inline-end")}; w != nil; w = tl w) {
+			(a, b) := hd w;
+			if(t == a || p == "border-" && (t == a + "-color" || t == a + "-style" || t == a + "-width"))
+				return p + b + t[len a:];
+		}
+	}
+	return nm;
+}
+
 # One declaration: ident ws* ':' value [! important].  nil if v is not one.
 declaration(v: array of ref Tok): ref Decl
 {
@@ -1034,7 +1072,7 @@ declaration(v: array of ref Tok): ref Decl
 	val := trim(v[i+1:]);
 	custom := len nm > 2 && nm[0:2] == "--";
 	if(!custom) {
-		nm = lower(nm);
+		nm = unprefixed(lower(nm));
 		for(k := 0; k < len val; k++)
 			if(isblock(val[k], "{") && !(len val == 1 && hasvarfn(val)))
 				return nil;	# a nested rule, as in a:hover {...}; a {} block that is the whole value is one, and with var() in it is invalid only at computed-value time (Syntax 3 §5.4.6; variable-reference-18)

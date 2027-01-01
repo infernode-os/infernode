@@ -1898,7 +1898,10 @@ testFrameKeys(t: ref T)
 {
 	scripts(t, "on");
 	t.assertseq(nav(t, "open " + DIR + "framekeys.html"), "done " + DIR + "framekeys.html", "load");
-	sys->sleep(500);
+	# the page's load event focuses the first field and says so in the
+	# title: keys before it go to no field (a slow machine's 500 ms)
+	for(w := 0; w < 500 && !contains(rd("title"), "one|"); w++)
+		sys->sleep(20);
 	for(k := "\tx\t\ty"; k != nil; k = k[1:])
 		sess.key(k[0], 0);
 	for(i := 0; i < 50 && chomp(rd("title")) != "one|x|j|y|b" && chomp(rd("title")) != "one|x||y|b"; i++)

@@ -36,6 +36,22 @@ Html: module
 	# running (the scripting flag): noscript's content is then its text
 	scripting:	fn(on: int);
 
+	# A document's parse taken up again where a script of it stands, for
+	# what the script writes (document.write, HTML 13.2.3.3, 8.4.3).  d is
+	# as parse made it but for what scripts have done, d.src its markup;
+	# resume gives a number for the parse, 0 if it cannot be taken up, and
+	# the caller then takes out of d the nodes the parser made after the
+	# script (those numbered after it), which are to be parsed again.  What a call answers is the script whose end was
+	# reached, parsed no further till ended says it has run; 0 when more
+	# markup is wanted; -1 at the document's end, and the parse is over;
+	# -2 for a script that the parse has nothing open for.
+	resume:	fn(d: ref Dom->Doc, script: int): int;
+	write:	fn(live, script: int, s: string): int;	# script, which is running, writes s
+	ended:	fn(live, script: int);	# script has run: what follows it goes on
+	more:	fn(live: int): int;	# parsed on
+	isopen:	fn(live, n: int): int;	# n's end has not been parsed
+	stop:	fn(live: int);
+
 	charset:	fn(data: array of byte, transport: string): string;	# the sniffing used by parse
 	declared:	fn(data: array of byte, transport: string): string;	# the same, nil when nothing says
 	enctable:	fn(cs: string): array of int;	# Doc.enc for an encoding

@@ -1586,6 +1586,7 @@ domnatives(): int
 	method(o, "parse", 3, dn_parse);
 	method(o, "fragment", 5, dn_fragment);
 	method(o, "parsedoc", 2, dn_parsedoc);
+	method(o, "parser", 3, dn_parselive);
 	method(o, "charset", 0, dn_charset);
 	method(o, "encquery", 1, dn_encquery);
 	method(o, "markup", 3, dn_markup);
@@ -2244,6 +2245,18 @@ bodyarg(a, n, i: int): array of byte
 	return b;
 }
 
+# parser(op, n, s): [what html.m's call answered, the last node there was before it]
+dn_parselive(nil: V, a, n: int, nil: V, nil: int): V
+{
+	op := toint32(arg(a, n, 0));
+	x := toint32(arg(a, n, 1));
+	s := "";
+	if(op == 1)
+		s = jsarg(a, n, 2);
+	was := pgd.n - 1;
+	r := pgh.live(pgh.id, op, x, s);
+	return objv(arrayof(array[] of {inum(r), inum(was)}));
+}
 dn_parsedoc(nil: V, a, n: int, nil: V, nil: int): V
 {
 	s := jsarg(a, n, 0);

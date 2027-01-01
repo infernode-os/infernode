@@ -444,6 +444,7 @@ TARG=\
 	web_fonts_test.dis\
 	web_wordbreak_test.dis\
 	web_hyphen_test.dis\
+	web_parser_test.dis\
 	web_mathml_test.dis\
 	bidi_test.dis\
 	brotli_test.dis\

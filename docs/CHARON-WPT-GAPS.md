@@ -2,12 +2,12 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29501 of 30885. Of the 1384 it fails, 687 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29499 of 30885. Of the 1386 it fails, 689 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 140 | 112 |
-| Not looked into yet (Chromium passes) | 174 | 174 |
+| Not looked into yet (Chromium passes) | 176 | 176 |
 | Features Charon lacks | 391 | 276 |
 | Needs the user's decision (data, fonts) | 13 | 13 |
 | Needs more of the test harness | 44 | 11 |
@@ -218,7 +218,7 @@ Charon passes 29501 of 30885. Of the 1384 it fails, 687 pass in Chrome or Edge (
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (174)
+- Not looked into yet (176)
   - **C** `content-security-policy/generic/image-document-ignores-csp-for-loading-main-image.tentative.html`
   - **C** `content-security-policy/img-src/shared-stylesheet-image-cache-bypass-strict-first.html`
   - **C** `content-security-policy/img-src/shared-stylesheet-image-set-cache-bypass-strict-first.html`
@@ -228,6 +228,7 @@ Charon passes 29501 of 30885. Of the 1384 it fails, 687 pass in Chrome or Edge (
   - **C** `css/css-conditional/container-queries/custom-layout-container-001.https.html`
   - **C** `css/css-counter-styles/hebrew/counter-hebrew-nested.html`
   - **C** `css/css-fonts/font-language-override-02.html`
+  - **C** `css/css-grid/grid-lanes/baseline/column-grid-lanes-item-baseline-synthesized-002.html`
   - **C** `css/css-images/cross-fade-natural-size.html`
   - **C** `css/css-inline/text-box-trim/text-box-trim-line-clamp-auto-block-in-inline-001.html`
   - **C** `css/css-overflow/line-clamp/line-clamp-auto-with-ruby-005.tentative.html`
@@ -354,6 +355,7 @@ Charon passes 29501 of 30885. Of the 1384 it fails, 687 pass in Chrome or Edge (
   - **C** `html/semantics/menu/tentative/menu-elements-pseudo-ordering.html`
   - **C** `html/semantics/menu/tentative/menu-from-button-default-style.html`
   - **C** `html/semantics/menu/tentative/menuitem-anchor-positioning.html`
+  - **C** `html/syntax/parsing/crashtests/reconstruct-active-formatting-elements-001.html`
   - **C** `intersection-observer/cross-origin-tall-iframe-rendering.sub.html`
   - **C** `mathml/presentation-markup/operators/mo-lspace-rspace-2.html`
   - **C** `mathml/relations/html5-tree/href-click-001.html`

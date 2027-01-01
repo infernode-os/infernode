@@ -412,6 +412,7 @@ apply(src: ref Pix, f: ref Filter, e: ref Env): ref Pix
 	sg := ref Res(crop(src, r), 0, fr, e.taint, 1);
 	sa: ref Res;
 	res := array[len f.prims] of ref Res;
+	settled := 0;	# the last primitive gave what it was given
 	names := array[len f.prims] of string;
 	for(i := 0; i < len f.prims; i++) {
 		p := f.prims[i];
@@ -432,6 +433,13 @@ apply(src: ref Pix, f: ref Filter, e: ref Env): ref Pix
 		b := array[len in] of ref Res;
 		for(k := len in - 1; in != nil; in = tl in)
 			b[k--] = hd in;
+		if(settled && i > 0 && b[0] == res[i-1] && again(p, f.prims[i-1])) {
+			# a dilation or erosion that changed nothing, again
+			res[i] = res[i-1];
+			if(names[i-1] == nil)
+				res[i-1] = nil;
+			continue;
+		}
 		res[i] = primitive(p, b, f, e, r);
 		if(p.taint)
 			res[i].taint = 1;
@@ -442,9 +450,34 @@ apply(src: ref Pix, f: ref Filter, e: ref Env): ref Pix
 		if(!sok)
 			sr = Rect(r.min, r.min);
 		clear(res[i], sr, r);
+		settled = p.op == "feMorphology" && res[i].lin == b[0].lin && same(res[i].d, b[0].d);
+		if(i > 0 && names[i-1] == nil)
+			res[i-1] = nil;	# nothing after this can name it
 	}
 	e.taint = res[len res - 1].taint;
 	return ref Pix(Rect(r.min, (r.min.x + w, r.min.y + h)), in(res[len res - 1], 0));
+}
+
+# whether p does what q, the primitive before it, did
+again(p, q: ref Prim): int
+{
+	if(p.op != q.op || p.get("radius") != q.get("radius") || p.get("operator") != q.get("operator") ||
+	   p.linear != q.linear || p.taint != q.taint || p.sub == nil || q.sub == nil)
+		return 0;
+	for(i := 0; i < 4; i++)
+		if(p.sub[i] != q.sub[i])
+			return 0;
+	return 1;
+}
+
+same(a, b: array of byte): int
+{
+	if(a == nil || b == nil || len a != len b)
+		return 0;
+	for(i := 0; i < len a; i++)
+		if(a[i] != b[i])
+			return 0;
+	return 1;
 }
 
 # p's pixels over r

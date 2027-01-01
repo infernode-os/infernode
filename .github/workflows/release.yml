@@ -18,8 +18,8 @@ jobs:
   # A tag can be put on any commit by whoever may push one, and the tag was
   # the whole of the authority to release: its commit was built, signed and
   # attested whatever branch it was on, or none.  Every job below waits for
-  # this one.  A manual run from a branch passes: it makes no release, and
-  # what it signs is for the environment "release" to allow.
+  # this one.  A manual run from a branch passes: it signs nothing and
+  # makes no release.
   gate:
     name: Release gate
     runs-on: ubuntu-24.04
@@ -1312,11 +1312,13 @@ jobs:
     needs: gate
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    # The Developer ID certificate and the notarisation password are used in
-    # the environment "release", where the repository's owner can ask for a
-    # reviewer and name the refs it takes: a tag, or a manual run, was
-    # otherwise the whole of the authority to sign with them.
-    environment: release
+    # The Developer ID certificate and the notarisation password are used on
+    # a tag run alone, and then in the environment "release", where the
+    # repository's owner can ask for a reviewer and name the tags it takes.
+    # A manual run from a branch builds and tests the apps unsigned, with no
+    # secret and in no environment: it used to sign and notarise whatever
+    # branch it was started from, and keep the DMGs as artifacts.
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     permissions:
       contents: read
     strategy:
@@ -1589,6 +1591,7 @@ jobs:
     # own copies of the packaging, smoke and upgrade tests then ran beside
     # an unlocked keychain holding the Developer ID key.
     - name: Import signing certificate
+      if: github.ref_type == 'tag'
       env:
         APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
         APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -1609,6 +1612,7 @@ jobs:
         rm /tmp/certificate.p12
 
     - name: Sign app bundles
+      if: github.ref_type == 'tag'
       run: |
         IDENTITY="Developer ID Application: Synectify, Pte Ltd (TJ448C32Q3)"
 
@@ -1667,6 +1671,7 @@ jobs:
         done
 
     - name: Notarize DMGs
+      if: github.ref_type == 'tag'
       env:
         ARCH: ${{ matrix.arch }}
         APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -1696,7 +1701,7 @@ jobs:
         done
 
     - name: Remove the signing keychain
-      if: always()
+      if: always() && github.ref_type == 'tag'
       run: security delete-keychain build.keychain || true
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

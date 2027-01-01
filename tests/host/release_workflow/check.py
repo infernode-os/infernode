@@ -715,6 +715,26 @@ if 'release.yml' in wfs:
     after = [names[i] for i in range(max(imp, 0), len(names)) if tree.search(mac['steps'][i].get('run', ''))] if imp >= 0 else ['?']
     ok(not after, 'release.yml: no step from the import on runs a script of the tree', ', '.join(after))
     ok(any('delete-keychain' in s.get('run', '') for s in mac['steps'][max(imp, 0):]), 'release.yml: the signing keychain is deleted when it has been used')
+    manual = {'github.event_name': 'workflow_dispatch', 'github.ref_type': 'branch', 'github.ref': 'refs/heads/x', 'github.ref_name': 'x'}
+    signs = [n for n in ('Import signing certificate', 'Sign app bundles', 'Notarize DMGs')
+             if n not in names or canrun(mac['steps'][names.index(n)].get('if'), manual)]
+    withsecret = [stepname(s) for s in mac['steps'] if canrun(s.get('if'), manual) and SECRET.search(' '.join(str(v) for v in s.values()))]
+    try:
+        env = Expr(mac['keys'].get('environment', ''), manual).value()
+    except Exception:
+        env = '?'
+    ok(not signs and not withsecret and env == '',
+       'release.yml: a manual run from a branch neither signs nor notarises, and has no secret and no environment',
+       'runs: %s; with a secret: %s; environment %r' % (', '.join(signs), ', '.join(withsecret), env))
+    tagrun = {'github.event_name': 'push', 'github.ref_type': 'tag', 'github.ref': 'refs/tags/v1.2.3', 'github.ref_name': 'v1.2.3'}
+    try:
+        env = Expr(mac['keys'].get('environment', ''), tagrun).value()
+    except Exception:
+        env = '?'
+    ok(env == 'release' and all(n in names and canrun(mac['steps'][names.index(n)].get('if'), tagrun)
+                                for n in ('Import signing certificate', 'Sign app bundles', 'Notarize DMGs')),
+       'release.yml: a tag run signs and notarises, in the environment "release"', 'environment %r' % env)
+
     # 5. the release's own test step: what it makes of a run's output
     ts = [(jn, s) for jn, j, s in steps(wf) if stepname(s) == 'Run test suite']
     ok(len(ts) == 4, 'release.yml: four jobs run the test suite (%d)' % len(ts))

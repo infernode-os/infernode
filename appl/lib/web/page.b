@@ -3456,7 +3456,9 @@ resheet(p: ref Pg): int
 	}
 	a := sheetsof(p);
 	p.sheetkey = key;
-	if(samesheets(a, p.sheetlist)) {
+	# (no list: all to be made again, the shadow trees' too, whose sheets
+	# are not in it, if the document has none as well)
+	if(p.sheetlist != nil && samesheets(a, p.sheetlist)) {
 		shadowsheets(p);
 		return 0;
 	}
@@ -3769,7 +3771,7 @@ indoc(d: ref Dom->Doc, n: int): int
 }
 
 # the sheets the page's shadow trees link or import, fetched for style.b
-# to find
+# to find; or owed, as the document's are (sheetsgot)
 shadowsheets(p: ref Pg)
 {
 	if(p.doc.shadows == nil)
@@ -3778,15 +3780,21 @@ shadowsheets(p: ref Pg)
 		urls := style->shadowimports(p.doc, p.env);
 		if(urls == nil)
 			break;
-		got := came(p, "style-src-elem", fetchall(p.url, let(p, "style-src-elem", urls), nil));
+		got := came(p, "style-src-elem", sheetsgot(p, let(p, "style-src-elem", urls)));
+		had := 0;
 		for(; urls != nil; urls = tl urls) {
 			(data, ctype, err) := fetched(got, hd urls);
+			if(member(hd urls, p.owed))
+				continue;
+			had = 1;
 			if(err != nil) {
 				p.errors = hd urls + ": " + err :: p.errors;
 				data = nil;
 			}
 			style->addimport(hd urls, css->parse(html->cssdecode(data, param(ctype, "charset"), nil, p.doc.charset)));
 		}
+		if(!had)
+			break;	# (the rest are owed)
 	}
 }
 
@@ -3909,7 +3917,7 @@ sheetsgot(p: ref Pg, urls: list of string): list of ref Got
 		l: list of string;
 		for(; todo != nil; todo = tl todo)
 			if(prefix(hd todo, "data:") || prefix(hd todo, "file:") || prefix(hd todo, "blob:") || member(hd todo, p.had))
-				l = hd todo :: l;	# (here already, or a script has had it)
+				l = hd todo :: l;	# (here already, or the page or a script has had it)
 			else
 				p.owed = hd todo :: p.owed;
 		if((todo = l) == nil)
@@ -3919,9 +3927,18 @@ sheetsgot(p: ref Pg, urls: list of string): list of ref Got
 		g := hd f;
 		if(g.err != nil && index(g.err, "blocked by CORS") >= 0)
 			p.owed = g.url :: p.owed;
+		washad(p, g);
 		got = g :: got;
 	}
 	return got;
+}
+
+# a sheet the page has had: one linked again (in a shadow tree, or its
+# link taken out and put back) is there at once
+washad(p: ref Pg, g: ref Got)
+{
+	if(g.err == nil && !member(g.url, p.had))
+		p.had = g.url :: p.had;
 }
 
 Pg.bring(p: self ref Pg): int
@@ -3931,8 +3948,10 @@ Pg.bring(p: self ref Pg): int
 		return 0;
 	got := fetchall(p.url, l, nil);
 	plockp(p);
-	for(; got != nil; got = tl got)
+	for(; got != nil; got = tl got) {
+		washad(p, hd got);
 		p.brought = hd got :: p.brought;
+	}
 	p.owed = nil;
 	p.sheetkey = nil;
 	p.sheetlist = nil;

@@ -719,6 +719,11 @@ if {! ~ $"v 'links 0'} {
 	raise 'fail:the link outlived its serial port: '^$"v
 }
 
+v=`{cat /mnt/audit/log}
+if {! ~ $"v 'bt9p connect peer=94:bb:43:44:61:04 port=rfcomm1 outgoing'*} {
+	raise 'fail:the serial connect was not audited: '^$"v
+}
+
 # The controller's ACL buffers come back whole when a peer hangs up
 # with our data still queued for it. The mock, as a controller does,
 # drops a packet for a handle it no longer has and reports nothing for
@@ -744,9 +749,23 @@ v=`{cat $BT/status | grep '^acl '}
 if {! ~ $"v 'acl mtu 1021 credits 8'} {
 	raise 'fail:ACL credits lost to a peer that hung up with data queued: '^$"v
 }
-v=`{cat /mnt/audit/log}
-if {! ~ $"v 'bt9p connect peer=94:bb:43:44:61:04 port=rfcomm1 outgoing'*} {
-	raise 'fail:the serial connect was not audited: '^$"v
+
+# A serial port closed the moment its last write returns delivers all
+# of it: cat of a file, then hangup. A write was answered at once and
+# queued without bound, and hangup sent DISC with the file still queued
+# (the Zero 2 W sent 7091 bytes of 512 KB, 1 Jan 2027); the mock's sink
+# on channel 2 says how much reached it before the DISC.
+size=`{wc -b < /dis/sh.dis}
+{
+	id=`{read 10}
+	echo 'connect 94:bb:43:44:61:04!rfcomm2' >[1=0]
+	cat /dis/sh.dis > $BT/$id/data
+	echo hangup >[1=0]
+} <> $BT/clone
+sleep 3
+v=`{cat $MNT/chan/btmockctl | grep '^sunk'}
+if {! ~ $"v 'sunk 94:bb:43:44:61:04 rfcomm2 '^$size} {
+	raise 'fail:a serial port closed after its last write did not deliver it all ('^$size^' bytes): '^$"v
 }
 
 # "spp": the channel comes from the peer's SDP record

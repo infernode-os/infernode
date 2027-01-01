@@ -474,7 +474,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on" && !(fp != nil && noscripts(fp.doc, fe));
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting, nil, 0, 0), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0, 0, nil, nil, nil, 0, nil, ctype, nil, nil, 0);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting, nil, 0, 0), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0, 0, nil, nil, nil, 0, nil, ctype, nil, nil, 0, 0, nil);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -1156,7 +1156,7 @@ Pg.wanted(p: self ref Pg): list of string
 			if(b.url != nil && b.url[0] == 0)
 				continue;	# (a canvas's bitmap)
 			y := boxtop(b);
-			if(lazy && b.url != nil && !nearview(p, y, b.h) && islazy(p.doc, b.node))
+			if(lazy && b.url != nil && (p.lazy == 2 || !nearview(p, y, b.h)) && islazy(p.doc, b.node))
 				continue;	# later, should the view come near it
 			urls = (b.url, y) :: urls;
 		}
@@ -3888,6 +3888,8 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 # sent for any (originfs): those are owed, had by the browser (bring)
 # and the page styled again.  A sheet of a CDN's that a script linked was
 # never there, if a script's was the first question asked after it.
+# Once its scripts run all it lacks are: fetched here, the page was held,
+# and its scripts and timers with it, for as long as the server took.
 sheetsgot(p: ref Pg, urls: list of string): list of ref Got
 {
 	got: list of ref Got;
@@ -3903,6 +3905,16 @@ sheetsgot(p: ref Pg, urls: list of string): list of ref Got
 	}
 	if(todo == nil)
 		return got;
+	if(p.later) {
+		l: list of string;
+		for(; todo != nil; todo = tl todo)
+			if(prefix(hd todo, "data:") || prefix(hd todo, "file:") || prefix(hd todo, "blob:") || member(hd todo, p.had))
+				l = hd todo :: l;	# (here already, or a script has had it)
+			else
+				p.owed = hd todo :: p.owed;
+		if((todo = l) == nil)
+			return got;
+	}
 	for(f := fetchall(p.url, todo, nil); f != nil; f = tl f) {
 		g := hd f;
 		if(g.err != nil && index(g.err, "blocked by CORS") >= 0)

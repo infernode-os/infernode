@@ -5,6 +5,9 @@ include "sys.m";
 
 include "bufio.m";
 
+include "parread.m";
+	parread: Parread;
+
 UTFself:	con 16r80;	# ascii and UTF sequences are the same (<)
 Maxrune:	con 8;	# could probably be Sys->UTFmax
 Bufsize:	con Sys->ATOMICIO;
@@ -42,7 +45,10 @@ fopen(fd: ref Sys->FD, mode: int): ref Iobuf
 		sys = load Sys Sys->PATH;
 	if ((filpos := sys->seek(fd, big 0, 1)) < big 0)
 		filpos = big 0;
-	return ref Iobuf(fd, array[Bufsize+Maxrune] of byte, 0, 0, 0, filpos, filpos, mode, mode);
+	# the descriptor may be another's too, who reads on from where this
+	# left it (a command after this one, given the same input): no
+	# further ahead than a buffer
+	return ref Iobuf(fd, array[Bufsize+Maxrune] of byte, 0, 0, 0, filpos, filpos, mode, mode|Single);
 }
 
 sopen(input: string): ref Iobuf
@@ -68,6 +74,13 @@ cksys()
 # gives as it does the end of the file.
 Lost: con 16r100;
 Unread: con 16r200;
+# For as long as it is open, not to be read ahead (readahead); and since
+# the last seek out of the buffer one full buffer has been read to its
+# end, and two.
+Single: con 16r400;
+Once: con 16r800;
+Twice: con 16r1000;
+Flags: con Lost|Unread|Single|Once|Twice;
 
 readchunk(b: ref Iobuf): int
 {
@@ -87,6 +100,8 @@ readchunk(b: ref Iobuf): int
 		}
 		b.filpos = s;
 	}
+	if ((n := readahead(b)) != 0)
+		return n;
 	i := len b.buffer - b.size - 1;
 	if(i > Bufsize)
 		i = Bufsize;
@@ -100,6 +115,51 @@ readchunk(b: ref Iobuf): int
 	b.size += i;
 	b.filpos += big i;
 	return i;
+}
+
+#
+# The next of a large file on a mount being read from one end to the
+# other, several reads in flight at once into a buffer that holds them:
+# one after another each waited a round trip for its 8K.  Only a buffer
+# opened to read alone, and once two full buffers in a row have been read
+# to the end: who reads a line or two, or seeks about in a file for a
+# little here and there, is given 8K as before.  0 where it does not serve, and the
+# caller reads as it always has.
+#
+readahead(b: ref Iobuf): int
+{
+	if (b.mode != (OREAD|Once|Twice))
+		return 0;
+	if (parread == nil && (parread = load Parread Parread->PATH) == nil) {
+		b.mode |= Single;
+		return 0;
+	}
+	(size, ways) := parread->span(b.fd, b.filpos);
+	if (size == 0) {
+		b.mode |= Single;
+		return 0;
+	}
+	if (len b.buffer < b.size + size + 1) {
+		{
+			buf := array[b.size + size + Maxrune] of byte;
+			buf[0:] = b.buffer[0:b.size];
+			b.buffer = buf;
+		} exception {
+		"out of memory*" =>
+			b.mode |= Single;
+			return 0;
+		}
+	}
+	(n, nil) := parread->pread(b.fd, b.buffer[b.size:b.size+size], b.filpos, ways);
+	# an error is found again, and told, by the read after what came
+	if (n == 0) {
+		b.mode |= Single;
+		return 0;
+	}
+	b.size += n;
+	b.filpos += big n;
+	sys->seek(b.fd, b.filpos, Sys->SEEKSTART);
+	return n;
 }
 
 writechunk(b: ref Iobuf): int
@@ -208,6 +268,7 @@ Iobuf.seek(b: self ref Iobuf, off: big, start: int): big
 		return big ERROR;
 	if ((s := sys->seek(b.fd, off, start)) < big 0)
 		return big ERROR;	# the place, and what is buffered, are as they were
+	b.mode &= ~(Once|Twice);
 	b.size = 0;
 	b.index = 0;
 	b.bufpos = b.filpos = s;
@@ -239,6 +300,11 @@ more(b: ref Iobuf): int
 {
 	if (b.fd == nil && filler(b) == nil)
 		return EOF;
+	if (b.size >= Bufsize) {
+		if (b.mode & Once)
+			b.mode |= Twice;
+		b.mode |= Once;
+	}
 	b.buffer[0:] = b.buffer[b.index:b.size];
 	b.bufpos += big b.index;
 	b.size -= b.index;
@@ -249,7 +315,7 @@ more(b: ref Iobuf): int
 Iobuf.read(b: self ref Iobuf, buf: array of byte, n: int): int
 {
 	cksys();
-	if ((b.mode&~(Lost|Unread)) == OWRITE)
+	if ((b.mode&~Flags) == OWRITE)
 		return ERROR;
 	if (b.lastop != OREAD && write2read(b) < 0)
 		return ERROR;
@@ -276,7 +342,7 @@ Iobuf.getb(b: self ref Iobuf): int
 {
 	cksys();
 	if(b.lastop != OREAD){
-		if((b.mode&~(Lost|Unread)) == OWRITE)
+		if((b.mode&~Flags) == OWRITE)
 			return ERROR;
 		if((r := write2read(b)) < 0)
 			return r;
@@ -289,7 +355,7 @@ Iobuf.getb(b: self ref Iobuf): int
 Iobuf.ungetb(b: self ref Iobuf): int
 {
 	cksys();
-	if(b.index == 0 || (b.mode&~(Lost|Unread)) == OWRITE || b.lastop != OREAD)
+	if(b.index == 0 || (b.mode&~Flags) == OWRITE || b.lastop != OREAD)
 		return ERROR;
 	b.index--;
 	return 1;
@@ -301,7 +367,7 @@ Iobuf.getc(b: self ref Iobuf): int
 	r, i, s:	int;
 
 	if(b.lastop != OREAD){
-		if((b.mode&~(Lost|Unread)) == OWRITE)
+		if((b.mode&~Flags) == OWRITE)
 			return ERROR;
 		if((r = write2read(b)) < 0)
 			return r;
@@ -329,7 +395,7 @@ Iobuf.getc(b: self ref Iobuf): int
 Iobuf.ungetc(b: self ref Iobuf): int
 {
 	cksys();
-	if(b.index == 0 || (b.mode&~(Lost|Unread)) == OWRITE || b.lastop != OREAD)
+	if(b.index == 0 || (b.mode&~Flags) == OWRITE || b.lastop != OREAD)
 		return ERROR;
 	stop := b.index - Sys->UTFmax;
 	if(stop < 0)
@@ -384,7 +450,7 @@ Iobuf.gets(b: self ref Iobuf, term: int): string
 	cksys();
 	i: int;
 
-	if((b.mode&~(Lost|Unread)) == OWRITE)
+	if((b.mode&~Flags) == OWRITE)
 		return nil;
 	if(b.lastop != OREAD && write2read(b) < 0)
 		return nil;
@@ -439,7 +505,7 @@ Iobuf.gett(b: self ref Iobuf, s: string): string
 {
 	cksys();
 	r := "";
-	if ((b.mode&~(Lost|Unread)) == OWRITE || (ch := b.getc()) < 0)
+	if ((b.mode&~Flags) == OWRITE || (ch := b.getc()) < 0)
 		return nil;
 	do {
 		r[len r] = ch;
@@ -463,7 +529,7 @@ Iobuf.write(b: self ref Iobuf, buf: array of byte, n: int): int
 {
 	cksys();
 	if(b.lastop != OWRITE) {
-		if(b.mode == OREAD)
+		if((b.mode&~Flags) == OREAD)
 			return ERROR;
 		read2write(b);
 	}
@@ -491,7 +557,7 @@ Iobuf.putb(b: self ref Iobuf, c: byte): int
 {
 	cksys();
 	if(b.lastop != OWRITE) {
-		if(b.mode == OREAD)
+		if((b.mode&~Flags) == OREAD)
 			return ERROR;
 		read2write(b);
 	}
@@ -512,7 +578,7 @@ Iobuf.putc(b: self ref Iobuf, c: int): int
 {
 	cksys();
 	if(b.lastop != OWRITE) {
-		if (b.mode == OREAD)
+		if ((b.mode&~Flags) == OREAD)
 			return ERROR;
 		read2write(b);
 	}
@@ -534,7 +600,7 @@ Iobuf.puts(b: self ref Iobuf, s: string): int
 {
 	cksys();
 	if(b.lastop != OWRITE) {
-		if (b.mode == OREAD)
+		if ((b.mode&~Flags) == OREAD)
 			return ERROR;
 		read2write(b);
 	}

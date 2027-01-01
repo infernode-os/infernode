@@ -13,6 +13,9 @@ Styxmon: module {
 	init: fn(nil: ref Draw->Context, argv: list of string);
 };
 
+# the size of a message is the two ends' to agree: more than the kernel's mount offers
+Maxmsg: con 128*1024+Styx->IOHDRSZ;
+
 badmod(p: string)
 {
 	sys->fprint(sys->fildes(2), "styxmon: cannot load %s: %r\n", p);
@@ -63,7 +66,7 @@ msgtx(f0, f1: ref Sys->FD, sync: chan of int, what: string, show: int)
 	f1 = sys->fildes(f1.fd);
 	stderr := sys->fildes(2);
 	for (;;) {
-		(d, err) := styx->readmsg(f0, 0);
+		(d, err) := styx->readmsg(f0, Maxmsg);
 		if(d == nil){
 			if(err != nil)
 				sys->fprint(stderr, "styxmon: error from %s: %s\n", what, err);

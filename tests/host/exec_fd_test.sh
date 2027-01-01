@@ -15,9 +15,11 @@
 #   - three commands still printing at their time limit leave no process
 #     of the tool behind (each left its output reader blocked in a send,
 #     with the pipe).
-#   - "a ; b", "$x", a pipe and a second line are refused and nothing is
-#     run (the ; was taken out and "a b" run, saying nothing); "-t 0 cmd"
-#     is an error (it ran "-t 0 cmd").
+#   - a command of a pipeline has the pipe before it as 0, the call's pipe
+#     as 1 and 2, and nothing else but a wait file of its own.
+#   - what exec does not take (&, &&, ||, a substitution, | with ;, a quote
+#     left open) is refused and nothing is run; "-t 0 cmd" is an error (it
+#     ran "-t 0 cmd").
 #
 set -eu
 . "$(dirname "$0")/common.sh"
@@ -59,9 +61,14 @@ sleep 4
 echo '== threads'
 ps | grep ToolExec
 echo '== refused'
-echo SEMI; /dis/tests/tool9call.dis exec \$p ';' /tmp/veltro/scratch/nosuch.dis
-echo VAR; /dis/tests/tool9call.dis exec \$p '\$home'
-echo PIPE; /dis/tests/tool9call.dis exec \$p '|' \$p
+echo LINE; /dis/tests/tool9call.dis exec /tmp/veltro/scratch/$P '|' /tmp/veltro/scratch/$P '|' /tmp/veltro/scratch/$P
+echo BACK; /dis/tests/tool9call.dis exec \$p '&' \$p
+echo AND; /dis/tests/tool9call.dis exec \$p '&&' \$p
+echo OR; /dis/tests/tool9call.dis exec \$p '||' \$p
+echo SUBST; /dis/tests/tool9call.dis exec \$p '\`{'\$p'}'
+echo FROM; /dis/tests/tool9call.dis exec \$p '< {'\$p'}'
+echo MIXED; /dis/tests/tool9call.dis exec \$p '|' \$p ';' \$p
+echo OPEN; /dis/tests/tool9call.dis exec \$p '''x'
 echo TZERO; /dis/tests/tool9call.dis exec -t 0 \$p
 echo PLAIN; /dis/tests/tool9call.dis exec -t 5 \$p
 echo EXEC_FD_DONE
@@ -108,8 +115,17 @@ else
 	section threads | sed 's/^/    /'
 fi
 
-for c in SEMI VAR PIPE; do
-	if after $c | grep -q '^error: exec runs one command' && ! after $c | grep -q 'FDS-END'; then
+# LINE's listing is its last command's
+after LINE > "$OUT.s"
+if [ "$(grep -c '^fd [012]: .*|' "$OUT.s")" -eq 3 ] && ! grep '^fd ' "$OUT.s" | grep -v '^fd [012]: ' | grep -qv '/wait$' && grep -q '^FDS-END$' "$OUT.s"; then
+	ok "a command of a pipeline has its pipes and nothing else"
+else
+	bad "a command of a pipeline has its pipes and nothing else"
+	sed 's/^/    /' "$OUT.s" | head
+fi
+rm -f "$OUT.s"
+for c in BACK AND OR SUBST FROM MIXED OPEN; do
+	if after $c | grep -q '^error: exec does not take' && ! after $c | grep -q 'FDS-END'; then
 		ok "$c: refused, and nothing run"
 	else
 		bad "$c: refused, and nothing run"

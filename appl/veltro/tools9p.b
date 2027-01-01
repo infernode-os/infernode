@@ -1132,15 +1132,16 @@ genwritepaths(bound: list of ref BoundPath): list of string
 execpaths(): list of string
 {
 	# Raw shell execution can write through the filesystem directly, bypassing
-	# write/edit's /tool/paths checks. Only expose explicit rw grants, which
-	# restrictns stages through cowfs via genwritepaths(), and the commands
-	# granted by name: what is given of /dis is an export that refuses every
-	# write (nsconstruct's lend), so a shell cannot change them.  (They were
-	# left out with the rest: no command could be granted, whatever
-	# exec's documentation said.)
+	# write/edit's /tool/paths checks. So it is shown only what something
+	# other than those checks guards: rw grants, which restrictns stages
+	# through cowfs via genwritepaths(); files granted to be read, which it
+	# lends by an export that refuses every write (lentgrant); and the
+	# commands granted by name, /dis being lent the same way.  Not a service
+	# granted to be read (/mnt/x): it is given with its control files, and
+	# only read's and write's checks keep an agent to reading it.
 	paths: list of string;
 	for(bp := boundpaths; bp != nil; bp = tl bp)
-		if((hd bp).perm == "rw" || iscommand((hd bp).path))
+		if((hd bp).perm == "rw" || iscommand((hd bp).path) || nsc->lentgrant((hd bp).path))
 			paths = (hd bp).path :: paths;
 	return paths;
 }
@@ -2891,10 +2892,10 @@ lend(c: ref Fid, m: ref Tmsg.Write, srv: ref Styxserver, path: string)
 		return;
 	}
 	c.data = nil;
-	spawn lendproc(callstart(m.tag, len m.data, nil), c, id, path);
+	spawn lendproc(callstart(m.tag, len m.data, nil), c, id, path, c.uname);
 }
 
-lendproc(cr: ref Callreply, c: ref Fid, id: int, path: string)
+lendproc(cr: ref Callreply, c: ref Fid, id: int, path, who: string)
 {
 	pid := sys->pctl(Sys->NEWPGRP, nil);
 	(sess, hold, why) := newconv(path);
@@ -2903,6 +2904,9 @@ lendproc(cr: ref Callreply, c: ref Fid, id: int, path: string)
 	ev: ref Sys->FD;
 	if(why == nil && (ev = sys->open(path + "/event", Sys->OREAD)) == nil)
 		why = sys->sprint("%s/event: %r", path);
+	# recorded, as a grant is, before anything can reach it
+	if(why == nil)
+		why = recordlend("lend", path, id, who);
 	agl <-= 1;
 	a := findchild(id, 0);
 	if(why == nil && a != nil) {
@@ -2935,7 +2939,8 @@ lendproc(cr: ref Callreply, c: ref Fid, id: int, path: string)
 	}
 	# the far end has gone, and with it the conversation
 	sys->fprint(stderr, "tools9p: agent %d (%s) has gone\n", id, path);
-	agentdrop(id);
+	if(agentdrop(id) != 0)	# (0: unlent, and recorded so)
+		recordlend("gone", path, id, user);
 	evpostc <-= "agents";
 }
 
@@ -3014,7 +3019,39 @@ openconv(cr: ref Callreply, a: ref Agent, session: int)
 		answer(cr, ref Rmsg.Write(cr.tag, cr.count));
 }
 
-# "unlend <path>", from ctl.
+# The record of an agent lent ("lend"), or gone of itself ("gone"); with
+# no audit sink there is none.  Not in the serve loop.
+recordlend(op, path: string, id: int, who: string): string
+{
+	required := op == "lend" && sys->stat(Audit->ONFILE).t0 >= 0;
+	if(sys->stat(Audit->LOGFILE).t0 < 0) {
+		if(required)
+			return unrecorded(sys->sprint("%r"), required);
+		return nil;
+	}
+	audit := load Audit Audit->PATH;
+	if(audit == nil)
+		return unrecorded(sys->sprint("cannot load %s: %r", Audit->PATH), required);
+	audit->init();
+	return sealgrant(audit, op, lendmsg(audit, path, id, op == "lend"), who, required);
+}
+
+lendmsg(audit: Audit, path: string, id, on: int): string
+{
+	return sys->sprint("path=%s was=%s now=%s agent=%d", audit->value(path),
+		onoff(!on), onoff(on), id);
+}
+
+# The id of the agent lent at path, or 0.
+lentid(path: string): int
+{
+	for(l := agents; l != nil; l = tl l)
+		if((hd l).at == path)
+			return (hd l).id;
+	return 0;
+}
+
+# "unlend <path>", from ctl, once it is recorded.
 unlend(path: string): string
 {
 	for(l := agents; l != nil; l = tl l)
@@ -3454,9 +3491,9 @@ restrictwith(invokedtool: string, bound: list of ref BoundPath): string
 	# The path grants, from -p and from ctl.
 	# Called per-invocation from asyncexec(), so boundpaths always reflects
 	# the current state — paths bound via the GUI after startup are captured.
-	# Exec is special: it is raw shell authority, so read-only path grants are
-	# not exposed to it. Otherwise shell redirection can mutate a supposedly
-	# read-only tree. Explicit rw grants remain visible and are staged by cowfs.
+	# Exec is special: it is raw shell authority, so a read-only grant is
+	# exposed to it only where a server refuses the writes shell redirection
+	# would make (execpaths). Explicit rw grants are staged by cowfs.
 	allpaths: list of string;
 	if(invokedtool == "exec")
 		allpaths = execpaths();
@@ -3853,13 +3890,6 @@ Serve:
 					nextchange(srv);
 				} else if(len data > 5 && data[0:5] == "lend ") {
 					lend(c, m, srv, data[5:]);
-				} else if(len data > 7 && data[0:7] == "unlend ") {
-					if((e := unlend(data[7:])) != nil)
-						srv.reply(ref Rmsg.Error(m.tag, e));
-					else {
-						srv.reply(ref Rmsg.Write(m.tag, len m.data));
-						postevent(srv, "agents");
-					}
 				} else if(len data > 6 && data[0:6] == "limit ") {
 					if((e := setlimit(data[6:])) != nil)
 						srv.reply(ref Rmsg.Error(m.tag, e));
@@ -4072,8 +4102,9 @@ Serve:
 #
 # Grant changes, from ctl: add and remove (tools), bindpath, unbindpath
 # and setperm (paths), budget-add and budget-remove (tools a child may be
-# given).  Each is one audit record, source tools9p, event grant, sealed
-# before the change is in force, so that in the chain every call made
+# given), and unlend (an agent; lend is recorded by lendproc, which may
+# wait for another machine).  Each is one audit record, source tools9p,
+# event grant, sealed before the change is in force, so that in the chain every call made
 # under a grant comes after it:
 #	tools=/tool activity=0 op=bindpath path=/n/x was=none now=ro
 #		reachable=yes by=user
@@ -4108,7 +4139,7 @@ CHECKMS: con 5000;	# a path on a machine that does not answer
 isgrantchange(data: string): int
 {
 	ops := array[] of {"add ", "remove ", "bindpath ", "unbindpath ",
-		"setperm ", "budget-add ", "budget-remove "};
+		"setperm ", "budget-add ", "budget-remove ", "unlend "};
 	for(i := 0; i < len ops; i++)
 		if(len data > len ops[i] && data[0:len ops[i]] == ops[i])
 			return 1;
@@ -4181,6 +4212,10 @@ parsechange(ch: ref Change): string
 		if(ch.op == "setperm" && findboundpath(ch.what) == nil)
 			return "path not bound: " + ch.what;
 		ch.bound = changebound(ch.what, ch.perm);
+	"unlend" =>
+		ch.what = rest;
+		if(lentid(rest) == 0)
+			return "not lent: " + rest;
 	}
 	return nil;
 }
@@ -4235,6 +4270,9 @@ endchange(srv: ref Styxserver, err: string)
 				nbl = hd bl :: nbl;
 		budget = nbl;
 		list0 = "budget";
+	"unlend" =>
+		unlend(ch.what);	# (if it went meanwhile, it is as asked)
+		list0 = "agents";
 	* =>
 		boundpaths = ch.bound;
 	}
@@ -4252,23 +4290,30 @@ recordchange(ch: ref Change, required: int)
 		return;
 	}
 	audit->init();
-	msg := sys->sprint("tools=%s activity=%d op=%s ", audit->value(mountpt_g), activityid, ch.op);
+	msg: string;
 	case ch.op {
 	"add" or "remove" =>
-		msg += sys->sprint("tool=%s was=%s now=%s", audit->value(ch.what),
+		msg = sys->sprint("tool=%s was=%s now=%s", audit->value(ch.what),
 			onoff(findtool(ch.what) != nil), onoff(ch.op == "add"));
 	"budget-add" or "budget-remove" =>
-		msg += sys->sprint("tool=%s was=%s now=%s", audit->value(ch.what),
+		msg = sys->sprint("tool=%s was=%s now=%s", audit->value(ch.what),
 			onoff(strlist_contains(budget, ch.what)), onoff(ch.op == "budget-add"));
+	"unlend" =>
+		msg = lendmsg(audit, ch.what, lentid(ch.what), 0);
 	* =>
-		msg += sys->sprint("path=%s was=%s now=%s reachable=%s", audit->value(ch.what),
+		msg = sys->sprint("path=%s was=%s now=%s reachable=%s", audit->value(ch.what),
 			grantedas(ch.what, boundpaths), grantedas(ch.what, ch.bound), reachable(ch));
 	}
-	msg += " by=" + audit->value(ch.who);
-	err: string;
+	changedc <-= sealgrant(audit, ch.op, msg, ch.who, required);
+}
+
+sealgrant(audit: Audit, op, msg, who: string, required: int): string
+{
+	msg = sys->sprint("tools=%s activity=%d op=%s %s by=%s", audit->value(mountpt_g),
+		activityid, op, msg, audit->value(who));
 	if(audit->log("tools9p", "grant", msg) != 0)
-		err = unrecorded(sys->sprint("%r"), required);
-	changedc <-= err;
+		return unrecorded(sys->sprint("%r"), required);
+	return nil;
 }
 
 unrecorded(why: string, required: int): string
@@ -4440,7 +4485,7 @@ evflush(tag: int)
 # ns: the name space a tool call gets, as ns(1) prints it.  It is made
 # as a call's is (asyncexec), by applynsrestriction, for read: a tool
 # that adds no paths of its own, so what is in it is the grants every
-# call has.  (exec is given only the rw grants; a few tools add their
+# call has.  (exec is not given services granted to be read; a few tools add their
 # own, as charon adds /mnt/charon.)  The call then leaves the name space
 # its view was made in for one holding the view alone, whose table is
 # empty (nsconstruct's builtns): what is read is the one it was made

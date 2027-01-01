@@ -52,6 +52,15 @@ Browser: module
 		secret:	int;	# signin filled it: its value is shown masked, whatever its kind now is
 	};
 
+	Finger: adt {	# a finger on the page
+		id:	int;	# the caller's number for it
+		s:	ref Session;	# the page it came down on, s or a frame's in it
+		node:	int;
+		dx, dy:	int;	# from a place in the view to one in that page's own view
+		x, y:	int;	# where it came down in the view, and where what it scrolls was last brought up to
+		lx, ly:	int;
+		strayed:	int;	# too far for a tap
+	};
 	Grip: adt {	# an element held by its resize corner
 		pg:	ref Page->Pg;
 		node:	int;
@@ -125,6 +134,7 @@ Browser: module
 		box:	string;	# a frame's sandbox as it was sent to what it shows: its words, " " first; nil: none
 		nextbox:	string;	# and to what it is being sent to
 		runs:	ref Page->Pg;	# a frame's page whose scripts its page's run
+		fingers:	list of ref Finger;	# on it now
 	# what each process's command carries while it runs: pid, approval, the person's own act
 
 		new:	fn(width, height: int): ref Session;
@@ -193,6 +203,16 @@ Browser: module
 		oncorner:	fn(s: self ref Session, x, y: int): int;	# whether that is the corner an element is resized by
 		drag:	fn(s: self ref Session, x, y: int): int;	# the pointer is there, the button down since press: 1 if it went down on the corner of an element with resize, which is as large as that now
 		hover:	fn(s: self ref Session, x, y: int);	# the pointer is there on the page (x below 0: off it): its :hover rules and its scripts' mouse events; "update" if it is to be drawn again
+		# finger id (any number of the caller's) at a point of the page:
+		# how 0 it came down, 1 it moved, 2 it was lifted, 3 it was
+		# taken away.  The page's scripts have it as a pointer and as
+		# a touch; one they do not take for themselves scrolls the
+		# page as it moves and, lifted where it came down, clicks
+		touch:	fn(s: self ref Session, how, id, x, y: int);
+		# another button of the mouse (1 the middle one, 2 the right)
+		# went down there (how 1) or came up (0): its scripts' alone.  1
+		# if the page has it for its own (a menu in place of the browser's)
+		button:	fn(s: self ref Session, how, button, x, y: int): int;
 		wheel:	fn(s: self ref Session, x, y, dx, dy: int): int;	# scroll by dx, dy what scrolls at a point of the page (a box with overflow: auto or scroll, and room that way): 1, or 0 if it is for the page
 		nodeat:	fn(s: self ref Session, x, y: int): int;	# page coordinates
 		# the page at a point of the page, a frame's within it or its

@@ -718,16 +718,22 @@ testImageBusy(t: ref T)
 # whether the session was free, which it is for microseconds between
 # tasks, and lost each time: the window showed nothing new (and
 # nothing of a scroll) for as long as the scripts went on, though no
-# task was long
+# task was long.  And before them, as the script engine starts: a
+# session's first compiled its own scripts holding the session (4 s
+# interpreted; 8 on macOS AMD64's runner)
 testImageTasks(t: ref T)
 {
 	if(disp == nil)
 		t.skip("no display: nothing is rendered");
 	scripts(t, "on");
 	navto(t, "open " + DIR + "tasksgreen.html", DIR + "tasksgreen.html");
-	sys->sleep(500);	# its tasks are running
 	worst := 0;
-	for(i := 0; i < 5; i++) {
+	for(i := 0; i < 7; i++) {
+		if(i == 2) {
+			for(j := 0; j < 600 && chomp(rd("title")) != "running"; j++)
+				sys->sleep(50);
+			t.assertseq(chomp(rd("title")), "running", "its tasks are running");
+		}
 		t0 := sys->millisec();
 		fd := sys->open(MNT + "/image", Sys->OREAD);
 		if(fd == nil)
@@ -745,7 +751,7 @@ testImageTasks(t: ref T)
 		t.assert(int a[0] == 0 && int a[1] == 255 && int a[2] == 0,
 			sys->sprint("the page's green: %d %d %d (b g r)", int a[0], int a[1], int a[2]));
 	}
-	t.log(sys->sprint("the slowest of five images: %d ms", worst));
+	t.log(sys->sprint("the slowest of seven images: %d ms", worst));
 	t.assert(worst < 1500, sys->sprint("painted between two tasks: the slowest took %d ms", worst));
 	scripts(t, "off");
 }
@@ -1253,10 +1259,70 @@ testWheelEvent(t: ref T)
 	nav(t, "scripts off");
 }
 
+# fingers (Session.touch) as a page's scripts have them, a pointer and a
+# touch each: a tap, its mouse's events and its click; a drag that
+# scrolls the box under it and then no longer is the page's; one the page
+# keeps by touch-action or by preventDefault; two at once; and the same
+# finger on a page with no scripts
+testTouch(t: ref T)
+{
+	u := DIR + "touch.html";
+	t.assertnil(wr("ctl", "scripts on"), "scripts on");
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	t.assertseq(titled("ready"), "ready", "its script run");
+	sess.touch(0, 7, 50, 50);
+	sess.touch(2, 7, 50, 50);
+	s := "pointerdown:t touchstart11 pointerup:t touchend01 mousedown mouseup click:t";
+	t.assertseq(titled(s), s, "a tap");
+	sess.touch(0, 7, 50, 180);
+	sess.touch(1, 7, 50, 130);
+	sess.touch(1, 7, 50, 120);
+	sess.touch(2, 7, 50, 120);
+	s += " pointerdown:t touchstart11 pointercancel:t touchend01";
+	t.assertseq(titled(s), s, "a drag");
+	t.asserteq(sess.scroll, 0, "the page stays");
+	t.asserteq(len sess.pg.scrolls, 1, "the box scrolled");
+	if(sess.pg.scrolls != nil)
+		t.asserteq((hd sess.pg.scrolls).t2, 60, "by as much");
+	sess.touch(0, 7, 50, 280);
+	sess.touch(1, 7, 50, 220);
+	sess.touch(2, 7, 50, 220);
+	s += " pointerdown:t touchstart11 pointerup:t touchend01";
+	t.assertseq(titled(s), s, "touch-action: none");
+	t.asserteq(sess.scroll, 0, "and nothing scrolls");
+	sess.touch(0, 7, 50, 380);
+	sess.touch(2, 7, 50, 380);
+	s += " pointerdown:t touchstart11 pointerup:t touchend01";
+	t.assertseq(titled(s), s, "one the page took does not click");
+	sess.touch(0, 1, 50, 50);
+	sess.touch(0, 2, 90, 50);
+	sess.touch(3, 1, 50, 50);
+	sess.touch(2, 2, 90, 50);
+	s += " pointerdown:t touchstart11 pointerdown:t touchstart21 pointercancel:t touchcancel11 pointerup:t touchend01";
+	t.assertseq(titled(s), s, "two");
+	sess.touch(0, 7, 300, 300);
+	sess.touch(1, 7, 300, 200);
+	sess.touch(2, 7, 300, 200);
+	for(i := 0; i < 40 && sess.scroll == 0; i++)
+		sys->sleep(50);
+	t.asserteq(sess.scroll, 100, "the page, where no box is");
+	t.asserteq(len sess.fingers, 0, "none left");
+	nav(t, "scripts off");
+	t.assertseq(nav(t, "open " + DIR + "a.html"), "done " + DIR + "a.html", "load");
+	t.assertseq(nav(t, "open " + u), "done " + u, "with no scripts");
+	sess.scrollto(0, 0);
+	sess.touch(0, 7, 300, 300);
+	sess.touch(1, 7, 300, 250);
+	sess.touch(1, 7, 300, 240 + sess.scroll);	# (where it is in the document, as a click is)
+	sess.touch(2, 7, 300, 240 + sess.scroll);
+	t.asserteq(sess.scroll, 60, "a drag scrolls");
+	sess.scrollto(0, 0);
+}
+
 titled(want: string): string
 {
 	s := "";
-	for(i := 0; i < 60; i++) {
+	for(i := 0; i < 200; i++) {
 		s = rd("title");
 		if(len s > 0 && s[len s - 1] == '\n')
 			s = s[0:len s - 1];
@@ -1293,7 +1359,7 @@ testPointerEvents(t: ref T)
 		t.fatal("scripts on: " + err);
 	u := DIR + "pointer.html";
 	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
-	sys->sleep(300);
+	t.assertseq(titled("ready"), "ready", "its script listening");
 	t.assertnil(wr("ctl", "hover 50 10"), "over bold");
 	t.assertnil(wr("ctl", "hover 300 10"), "over the div");
 	t.assertnil(wr("ctl", "hover 300 50"), "over the second");
@@ -1309,6 +1375,28 @@ testPointerEvents(t: ref T)
 		t.assert(contains(s, want[i]), want[i] + " in " + s);
 	t.assert(!contains(s, "a:mouseleave<ab"), "not left for what is in it");
 	nav(t, "scripts off");
+}
+
+# the mouse's other buttons (Session.button): what a page is told, and
+# whether it has a menu of its own for the right one
+testButtons(t: ref T)
+{
+	u := DIR + "buttons.html";
+	t.assertnil(wr("ctl", "scripts on"), "scripts on");
+	t.assertseq(navto(t, "open " + u, u), "done " + u, "load");
+	t.assertseq(titled("ready"), "ready", "its script run");
+	t.asserteq(sess.button(1, 2, 50, 50), 1, "its own menu");
+	sess.button(0, 2, 50, 50);
+	s := "pointerdown22 mousedown22 contextmenu22 pointerup20 mouseup20 auxclick20";
+	t.assertseq(titled(s), s, "the right button");
+	t.asserteq(sess.button(1, 2, 50, 150), 0, "none there");
+	sess.button(0, 2, 50, 150);
+	sess.button(1, 1, 50, 150);
+	sess.button(0, 1, 50, 150);
+	s += " " + s + " pointerdown14 mousedown14 pointerup10 mouseup10 auxclick10";
+	t.assertseq(titled(s), s, "the middle one");
+	nav(t, "scripts off");
+	t.asserteq(sess.button(1, 2, 50, 50), 0, "with no scripts");
 }
 
 # :target follows a #fragment within a page shown already
@@ -1631,6 +1719,49 @@ testEmptyHash(t: ref T)
 	t.assert(shown >= 1, "the empty fragment moved the view");
 	t.assertseq(rd("url"), DIR + "hashempty.html#\n", "the URL has the empty fragment");
 	t.assertseq(rd("title"), "Empty hash\n", "the page is still there");
+	scripts(t, "off");
+}
+
+# A page is done while its first script runs, however long that takes.
+# The page's loader waited for the script engine to start before it said
+# so, was then behind the script in the lock's queue, and a page whose
+# script ran twenty seconds was "loading" for twenty seconds.
+testLongScript(t: ref T)
+{
+	scripts(t, "on");
+	ev := sys->open(MNT + "/event", Sys->OREAD);
+	if(ev == nil)
+		t.fatal(sys->sprint("open event: %r"));
+	evc := chan of string;
+	pidc := chan of int;
+	spawn evreader(ev, evc, pidc);
+	rpid := <-pidc;
+	if((err := wr("ctl", "open " + DIR + "longscript.html")) != nil)
+		t.fatal("ctl: " + err);
+	tick := chan of int;
+	spawn ticker(tick, 60000);
+	said := loaded := 0;
+	ndone := 0;
+	for(going := 1; going; ) alt {
+	e := <-evc =>
+		if(e == nil)
+			going = 0;
+		else if(e == "done " + DIR + "longscript.html") {
+			said = sys->millisec();
+			ndone++;
+		} else if(e == "loaded " + DIR + "longscript.html") {
+			loaded = sys->millisec();
+			going = 0;
+		}
+	<-tick =>
+		going = 0;
+	}
+	kill(rpid);
+	ev = nil;
+	t.asserteq(ndone, 1, "the page said to be done once");
+	t.assert(loaded != 0, "its script ended and its load event was told");
+	t.assert(loaded - said > 2000, sys->sprint("done while its script of 4 s ran: %d ms before the end", loaded - said));
+	t.assertseq(rd("title"), "ran\n", "the script ran");
 	scripts(t, "off");
 }
 
@@ -2052,6 +2183,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("Wheel", testWheel);
 	run("Markers", testMarkers);
 	run("WheelEvent", testWheelEvent);
+	run("Touch", testTouch);
+	run("Buttons", testButtons);
 	run("Fullscreen", testFullscreen);
 	run("Standards", testStandards);
 	run("Captions", testCaptions);
@@ -2062,6 +2195,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("LeaveLaying", testLeaveLaying);
 	run("LeaveStarting", testLeaveStarting);
 	run("EmptyHash", testEmptyHash);
+	run("LongScript", testLongScript);
 	run("Growing", testGrowing);
 	run("LayoutWhileAsked", testLayoutWhileAsked);
 	run("ScriptAsksWhileLaying", testScriptAsksWhileLaying);

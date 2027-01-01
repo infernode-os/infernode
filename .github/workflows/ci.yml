@@ -1073,7 +1073,7 @@ jobs:
               write_capability_test xenith_build_test werc_test charon_werc_test charon_remote_test charon_hostile_test charon_formbench_test charon_gate_test charon_signin_test charon_hidden_test csfilter_test charon_upload_test
               git_tool_test git_remote_test exec_fd_test limbo_tool_test lucibridge_promote_test lucibridge_turn_test
               agent_tree_test agent_stop_test agent_report_test agent_lend_test agent_stress_test veltrosrv_clientview_test
-              lucibridge_treegate_test exec_command_test
+              lucibridge_treegate_test exec_command_test exec_readonly_test
               spawn_life_test spawn_provenance_test tools9p_call_test tools9p_found_test overlay_race_test nsaudit_truth_test remote_grant_test grant_audit_test default_budget_test
               digest_edge_test elgamal_test ipint_nomem_test libmp_edge_test rsa_edge_test
               x25519_test mnt_unexpected_test ninep_conv_test mldsa_test mlkem_test slhdsa_test
@@ -1092,7 +1092,12 @@ jobs:
           # shard 4 past its 40
           - shard: 5
             tests: >-
-              hotpatch_test venti_roundtrip_test snapd_test ventisrv_clients_test vacfs_gone_test distboot_test dist_parts_test distwatch_test enrol_test sha1sum_test
+              hotpatch_test venti_roundtrip_test snapd_test ventisrv_clients_test vacfs_gone_test dist_parts_test distwatch_test enrol_test sha1sum_test
+          # a machine's copies of the system, booted again and again under
+          # both modes: over 20 minutes by itself
+          - shard: 6
+            tests: >-
+              distboot_test
           # Every emu a test starts is in the core, as every process is
           # (/dis/lib/crypt as built): the exceptions' tests above
           # (mail9p_imap_test mail9p_hostile_test mail9p_send_test
@@ -2113,9 +2118,11 @@ jobs:
             # its Limbo tests alone add up to 1396 s, 192 s more than on
             # master (wikifs, secstore_client, keyring_letgo and
             # keyring_msg are new, webclient_deadline 37 s longer), and
-            # bt_ns takes 113 s here.  The backstop bounds a hang, and the
-            # job has 75 minutes, as AMD64's does.
-            backstop: 2400
+            # bt_ns takes 113 s here.  At 2400 it was cut off on 2026-12-31
+            # with some 13 s of tests to go, nothing hung: signer took
+            # 107 s (34 the run before) and web_browser 318 (259).  The
+            # backstop bounds a hang, and the job has 75 minutes.
+            backstop: 3000
             gui: wm
             timeout: 75
           - arch: arm64

@@ -6,11 +6,11 @@ implement Veltro;
 # A client of veltrosrv(4): it starts the harness with the grants given
 # here, writes the task to the session's input and prints the agent's
 # text as it arrives.  What is the command line's stays here: the
-# planning turn for a complex task, intent routing to a persona, the
+# planning turn of -P, intent routing to a persona, the
 # session directory that -r resumes from, and answering the agent's
 # approval requests on the terminal.
 #
-#	veltro [-v] [-t] [-y] [-a type] [-p paths] <task>
+#	veltro [-v] [-t] [-y] [-P] [-a type] [-p paths] <task>
 #	veltro [-v] [-t] [-y] [-a type] [-p paths] -r <name> [extra]
 #
 
@@ -32,10 +32,6 @@ include "veltrosrv.m";
 Veltro: module {
 	init: fn(ctxt: ref Draw->Context, argv: list of string);
 };
-
-# Tasks at least this long, or with a complexity keyword, get a planning
-# turn before the action loop.
-PLAN_TASK_THRESHOLD: con 80;
 
 DEFAULT_MAX_STEPS: con 200;
 
@@ -68,6 +64,9 @@ agenttype := "";
 # Active session directory (empty = sessions disabled for this run)
 sessiondir := "";
 
+# A turn to state a plan in, before the task is begun (-P).
+planfirst := 0;
+
 # The agent session: its directory under /mnt/veltro.
 sess := "";
 srvpid := 0;
@@ -81,12 +80,13 @@ stdout: ref Sys->FD;
 
 usage()
 {
-	sys->fprint(stderr, "Usage: veltro [-v] [-t] [-y] [-a type] [-p paths] <task>\n");
+	sys->fprint(stderr, "Usage: veltro [-v] [-t] [-y] [-P] [-a type] [-p paths] <task>\n");
 	sys->fprint(stderr, "       veltro [-v] [-t] [-y] [-a type] [-p paths] -r <name> [extra instruction]\n");
 	sys->fprint(stderr, "\nOptions:\n");
 	sys->fprint(stderr, "  -v          Verbose output (the agent's trajectory)\n");
 	sys->fprint(stderr, "  -t          Enable extended thinking (%d token budget)\n", THINK_DEFAULT);
 	sys->fprint(stderr, "  -y          Answer the agent's approval requests yes (no gate)\n");
+	sys->fprint(stderr, "  -P          Have the agent state a plan before it acts\n");
 	sys->fprint(stderr, "  -a type     Run as agent persona /lib/veltro/agents/<type>.txt (e.g. research)\n");
 	sys->fprint(stderr, "  -r name     Resume session ('last' = most recent)\n");
 	sys->fprint(stderr, "  -p paths    Comma-separated /n/local/ paths to expose (e.g. /n/local/Users/you/proj)\n");
@@ -730,23 +730,6 @@ buildresumecontext(task, plan, logcontent, extra: string): string
 
 # ---- Planning ----
 
-# Decide whether this task warrants a planning turn before the action loop.
-# Triggers on long tasks (>= PLAN_TASK_THRESHOLD chars) or known complex keywords.
-shouldplan(task: string): int
-{
-	if(len task >= PLAN_TASK_THRESHOLD)
-		return 1;
-	lower := str->tolower(task);
-	keywords := array[] of {
-		"refactor", "implement", "debug", "analyze", "design", "migrate"
-	};
-	for(i := 0; i < len keywords; i++) {
-		if(agentlib->contains(lower, keywords[i]))
-			return 1;
-	}
-	return 0;
-}
-
 # Run a single planning-only turn.  Returns the plan text, or "" if the
 # turn fails or produces nothing useful.  The plan is asked for as plain
 # text rather than through a tool: the say tool is not always provisioned
@@ -789,9 +772,12 @@ runagent(task: string)
 		sys->fprint(stderr, "veltro: session %s\n", slug);
 	}
 
-	# Optional planning turn for complex tasks
+	# A turn that only plans, if asked for (-P).  Every task of 80
+	# characters had one, from when the plan was put before the model
+	# again at each step; it is now one more message, and the system
+	# prompt has the model plan what needs it.
 	plan := "";
-	if(shouldplan(task)) {
+	if(planfirst) {
 		plan = doplanningturn(task);
 		if(verbose && plan != "")
 			sys->fprint(stderr, "veltro: plan:\n%s\n", plan);
@@ -898,6 +884,7 @@ init(nil: ref Draw->Context, args: list of string)
 		'v' =>	verbose = 1;
 		't' =>	thinkbudget = THINK_DEFAULT;
 		'y' =>	nogate = 1;
+		'P' =>	planfirst = 1;
 		'r' =>	resumename = arg->earg();
 		'a' =>	agenttype = arg->earg();
 		'm' =>	arg->earg();

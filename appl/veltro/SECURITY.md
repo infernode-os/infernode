@@ -766,6 +766,23 @@ caps := ref Capabilities(..., nil, "cat" :: "ls" :: nil, ...);
 like `cat.dis`, `ls.dis`, `date.dis` require explicit `shellcmds` entries.
 This is a two-level gate: exec access ≠ arbitrary command access.
 
+A shell does not ask `/tool/paths` what it may write, as `write` and `edit` do,
+so `tools9p` shows `exec` only what something else guards (`execpaths`):
+
+- a writable grant, staged in the activity's overlay (cowfs);
+- a grant of files to be read: `/n/local/...`, a tree mounted in `/n`, a root
+  such as `/usr` or `/appl`. nsconstruct lends each by a read-only export
+  (`Sys->EXPREADONLY`), which refuses every change whoever asks.
+  `NsConstruct->lentgrant` is the one rule for which grants these are, used by
+  the code that lends them too;
+- a command granted by name, `/dis` being lent the same way.
+
+A service granted to be read (`/mnt/x`) is not shown to it. It is given with its
+control files as its server has them, and only the checks of `read` and `write`
+keep an agent to reading it: with it shown, `exec` wrote its `ctl` and removed
+it. Until the lent grants were exports `exec` was shown no read-only grant at
+all (#374). `tests/host/exec_readonly_test.sh` tries each way of writing.
+
 ## Invocation
 
 ### Starting the Agent

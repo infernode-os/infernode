@@ -9960,6 +9960,25 @@ isroot(d: ref Doc, n: int): int
 	return d.nodes[n].parent == 1;
 }
 
+# the root of a document, the page's or another a script has; a fragment
+# is a document's node with no name
+docroot(d: ref Doc, n: int): int
+{
+	p := d.nodes[n].parent;
+	return p == 1 || p > 1 && d.nodes[p].kind == Dom->Document && d.nodes[p].name == "#document";
+}
+
+# the element its document's address has for a fragment
+targetof(m: ref M, n: int): int
+{
+	d := m.d;
+	for(p := n; d.nodes[p].parent != 0; p = d.nodes[p].parent)
+		;
+	if(p > 1 && d.nodes[p].attrs != nil && d.hasattr(p, "\0target"))	# (a frame's: dom.js's marktarget)
+		return int d.attr(p, "\0target");
+	return m.env.target;
+}
+
 # the element a copy of which is being styled, with nothing beside it (instance)
 alone := 0;
 aloneuse := 0;	# the <use> it is of
@@ -10199,6 +10218,11 @@ matchnsattr(d: ref Doc, n: int, x: ref Simple): int
 	for(a := d.nodes[n].attrs; a != nil; a = tl a) {
 		(an, av) := hd a;
 		k := len an - len nm - 1;
+		if(k > 4 && an[0] == 0 && an[k] == ' ' && an[k+1:] == nm && an[0:4] == "\0ns ") {	# (as setAttributeNS keeps one: dom.js's keyparts)
+			if((x.a == 1 || css->nsof(an[4:k]) == x.a - Css->Attrns) && matchattr(av, x, 0))
+				return 1;
+			continue;
+		}
 		if(k <= 0 || an[k] != ':' || an[k+1:] != nm || an[0:k] == "xmlns")
 			continue;
 		if((x.a == 1 || css->nsof(prefixns(d, n, an[0:k])) == x.a - Css->Attrns) && matchattr(av, x, 0))
@@ -10279,7 +10303,7 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"root" =>
 		if(m.cuetop != 0)
 			return n == m.cuetop && alone == 0;	# (the top of a <use>'s copy is no root)
-		return isroot(d, n);
+		return docroot(d, n);
 	"-ns" =>
 		return nd.ns == x.a;	# a namespace (css.b's nssimple)
 	"-part" =>
@@ -10403,9 +10427,9 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 			return 1;	# (a scroll marker or button of it, or of a scroller in it)
 		return statecontains(d, n, m.env.focus);
 	"target" =>
-		return n == m.env.target;
+		return n == targetof(m, n);
 	"target-within" =>
-		return contains(d, n, m.env.target);
+		return contains(d, n, targetof(m, n));
 	"target-current" =>
 		return stateof(n) & Stcurrent;
 	"target-before" =>
@@ -14057,6 +14081,8 @@ elementin(d: ref Doc, s: ref Styles, env: ref Env, n: int, any: int): ref St
 		if(f == nil)
 			pf = childfilter(m, k, pf);
 		ps = st;
+		if(tl chain != nil)
+			ps = kidparent(d, c, k, hd tl chain);	# (details-pseudo-elements-006)
 	}
 	for(; path != nil; path = tl path)
 		wipestyles(c, hd path);
@@ -22449,6 +22475,42 @@ mixarg(v: array of ref Tok): (int, ref Pcol, real)
 
 # ---- shorthands ----
 
+ofanchor(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Kfunction && (prefix(v[i].s, "anchor") || ofanchor(v[i].kids)))
+			return 1;
+	return 0;
+}
+
+# whether one of the sides given for a shorthand of lengths alone is no
+# length: a number with no unit, or a negative one where there is none
+badlength(nm: string, x: array of ref Tok): int
+{
+	neg := prefix(nm, "margin") || prefix(nm, "inset") || prefix(nm, "scroll-margin");
+	if(!neg && !prefix(nm, "padding") && !prefix(nm, "scroll-padding") && !(prefix(nm, "border-") && suffix(nm, "-width")))
+		return 0;
+	ctx: ref Ctx;
+	for(k := 0; k < len x; k++)
+		case x[k].kind {
+		Knumber =>
+			if(x[k].n != 0.0)
+				return 1;
+		Kdimension or Kpercent =>
+			if(x[k].n < 0.0 && !neg)
+				return 1;
+		Kfunction =>
+			if(!ismath(x[k].s) || ofanchor(x[k:k+1]))
+				break;	# (where an anchor is, layout says)
+			if(ctx == nil)
+				ctx = ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil, 0, 0), 0, nil, 400, 0, 1.0, 0, nil);
+			(ok, nil) := length(x[k:k+1], ctx);
+			if(!ok)
+				return 1;
+		}
+	return 0;
+}
+
 # The longhands a declaration sets, with their values.  For a longhand,
 # itself.  nil if the value is invalid for a shorthand.  With v nil (an
 # invalid var() substitution) the longhands are listed with nil values.
@@ -22477,6 +22539,8 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		return r;
 	}
 	x := nows(v);
+	if(len x > 1 && len x <= 4 && badlength(nm, x))
+		return nil;	# (one side that is wrong is all of it)
 	if(prefix(nm, "corner"))
 		return cornerparts(nm, x);
 	if(prefix(nm, "rule") || prefix(nm, "column-rule") || prefix(nm, "row-rule"))
@@ -27808,13 +27872,13 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		(ok, l) := length(x[0:1], ctx);
 		if(!ok)
 			return 0;
-		st.spacingx = st.spacingy = l.px;
+		u := l;
 		if(len x == 2) {
-			(ok, l) = length(x[1:2], ctx);
+			(ok, u) = length(x[1:2], ctx);
 			if(!ok)
 				return 0;
-			st.spacingy = l.px;
 		}
+		(st.spacingx, st.spacingy) = (l.px, u.px);
 	"caption-side" =>
 		st.captionbottom = id == "bottom";
 	"empty-cells" =>
@@ -30112,7 +30176,7 @@ hints(d: ref Doc, n: int): list of ref Decl
 			if(nd.tag == Dom->Timg || nd.tag == Dom->Tobject || nd.tag == Dom->Tinput || nd.tag == Dom->Tembed)
 				s += spacehints(d, n);
 			if((nd.tag == Dom->Timg || nd.tag == Dom->Tobject || nd.tag == Dom->Tinput) && (b := d.attr(n, "border")) != nil)
-				s += sys->sprint("border:%dpx solid;", atoi(b));
+				s += sys->sprint("border:%dpx solid;", natural(b).t1);
 			case lower(d.attr(n, "align")) {
 			"left" => s += "float:left;";
 			"right" => s += "float:right;";
@@ -30270,12 +30334,22 @@ legacyhint(v: string): string
 # a table's border attribute (HTML §15.3.8): 1 where it holds no number
 borderof(d: ref Doc, t: int): int
 {
-	b := trimstr(d.attr(t, "border"));
-	if(b != "" && (b[0] == '+' || b[0] == '-' && len b > 1 && b[1] == '0' && atoi(b[1:]) == 0))
-		b = b[1:];
-	if(b == "" || b[0] < '0' || b[0] > '9')
+	(ok, k) := natural(d.attr(t, "border"));
+	if(!ok)
 		return 1;
-	return atoi(b);
+	return k;
+}
+
+# whether v is a number that is not negative, and which (HTML 2.3.4.2):
+# blanks and a + before it, and what comes after it, are nothing
+natural(v: string): (int, int)
+{
+	v = trimstr(v);
+	if(v != "" && (v[0] == '+' || v[0] == '-' && len v > 1 && v[1] == '0' && atoi(v[1:]) == 0))
+		v = v[1:];
+	if(v == "" || v[0] < '0' || v[0] > '9')
+		return (0, 0);
+	return (1, atoi(v));
 }
 
 # as dimhint, of a length that is ignored if it is zero
@@ -30297,9 +30371,10 @@ bodymargin(d: ref Doc, n: int, a, b, side: string): string
 	v := trimstr(d.attr(n, a));
 	if(d.bodym != nil && !d.hasattr(n, a))
 		v = trimstr(d.bodym[side == "top" || side == "bottom"]);
-	if(v == "" || v[0] < '0' || v[0] > '9')
+	(ok, k) := natural(v);
+	if(!ok)
 		return "";
-	return sys->sprint("margin-%s:%dpx;", side, atoi(v));
+	return sys->sprint("margin-%s:%dpx;", side, k);
 }
 
 colorhint(d: ref Doc, n: int, attr, prop: string): string

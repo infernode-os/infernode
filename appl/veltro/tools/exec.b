@@ -53,7 +53,15 @@ init(): string
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return "cannot load Sys";
-	sh = load Sh Sh->PATH;
+	{
+		if((m := load Sh Sh->PATH) != nil) {
+			m->initialise();
+			sh = m;
+		}
+	} exception {
+	"fail:*" =>
+		;	# what it loads is not visible yet: exec() tries again
+	}
 	# sh.dis may not be visible at init() time if tools9p's namespace
 	# restriction hasn't yet bound sh.dis (exec not in the caps.tools
 	# passed to restrictns, or called before restriction applies).
@@ -95,7 +103,7 @@ schema(): string
 {
 	return "{" +
 		"\"name\":\"exec\"," +
-		"\"description\":\"Run a program inside the Inferno namespace via the shell. Inferno rc-style syntax; one command a call (no ; | & && || or $ and `{} substitution: such a command is refused). GUI/wm apps are not run here \\u2014 use the launch tool for the presentation zone.\"," +
+		"\"description\":\"Run a program inside the Inferno namespace via the shell. Inferno rc-style syntax, on one line: one pipeline (a | b | c), or commands with ; between them, not both. & && || and `{} substitution are refused outside quotes. Text in quotes is literal: 'it''s' is it's. GUI/wm apps are not run here \\u2014 use the launch tool for the presentation zone.\"," +
 		"\"parameters\":{" +
 			"\"type\":\"object\"," +
 			"\"properties\":{" +
@@ -113,9 +121,17 @@ exec(args: string): string
 		init();
 
 	if(sh == nil) {
-		sh = load Sh Sh->PATH;
-		if(sh == nil)
+		# (ready before another call, or a pipeline's processes, use it)
+		m := load Sh Sh->PATH;
+		if(m == nil)
 			return "error: cannot load shell module (exec requires sh.dis; pass 'exec' to tools9p)";
+		{
+			m->initialise();
+		} exception e {
+		"fail:*" =>
+			return "error: cannot start the shell: " + e;
+		}
+		sh = m;
 	}
 
 	# Parse command
@@ -152,12 +168,9 @@ exec(args: string): string
 	while(len cmd > 0 && (cmd[len cmd - 1] == ' ' || cmd[len cmd - 1] == '\t' || cmd[len cmd - 1] == '\n'))
 		cmd = cmd[0:len cmd - 1];
 
-	# Handle quoted command (strip outer quotes if present)
-	if(len cmd >= 2) {
-		if((cmd[0] == '"' && cmd[len cmd - 1] == '"') ||
-		   (cmd[0] == '\'' && cmd[len cmd - 1] == '\''))
-			cmd = cmd[1:len cmd - 1];
-	}
+	# A command that is one quoted string is what is in the quotes.
+	# (The first and last quote of "'a' | grep 'b'" are not a pair.)
+	cmd = unwrap(cmd);
 
 	# Strip trailing & — model sometimes appends it for "background" but
 	# exec handles GUI launch asynchronously; & breaks firstword detection
@@ -169,68 +182,26 @@ exec(args: string): string
 	if(cmd == "")
 		return "error: usage: Exec <command>";
 
-	# One command, with no substitution.  The name space is the boundary;
-	# this keeps a call to what its one line says.  These were taken out
-	# of the command and the rest run: "a ; b" ran a with b as an
-	# argument, "echo $x" ran echo, and nothing said so.
-	if((what := refused(cmd)) != nil)
-		return "error: exec runs one command and no substitution: " + what +
-			" is not taken (make a call for each command; nothing was run)";
-
-	# Convert double quotes to single quotes for Inferno shell compatibility
-	# Inferno's sh uses single quotes for literal strings, not double quotes
+	# Inferno's sh quotes with ' alone; from here on the command is as
+	# the shell will read it.
 	cmd = convertquotes(cmd);
 
-	# GUI programs in /dis/wm/ are refused with a pointer to launch.
-	# Detects /dis/wm/ programs three ways:
-	#   1. Full .dis path:  exec /dis/wm/clock.dis
-	#   2. Absolute no-ext: exec /dis/wm/clock    → tries /dis/wm/clock.dis
-	#   3. Short name:      exec wm/clock          → tries /dis/wm/clock.dis
-	# Only /dis/wm/* programs are refused; CLI tools fall through.
-	if(len cmd > 0) {
-		firstword := cmd;
-		for(i := 0; i < len firstword; i++) {
-			if(firstword[i] == ' ' || firstword[i] == '\t') {
-				firstword = firstword[0:i];
-				break;
-			}
-		}
-		dispath := "";
-		if(len firstword > 4 && firstword[len firstword - 4:] == ".dis") {
-			# Already has .dis extension
-			dispath = firstword;
-		} else if(len firstword > 0 && firstword[0] == '/') {
-			# Absolute path without .dis extension — try appending .dis
-			trypath := firstword + ".dis";
-			(pok, nil) := sys->stat(trypath);
-			if(pok >= 0)
-				dispath = trypath;
-		} else {
-			# Short/relative name — try /dis/<firstword>.dis
-			trypath := "/dis/" + firstword + ".dis";
-			(pok, nil) := sys->stat(trypath);
-			if(pok >= 0)
-				dispath = trypath;
-		}
-		# Xenith is a full-environment GUI app; exec cannot target the
-		# presentation zone for it and it would try to take over the display.
-		# Force the agent to use the 'launch' tool instead.
-		if(dispath != "" && len dispath >= 10 &&
-		   dispath[len dispath - 10:] == "xenith.dis") {
-			return "error: use 'launch xenith' — exec cannot target the presentation zone for xenith";
-		}
-		# /dis/wm/* apps are wmclient GUI programs: they belong in the
-		# presentation zone, which only the launch tool reaches (through
-		# /mnt/ui's presentation/ctl).  exec has no display to give them.
-		# It used to drop the path in /n/pres-launch or
-		# /tmp/veltro/pres-launch for lucifer to poll, but nothing has read
-		# either since lucifer's unified tab model (48174e2fb), so exec
-		# reported a launch that never happened.
-		if(len dispath > 8 && dispath[0:8] == "/dis/wm/") {
-			appname := dispath[8:len dispath - 4];
-			return "error: use 'launch " + appname + "' — exec cannot open GUI apps; launch puts them in the presentation zone";
-		}
-	}
+	# One line, that ends with the call.  The name space is the boundary
+	# (each command of a pipeline is one this call was granted); this
+	# refuses, rather than changes, what the call would not do as
+	# written.  Such characters were once taken out and the rest run:
+	# "a ; b" ran a with b as an argument, and nothing said so.
+	if((what := refused(cmd)) != nil)
+		return "error: exec does not take " + what + " (nothing was run)";
+	(stages, bad) := pipeline(cmd);
+	if(bad != nil)
+		return "error: exec does not take " + bad + " (nothing was run)";
+
+	# GUI programs are refused with a pointer to launch, wherever in the
+	# line they are run.
+	for(wl := commands(cmd); wl != nil; wl = tl wl)
+		if((gui := guiprogram(hd wl)) != nil)
+			return gui;
 
 	# The command, its pipe, its wait file and its process control are
 	# all opened by a process with a file descriptor group of its own.
@@ -239,21 +210,21 @@ exec(args: string): string
 	# had open there at that moment (another call's directory, a pipe of
 	# its copy-on-write mount, a process control file).
 	answer := chan[1] of string;
-	spawn supervise(cmd, timeoutms, answer);
+	spawn supervise(stages, timeoutms, answer);
 	return <-answer;
 }
 
-supervise(cmd: string, timeoutms: int, answer: chan of string)
+supervise(stages: array of string, timeoutms: int, answer: chan of string)
 {
 	{
-		answer <-= capture(cmd, timeoutms);
+		answer <-= capture(stages, timeoutms);
 	} exception e {
 	"*" =>
 		answer <-= "error: exec: " + e;
 	}
 }
 
-capture(cmd: string, timeoutms: int): string
+capture(stages: array of string, timeoutms: int): string
 {
 	# Nothing of the caller's, and /dev/null as 0, 1 and 2 for as long as
 	# this process lives: the command keeps 0, and nothing opened below
@@ -278,7 +249,7 @@ capture(cmd: string, timeoutms: int): string
 	result := chan[1] of string;
 	ctlch := chan[1] of ref Sys->FD;
 	release := chan[1] of int;
-	spawn runcommand(cmd, fds[1], result, ctlch, release);
+	spawn runcommand(stages, fds[1], result, ctlch, release);
 	fds[1] = nil;
 
 	# Hold an already-open capability to the worker's process control. The
@@ -289,6 +260,7 @@ capture(cmd: string, timeoutms: int): string
 	# Read output with timeout
 	output := "";
 	done := 0;
+	timedout := 0;
 
 	timeout := chan[1] of int;
 	spawn timer(timeout, timeoutms);
@@ -317,6 +289,7 @@ capture(cmd: string, timeoutms: int): string
 		<-timeout =>
 			output += sys->sprint("\n... (timeout after %d seconds)", timeoutms / 1000);
 			done = 1;
+			timedout = 1;
 		}
 	}
 	if(len output > MAX_OUTPUT) {
@@ -343,14 +316,24 @@ capture(cmd: string, timeoutms: int): string
 	# descendant process tree so a command cannot escape cleanup with NEWPGRP;
 	# a killed group leader
 	# will not report back, so do not block waiting for it.
+	# At the end of its output every process that had the pipe is done, and
+	# the status is on its way.
 	err := "";
 	finished := 0;
-	alt {
-	e := <-result =>
-		err = e;
-		finished = 1;
-	* =>
-		;
+	if(timedout) {
+		alt {
+		err = <-result =>
+			finished = 1;
+		* =>
+			;
+		}
+	} else {
+		alt {
+		err = <-result =>
+			finished = 1;
+		<-timeout =>
+			;
+		}
 	}
 	killed := killtree(groupctl);
 	# A leader that could not be killed waited for ever to be: let it go.
@@ -377,7 +360,7 @@ capture(cmd: string, timeoutms: int): string
 
 # Run command in a separate thread with isolated fd group.
 # NEWFD prevents dup from affecting other goroutines' stdout/stderr.
-runcommand(cmd: string, outfd: ref Sys->FD, result: chan of string, ctlch: chan of ref Sys->FD, release: chan of int)
+runcommand(stages: array of string, outfd: ref Sys->FD, result: chan of string, ctlch: chan of ref Sys->FD, release: chan of int)
 {
 	# Become a process-group leader so the parent can kill this command and
 	# everything it spawns as one unit if it overruns its deadline (INFR-421).
@@ -407,10 +390,6 @@ runcommand(cmd: string, outfd: ref Sys->FD, result: chan of string, ctlch: chan 
 		result <-= sys->sprint("cannot isolate descriptors: %r");
 		return;
 	}
-	if(sys->pctl(Sys->NODEVS, nil) < 0) {
-		result <-= sys->sprint("cannot disable device attachment: %r");
-		return;
-	}
 
 	# Redirect stdout/stderr to pipe; a command with no way to say
 	# anything is not run
@@ -425,14 +404,117 @@ runcommand(cmd: string, outfd: ref Sys->FD, result: chan of string, ctlch: chan 
 		return;
 	}
 
-	err := sh->systemfd(nil, cmd, waitfd);
-	result <-= err;
+	# A pipeline's processes open their own wait files, so they are
+	# started before devices are given up and run nothing until after.
+	resc := chan[len stages] of (int, string);
+	gochan := chan of int;
+	fin := chan of int;
+	err: string;
+	if(len stages > 1)
+		err = startstages(stages, gochan, resc, fin);
+	if(err == nil && sys->pctl(Sys->NODEVS, nil) < 0)
+		err = sys->sprint("cannot disable device attachment: %r");
+	if(err != nil) {
+		# (what was started is waiting, and goes with the process tree)
+		result <-= err;
+	} else if(len stages == 1)
+		result <-= sh->systemfd(nil, stages[0], waitfd);
+	else {
+		waitfd = nil;
+		sys->pctl(Sys->NEWFD, nil);
+		for(i := 0; i < len stages; i++)
+			gochan <-= 1;
+		result <-= stagestatus(resc, len stages);
+	}
 
 	# Keep the leader alive until the parent has reaped the whole tree. Drop
 	# every descriptor first so the output reader reaches EOF.
 	waitfd = nil;
 	sys->pctl(Sys->NEWFD, nil);
 	<-release;
+	if(err == nil && len stages > 1)
+		for(j := 0; j < len stages; j++)
+			fin <-= 1;
+}
+
+# Start a process for each command of a pipeline, joined by pipes: the first
+# has this one's input and the last its output.  The shell's own | asks
+# /prog for the wait file of each process it makes, and /prog is not in the
+# command's name space; here each opens its own, as runcommand does, and is
+# in the same process tree.
+startstages(stages: array of string, gochan: chan of int, resc: chan of (int, string), fin: chan of int): string
+{
+	n := len stages;
+	ready := chan of string;
+	in := 0;
+	inref: ref Sys->FD;
+	err: string;
+	for(i := 0; i < n; i++) {
+		out := 1;
+		p := array[2] of ref Sys->FD;
+		if(i < n - 1) {
+			if(sys->pipe(p) < 0)
+				return sys->sprint("cannot create pipe: %r");
+			out = p[1].fd;
+		}
+		spawn stage(i, stages[i], in, out, ready, gochan, resc, fin);
+		if((e := <-ready) != nil)
+			err = e;
+		inref = p[0];
+		if(inref != nil)
+			in = inref.fd;
+	}
+	return err;
+}
+
+stage(i: int, cmd: string, in, out: int, ready: chan of string, gochan: chan of int, resc: chan of (int, string), fin: chan of int)
+{
+	waitfd := sys->open("#p/" + string sys->pctl(0, nil) + "/wait", Sys->OREAD);
+	if(waitfd == nil) {
+		ready <-= sys->sprint("cannot open private wait channel: %r");
+		return;
+	}
+	if(sys->pctl(Sys->NEWFD, in :: out :: 2 :: waitfd.fd :: nil) < 0 ||
+	   sys->dup(in, 0) != 0 || sys->dup(out, 1) != 1 ||
+	   sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: waitfd.fd :: nil) < 0) {
+		ready <-= sys->sprint("cannot set up a pipeline: %r");
+		return;
+	}
+	ready <-= nil;
+	<-gochan;
+	err: string;
+	{
+		err = sh->systemfd(nil, cmd, waitfd);
+	} exception e {
+	"*" =>
+		err = e;
+	}
+	# Its ends of the pipes are closed, and it stays until the whole tree
+	# is killed, as the leader does.
+	waitfd = nil;
+	sys->pctl(Sys->NEWFD, nil);
+	resc <-= (i, err);
+	<-fin;
+}
+
+# The status of a pipeline: each command's, as sh(1) gives it, or nil if
+# none failed.
+stagestatus(resc: chan of (int, string), n: int): string
+{
+	st := array[n] of string;
+	failed := 0;
+	for(k := 0; k < n; k++) {
+		(i, e) := <-resc;
+		st[i] = e;
+		if(e != nil)
+			failed = 1;
+	}
+	if(!failed)
+		return nil;
+	r := st[0];
+	for(k = 1; k < n; k++)
+		r += "|" + st[k];
+	return r;
 }
 
 # Kill through the ctl opened before the worker dropped device attachment.
@@ -470,91 +552,216 @@ readoutput(fd: ref Sys->FD, ch: chan of string, quit: chan of int)
 	}
 }
 
-# Convert double quotes to single quotes for Inferno shell compatibility
-# Handles: echo "hello world" -> echo 'hello world'
-# Also handles escaped quotes and nested cases
-convertquotes(s: string): string
+# A command wholly inside one pair of quotes, without them; any other as it is.
+unwrap(s: string): string
 {
-	result := "";
-	i := 0;
-
-	while(i < len s) {
-		if(s[i] == '"') {
-			# Found double quote - convert to single quote
-			# But first check if it's escaped
-			if(i > 0 && s[i-1] == '\\') {
-				# Escaped quote - keep as literal (remove backslash, keep quote)
-				result = result[0:len result - 1] + "'";
-				i++;
-				continue;
-			}
-
-			# Start of double-quoted string - find matching close
-			result[len result] = '\'';
-			i++;
-
-			# Copy contents until closing double quote
-			while(i < len s && s[i] != '"') {
-				# Handle single quotes inside - they need escaping in sh
-				if(s[i] == '\'') {
-					# End single quote, add escaped quote, restart single quote
-					result += "'\\''";
-				} else {
-					result[len result] = s[i];
-				}
-				i++;
-			}
-
-			# Add closing single quote
-			if(i < len s && s[i] == '"') {
-				result[len result] = '\'';
-				i++;
-			}
-		} else {
-			result[len result] = s[i];
-			i++;
+	if(len s < 2 || (s[0] != '\'' && s[0] != '"'))
+		return s;
+	q := s[0];
+	r := "";
+	for(i := 1; i < len s; i++) {
+		if(q == '"' && s[i] == '\\' && i + 1 < len s && s[i+1] == '"') {
+			r[len r] = s[++i];
+			continue;
 		}
+		if(s[i] != q) {
+			r[len r] = s[i];
+			continue;
+		}
+		if(i == len s - 1)
+			return r;
+		if(q == '"' || s[i+1] != '\'')
+			return s;
+		r[len r] = s[++i];
 	}
-
-	return result;
+	return s;
 }
 
-# What in a command exec does not take, or nil.
+# The command with each "..." as '...', which is how Inferno's sh quotes: '
+# inside is doubled, and \" is a ".  What is in '...' already is left alone:
+# awk '{print "x"}' had its " changed, which ended the quoted string.
+convertquotes(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++) {
+		case s[i] {
+		'\'' =>
+			# (a doubled ' is the end of one string and the start of another)
+			r[len r] = s[i];
+			for(i++; i < len s && s[i] != '\''; i++)
+				r[len r] = s[i];
+			if(i < len s)
+				r[len r] = '\'';
+		'\\' =>
+			if(i + 1 < len s && s[i+1] == '"') {
+				r += "'\"'";
+				i++;
+			} else
+				r[len r] = s[i];
+		'"' =>
+			r[len r] = '\'';
+			for(i++; i < len s && s[i] != '"'; i++) {
+				if(s[i] == '\\' && i + 1 < len s && s[i+1] == '"')
+					i++;
+				else if(s[i] == '\'')
+					r[len r] = '\'';
+				r[len r] = s[i];
+			}
+			if(i < len s)
+				r[len r] = '\'';
+		* =>
+			r[len r] = s[i];
+		}
+	}
+	return r;
+}
+
+# What in a command exec does not take, or nil.  s is as convertquotes
+# leaves it, so ' is the only quote and what is inside a pair is literal.
 #
-# Inferno shell metacharacters (from sh(1) man page):
-#   # ; & | ^ $ ` ' { } ( ) < > " =
-#
-# Command substitution forms in Inferno sh:
-#   `{cmd}   — backtick with braces (output split by $ifs)
-#   "{cmd}   — double-quote with brace (output as single string)
-#   ${name}  — substitution builtin invocation
-#   $var     — variable expansion
-#   <{cmd}   — process substitution (read end)
-#   >{cmd}   — process substitution (write end)
-#
-# Note: Inferno does NOT support bash's $() syntax or bare backticks.
-# Chaining and backgrounding (; | &) are not taken either, so that a call
-# is one command that ends with the call.  Quotes are not looked at: a
-# quoted ; is refused too, which costs an argument now and then and
-# leaves no quoting rule to get wrong.
+# Not taken: & (a command that outlives the line), && and ||, a second line,
+# and the substitutions `{cmd}, ${cmd}, <{cmd} and >{cmd}.
 refused(s: string): string
 {
+	quoted := 0;
 	for(i := 0; i < len s; i++) {
 		c := s[i];
-		if(c == '`')
+		if(c == '\'') {
+			quoted = !quoted;
+			continue;
+		}
+		if(quoted)
+			continue;
+		case c {
+		'`' =>
 			return "a ` substitution";
-		if(c == '$')
-			return "a $ variable or substitution";
-		if(c == ';')
-			return "';' (a second command)";
-		if(c == '|')
-			return "'|' (a pipe)";
-		if(c == '&')
-			return "'&'";
-		if(c == '\n' || c == '\r')
-			return "a second line";
-		if((c == '"' || c == '<' || c == '>') && i + 1 < len s && s[i+1] == '{')
-			return s[i:i+2] + "} (a substitution)";
+		'&' =>
+			if(i + 1 < len s && s[i+1] == '&')
+				return "'&&' (use ;)";
+			return "'&' (a command in the background)";
+		'|' =>
+			# (&& and || are commands of sh-std(1), which is not here)
+			if(i + 1 < len s && s[i+1] == '|')
+				return "'||'";
+		'\n' or '\r' =>
+			return "a second line (use ;)";
+		'$' or '<' or '>' =>
+			for(j := i + 1; j < len s && (s[j] == ' ' || s[j] == '\t'); j++)
+				;
+			if(j < len s && s[j] == '{')
+				return s[i:i+1] + "{} (a substitution)";
+		}
+	}
+	if(quoted)
+		return "a quote that is not closed";
+	return nil;
+}
+
+# The commands of the line's pipeline, or the whole line if it is none.  A
+# pipe among commands with ; between them, or inside {}, would be the
+# shell's own, which cannot run here (startstages): refused.
+pipeline(s: string): (array of string, string)
+{
+	l: list of string;
+	n := 0;
+	start := 0;
+	depth := 0;
+	semi := 0;
+	quoted := 0;
+	for(i := 0; i < len s; i++) {
+		c := s[i];
+		if(c == '\'')
+			quoted = !quoted;
+		if(quoted)
+			continue;
+		case c {
+		'{' or '(' =>
+			depth++;
+		'}' or ')' =>
+			depth--;
+		';' =>
+			if(depth == 0)
+				semi = 1;
+		'|' =>
+			if(depth != 0)
+				return (nil, "a pipe inside {}");
+			if(i + 1 < len s && s[i+1] == '[')
+				return (nil, "'|['");
+			l = s[start:i] :: l;
+			n++;
+			start = i + 1;
+		}
+	}
+	if(n > 0 && semi)
+		return (nil, "both | and ; in one line (make a call for each)");
+	a := array[n + 1] of string;
+	a[n] = s[start:];
+	for(; l != nil; l = tl l)
+		a[--n] = hd l;
+	if(len a > 1)
+		for(i = 0; i < len a; i++)
+			if(sys->tokenize(a[i], " \t").t0 == 0)
+				return (nil, "a | with no command beside it");
+	return (a, nil);
+}
+
+# The first word of each command in the line: at its start, and after each
+# | ; { and } outside quotes.
+commands(s: string): list of string
+{
+	l: list of string;
+	quoted := 0;
+	first := 1;
+	word := "";
+	for(i := 0; i <= len s; i++) {
+		c := ' ';
+		if(i < len s)
+			c = s[i];
+		if(c == '\'') {
+			quoted = !quoted;
+			continue;
+		}
+		sep := !quoted && (c == '|' || c == ';' || c == '{' || c == '}');
+		if(first && !sep && (quoted || (c != ' ' && c != '\t'))) {
+			word[len word] = c;
+			continue;
+		}
+		if(first && word != "") {
+			l = word :: l;
+			word = "";
+			first = 0;
+		}
+		if(sep)
+			first = 1;
+	}
+	return l;
+}
+
+# Why a command is not run here, if it is a GUI program, or nil.  Taken three
+# ways: /dis/wm/clock.dis, /dis/wm/clock and wm/clock.  Other commands are
+# the shell's to find.
+guiprogram(word: string): string
+{
+	dispath := "";
+	if(len word > 4 && word[len word - 4:] == ".dis")
+		dispath = word;
+	else {
+		dispath = word + ".dis";
+		if(word[0] != '/')
+			dispath = "/dis/" + dispath;
+		(ok, nil) := sys->stat(dispath);
+		if(ok < 0)
+			return nil;
+	}
+	# Xenith would try to take over the display.
+	if(len dispath >= 10 && dispath[len dispath - 10:] == "xenith.dis")
+		return "error: use 'launch xenith' — exec cannot target the presentation zone for xenith";
+	# /dis/wm/* apps are wmclient programs: they belong in the
+	# presentation zone, which only the launch tool reaches (through
+	# /mnt/ui's presentation/ctl).  exec has no display to give them.
+	if(len dispath > 8 && dispath[0:8] == "/dis/wm/") {
+		appname := dispath[8:len dispath - 4];
+		return "error: use 'launch " + appname + "' — exec cannot open GUI apps; launch puts them in the presentation zone";
 	}
 	return nil;
 }

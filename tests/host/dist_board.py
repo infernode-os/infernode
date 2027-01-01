@@ -11,7 +11,7 @@
 #     the login's end marks it good; the drivers compiled into the kernel
 #     are the kernel's still
 #  3  a file of the copy changed on the card: said, not used, and the
-#     tree on the card runs
+#     machine's other copy of the release runs, or the tree on the card
 #  4  a release published for it by a server beside it (tests/dist/publish.sh,
 #     in the hosted emulator; left out where there is none), over a connection
 #     each end of which shows its certificate: refused with one signature of
@@ -78,11 +78,21 @@ def boot(lines, secs=1200, then=None):
 	return re.sub(r"^(; )+", "", buf.decode(errors="replace").replace("\r", ""), flags=re.M)
 
 shutil.rmtree(rel, ignore_errors=True)
-# the tests are most of a tree's files after the programs, and a card is slow
-shutil.copytree(root + "/dis", rel + "/dis", ignore=lambda d, n: ["tests"] if d == root + "/dis" else [])
-shutil.copytree(root + "/lib", rel + "/lib")
-for d in ["acme", "icons", "man", "module", "xenith"]:	# the rest of lib/dist/parts; the board has no /man or /module
-	shutil.copytree(f"{root}/{d}", f"{rel}/{d}")
+# What a board with no display runs, on the card and in the releases alike: each
+# start reads every file of a release, and an emulated card and processor took a
+# quarter of an hour over all of it.  A whole release is dist_parts_test.sh's.
+left = {"dis": ["tests", "wm", "xenith", "alphabet", "veltro", "matrix", "math", "install", "dict", "nn", "mpeg"], "dis/lib": ["js", "web"],
+	"lib": ["osk", "js", "unidata", "web", "veltro", "certs", "matrix", "convcs", "bidi"], "icons": ["ui"]}
+few = {"man/1": ["ls"], "module": ["sys.m"]}	# these alone
+few["man"] = ["1"]
+def leave(d, n):
+	d = os.path.relpath(d, root)
+	return [f for f in n if f not in few[d]] if d in few else left.get(d, [])
+tree = build + "/dist-tree"
+shutil.rmtree(tree, ignore_errors=True)
+for d in ["dis", "lib", "acme", "icons", "man", "module", "xenith"]:	# lib/dist/parts; the board has no /man or /module
+	shutil.copytree(f"{root}/{d}", f"{tree}/{d}", ignore=leave)
+shutil.copytree(tree, rel)
 os.makedirs(rel + "/mnt/dist"); open(rel + "/mnt/dist/.gitkeep", "w").close()
 open(rel + "/acme/dis/distacme", "w").write("acme1\n")
 open(rel + "/lib/distlib", "w").write("lib1\n")
@@ -143,8 +153,8 @@ if emu:
 	shutil.copy(srv + "/keys/board", st + "/cert")
 	open(st + "/from", "w").write(f"tcp!10.0.2.2!{port} tcp!10.0.2.2!{port+1}\n")
 open(build + "/dist-skip", "w").close()
-subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "256"] + [f"/{d}={root}/{d}" for d in
-	("dis", "lib", "fonts", "icons", "acme", "xenith")] + ["/usr=", "/usr/inferno/dist=" + build + "/dist-st",
+subprocess.run([sys.executable, root + "/tools/mkcard.py", card, "256"] + [f"/{d}={tree}/{d}" for d in
+	("dis", "lib", "icons", "acme", "xenith")] + ["/usr=", "/usr/inferno/dist=" + build + "/dist-st",
 	"/rel1=" + rel, "/clip.y4m=" + build + "/dist-clip.y4m", "/rootpath=" + build + "/dist-rootpath", "/skiplogon=" + build + "/dist-skip"], check=True, stdout=subprocess.DEVNULL)
 
 t = time.time()
@@ -154,7 +164,8 @@ check("a release put on the card for the next restart", "\nrelease 1 starts at t
 check("nothing panics", "panic:" not in o, o)
 
 o = boot(["cat /dis/distmark", "cat /lib/distlib", "cat /acme/dis/distacme", "sh -c 'echo x > /lib/scribble'", "ls /lib/ndb/common", "run /lib/sh/distboot status", "sh -c 'echo x > /dis/scribble'", "rm /dis/distmark",
-	"echo GONE^IS `{ftest -e /dis/gone.dis; echo $status}", "echo PROTO^DIR `{ls -d /dis/lib/crypt/proto}", "echo MOUNTS^IS `{ns | grep 'mnt/dist/dis ' | wc -l}"])
+	"echo GONE^IS `{ftest -e /dis/gone.dis; echo $status}", "echo PROTO^DIR `{ls -d /dis/lib/crypt/proto}", "echo MOUNTS^IS `{ns | grep 'mnt/dist/dis ' | wc -l}",
+	"echo x >> /n/dos/usr/inferno/dist/a/dis/date.dis"])	# the last, for the boot after
 i, j = o.find("init: dist:"), o.find("release1\n")
 check("the next boot runs the release", j >= 0 and "\nrunning a 1\n" in o, o)
 check("put there by osinit", 0 <= i < j, o)
@@ -169,10 +180,10 @@ check("once, whatever logs in", "MOUNTSIS 1\n" in o, o)
 check("the kernel's own drivers still loaded, from its own root", "kbdusb" in o and "cannot load" not in o and "usage: touch" not in o, o)
 check("the login finished on it", "running headless" in o and "panic:" not in o, o)
 
-o = boot(["echo x >> /n/dos/usr/inferno/dist/a/dis/date.dis"])
 o = boot(["run /lib/sh/distboot status"])
 check("a changed file said", "dis/date.dis is not as in the release" in o, o)
-check("and the tree on the card runs instead", "\nrunning the tree shipped\n" in o and "panic:" not in o, o)
+# the other copy, made once a boot is through, or the tree on the card where there was no time for one
+check("and not run: what is good is", ("\nrunning b 1\n" in o or "\nrunning the tree shipped\n" in o) and "panic:" not in o, o)
 if server:
 	seen = {}
 	def published(waitfor):

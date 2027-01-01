@@ -51,7 +51,7 @@ Page: module
 		# with lazy set, an <img loading=lazy> is wanted only once it is
 		# near the view, whose top is at view (a browser's, not a
 		# document laid out whole); sent: what has been sent for
-		lazy:	int;
+		lazy:	int;	# 2: of none is it near (a frame that is not shown)
 		view:	int;
 		sent:	list of string;
 		state:	array of int;	# scroll targets current and scrollers' buttons enabled, by node, as last laid out (Style->setstate)
@@ -94,6 +94,8 @@ Page: module
 		owed:	list of string;	# sheets its scripts' name space was refused (bring)
 		brought:	list of ref Got;	# and what the browser had of them
 		bringing:	int;
+		later:	int;	# its scripts run: a sheet they put in is owed, not waited for with the page held
+		had:	list of string;	# the sheets its scripts have had: fetched as they are wanted all the same
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go

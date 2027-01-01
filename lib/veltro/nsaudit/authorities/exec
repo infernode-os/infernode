@@ -2,4 +2,4 @@ tool=exec
 	description='Execute a shell command via sh.dis'
 	authorities='spawns_proc execs_code reads_fs writes_fs'
 	irreversible='spawns_proc writes_fs'
-	notes='Force multiplier. Grants anything the spawned shell can reach within the agent namespace. Runtime nsconstruct keeps exec networkless unless a network-capable tool is the invoked capability. Scope limited by caps.shellcmds if set, otherwise unrestricted.'
+	notes='Force multiplier. Reads the files granted to be read, by read-only exports, and not the services. Grants anything the spawned shell can reach within the agent namespace. Runtime nsconstruct keeps exec networkless unless a network-capable tool is the invoked capability. Scope limited by caps.shellcmds if set, otherwise unrestricted.'

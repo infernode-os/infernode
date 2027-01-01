@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<title>fingers</title>
+<style>body{margin:0;height:3000px} div{height:100px;width:200px} #s{overflow:auto} #s p{margin:0;height:400px} #n{touch-action:none}</style>
+<div id=a></div><div id=s><p>scrolls</p></div><div id=n></div><div id=k></div>
+<script>
+let said = [];
+const say = (s) => document.title = (said.push(s), said.join(' '));
+const of = (e) => e.type + (e.touches ? e.touches.length + '' + e.changedTouches.length : '') + (e.pointerType ? ':' + e.pointerType[0] : '');
+for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'touchcancel', 'mousedown', 'mouseup', 'click'])
+	addEventListener(t, (e) => { say(of(e)); if (e.target === k && t === 'touchstart') e.preventDefault(); }, {passive: false});
+document.title = 'ready';
+</script>

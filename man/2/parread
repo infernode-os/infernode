@@ -7,6 +7,7 @@ include "parread.m";
 parread := load Parread Parread->PATH;
 
 pread: fn(fd: ref Sys->FD, b: array of byte, off: big, ways: int): (int, string);
+span:  fn(fd: ref Sys->FD, off: big): (int, int);
 .EE
 .SH DESCRIPTION
 .B Pread
@@ -48,10 +49,33 @@ With
 .I ways
 1 or less, or a buffer too small to be worth sharing (under 16K a piece),
 it is that one loop.
+.PP
+.B Span
+is for a program that reads a file from one end to the other.
+It returns how many bytes of
+.I fd
+to read at once from
+.IR off ,
+and in how many ways, one message each and at most sixteen; or 0, and the
+program reads as it would have.
+It is 0 for all but an ordinary file on a mount, whose length says there
+are more than two messages of it left: a pipe, a device or a service's
+file, which may wait for what is not there yet, is not read ahead, nor is
+what a file may have grown by since.
+.IR Cat (1),
+.IR cp (1)
+and
+.IR bufio (2)
+use it, the last for a file it opened itself to read and only once two full
+buffers have been read in a row.
 .SH EXAMPLES
 A 720p frame from a Raspberry Pi 5's feed, read by a Raspberry Pi 4 over
 an encrypted mount at 32512-byte messages, took 67 ms in one read and 39 ms
 in two or more: the connection's decryption is then the limit.
+.PP
+Fifteen megabytes over a link of 20 ms a round trip, encrypted: 45 seconds an
+8K read at a time, a second and a half by
+.BR span .
 .SH SOURCE
 .B /appl/lib/parread.b
 .SH SEE ALSO

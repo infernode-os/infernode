@@ -5,7 +5,9 @@
 # auxi/rdbgsrv (rdbgsrv(8)) mounts what a board serves over a serial line,
 # here one of the test's own (tests/serialfar.b): a directory listed and a
 # file read whole.  It never did: the first message ended it.  And it finds
-# the board's ok after an o of noise, for which it waited for ever.
+# the board's ok after an o of noise, for which it waited for ever.  And
+# styxmon(8), which passes messages on as it does: neither may refuse one the
+# two ends agreed on (each stopped at 8K, and cp reads more at a time).
 #
 # Skips (exit 77) when there is no emulator.
 #
@@ -39,5 +41,18 @@ EOF
 		rc=1
 	fi
 done
+cat > "$D/run.sh" <<EOF
+load std
+mount {styxmon {export $T/dir}} $T/m
+cp $T/m/big $T/copy2
+echo halt > '#c/sysctl'
+EOF
+SDL_VIDEODRIVER=dummy with_timeout 15 "$EMU" -c1 -r"$ROOT" /dis/sh.dis "$T/run.sh" </dev/null >"$D/out" 2>&1
+if cmp -s "$D/dir/big" "$D/copy2" && grep -q 'Rmsg.Read' "$D/out"; then
+	echo "PASS: a file read through styxmon"
+else
+	echo "FAIL: a file read through styxmon: $(tail -5 "$D/out" | cut -c1-300)"
+	rc=1
+fi
 [ $rc = 0 ] && echo "PASS: rdbgsrv_test"
 exit $rc

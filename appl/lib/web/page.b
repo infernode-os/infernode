@@ -3455,10 +3455,9 @@ resheet(p: ref Pg): int
 		return 0;
 	}
 	a := sheetsof(p);
+	again := p.sheetkey == nil;	# (Pg.bring: some came, a shadow tree's too, which are not in the list)
 	p.sheetkey = key;
-	# (no list: all to be made again, the shadow trees' too, whose sheets
-	# are not in it, if the document has none as well)
-	if(p.sheetlist != nil && samesheets(a, p.sheetlist)) {
+	if(!again && samesheets(a, p.sheetlist)) {
 		shadowsheets(p);
 		return 0;
 	}

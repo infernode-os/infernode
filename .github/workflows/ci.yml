@@ -1101,7 +1101,7 @@ jobs:
           # modules that are signed, and a machine that takes no others: 10 minutes
           - shard: 7
             tests: >-
-              sign_test dist_strict_test
+              sign_test dev_sign_test dist_strict_test
           # Every emu a test starts is in the core, as every process is
           # (/dis/lib/crypt as built): the exceptions' tests above
           # (mail9p_imap_test mail9p_hostile_test mail9p_send_test

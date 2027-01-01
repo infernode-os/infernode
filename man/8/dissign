@@ -65,10 +65,13 @@ to those who trust you with their machines, yourself perhaps
 Strict mode):
 .IP
 .EX
-sh /lib/sh/audit-setup
+run /lib/sh/audit-setup
 auth/dissign hello.dis
-cat /mnt/audit/pubkey > $home/me.pub
+cat /mnt/audit/pubkey > me.pub
 .EE
+.PP
+.B docs/SIGNING.md
+has all of it, and what those who trust the key do.
 .SH SOURCE
 .B /appl/cmd/auth/dissign.b
 .SH SEE ALSO

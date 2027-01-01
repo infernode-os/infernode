@@ -25,6 +25,11 @@ touch /usr/inferno/audit/on
 # machine that trusts two developers tells them apart by it (sign(3)).
 # One short ctl line — factotum does the (large) key generation in-process.
 echo 'genkey proto=sign service=audit alg=mldsa87 owner='^`{cat /dev/user} > /mnt/factotum/ctl
+# It replaces the one there was; until 2027 that was "audit" whoever the user
+# was, and with both factotum would have a choice.
+if {! ~ `{cat /dev/user} audit} {
+	{echo 'delkey proto=sign service=audit owner=audit' > /mnt/factotum/ctl} >[2] /dev/null
+}
 
 # Start the service now (so signing takes effect this session, not just
 # after the next boot) if it is not already mounted.

@@ -103,7 +103,7 @@ Core loads run on every board. Gated loads run where their resource exists.
 | **usbhid** | gadget `hid` reservation (gated) | extras | FunctionFS pointer; board must claim it | claimed every cycle |
 | **wifi** | Wi-Fi associated (gated) | radios.py, soak5 | 32 MB push to its address | no failure |
 | **bt** | `/net/bt` up + Jetson adapter reservation (gated) | radios.py, soak5 | l2ping, L2CAP 2000×600 B, RFCOMM 1000×500 B, inquiry, LE scan; links back to 0 | data intact, no leaks |
-| **bt-data** | `/net/bt` up, the board's address, Jetson adapter reservation (gated) | new | an RFCOMM echo of 512 KB from the Jetson to the board's bt9p (`listen` on `rfcomm3`, held beside the network sinks), every 10 min; the board's bt-scan loop is held off while it and bt run (an inquiry beside a live link dropped the Zero 2 W's links: 4 of 10 rounds against 0 of 10, 2026-12-31) | every byte echoed and equal |
+| **bt-data** | `/net/bt` up, the board's address, the Bluetooth peer's reservation (gated) | new | an RFCOMM echo of 512 KB from the Bluetooth peer (`--bt-host`, else the Jetson) to the board's bt9p (`listen` on `rfcomm3`, held beside the network sinks), every 10 min; the board's bt-scan loop is held off while it and bt run (an inquiry beside a live link dropped the Zero 2 W's links: 4 of 10 rounds against 0 of 10, 2026-12-31) | every byte echoed and equal |
 | **hci** | `#H` (hci(3)) with bt9p on `/dev/hci0/data` (gated) | new | the radio line's status every 2 min | no framing, parity, overrun, dropped, bad-type or refused count risen; framing never lost; no reset; still open; rx moving while bt-scan runs |
 | **gpio** | GPIO jig (gated, probed by loopback) | gpio battery, soak5 | toggle and read back each loop pair; PWM | every read |
 | **spi / i2c** | `#Q` / `#J` with loopback/device (gated) | soak5 | SPI loopback compare; I2C reads | compare equal |
@@ -180,7 +180,9 @@ It also appends one **ledger** row (board, date, kernel, options, length, result
 
 ## Shared host resources
 
-`hostres.py` takes a lock under `~/soak/locks/` for each of these: the Jetson NIC for bulk pushes, the Bluetooth adapter `hci0`, the USB gadget, minipc, and the 6666 export.
+`hostres.py` takes a lock under `~/soak/locks/` for each of these: the Jetson NIC for bulk pushes, the Bluetooth adapter `hci0` (`hci0@HOST` for a `--bt-host`), the USB gadget, minipc, and the 6666 export.
+
+**The Bluetooth peer.** `--bt-host HOST` runs the bt and bt-data loads from HOST's Bluetooth over ssh: `sudo -n l2ping` there, and the echo round (`BTECHO` in `soak.py`) sent as `python3 -`. HOST must be paired with the board and have passwordless sudo; the `btpeer` resource checks both. Use it: the Jetson's own Bluetooth, a Realtek RTL8822CE on Realtek's `rtk_btusb` 3.1 with `rtk_btcoex`, drops the link within seconds of a one-way upload. 512 KB uploaded to a Zero 2 W failed 20 of 22 rounds from the Jetson and 0 of 9 from minipc's Intel AX200, to the same board and kernel (1 Jan 2027; interleaved, 3 of 3 against 0 of 3). As the peer it measured itself: the 12-31 soak's 34 of 131 bt-data failures, each a supervision timeout after a Broadcom vendor event `ff 52 01`/`52 00` on the board. The Zero 2 W's soaks use `--bt-host mini`.
 
 - **Bulk network pushes are staggered.** Two boards' 64 MB pushes never run at once: each run takes the NIC lock for its push.
 - **Contention is recorded.** When another run holds a lock, the run waits, up to a bound. Every wait is logged and ends up in the summary as "host contention".

@@ -188,8 +188,7 @@ udpclose(Conv *c)
 
 	ucb = (Udpcb*)c->ptcl;
 	ucb->headers = 0;
-
-	qunlock(&c->ql);
+	/* c->ql is closeconv's, which has not done with c: it lets it go */
 }
 
 void

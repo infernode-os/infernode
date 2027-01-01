@@ -9,6 +9,15 @@ name: Android (Play release)
 #
 # Every production upload still goes through Google's review.
 #
+# What goes to production is a version tag on a commit of master, or a
+# manual run from one (the "Release gate" step): a tag can be put on any
+# commit by whoever may push one, and the tag was the whole of the
+# authority to publish.  The job runs in an environment, where the
+# repository's owner can ask for a reviewer and name the refs it takes:
+# "release" for a tag or a manual run to production, "play-testing" for
+# the rest (master's pushes to the internal track, which nobody approves
+# one by one).
+#
 # Closes the "Optional: CI" item in docs/store/google-play/READINESS.md.
 # Builds on the signing already wired in app/build.gradle.kts (the
 # INFERNODE_UPLOAD_* env convention) -- this workflow only supplies the
@@ -64,13 +73,44 @@ jobs:
     name: Build signed AAB + upload to Play
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    environment: ${{ (github.ref_type == 'tag' || github.event.inputs.track == 'production') && 'release' || 'play-testing' }}
     permissions:
       contents: read
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        fetch-depth: 0   # versionCode = commit count needs full history
+        fetch-depth: 0   # versionCode = commit count needs full history; so does the gate
+        persist-credentials: false   # no step pushes: the token is not left in .git/config for the tree's scripts
+
+    - name: Release gate
+      env:
+        IN_TRACK: ${{ github.event.inputs.track }}
+      run: |
+        if [ "$GITHUB_REF_TYPE" != tag ] && [ "$IN_TRACK" != production ]; then
+          echo "not a tag run and not for production"
+          exit 0
+        fi
+        if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'android-v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?'; then
+            echo "::error::the tag is not a version (android-v1.2.3): nothing is built from it"
+            exit 1
+          fi
+        fi
+        git rev-parse -q --verify refs/remotes/origin/master >/dev/null ||
+          git fetch --no-tags origin '+refs/heads/master:refs/remotes/origin/master'
+        if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+          git fetch --no-tags --unshallow origin '+refs/heads/master:refs/remotes/origin/master'
+        fi
+        if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+          echo "::error::the checkout is shallow: whether the commit is on master cannot be decided"
+          exit 1
+        fi
+        if ! git merge-base --is-ancestor HEAD refs/remotes/origin/master; then
+          echo "::error::the commit is not on master: nothing goes to production from it"
+          exit 1
+        fi
+        echo "$GITHUB_REF_NAME is $(git rev-parse --short HEAD), on master"
 
     # Fail fast if the release secrets aren't configured, before burning
     # ~20 min of cross-build.
@@ -175,46 +215,56 @@ jobs:
           ~/.gradle/wrapper
         key: gradle-${{ hashFiles('android-app/gradle/wrapper/gradle-wrapper.properties', 'android-app/**/*.gradle.kts') }}
 
-    # Decode the upload keystore from its base64 secret to a temp file
-    # outside the workspace (never archived/committed). Point the
-    # INFERNODE_UPLOAD_KEYSTORE env (read by app/build.gradle.kts) at it.
-    - name: Decode upload keystore
-      env:
-        KEYSTORE_BASE64: ${{ secrets.INFERNODE_UPLOAD_KEYSTORE_BASE64 }}
-      run: |
-        echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
-        test -s "$RUNNER_TEMP/upload.jks" || { echo "::error::keystore decoded empty — is INFERNODE_UPLOAD_KEYSTORE_BASE64 valid base64?"; exit 1; }
-
     - name: Compute version
       id: ver
+      env:
+        # What a manual run's dispatcher typed is read from the environment,
+        # never pasted into the script: a quote in it ended the string and
+        # the rest ran as commands.
+        IN_NAME: ${{ github.event.inputs.version_name }}
+        IN_TRACK: ${{ github.event.inputs.track }}
+        IN_FRACTION: ${{ github.event.inputs.rollout_fraction }}
       run: |
-        if [ -n "${{ github.event.inputs.version_name }}" ]; then
-          NAME="${{ github.event.inputs.version_name }}"
-        elif [ "${{ github.ref_type }}" = "tag" ]; then
+        if [ -n "$IN_NAME" ]; then
+          NAME="$IN_NAME"
+        elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
           NAME="${GITHUB_REF_NAME#android-v}"   # android-v0.1.1 -> 0.1.1
           NAME="${NAME#v}"                       # tolerate a bare v0.1.1
         else
           NAME="0.0.0-dev-${GITHUB_SHA::7}"
         fi
+        # a versionName names the artifact and is shown in the store
+        case "$NAME" in
+        ''|*[!0-9A-Za-z._-]*) echo "::error::versionName is letters, digits, '.', '_' and '-'"; exit 1;;
+        esac
         # versionCode = commit count x 10, +1 for a tagged build, so a
         # tag on a commit already uploaded from master still climbs
         # (Play rejects an equal-or-lower code; the store is at 4335).
         COUNT=$(git rev-list --count HEAD)
-        if [ "${{ github.ref_type }}" = "tag" ]; then
+        if [ "$GITHUB_REF_TYPE" = "tag" ]; then
           CODE=$((COUNT * 10 + 1))
         else
           CODE=$((COUNT * 10))
         fi
         # Track: tag -> production; master push -> internal; manual -> chosen.
-        if [ -n "${{ github.event.inputs.track }}" ]; then
-          TRACK="${{ github.event.inputs.track }}"
-        elif [ "${{ github.ref_type }}" = "tag" ]; then
+        if [ -n "$IN_TRACK" ]; then
+          TRACK="$IN_TRACK"
+        elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
           TRACK=production
         else
           TRACK=internal
         fi
-        FRACTION="${{ github.event.inputs.rollout_fraction }}"
+        case "$TRACK" in
+        internal|alpha|beta|production) ;;
+        *) echo "::error::no such track"; exit 1;;
+        esac
+        FRACTION="$IN_FRACTION"
         [ -n "$FRACTION" ] || FRACTION=0.2
+        # a share of users: more than none, no more than all
+        if ! printf '%s\n' "$FRACTION" | grep -Eqx '0?\.[0-9]*[1-9][0-9]*|1(\.0+)?'; then
+          echo "::error::rollout_fraction is a number above 0 and no more than 1"; exit 1
+        fi
+        case "$FRACTION" in 1.*) FRACTION=1;; esac
         if [ "$TRACK" = production ] && [ "$FRACTION" != "1" ] && [ "$FRACTION" != "1.0" ]; then
           STATUS=inProgress
         else
@@ -227,6 +277,16 @@ jobs:
         echo "status=$STATUS" >> "$GITHUB_OUTPUT"
         echo "fraction=$FRACTION" >> "$GITHUB_OUTPUT"
         echo "Building versionName=$NAME versionCode=$CODE for $TRACK ($STATUS ${FRACTION})"
+
+    # Decode the upload keystore from its base64 secret to a temp file
+    # outside the workspace (never archived/committed). Point the
+    # INFERNODE_UPLOAD_KEYSTORE env (read by app/build.gradle.kts) at it.
+    - name: Decode upload keystore
+      env:
+        KEYSTORE_BASE64: ${{ secrets.INFERNODE_UPLOAD_KEYSTORE_BASE64 }}
+      run: |
+        echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+        test -s "$RUNNER_TEMP/upload.jks" || { echo "::error::keystore decoded empty — is INFERNODE_UPLOAD_KEYSTORE_BASE64 valid base64?"; exit 1; }
 
     - name: Build signed release bundle (AAB)
       working-directory: android-app
@@ -242,7 +302,12 @@ jobs:
         chmod +x gradlew
         ./gradlew --no-daemon bundleRelease
 
-    - name: Verify AAB is present and signed
+    - name: Verify AAB is present and signed by the upload key
+      env:
+        KS_PASS: ${{ secrets.INFERNODE_UPLOAD_KEYSTORE_PASSWORD }}
+        KEY_ALIAS: ${{ secrets.INFERNODE_UPLOAD_KEY_ALIAS }}
+        # optional: the upload certificate's SHA-256 as Play Console shows it
+        WANT_SHA256: ${{ vars.INFERNODE_UPLOAD_CERT_SHA256 }}
       run: |
         set -e
         AAB=android-app/app/build/outputs/bundle/release/app-release.aab
@@ -253,8 +318,24 @@ jobs:
           echo "::error::AAB is not signed — check the upload-key secrets"
           exit 1
         fi
+        # "jar verified" is said of a bundle signed with any key at all.  The
+        # signer's certificate is the upload key's: the one in the keystore
+        # this job was given, and the one the repository names, if it does.
+        fp() { sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -1 | tr -d ': \r' | tr a-f A-F; }
+        SIGNER=$(keytool -printcert -jarfile "$AAB" | fp)
+        UPLOAD=$(keytool -list -v -keystore "$RUNNER_TEMP/upload.jks" -storepass:env KS_PASS -alias "${KEY_ALIAS:-upload}" | fp)
+        test -n "$SIGNER" || { echo "::error::cannot read the AAB signer's certificate"; exit 1; }
+        test -n "$UPLOAD" || { echo "::error::cannot read the upload key's certificate from the keystore"; exit 1; }
+        if [ "$SIGNER" != "$UPLOAD" ]; then
+          echo "::error::the AAB is signed, but not with the upload key (signer's certificate SHA-256 $SIGNER)"
+          exit 1
+        fi
+        if [ -n "$WANT_SHA256" ] && [ "$SIGNER" != "$(printf '%s\n' "SHA256: $WANT_SHA256" | fp)" ]; then
+          echo "::error::the upload key's certificate is not the one INFERNODE_UPLOAD_CERT_SHA256 names (it is $SIGNER)"
+          exit 1
+        fi
         ls -la "$AAB"
-        echo "AAB OK: present and signed."
+        echo "AAB OK: present and signed by the upload key ($SIGNER)."
 
     - name: Upload AAB artifact
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

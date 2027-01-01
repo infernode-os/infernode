@@ -4,13 +4,17 @@ implement Dissign;
 # dissign: Dis modules signed (dis(6)) by the key factotum has, for sign(3).
 #
 #	auth/dissign file ...	# sign each, in its place
+#	auth/dissign -k key -p dir file ...	# the same, but one that dir has too,
+#		# of that name, no different and signed by key, keeps that signature
 #	auth/dissign -s file ...	# take the signature off
 #	auth/dissign -n [-k key] ... file ...	# name those that have none,
 #		# or, given public keys, none that one of them made
 #
 # The key is the one an auditfs(4) log is signed with (proto=sign
 # service=audit); it stays in factotum.  What it signs is the text
-# "dis sha384 <hash>", which is no record of a log.
+# "dis sha384 <hash>", which is no record of a log.  No two signatures of one
+# thing are the same, so without -p a release would have none of the files of
+# the one before, and a machine would fetch and relink every module.
 #
 
 include "sys.m";
@@ -45,18 +49,20 @@ init(nil: ref Draw->Context, args: list of string)
 		fail(sys->sprint("cannot load a module: %r"));
 	fac->init();
 	strip := names := 0;
+	old: string;
 	keys: list of ref Keyring->PK;
 	arg->init(args);
-	arg->setusage("auth/dissign [-s] [-n [-k key] ...] file ...");
+	arg->setusage("auth/dissign [-s] [-n] [-k key] ... [-p dir] file ...");
 	while((c := arg->opt()) != 0)
 		case c {
 		's' =>	strip = 1;
 		'n' =>	names = 1;
+		'p' =>	old = arg->earg();
 		'k' =>	keys = pubkey(arg->earg()) :: keys;
 		* =>	arg->usage();
 		}
 	args = arg->argv();
-	if(args == nil)
+	if(args == nil || old != nil && (keys == nil || strip || names))
 		arg->usage();
 	for(; args != nil; args = tl args){
 		f := hd args;
@@ -67,8 +73,12 @@ init(nil: ref Draw->Context, args: list of string)
 		}
 		(b, mode, err) := body(f);
 		h: array of byte;
-		if(err == nil && !strip)
-			(h, err) = signature(b);
+		if(err == nil && !strip){
+			if(old != nil)
+				h = kept(old + "/" + f, b, keys);
+			if(h == nil)
+				(h, err) = signature(b);
+		}
 		if(err == nil)
 			err = put(f, mode, h, b);
 		if(err != nil)
@@ -142,6 +152,23 @@ signed(f: string, keys: list of ref Keyring->PK): int
 		if((hd keys).owner == signer && kr->verify(hd keys, cert, kr->sha384(t, len t, nil, nil)))
 			return 1;
 	return 0;
+}
+
+# the signature f has, if it is one of these keys' and of this
+kept(f: string, b: array of byte, keys: list of ref Keyring->PK): array of byte
+{
+	if(sys->stat(f).t0 < 0 || !signed(f, keys))
+		return nil;
+	o := readall(f);
+	if(o == nil || len o < 8 || get4(o) != Dis->SMAGIC)
+		return nil;
+	n := get4(o[4:]);
+	if(n <= 0 || n > len o - 8 || len o - 8 - n != len b)
+		return nil;
+	for(i := 0; i < len b; i++)
+		if(o[8+n+i] != b[i])
+			return nil;
+	return o[8:8+n];
 }
 
 # what of the file is signed: all after the magic number, and the signature it has

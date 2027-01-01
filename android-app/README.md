@@ -66,8 +66,9 @@ Phase 1c is done; the APK builds and runs.
 * `build-android-apk.sh` at the repo root runs the C build, stages
   `libemu.so` and the asset tree, and runs `./gradlew assembleDebug`
   (`--release`, `--abi=`, `--skip-gradle` options).
-* `InfernodeActivity.copyAssetTree` and `AssetExtractor.kt` extract the
-  bundled tree into `filesDir/inferno-root/` on first launch.
+* `AssetExtractor.kt` extracts the bundled tree into
+  `filesDir/inferno-root/` on first launch and after each upgrade, for
+  every activity that boots emu.
 * `InfernodeSDLActivity.kt` hosts the SDL3 GUI; the launcher is
   `InfernodeSplashActivity.kt`.
 * CI: `.github/workflows/android-apk.yml` cross-builds, stages the

@@ -3,7 +3,6 @@ package io.infernode
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
-import android.content.res.AssetManager
 import android.os.Bundle
 import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
@@ -16,7 +15,6 @@ import android.widget.TextView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import java.io.File
-import java.io.FileOutputStream
 import kotlin.concurrent.thread
 
 /**
@@ -169,7 +167,11 @@ class InfernodeActivity : Activity(), Emu.OutputListener {
 
     private fun bootInferno() {
         val infernoRoot = File(filesDir, "inferno-root").apply { mkdirs() }
-        extractAssetsIfNeeded(infernoRoot)
+        // The one extractor (AssetExtractor): this activity had a copy of
+        // its own, with a mark of its own and no record of what it wrote,
+        // which rewrote the whole tree in place, under a running emu if
+        // there was one, the first time anything started it.
+        AssetExtractor.extractInfernoRootIfNeeded(this)
 
         // -s: skip emu trap-handler installs — they'd clobber the
         //     JVM's signal handlers and crash the process (INFR-111).
@@ -185,34 +187,6 @@ class InfernodeActivity : Activity(), Emu.OutputListener {
             runOnUiThread {
                 outputView.append("Emu.run failed (rc=$rc)\n")
             }
-        }
-    }
-
-    /**
-     * Extract /dis/, /lib/, /module/ from APK assets to filesDir on
-     * first launch. Idempotent: skipped if the version marker is
-     * present.
-     */
-    private fun extractAssetsIfNeeded(root: File) {
-        val marker = File(root, ".extracted-v1")
-        if (marker.exists()) return
-        copyAssetTree(assets, "inferno-root", root)
-        marker.createNewFile()
-    }
-
-    private fun copyAssetTree(am: AssetManager, src: String, dst: File) {
-        val children = am.list(src) ?: emptyArray()
-        if (children.isEmpty()) {
-            dst.parentFile?.mkdirs()
-            am.open(src).use { input ->
-                FileOutputStream(dst).use { output -> input.copyTo(output) }
-            }
-            return
-        }
-        dst.mkdirs()
-        for (child in children) {
-            val childSrc = if (src.isEmpty()) child else "$src/$child"
-            copyAssetTree(am, childSrc, File(dst, child))
         }
     }
 }

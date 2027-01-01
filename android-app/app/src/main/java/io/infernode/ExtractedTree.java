@@ -2,10 +2,15 @@ package io.infernode;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -40,6 +45,17 @@ import java.util.Set;
 public final class ExtractedTree {
     public static final String MANIFEST = ".extracted-files";
 
+    /**
+     * The mark that an extraction was finished, and of which install: its
+     * text is the stamp AssetExtractor gives ("versionCode lastUpdateTime").
+     * (.extracted-v2 since fonts/ was added to the assets: a tree
+     * extracted at v1 has none.)
+     */
+    public static final String MARKER = ".extracted-v2";
+
+    /** A file of the root's that extraction writes through; never one of the tree's. */
+    public static final String SCRATCH = ".extracted-tmp";
+
     /** Top-level directories nothing is removed from, whatever a manifest says. */
     private static final String[] KEEP = { "usr", "tmp" };
 
@@ -48,29 +64,107 @@ public final class ExtractedTree {
 
     private ExtractedTree() {}
 
-    /** The files the last extraction wrote, or null if it left no record. */
+    /**
+     * The files the last extraction wrote, or null if it left no record.
+     * A record with nothing in it, or one that cannot be read, is no
+     * record: an extraction always writes some files, so an empty one is
+     * a write that power was lost under. It was taken for "the last
+     * extraction wrote nothing": nothing was then stale, the new record
+     * listed only the new files, and what that upgrade should have
+     * removed stayed on the phone for good.
+     */
     public static Set<String> readManifest(File root) {
         File m = new File(root, MANIFEST);
-        if (!m.isFile())
+        if (!Files.isRegularFile(m.toPath(), LinkOption.NOFOLLOW_LINKS))
             return null;
         try {
             Set<String> s = new HashSet<>();
             for (String l : Files.readAllLines(m.toPath(), StandardCharsets.UTF_8))
                 if (!l.isEmpty())
                     s.add(l);
-            return s;
-        } catch (IOException e) {
+            return s.isEmpty() ? null : s;
+        } catch (IOException | RuntimeException e) {
             return null;
         }
+    }
+
+    /**
+     * Writes a file of the root's whole or not at all: to a new file
+     * beside it, forced to the disk, then renamed over the old one. (The
+     * rename alone can be on the disk before the data is: a name with
+     * nothing in it.) The new file is made, never opened: whatever had
+     * its name is removed first.
+     */
+    private static void replace(File root, String name, byte[] data) throws IOException {
+        File tmp = new File(root, name + ".new");
+        Files.deleteIfExists(tmp.toPath());
+        try (FileChannel c = FileChannel.open(tmp.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+            ByteBuffer b = ByteBuffer.wrap(data);
+            while (b.hasRemaining())
+                c.write(b);
+            c.force(true);
+        }
+        Files.move(tmp.toPath(), new File(root, name).toPath(), StandardCopyOption.REPLACE_EXISTING);
     }
 
     /** Records the files this extraction wrote; replaces the old record whole or not at all. */
     public static void writeManifest(File root, Set<String> shipped) throws IOException {
         List<String> l = new ArrayList<>(shipped);
         Collections.sort(l);
-        File tmp = new File(root, MANIFEST + ".new");
-        Files.write(tmp.toPath(), l, StandardCharsets.UTF_8);
-        Files.move(tmp.toPath(), new File(root, MANIFEST).toPath(), StandardCopyOption.REPLACE_EXISTING);
+        StringBuilder sb = new StringBuilder();
+        for (String f : l)
+            sb.append(f).append('\n');
+        replace(root, MANIFEST, sb.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Whether the tree was extracted, to its end, from the install the
+     * stamp names. Equality, not a comparison of times: the mark used to
+     * be an empty file whose modification time was compared with the
+     * install's, so a clock that was ahead at one extraction had every
+     * later upgrade's tree passed over until the clock caught up. No
+     * stamp (the package could not be asked) is never up to date.
+     */
+    public static boolean upToDate(File root, String stamp) {
+        if (stamp == null || stamp.isEmpty())
+            return false;
+        File m = new File(root, MARKER);
+        try {
+            if (!Files.isRegularFile(m.toPath(), LinkOption.NOFOLLOW_LINKS) || m.length() > 256)
+                return false;
+            String have = new String(Files.readAllBytes(m.toPath()), StandardCharsets.UTF_8);
+            return have.equals(stamp + "\n");
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Marks the extraction finished, for the install the stamp names; with no stamp, unmarks it. */
+    public static void writeStamp(File root, String stamp) throws IOException {
+        if (stamp == null || stamp.isEmpty()) {
+            Files.deleteIfExists(new File(root, MARKER).toPath());
+            return;
+        }
+        replace(root, MARKER, (stamp + "\n").getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Puts one file of the APK in the tree: written to the root's
+     * scratch file and renamed into place, readable by all. A file was
+     * written in place, truncated first: a program reading it meanwhile
+     * (a second launch, a running emu) had a module cut short.
+     */
+    public static void install(InputStream in, File root, File dst) throws IOException {
+        File tmp = new File(root, SCRATCH);
+        Files.deleteIfExists(tmp.toPath());
+        try (OutputStream out = Files.newOutputStream(tmp.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0)
+                out.write(buf, 0, n);
+        }
+        tmp.setReadable(true, false);
+        Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
     }
 
     /** A path the app may remove: relative, plain components, not under a kept directory. */

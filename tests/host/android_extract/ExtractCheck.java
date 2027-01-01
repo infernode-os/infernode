@@ -1,5 +1,6 @@
 import io.infernode.ExtractedTree;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -110,6 +111,71 @@ public class ExtractCheck {
         new File(root, ExtractedTree.MANIFEST).delete();
         gone = ExtractedTree.removeStale(root, new HashSet<String>());
         check(gone.isEmpty() && has("dis/mine.dis"), "an empty list of assets removes nothing");
+
+        /*
+         * A record with nothing in it (a rename that reached the disk
+         * before its data) is no record: the product trees are cleaned
+         * as for a build that kept none.  It was "the last extraction
+         * wrote nothing": the retired piece stayed, this time and, the
+         * new record listing only the new files, every time after.
+         */
+        put("dis/lib/crypt/suite/retired.dis");
+        Files.write(new File(root, ExtractedTree.MANIFEST).toPath(), new byte[0]);
+        check(ExtractedTree.readManifest(root) == null, "an empty record is no record");
+        gone = extract("dis/sh.dis", "dis/lib/crypt/suite/aes-256-gcm-sha384.dis", "lib/sh/profile");
+        check(!has("dis/lib/crypt/suite/retired.dis"), "an empty record: a piece the APK does not ship is still removed from dis/");
+        check(has("lib/speech/models/fetched.bin") && has("usr/inferno/keyring/default"), "an empty record: the user's files are left");
+        put("dis/lib/crypt/suite/retired.dis");
+        Files.write(new File(root, ExtractedTree.MANIFEST).toPath(), new byte[]{(byte)0xff, (byte)0xfe, '\n', '\n'});
+        gone = extract("dis/sh.dis", "dis/lib/crypt/suite/aes-256-gcm-sha384.dis", "lib/sh/profile");
+        check(!has("dis/lib/crypt/suite/retired.dis"), "a record that cannot be read: the same");
+        Set<String> rec = ExtractedTree.readManifest(root);
+        check(rec != null && rec.size() == 3 && !new File(root, ExtractedTree.MANIFEST + ".new").exists(),
+            "the record is written whole, through a file that is not left behind");
+        /* the record's scratch name as a link to a file of the user's: the file is not written */
+        boolean link2 = true;
+        try {
+            Files.createSymbolicLink(new File(root, ExtractedTree.MANIFEST + ".new").toPath(), new File(root, "usr/inferno/keyring/default").toPath());
+        } catch (Exception e) {
+            link2 = false;
+        }
+        ExtractedTree.writeManifest(root, new HashSet<>(Arrays.asList("dis/sh.dis", "lib/sh/profile")));
+        check(new String(Files.readAllBytes(new File(root, "usr/inferno/keyring/default").toPath()), StandardCharsets.UTF_8).equals("usr/inferno/keyring/default")
+            && !Files.isSymbolicLink(new File(root, ExtractedTree.MANIFEST).toPath()),
+            "a link in the record's way is removed, not written through" + (link2 ? "" : " (no link made here)"));
+
+        /* which install the tree is of: the mark's text, compared for equality */
+        String stamp = "4336 1767225600000";
+        new File(root, ExtractedTree.MARKER).delete();
+        check(!ExtractedTree.upToDate(root, stamp), "no mark: the tree is extracted");
+        Files.write(new File(root, ExtractedTree.MARKER).toPath(), new byte[0]);
+        new File(root, ExtractedTree.MARKER).setLastModified(System.currentTimeMillis() + 10L * 365 * 86400 * 1000);
+        check(!ExtractedTree.upToDate(root, stamp), "the old empty mark, dated ten years ahead, is not this install's");
+        ExtractedTree.writeStamp(root, stamp);
+        check(ExtractedTree.upToDate(root, stamp), "a tree marked for this install is up to date");
+        check(!ExtractedTree.upToDate(root, "4337 1767225600000") && !ExtractedTree.upToDate(root, "4336 1767225600001")
+            && !ExtractedTree.upToDate(root, "4336 176722560000") && !ExtractedTree.upToDate(root, "4336"),
+            "another version, or another update time, is another install, a later or an earlier one alike");
+        check(!ExtractedTree.upToDate(root, null) && !ExtractedTree.upToDate(root, ""), "no stamp (the package could not be asked) is never up to date");
+        ExtractedTree.writeStamp(root, null);
+        check(!new File(root, ExtractedTree.MARKER).exists(), "and an extraction with no stamp leaves no mark");
+        Files.write(new File(root, ExtractedTree.MARKER).toPath(), new byte[1024]);
+        check(!ExtractedTree.upToDate(root, stamp), "a mark that is not one is not up to date");
+        ExtractedTree.writeStamp(root, stamp);
+        check(ExtractedTree.readManifest(root) != null && has("dis/sh.dis"), "the mark is not taken for a file of the tree's");
+
+        /* a file of the APK's goes in whole: the old one is there until the new one is */
+        put("dis/sh.dis");
+        File dst = new File(root, "dis/sh.dis");
+        Object before = Files.getAttribute(dst.toPath(), "unix:ino");
+        ExtractedTree.install(new ByteArrayInputStream("the new module".getBytes(StandardCharsets.UTF_8)), root, dst);
+        check(new String(Files.readAllBytes(dst.toPath()), StandardCharsets.UTF_8).equals("the new module")
+            && !Files.getAttribute(dst.toPath(), "unix:ino").equals(before) && !new File(root, ExtractedTree.SCRATCH).exists(),
+            "a file is put in place by a rename, not written over where it is");
+        check(Files.isReadable(dst.toPath()) && Files.getPosixFilePermissions(dst.toPath()).contains(java.nio.file.attribute.PosixFilePermission.OTHERS_READ),
+            "and is readable by all, as the tree is");
+        gone = ExtractedTree.removeStale(root, new HashSet<>(Arrays.asList("dis/sh.dis", "lib/sh/profile")));
+        check(gone.isEmpty(), "the scratch file and the mark are never stale: " + gone);
 
         System.exit(bad == 0 ? 0 : 1);
     }

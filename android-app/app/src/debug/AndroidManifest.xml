@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-build manifest overlay (merged on top of src/main/AndroidManifest.xml
+  for the `debug` build type ONLY; the release build is unaffected).
+
+  The headless activity (InfernodeActivity: emu on /dis/sh.dis, no login
+  screen) is exported here, so that a developer can start it from adb:
+
+      adb shell am start -n io.infernode/.InfernodeActivity
+
+  In the release build it is not exported: no other app can start it.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <activity
+            android:name=".InfernodeActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+    </application>
+
+</manifest>

@@ -127,7 +127,15 @@ echo "  bundle size: $(du -sh "$APP" | cut -f1)"
 [ "$fail" -eq 0 ] || { echo "ERROR: the archive would fail App Store validation" >&2; exit 1; }
 echo "archive checks OK: $ARCHIVE"
 
-[ "$SIGNED" -eq 1 ] || { echo "Unsigned archive only (no App Store Connect key)."; exit 0; }
+if [ "$SIGNED" -ne 1 ]; then
+	# asked to upload with no key: not a success with nothing uploaded
+	if [ "${UPLOAD:-0}" = 1 ]; then
+		echo "ERROR: UPLOAD=1 and no App Store Connect key: nothing can be uploaded" >&2
+		exit 1
+	fi
+	echo "Unsigned archive only (no App Store Connect key)."
+	exit 0
+fi
 
 # --- export: an .ipa, or straight to App Store Connect ------------------
 DEST=export

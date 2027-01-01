@@ -9,13 +9,21 @@ name: iOS (App Store / TestFlight)
 #   pull request / push  -> unsigned archive, checked as App Store
 #   to claude/ios-app-store   validation would check it; screenshots
 #
+# A tag run is of a version tag on a commit of master (the "Release gate"
+# step), and the key is given only to a tag run or a manual one, in the
+# environment "release", where the repository's owner can ask for a
+# reviewer and name the refs it takes.  A pull request or a branch push
+# has no secret at all: the key was written for those too, and handed to
+# the pull request's own copy of build-ios-appstore.sh.
+#
 # Signing is Xcode's cloud-managed signing under team TJ448C32Q3 (or the
 # team in the repository variable IOS_APPLE_TEAM, for NERV), with an
 # App Store Connect API key (Admin role) in three repository secrets:
 #   APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID,
 #   APP_STORE_CONNECT_KEY (the .p8 file's text).
-# docs/store/app-store/README.md has the one-time setup. Without them the
-# job builds and checks the archive unsigned.
+# docs/store/app-store/README.md has the one-time setup. Without them a
+# pull request's or a push's job builds and checks the archive unsigned,
+# and a run that was to upload fails, saying so.
 #
 # Store builds must come from Xcode 26 / the iOS 26 SDK or later (App
 # Store Connect, since 28 April 2026; Xcode 27 / iOS 27 SDK from April
@@ -64,13 +72,46 @@ jobs:
     name: App Store archive${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && ' + upload' || ' (unsigned check)' }}
     runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 90
+    environment: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'release' || '' }}
     permissions:
       contents: read
     env:
       ROOT: ${{ github.workspace }}
+      UPLOAD: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.upload)) && '1' || '0' }}
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}   # the gate needs a tag's history
+        persist-credentials: false   # no step pushes: the token is not left in .git/config for the tree's scripts
+
+    # A tag can be put on any commit by whoever may push one, and the tag
+    # was the whole of the authority to send a build to App Store Connect
+    # under the release's version.
+    - name: Release gate
+      run: |
+        if [ "$GITHUB_REF_TYPE" != tag ]; then
+          echo "not a tag run"
+          exit 0
+        fi
+        if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+(\.[0-9]+){0,2}'; then
+          echo "::error::the tag is not a version the App Store takes (v1, v1.2, v1.2.3): nothing is built from it"
+          exit 1
+        fi
+        git rev-parse -q --verify refs/remotes/origin/master >/dev/null ||
+          git fetch --no-tags origin '+refs/heads/master:refs/remotes/origin/master'
+        if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+          git fetch --no-tags --unshallow origin '+refs/heads/master:refs/remotes/origin/master'
+        fi
+        if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+          echo "::error::the checkout is shallow: whether the commit is on master cannot be decided"
+          exit 1
+        fi
+        if ! git merge-base --is-ancestor HEAD refs/remotes/origin/master; then
+          echo "::error::the tagged commit is not on master: nothing is released from it"
+          exit 1
+        fi
+        echo "$GITHUB_REF_NAME is $(git rev-parse --short HEAD), on master"
 
     - name: Select Xcode (26 or later)
       run: |
@@ -110,18 +151,22 @@ jobs:
 
     - name: Version
       id: ver
+      env:
+        # what a manual run's dispatcher typed: read from the environment,
+        # never pasted into the script, where a quote in it ended the string
+        IN_VERSION: ${{ inputs.version }}
       run: |
-        if [ -n "${{ inputs.version }}" ]; then V="${{ inputs.version }}"
-        elif [ "${{ github.ref_type }}" = tag ]; then V="${GITHUB_REF_NAME#v}"
+        if [ -n "$IN_VERSION" ]; then V="$IN_VERSION"
+        elif [ "$GITHUB_REF_TYPE" = tag ]; then V="${GITHUB_REF_NAME#v}"
         else
           # Follow InferNode: the newest release tag, as on the desktop builds.
           V=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/v||' \
             | grep -E '^[0-9]+(\.[0-9]+){0,2}$' | sort -V | tail -1)
           V=${V:-0.1}
         fi
-        case "$V" in
-        *[!0-9.]*|'') echo "::error::App Store versions are up to three numbers (got '$V')"; exit 1;;
-        esac
+        if ! printf '%s\n' "$V" | grep -Eqx '[0-9]+(\.[0-9]+){0,2}'; then
+          echo "::error::App Store versions are up to three numbers"; exit 1
+        fi
         # Timestamp build numbers, as the app record's earlier uploads used:
         # each must be higher than the last for the same version.
         N=$(date -u +%Y%m%d%H%M)
@@ -129,8 +174,13 @@ jobs:
         echo "build=$N" >> "$GITHUB_OUTPUT"
         echo "InferNode $V ($N)"
 
+    # Only a tag run or a manual one has the key.  With no "if" the key was
+    # written for a pull request and a branch push too (their runs see the
+    # repository's secrets when the branch is the repository's own), and the
+    # next step gave it to the pull request's copy of the build script.
     - name: App Store Connect key
       id: key
+      if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
       env:
         KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
         ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -141,8 +191,17 @@ jobs:
           printf '%s\n' "$KEY" > "$RUNNER_TEMP/asc/AuthKey.p8"
           chmod 600 "$RUNNER_TEMP/asc/AuthKey.p8"
           echo "have=1" >> "$GITHUB_OUTPUT"
+          # for the archive step, which names no secret itself: it runs on
+          # pull requests too
+          { echo "ASC_KEY_ID=$KEY_ID"; echo "ASC_ISSUER_ID=$ISSUER"; } >> "$GITHUB_ENV"
         else
           echo "have=0" >> "$GITHUB_OUTPUT"
+          # a release tag with no key was a green run named "+ upload"
+          # that had uploaded nothing
+          if [ "$UPLOAD" = 1 ]; then
+            echo "::error::this run is to upload, and there is no App Store Connect key in the secrets"
+            exit 1
+          fi
           echo "::notice::No App Store Connect key in secrets: building an unsigned archive only."
         fi
 
@@ -151,11 +210,19 @@ jobs:
         MARKETING_VERSION: ${{ steps.ver.outputs.version }}
         BUILD_NUMBER: ${{ steps.ver.outputs.build }}
         APPLE_TEAM: ${{ vars.IOS_APPLE_TEAM }}
-        ASC_KEY_ID: ${{ steps.key.outputs.have == '1' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
-        ASC_ISSUER_ID: ${{ steps.key.outputs.have == '1' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
         ASC_KEY_PATH: ${{ runner.temp }}/asc/AuthKey.p8
-        UPLOAD: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.upload)) && '1' || '0' }}
-      run: ./build-ios-appstore.sh 2>&1 | tee /tmp/appstore.log | grep -vE '^(CompileC|Ld|CpResource|ProcessInfoPlistFile|CodeSign|    cd |    export |    /Applications)' ; exit ${PIPESTATUS[0]}
+      run: |
+        # The key's id and issuer are on xcodebuild's command line, which
+        # it prints; the log is kept as an artifact, which masking does not
+        # reach.  They are taken out before the log is written.
+        mask=cat
+        if [ -n "$ASC_KEY_ID$ASC_ISSUER_ID" ]; then
+          case "$ASC_KEY_ID$ASC_ISSUER_ID" in
+          *[!0-9A-Za-z-]*) echo "::error::the App Store Connect key's id or issuer is not an id"; exit 1;;
+          esac
+          mask="sed -l -e s/$ASC_KEY_ID/KEY-ID/g -e s/$ASC_ISSUER_ID/ISSUER-ID/g"
+        fi
+        ./build-ios-appstore.sh 2>&1 | $mask | tee /tmp/appstore.log | grep -vE '^(CompileC|Ld|CpResource|ProcessInfoPlistFile|CodeSign|    cd |    export |    /Applications)' ; exit ${PIPESTATUS[0]}
       shell: bash
 
     - name: Remove the key
@@ -174,25 +241,36 @@ jobs:
       if: always()
       with:
         name: ios-appstore-${{ steps.ver.outputs.version }}-${{ steps.ver.outputs.build }}
-        path: |
-          /tmp/keep/
-          build/ios/export/
+        path: /tmp/keep/
+        if-no-files-found: ignore
+
+    # The signed .ipa is kept only where it is the run's product: a manual
+    # run with "upload" off.
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: github.event_name == 'workflow_dispatch' && !inputs.upload
+      with:
+        name: ios-appstore-ipa-${{ steps.ver.outputs.version }}-${{ steps.ver.outputs.build }}
+        path: build/ios/export/
         if-no-files-found: ignore
 
   screenshots:
     # App Store screenshots: a 6.9-inch iPhone (1320x2868) and a 13-inch
     # iPad (2064x2752), the two sizes the store asks of a universal app.
-    # They are pushed to the ios-store-screenshots branch.
+    # They are pushed to the ios-store-screenshots branch by the job after
+    # this one.  This job runs the pushed branch's scripts, so it has no
+    # right to write: it had contents: write, with the token in .git/config.
     name: App Store screenshots
     if: github.event_name == 'push' && github.ref_type == 'branch'
     runs-on: macos-15
     timeout-minutes: 75
     permissions:
-      contents: write
+      contents: read
     env:
       ROOT: ${{ github.workspace }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Select Xcode (26 or later)
       run: |
@@ -227,7 +305,7 @@ jobs:
         shoot() {	# $1 = name pattern, $2 = file prefix
           xcrun simctl shutdown all || true
           UDID=$(xcrun simctl list devices available | grep -E "^ +$1 \(" | tail -1 | grep -oE '[0-9A-F-]{36}')
-          test -n "$UDID" || { echo "::warning::no simulator matching $1"; return 0; }
+          test -n "$UDID" || { echo "::error::no simulator matching $1"; exit 1; }
           xcrun simctl list devices available | grep "$UDID"
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID"
           xcrun simctl status_bar booted override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
@@ -255,16 +333,43 @@ jobs:
         for f in shots/*.png; do sips -s format jpeg -s formatOptions 95 "$f" --out "${f%.png}.jpg" >/dev/null && rm "$f"; done
         for f in shots/*.jpg; do sips -g pixelWidth -g pixelHeight -g hasAlpha "$f" | tail -3 | tr '\n' ' '; echo " $f"; done | tee shots/sizes.txt
 
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ios-store-screenshots
+        path: shots/
+        retention-days: 3
+
+  screenshots-push:
+    # Runs no script of the tree: it takes the pictures the job above made
+    # and pushes them as the one commit of ios-store-screenshots.
+    name: Push App Store screenshots
+    needs: screenshots
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ios-store-screenshots
+        path: shots
+
     - name: Push to ios-store-screenshots
+      env:
+        GH_TOKEN: ${{ github.token }}
       run: |
+        # The branch is replaced: not by a set with a picture missing (a
+        # simulator that was not there was a warning, and the last good set
+        # was then pushed over).
+        for f in iphone69-1-first-launch iphone69-2-desktop ipad13-1-first-launch ipad13-2-desktop; do
+          test -s "shots/$f.jpg" || { echo "::error::no shots/$f.jpg: the branch is left as it was"; exit 1; }
+        done
+        mkdir out
+        cp -R shots/. out/
+        cd out
+        git init -q -b ios-store-screenshots .
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        SRC=$(git rev-parse --short HEAD)
-        mkdir -p /tmp/out && cp -R shots/. /tmp/out/
-        git checkout --orphan ios-store-screenshots
-        git rm -rf -q . > /dev/null
-        git clean -fdxq   # the build tree is untracked; keep it off the branch
-        cp -R /tmp/out/. .
         git add -A
-        git commit -q -m "App Store screenshots from $SRC (run ${{ github.run_id }})"
-        git push -f origin ios-store-screenshots
+        git commit -q -m "App Store screenshots from ${GITHUB_SHA::7} (run $GITHUB_RUN_ID)"
+        git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" ios-store-screenshots

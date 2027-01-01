@@ -62,6 +62,26 @@ A module is not replaced, and
 says why, when the new version has a variable the old has not (nothing
 would set it), a variable of another type, or exported functions of
 other types.
+.PP
+A call under way in a function the new version did not change goes on in
+the new version; one in a function it did change finishes in the old.
+What that sets of the module's variables would be lost, so while it may still
+set one the module is not replaced:
+.I relink
+tries again for a second, and then says that the program needs a restart.
+.PP
+The compiler numbers the functions a module calls of each other module it loads,
+and the new version's numbers may be others.
+A module loaded into a variable is then linked again by the new ones.
+If it is held anywhere else, in an array, a list, an adt, a channel, a call's local
+variable or another module's data, or a call that will finish in the
+old version could still put it there, the new version is refused.
+One given to the module by its caller, as
+.IR styxservers (2)
+is given its
+.IR styx ,
+is called by the whole of its type and is no obstacle.
+.PP
 A variable only the old version has is dropped.
 Constants and the text of strings are the new version's.
 .PP
@@ -81,16 +101,11 @@ it prints each request and opens nothing.
 .IR dis (6),
 .IR dist (8)
 .SH BUGS
-A call that is waiting inside a function the new version changed
-finishes in the old version, and what it sets from then on is the old
-version's: one in the middle of a changed
-.B init
-leaves the new with only what had been set by then.
-.PP
-A module that the replaced one has loaded and keeps in an array, a list
-or an adt, not in a variable of its own, still calls by the old version's
-list of what it imports. If the new version's list is not the same, a call
-through it is an error, or is of another function.
+A program that always has a call in code the new version changed, or that
+keeps a module it loaded in more than a variable while the list of what
+is called of it changes, has to be restarted to have the new one.
+What relink cannot tell apart it refuses: a reference to another module's function
+counts as such a module kept, though a call by it would be the right one.
 .PP
 A program whose own main module changed is
 restarted to have the new one.

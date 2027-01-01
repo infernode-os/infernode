@@ -11,6 +11,7 @@ implement Relinkfuzz;
 # -v says what became of each request.
 # -x leaves things out, to find which a failure needs: w calls that wait,
 # k kills, f requests with functions left out, r what must be refused,
+# l calls that end by setting a variable or passing a handle on,
 # m the moving of calls into the new code (no functions listed at all),
 # o modules the workers load for themselves, c the workers, and a the
 # replacing itself (what is then wrong is not relink's).
@@ -22,7 +23,13 @@ implement Relinkfuzz;
 #     each function with that version's tag;
 #   - a function that was under way ends as it began: the code it goes on
 #     in, old or new, is the code it was in ("bad: f3 began as ...");
-#   - what the module's variables held they hold after;
+#   - what the module's variables held they hold after, and what a call
+#     left to finish in the old version set is not lost: an init under
+#     way is all done;
+#   - a handle of a module these load is called by the right list: where
+#     the new version's list is another (by the files), and one is held in
+#     more than a variable, the new is refused and that is why; where the
+#     lists are the same it is never refused for that;
 #   - a version that must be refused is, with the reason, as is a list
 #     that is none, and then everything is as it was;
 #   - at the end the system answers.
@@ -40,6 +47,9 @@ include "sys.m";
 include "draw.m";
 
 include "sh.m";
+
+include "dis.m";
+	dism: Dis;
 
 include "relinkfuzz.m";
 
@@ -61,8 +71,10 @@ secs := 20;
 nworkers := 4;
 lowmem := 0;
 verbose := 0;
-asking := 0;	# a request is being made
-left := 0;	# requests that left calls in the old
+nested := 0;	# handles are held in an array, a list and an adt throughout
+nheld := 0;	# refused for one
+nlate := 0;	# given up, as calls in changed functions never left off
+lists: array of string;	# what each version calls of what it loads
 out := "";	# -x
 dir, cur, dep: string;
 vers: array of ref Ver;
@@ -252,7 +264,7 @@ ask(r: string): string
 		if(sys->write(ctl, b, len b) == len b)
 			return nil;
 		e = sys->sprint("%r");
-		if(e != "busy")
+		if(len e < 4 || e[:4] != "busy")
 			return e;
 		nbusy++;
 		sys->sleep(rnd(3));
@@ -300,15 +312,28 @@ in(s: string, l: list of string): int
 	return 0;
 }
 
-#
-# A call that is in a function the new version changed finishes in the
-# old one, and what it goes on to set is the old data's (relink(1)): one
-# loaded with a request in the middle of its init may have half of it.
-# It is let go, and only then.
-#
+HELD: con "is held elsewhere";
+
+# what a version calls of each module it loads, from its file
+calledby(f: string): string
+{
+	(m, e) := dism->loadobj(f);
+	if(m == nil){
+		fail(f + ": " + e);
+		return nil;
+	}
+	s := "";
+	for(i := 0; i < len m.imports; i++){
+		for(j := 0; j < len m.imports[i]; j++)
+			s += m.imports[i][j].name + " ";
+		s += ";";
+	}
+	return s;
+}
+
+# one of its own; a replacement in the middle of its init loses nothing
 fresh(): Relinkfz
 {
-	g := left;
 	m := load Relinkfz cur;	# may be between the old file and the new
 	if(m == nil)
 		return nil;
@@ -317,10 +342,6 @@ fresh(): Relinkfz
 			fail("init: " + e);
 		return nil;
 	}
-	while(asking)
-		sys->sleep(1);
-	if(left != g)
-		return nil;
 	return m;
 }
 
@@ -438,6 +459,51 @@ startwait(m: Relinkfz, all: chan of int): int
 	return 1;
 }
 
+#
+# Calls that end by setting a variable, or by leaving a handle for the
+# next call to use, let go a while after: before, during or after a
+# replacement.  Nothing they do may be lost, or done by another list.
+#
+nlast := 0;
+
+later(m: Relinkfz, k: int, c, d: chan of int)
+{
+	{
+		if(k == 0)
+			m->stash(c);
+		else
+			m->late(k, c);
+	} exception e {
+	"*" =>
+		if(!excused(e))
+			fail("a last call: " + e);
+	}
+	d <-= 1;
+}
+
+release(c: chan of int, ms: int)
+{
+	sys->sleep(ms);
+	c <-= 1;
+}
+
+startlast(m: Relinkfz, d: chan of int): int
+{
+	n := 1 + rnd(3);
+	c := chan[3] of int;
+	sum := 0;
+	for(i := 0; i < n; i++){
+		k := rnd(100);
+		if(i == 0 && rnd(2))
+			k = 0;
+		spawn later(m, k, c, d);
+		spawn release(c, rnd(40));
+		sum += k;
+	}
+	nlast += n;
+	return sum;
+}
+
 state(m: Relinkfz): string
 {
 	return m->state();
@@ -548,6 +614,8 @@ run()
 	nref := 0;
 	t0 := sys->millisec();
 	last := t0;
+	d := chan of int;
+	sum := 0;
 	while(sys->millisec()-t0 < secs*1000 && fails < 40){
 		if(sys->millisec()-last > 1000){
 			last = sys->millisec();
@@ -565,6 +633,18 @@ run()
 				m->step(k);
 			if(rnd(2))
 				m2->step(k*3);
+			while(nlast > 0){
+				<-d;
+				nlast--;
+			}
+			if((l := m->lated()) != sum){
+				fail(sys->sprint("v%d (after %d): calls set %d, and it is %d", v, nrel, sum, l));
+				sum = l;
+			}
+			if((h := m->fetch()) != "6001" && h != "none")
+				fail(sys->sprint("v%d (after %d): a handle passed on answers %s, not 6001", v, nrel, h));
+			if(!has(out, "l") && rnd(2))
+				sum += startlast(m, d);
 			s := state(m);
 			s2 := state(m2);
 			nw := rnd(nv);
@@ -613,14 +693,12 @@ run()
 			}
 			if(rnd(4) == 0)
 				sys->sleep(rnd(10));
-			asking = 1;
 			e := ask(r);
-			if(e == nil && !has(said(), "in the old 0;"))
-				left++;
-			asking = 0;
 			if(verbose)
 				sys->print("%d: v%d to v%d: %s %s", k, v, nw, e, said());
 			if(e == nil && !refuse){
+				if(nested && lists[v] != lists[nw])
+					fail(sys->sprint("v%d to v%d taken, with a handle held by the old list", v, nw));
 				if(!has(said(), "replaced ") || has(said(), "replaced 0,"))
 					fail(sys->sprint("v%d to v%d: %s", v, nw, said()));
 				v = nw;
@@ -632,7 +710,11 @@ run()
 					nref++;
 					if(what != "" && !has(e, what) && !excused(e))
 						fail(sys->sprint("v%d to v%d: %q, not said: %s", v, nw, what, e));
-				}else if(!excused(e))
+				}else if(has(e, HELD) && lists[v] != lists[nw])
+					nheld++;
+				else if(has(e, "may still pass on") && lists[v] != lists[nw])
+					nlate++;
+				else if(!excused(e))
 					fail(sys->sprint("v%d to v%d refused: %s", v, nw, e));
 				install(v);
 			}
@@ -660,7 +742,7 @@ run()
 				if(state(m) != s)
 					fail("state after a variable was dropped");
 				check(m->work(0, 1, nil), nv+3, "after a variable was dropped");
-			}else if(!excused(e))
+			}else if(!(has(e, HELD) && lists[v] != lists[nv+3]) && !(has(e, "may still pass on") && lists[v] != lists[nv+3]) && !excused(e))
 				fail("a version without a variable refused: " + e);
 		} exception x {
 		"*" =>
@@ -678,8 +760,8 @@ run()
 		fail(sys->sprint("%d did not end", n));
 		n = 1;
 	}
-	sys->print("relinkfuzz: %d replaced, %d refused, %d busy, %d calls, %d waits, %d killed, %d for want of memory, %d failures\n",
-		nrel, nref, nbusy, calls, waits, kills, nomem, fails);
+	sys->print("relinkfuzz: %d replaced, %d refused, %d for a handle, %d given up, %d busy, %d calls, %d waits, %d killed, %d for want of memory, %d failures\n",
+		nrel, nref, nheld, nlate, nbusy, calls, waits, kills, nomem, fails);
 	if(nrel == 0 && !has(out, "a"))
 		fail("nothing was replaced");
 }
@@ -724,12 +806,17 @@ init(nil: ref Draw->Context, args: list of string)
 	if(has(out, "c"))
 		nworkers = 0;
 	rs = big seed * big 7919 + big 1;
+	i: int;
 	for(l := lines(readfile(dir + "/plan")); l != nil; l = tl l){
 		(nil, f) := sys->tokenize(hd l, " ");
+		if(hd f == "n"){
+			nested = 1;
+			continue;
+		}
 		x := ref Ver(hd f, nil, tl tl f);
 		if(x.kind == "r"){
 			x.why = hd x.ans;
-			for(i := 0; i < len x.why; i++)
+			for(i = 0; i < len x.why; i++)
 				if(x.why[i] == '_')
 					x.why[i] = ' ';
 			x.ans = tl x.ans;
@@ -745,6 +832,11 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->print("relinkfuzz: no plan in %s\n", dir);
 		raise "fail:plan";
 	}
+	dism = load Dis Dis->PATH;
+	dism->init();
+	lists = array[len vers] of string;
+	for(i = 0; i < len vers; i++)
+		lists[i] = calledby(sys->sprint("%s/v%d/mod.dis", dir, i));
 	reqs = array[len vers] of {* => array[len vers] of string};
 	ctl = sys->open("/dev/relink", Sys->ORDWR);
 	if(ctl == nil){

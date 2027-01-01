@@ -41,7 +41,7 @@
 #	-K	only these kinds of function, as exc,case (gen.py's k_ functions)
 #	-a	the sanitizers' emu (tools/sanemu build)
 #	-N	without variables that hold handles of a loaded module inside
-#		an array, a list or an adt
+#		an array, a list or an adt (two families in five do)
 #	-k	keep going after a failure
 #	-v	the driver says what became of each request and wait
 #

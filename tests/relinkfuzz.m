@@ -15,6 +15,10 @@ Relinkfz: module
 	init:	fn(dep: string): string;	# nil, or why not
 	step:	fn(k: int);	# every variable is given another value
 	state:	fn(): string;	# and shown: name=value ...
+	late:	fn(k: int, c: chan of int);	# once let go, adds k to what lated answers
+	lated:	fn(): int;
+	stash:	fn(c: chan of int);	# once let go, puts a handle where fetch will call by it
+	fetch:	fn(): string;	# 6001, or none
 	work:	fn(i, x: int, w: ref Rfwait): string;	# functions i on: name=tag ...; or bad ...
 };
 

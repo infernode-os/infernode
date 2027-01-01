@@ -17,9 +17,16 @@
 #	v N f0=... f1=...	version N, and what its functions answer
 #	r N why f0=...	a version that must be refused, and what is said (_ for a blank)
 #	d N f0=...	one without a variable the others have: no way back
+#	n	these hold handles in an array, a list and an adt (NEST)
 #
 # The variables are of each type there is, given values by step and shown
 # by state: a replacement must leave what state shows as it was.
+#
+# The compiler writes into a module a list of what it calls of each module
+# it loads, and only that.  A version that is full calls all there is of
+# the one these load, so that two full ones have the one list; the rest
+# have lists of their own, and one of those may not follow a version
+# that holds the module it loaded anywhere but in a variable (NEST).
 #
 
 import os
@@ -149,6 +156,10 @@ Relinkfz: module
 	init:	fn(dep: string): string;
 	step:	fn(k: int);
 	state:	fn(): string;
+	late:	fn(k: int, c: chan of int);
+	lated:	fn(): int;
+	stash:	fn(c: chan of int);
+	fetch:	fn(): string;
 	work:	fn(i, x: int, w: ref Rfwait): string;
 %s};
 
@@ -186,18 +197,26 @@ class Family:
 		self.waits = [r.choice(waits or sorted(WAITS)) for i in range(NF)]
 		self.next = [r.random() < 0.8 for i in range(NF)]
 		self.base = [r.randrange(4) for i in range(NF)]
+		# what may be held: anywhere, a reference to a function, or nothing but in variables
+		hold = r.choice(["nest", "nest", "ref", "", ""]) if nest else "ref"
+		nest = self.nest = hold == "nest"
+		self.full = 0.7 if nest else 0.3
 		self.vars = [v for v in VARS if v[0] in ("vint", "vchan", "vpeek") or r.random() < 0.8]
 		if nest:
 			self.vars += NEST
+		if hold == "":
+			self.vars = [v for v in self.vars if v[0] != "vdfn"]
+			self.waits = ["recv" if w == "local" else w for w in self.waits]
 
 	def version(self, name, special=None):
 		r = self.r
 		tags = [t if r.random() < 0.5 else r.randrange(4) for t in self.base]
 		if name == "0":
 			tags = self.base
+		full = name in ("0", "1") or r.random() < self.full
 		vs = list(self.vars)
 		decls = ["%s: %s;\n" % (v[0], v[1]) for v in vs]
-		decls += ["got: int;\n", "nread: int;\n", "never: chan of int;\n", "gdep: Relinkdep;\n", "vhelp: array of ref fn(x: int): int;\n",
+		decls += ["vlate: int;\n", "vcell: ref Hold;\n", "got: int;\n", "nread: int;\n", "never: chan of int;\n", "gdep: Relinkdep;\n", "vhelp: array of ref fn(x: int): int;\n",
 			"ktab := array[] of {70, 71, 72, 73, 74};\n",
 			"zt: %s;\n" % ("string" if special == "type" else "int")]
 		if special != "drop":
@@ -227,8 +246,16 @@ class Family:
 			s += "\tif(s != a)\n\t\treturn \"bad: f%d began as \" + a + \" and went on as \" + s;\n" % i
 			s += "\treturn \"f%d=\" + a + \" \" + r;\n}\n" % i
 			fns["f%d" % i] = s
+		# what a call left in the old version does last: each has a number
+		# of its version's, so that it is another function in each
+		fns["late"] = "late(k: int, c: chan of int)\n{\n\tt := <-c * %d;\n\tvlate += k;\n\tif(t < 0)\n\t\tvlate = 0;\n}\n" % r.randrange(1, 10**6)
+		fns["lated"] = "lated(): int\n{\n\treturn vlate;\n}\n"
+		fns["stash"] = "stash(c: chan of int)\n{\n\tx := vcell;\n\tx.n = <-c * %d;\n\tx.d = gdep;\n}\n" % r.randrange(1, 10**6)
+		fns["fetch"] = "fetch(): string\n{\n\tif(vcell.d == nil)\n\t\treturn \"none\";\n\ts := string vcell.d->df(1);\n\tvcell.d = nil;\n\treturn s;\n}\n"
 		for i in range(r.randrange(6)):
 			fns["padfn%d" % i] = "padfn%d(x: int): string\n{\n\tz := string x;\n\tfor(i := 0; i < %d; i++)\n\t\tz += \"pad%d\";\n\treturn z;\n}\n" % (i, r.randrange(99), r.randrange(99))
+		if full:
+			fns["all"] = "all(x: int): int\n{\n\treturn %s;\n}\n" % " + ".join("gdep->%s(x)" % d for d in DEPF)
 		if special == "iface":
 			fns["zz"] = "zz(): int\n{\n\treturn 1;\n}\n"
 
@@ -239,14 +266,14 @@ class Family:
 		use = "\tvhelp = array[] of {help0, help1, help2};\n\tzt = %s;\n" % ('"z"' if special == "type" else "1")
 		use += "" if special == "drop" else "\tzd = 1;\n"
 		use += "\tzextra = 1;\n" if special == "new" else ""
-		fns["init"] = "init(dep: string): string\n{\n\tsys = load Sys Sys->PATH;\n\tgdep = load Relinkdep dep;\n\tif(gdep == nil)\n\t\treturn sys->sprint(\"%r\");\n\tnever = chan of int;\n" + \
+		fns["init"] = "init(dep: string): string\n{\n\tsys = load Sys Sys->PATH;\n\tgdep = load Relinkdep dep;\n\tif(gdep == nil)\n\t\treturn sys->sprint(\"%r\");\n\tnever = chan of int;\n\tvlate = 0;\n\tvcell = ref Hold(0, nil);\n" + \
 			"".join("\t%s\n" % v[2] for v in vs) + use + "\treturn nil;\n}\n"
-		fns["step"] = "step(k: int)\n{\n" + "".join("\t%s\n" % v[3] for v in vs) + "\tif(vpeek == -1)\n\t\tgot = nread;\n}\n"
+		fns["step"] = "step(k: int)\n{\n" + "".join("\t%s\n" % v[3] for v in vs) + "\tif(vpeek == -1)\n\t\tgot = nread%s;\n}\n" % (" + all(1)" if full else "")
 		fns["state"] = "state(): string\n{\n\ts := \"\";\n" + "".join("\ts += \" %s=\" + %s;\n" % (v[0], v[4]) for v in vs) + "\treturn s;\n}\n"
 		fns["work"] = "work(i, x: int, w: ref Rfwait): string\n{\n\tcase i {\n" + "".join("\t%d =>\n\t\treturn f%d(x, w);\n" % (i, i) for i in range(NF)) + "\t}\n\treturn \"bad call\";\n}\n"
 
 		# what the version says the module it loads has: all it calls, and of the rest some
-		used |= {"da", "db", "dc", "df"}
+		used |= set(DEPF) if full else {"da", "db", "dc", "df"}
 		dep = "\tblock:\tfn(c: chan of int): int;\n\tcall:\tfn(f: ref fn(w: ref Rfwait): int, w: ref Rfwait): int;\n"
 		drop = r.random() < 0.5
 		for d in DEPF:
@@ -261,7 +288,7 @@ class Family:
 
 def write(seed, d, nv=5, nest=True, waits=None, kinds=None):
 	f = Family(seed, nest, waits, kinds and [globals()["k_" + k] for k in kinds])
-	plan = []
+	plan = ["n"] if f.nest else []
 	for i in range(nv):
 		src, ans = f.version(str(i))
 		plan.append("v %d %s" % (i, " ".join(ans)))

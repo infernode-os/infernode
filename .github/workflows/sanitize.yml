@@ -111,7 +111,7 @@ jobs:
       if: success() || failure()
       run: |
         # seeds of its own each night: the date's
-        python3 tools/relinkfuzz/relinkfuzz -a -n 10 -s "$(date +%Y%m%d)00" -j 2 -t 20 -N -k
+        python3 tools/relinkfuzz/relinkfuzz -a -n 10 -s "$(date +%Y%m%d)00" -j 2 -t 20 -k
 
     - name: Keep the reports
       if: always()

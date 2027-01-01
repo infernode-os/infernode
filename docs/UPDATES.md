@@ -166,7 +166,12 @@ What an installed release reaches:
     machine asks for have signed, each named by its SHA-384.
   - *What stays in the old code*: a call in progress in a function that
     changed, until it returns; a module with a variable that is new or of
-    another type; a second emulator's programs. `dist status` names them.
+    another type; one with a call in changed code that may still set a
+    variable and does not end within a second, as a server's own main loop
+    (what it set would be lost); one that keeps a module it loaded in more
+    than a variable while the list of what it calls of it changes (a call
+    would be of another function); a second emulator's programs. Each is
+    said to need a restart. `dist status` names them.
   - *What it is not*: a cure for a machine already broken into. The data is
     carried over, whoever wrote it.
   - `distwatch_test.sh` H is the claim, tested: a video stream, every frame

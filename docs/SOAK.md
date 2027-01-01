@@ -123,6 +123,7 @@ The aim is to test the hardware, not wear it out. The rules:
 - **The card is the boot device**: it gets reads and one small file an hour, and no file system load.
 - **The file-system loads take 2 GB at the start of the `--scratch fs=` partition** as two partitions made with `nvmepart` in `#S/sdctl` for the run; the disk's own partition table is not written. Each run reams them. On the Pi 5 that is `fs=nvme0p3`.
 - **The file servers must not look like a leak.** gefs runs with a 4 MB cache (`-m 4`; its default 64 MB would fill for hours), filled at setup before the heap's baseline, and keeps its automatic snapshots 5 a minute and 2 an hour (`retain main 5@m 2@h`) so their number is steady within two hours. kfs's buffers are made at its start. The video servers run the whole soak, so the frame ring is in the baseline.
+- **gefs alone, worked hard, is another soak:** `tests/soak/gefs_soak.py`, in the host's emulator. What has been run of it, and of this one on gefs, is in [GEFS-TESTING.md](GEFS-TESTING.md).
 
 `--profile gentle|normal|stress` sets every area. `--stress storage,net,cpu,vm,fuzz` raises single areas to stress. Both are recorded in the header, summary and ledger.
 

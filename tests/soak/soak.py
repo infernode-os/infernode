@@ -1411,7 +1411,11 @@ class Run:
         for f in fails:
             body = self.sh('cat %s' % f, 'rm %s' % f)
             name = f.split('/')[3]
-            self.fail(name, body.strip()[-2000:])
+            # its first lines say what failed (bad), its last how it ended
+            body = body.strip()
+            if len(body) > 4000:
+                body = body[:1000] + '\n...\n' + body[-3000:]
+            self.fail(name, body)
         return pools, size.group(1) if size else None, running, ticks
 
     def memtags(self, tag):

@@ -228,6 +228,8 @@ cat tests/runner.b
 
 ## What Is NOT Automated
 
+gefs has a record of its own, of what has been run, on which commit, and what is still to do: [GEFS-TESTING.md](GEFS-TESTING.md).
+
 The following require manual verification or a running full Lucia session:
 
 1. **End-to-end LLM agent turns** — full veltro session: prompt → tool calls → response.

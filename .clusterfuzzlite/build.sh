@@ -63,3 +63,15 @@ printf '\x0f\x00\x00\x00\x75\x02\x00\x04\x00\x00\x00ABCD' \
     > "$OUT/fuzz_9p_messages_seed_corpus/rread.bin"
 printf '\x05\x00\x00\x00\x6d\x00\x00' \
     > "$OUT/fuzz_9p_messages_seed_corpus/short-header.bin"
+
+# The runner takes a target's seeds only from <target>_seed_corpus.zip (a
+# directory of that name is passed over, saying nothing), and libFuzzer makes
+# no input past 4096 bytes unless its corpus has one or it is told: a module
+# is often longer.
+for t in fuzz_dis_parser fuzz_dis_link fuzz_9p_messages; do
+    (cd "$OUT/${t}_seed_corpus" && zip -q -r "$OUT/${t}_seed_corpus.zip" .)
+    rm -r "$OUT/${t}_seed_corpus"
+done
+for t in fuzz_dis_parser fuzz_dis_link; do
+    printf '[libfuzzer]\nmax_len = 65536\n' > "$OUT/$t.options"
+done

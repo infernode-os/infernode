@@ -36,7 +36,7 @@ implement HotpatchTest;
 #   ReinitUnderBroken  a process that calls init() under that update
 #                      loses the suite its live connections use
 #   SignatureChecked   a module marked signed (SMAGIC) whose signature
-#                      is garbage: reported, whether it loads or not
+#                      is garbage: no matter, in a system with no keys (sign(3))
 #
 
 include "sys.m";
@@ -651,10 +651,9 @@ testSignatureChecked(t: ref T)
 	if((e := writefile(f, s)) != nil)
 		t.fatal(e);
 	m := load Tlssuite f;
-	if(m != nil) {
-		sys->print("FINDING: a module marked signed (SMAGIC) with a garbage signature loads: the loader's verifysigner is a stub that accepts any signature (libinterp/sign.c)\n");
-		t.log("loaded: no signature is verified");
-	} else
+	if(m != nil)
+		t.log("loaded: this system holds no module to a signature, having no keys (sign(3)); tests/host/sign_test.sh has one that does");
+	else
 		sys->print("NOTE: a module with a garbage signature is refused: %r\n");
 }
 

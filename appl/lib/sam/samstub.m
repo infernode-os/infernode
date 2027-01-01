@@ -1,6 +1,6 @@
 Samstub: module
 {
-	PATH:		con "/dis/wm/samstub.dis";
+	PATH:		con "/dis/lib/sam/samstub.dis";
 
 	VERSION:	con 0;
 	UTFmax:		con 3;

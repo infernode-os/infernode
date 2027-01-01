@@ -39,6 +39,7 @@ Rfcomm: module
 		msc:	int;		# our MSC command answered
 		peermsc: int;		# the peer's MSC command received
 		txq:	array of byte;	# waiting for credits
+		closing: int;		# a disconnect waits for txq to go: DISC when it has
 	};
 
 	Ev: adt {

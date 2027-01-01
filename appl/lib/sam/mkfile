@@ -1,0 +1,29 @@
+<../../../mkconfig
+
+# wm/sam's own modules: the window, the protocol, the engine and its
+# regular expressions.  The program is appl/wm/sam.b.
+TARG=\
+	samtk.dis\
+	samstub.dis\
+	samengine.dis\
+	samrx.dis\
+
+MODULES=\
+	samterm.m\
+	samtk.m\
+	samstub.m\
+	samengine.m\
+	samrx.m\
+
+SYSMODULES=\
+	draw.m\
+	lucitheme.m\
+	sh.m\
+	sys.m\
+	tk.m\
+	tkclient.m\
+	wmlib.m\
+
+DISBIN=$ROOT/dis/lib/sam
+
+<$ROOT/mkfiles/mkdis

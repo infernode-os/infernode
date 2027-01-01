@@ -25,6 +25,7 @@ Btmock: module
 
 	Echopsm:	con 16r1001;	# the L2CAP service every mock offers: it echoes
 	Echochan:	con 1;		# and the RFCOMM channel it echoes on, which its SDP record names
+	Sinkchan:	con 2;		# an RFCOMM channel that takes what it is sent and counts it
 	# an LE device's GATT table: a mouse with a HID service in boot
 	# protocol, whose boot report is at this handle and its CCCD next
 	Hidreport:	con 16r14;
@@ -110,6 +111,7 @@ Btmock: module
 		encrypted: int;
 		penc:	int;			# an Encryption Change to emit on the tick: 0 none, else the status + 1
 		notifyq: list of array of byte;	# boot reports to notify, once subscribed
+		sunk:	int;			# bytes taken on Sinkchan since its DLC opened
 	};
 
 	Attr: adt {

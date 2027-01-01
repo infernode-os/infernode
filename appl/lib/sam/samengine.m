@@ -5,7 +5,7 @@
 
 Samengine: module
 {
-	PATH:	con "/dis/wm/samengine.dis";
+	PATH:	con "/dis/lib/sam/samengine.dis";
 
 	# run the engine loop, reading T* / writing H* messages on `io`.
 	run:	fn(io: ref Sys->FD, args: list of string);

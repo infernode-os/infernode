@@ -7,8 +7,6 @@
 # with no arguments, so a new one is covered from the day it is built.
 wmprog_how() {
 	case $1 in
-	samengine|samrx|samstub|samtk)
-		echo "- a module of wm/sam's, not a program" ;;
 	logon)	echo "- the boot screen: it draws on the display itself, before any window manager" ;;
 	presrender)
 		echo "- Lucifer's presentation renderer: it follows /mnt/ui" ;;

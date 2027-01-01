@@ -5250,6 +5250,16 @@ if NETSEC="$(python3 "$ROOT/tests/host/qemu_net_security.py" "$QEMU" "$BUILD/$PL
     else
         fail "virt: TCP window-scale directions are reversed -- $NETSEC"
     fi
+    if grep -q '^TCP-FIRST-LOST-PASS$' <<<"$NETSEC"; then
+        pass "virt: a TCP call whose first segment was lost is not reset (#1238)"
+    else
+        fail "virt: a TCP call whose first segment was lost -- $NETSEC"
+    fi
+    if grep -q '^TCP-CLOSED-WINDOW-PASS$' <<<"$NETSEC"; then
+        pass "virt: TCP sends nothing into a closed window, whatever the caller's first number"
+    else
+        fail "virt: TCP and a closed window -- $NETSEC"
+    fi
     if grep -q '^TCP-RESEQ-LIMIT-PASS$' <<<"$NETSEC"; then
         pass "virt: descending one-byte TCP segments hit the packet-count limit"
     else
@@ -5364,6 +5374,13 @@ try:
     typed("echo written-through-virtio > /n/dos/virt.txt; cat /n/dos/virt.txt", 2.5)
     typed("cat /net/ether0/addr; echo")
     typed("cat /net/ether0/ifstats")
+    # a connection to the machine's own address, over each IP (#736).  The
+    # address is added though virtio-net refuses its multicast groups.
+    typed("listen -A 'tcp!*!17031' {echo self-answered} &")
+    typed("dial -A tcp!10.0.2.15!17031 {cat > /dev/cons}; echo SELF4-END", 4)
+    typed("echo add 2001:db8::5 /64 > /net/ipifc/1/ctl")
+    typed("dial -A tcp!2001:db8::5!17031 {cat > /dev/cons}; echo SELF6-END", 4)
+    typed("cat /net/arp")
     typed("iplocktest", 6)
     typed("niltest", 2)
     # libsec against OpenSSL's and NIST's answers on a cortex-a53, which
@@ -5438,6 +5455,18 @@ vcheck "os/ip + keyring: an authenticated 9P mount works on the kernel (#725)" "
 # after an ICMPv6 unreachable reply (#721; see the bcm2837 check for the story)
 vcheck "os/ip: the interface lock is balanced after an unanswerable IPv6 datagram (#721)" "iplocktest: PASS: "
 vcheck "os/ip: an address is changed while routes are looked up, and both go on" "iplocktest: PASS-ROUTES"
+n=$(grep -ac '^self-answered' <<<"$OUT")
+if [[ "$n" -eq 2 ]]; then
+    pass "virt: os/ip: a connection to the machine's own address is made, IPv4 and IPv6 (#736)"
+else
+    fail "virt: os/ip: a connection to the machine's own address -- $n of 2 answered"
+fi
+# a line of /net/arp is of one length: short, its end was the kernel's stack
+if grep -aqE '^ether +OK +10\.0\.2\.2 {33}[0-9a-f]{12} {20}.?$' <<<"$OUT"; then
+    pass "virt: os/ip: /net/arp's lines are whole, with nothing of the kernel's stack"
+else
+    fail "virt: os/ip: /net/arp -- $(grep -a '^ether  *OK' <<<"$OUT" | head -2 | cat -v)"
+fi
 # os/init/niltest.b: a nil dereference in JIT code is the program's
 # exception (the bcm2837 check tells the story)
 vcheck "a nil dereference in JIT code is the program's exception, not a panic" "niltest: STILL RUNNING"

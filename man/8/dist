@@ -443,6 +443,33 @@ Each attach of a device is an instance of its own, and a bind is over a
 directory of one instance;
 by a path of the name space the running copy has the core's few pieces
 where the release has more.
+.SS Strict mode
+If every module of a release is signed
+.RI ( dissign (8))
+by one of its release keys,
+.I distboot start
+gives
+.IR sign (3)
+those keys as the copy is started, and lets no other be added while the system runs.
+From then on a module that none of them signed is not loaded, whoever made it: one compiled on
+the machine is refused too.
+.I Install
+then refuses a release with any such module, before it changes anything.
+.PP
+.B "dist strict off"
+turns this off from the next start, and
+.B "dist strict on"
+on again; Settings has a switch for it, under Updates, which asks for the owner's password.
+With it off,
+.I distboot
+says so at each start.
+.B Status
+has a line
+.B strict
+with what is so now, what will be at the next start, and
+.B unsigned
+if the release that runs has modules with no signature.
+The application's own tree is not signed: strict mode begins with the first signed release.
 .SH EXAMPLES
 Ask for updates, from the next login on:
 .IP
@@ -491,6 +518,12 @@ been seen
 .B /usr/inferno/dist/paused
 no release is installed while it is there
 .TP
+.B /usr/inferno/dist/a/signers
+the public keys that the modules of the copy are signed with
+.TP
+.B /usr/inferno/dist/unsigned
+strict mode is off while it is there
+.TP
 .B /lib/dist/parts
 what a release has
 .TP
@@ -509,11 +542,13 @@ a copy to run
 .SH SEE ALSO
 .IR auditfs (4),
 .IR auditverify (8),
+.IR dissign (8),
 .IR fs (1),
 .IR listen (1),
 .IR mv (1),
 .IR relink (1),
 .IR sha1sum (1),
+.IR sign (3),
 .IR vacfs (4),
 .IR ventisrv (8),
 .IR legacy (2),
@@ -530,6 +565,12 @@ held to nothing but the date the application was built.
 A list says that a copy is whole, not who made it: someone who can write
 .I dir
 can write both.
+.br
+Strict mode protects a system that runs.
+Someone who can write
+.I dir
+or the application's files while it does not can change what it starts from, the keys among it;
+only a machine that verifies its own start can refuse that.
 .br
 The login profile and
 .I distboot start

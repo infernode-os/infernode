@@ -29,7 +29,7 @@ the system tree and never touches `/usr`.
 | Inferno `install/applylog` | The same design | The same | Its manual promises an MD5 per file; none is written or checked (`appl/cmd/install/logs.b`). `copyin` truncates and overwrites in place, and a short copy only warns (`applylog.b`) |
 | 9front `sysupdate` | `git/pull` over TLS, then a rebuild by hand | Refusing to pull over local work | Trust is the TLS host; commits unsigned; the rebuild is manual |
 | Venti and Fossil | A write-once store whose address is a block's hash | **The store** (section 2) | SHA-1; and the client never checked what it was given (fixed: sections 7 and 11) |
-| Inferno signed modules (dis(6) `SMAGIC`, sign(3)) | A per-module signature; a device holding trusted keys restricts `load` | A key given to the machine decides what runs | The device is not in this tree, and `libinterp/sign.c`'s stubs accept any signature. Per-module signing carries no version, so it cannot refuse an old release |
+| Inferno signed modules (dis(6) `SMAGIC`, sign(3)) | A per-module signature; a device holding trusted keys restricts `load` | A key given to the machine decides what runs | Per-module signing carries no version, so it cannot refuse an old release: the log does that. **Used**, section 6c |
 | "Security in Plan 9" (Cox, Grosse, Pike, Presotto, Quinlan) | The auth server holds every key and runs little else; factotum never lets a secret leave; secstore holds bootstrap secrets apart | **What only stores is trusted with availability alone** (section 4) | DES; replaced by CNSA 2.0 throughout |
 | Inferno's signer and countersigner (signer(8)) | An operator countersigns after checking a digest by another channel | **More than one key may be required** (section 5) | No expiry; MD5 |
 | The Update Framework (from memory) | Separate keys for "these files" and "this is the newest release, as of now"; keys rotated by continuity | Those two ideas | Its JSON metadata: kept as text here |
@@ -387,7 +387,7 @@ certificate the servers know it by, and the public keys it is to trust.
 - **Every file is checked at every boot** against the copy's list of
   SHA-384 hashes, and a file the list does not have refuses the copy too.
   2,100 files add under a second on a PC. The list says a copy is whole; it
-  is not signed (section 10).
+  is not signed; the modules are (section 6c).
 - **Two copies.** As a boot ends, the release it ran is put in the other
   copy; an install then changes the running one alone. Where files cannot be
   replaced under their users (section 3) a release goes in the copy that is
@@ -495,6 +495,39 @@ fresh install, file by file.
 - **A part that a later release has not** is left in the copy until the next start,
   which does not put it in place: programs may have it over their own.
 
+## 6c. Signed modules
+
+A release's list says what was installed. It does not say what may be loaded:
+a program could be put on a running machine beside the release, or a module
+altered after the boot had checked it. So each module of a release is signed
+too, and the system loads no other.
+
+- **What signs.** Inferno's own sign(3) and dis(6) format, with SHA-384 and
+  ML-DSA-87. `auth/dissign` signs with the key in factotum that signs the log.
+- **One key for the modules, all of them for the release.** The key that
+  publishes signs each module; the others compare the release with what they
+  built, without the signatures, and sign the release. A module carries one
+  signature, and a release still needs every key.
+- **Unchanged modules keep their signature** (`dissign -p`). ML-DSA's
+  signatures are randomised, so signing everything again would make every
+  module a new file: each machine would fetch and replace all of them at
+  each release.
+- **The keys are set once.** The first program of the system opens
+  `#Σ/signerkey`, so every process shares one set. `distboot start` writes the
+  copy's keys and locks the set, before anything of the release runs.
+- **At an install** a machine held to signatures refuses a release that has a
+  module none of its keys signed, before it changes anything.
+- **Turning it off** is for who owns the machine, and takes effect at the next
+  start: Settings asks for the password, and the security key if the account
+  has one. Each start says that it is off.
+
+What it costs: a program compiled on the machine does not run, and `js -J`
+falls back to its interpreter, since its compiler makes modules nobody signed.
+Pages are interpreted in any case. A check takes 0.10 to 0.15 ms a module on
+an Apple M-series Mac; a login loads 58.
+
+What it does not do: see section 8, its last row.
+
 ## 7. What building it found
 
 Each is fixed, with a test that fails without the fix.
@@ -550,6 +583,8 @@ last, the releases are copies of the built `/dis` archived in a real
 | An interface change | Running programs fail their link check | Loud, never silent; those programs are restarted | By hand |
 | A switch of release | What confines a program is a bind over `/dis`, and the switch uncovers it | Files are replaced, never directories; the release is put over `/dis` before anything is bound there; the core is `/dis/lib/crypt` as built, with nothing bound | **Done** (`distboot_test.sh`) |
 | A release without a piece the core names | An empty core: no TLS on the machine, updates included | Not installed, and not booted | **Done** (`distboot_test.sh`) |
+| A program on a running machine | Loads a module of its own, or alters one of the release's on the disk | Refused: no release key signed it (section 6c). **Done** (`sign_test.sh`, `dist_strict_test.sh`) |
+| Someone who can write the disk while the system is off | Changes the start-up scripts, the keys or the emulator | Not stopped: what would refuse it is on that disk. A machine that verifies its own start (secure boot) is needed |
 
 **Accepted costs:** twice what a release has on the disk (some 35 MB each), the check at
 boot, and files that venti has checked once, when installed, and the list
@@ -585,6 +620,6 @@ checks at each boot, rather than venti at each read.
 | Releases signed in an auditfs log; the watcher; any number of keys, all to agree | **Done**: `lib/sh/distwatch`, dist(8), `tests/host/distwatch_test.sh`; off until a machine is given an address and a key. Run in the hosted emulator on Linux, on the native kernel in QEMU (`dist_board.py`), and on a Raspberry Pi 5 (two releases, installs cut by a reset, a damaged copy, a release short of a file); not yet on Windows |
 | Replacing a lost or stolen key | **Done**: `lib/sh/distwatch`, `distwatch_test.sh` (K); section 5a |
 | `tls.b` reload on the watcher's event, keeping suites in use | Not done |
-| `libinterp/sign.c` refuses SMAGIC while nothing verifies | Undecided |
+| Modules signed, and only those loaded | **Done**: sign(3) (`emu/port/devsign.c`, `os/port/devsign.c`), `auth/dissign`, `lib/sh/dist`, `lib/sh/distboot`; `tests/host/sign_test.sh`, `dist_strict_test.sh`, `settings_strict_test.sh`, and `sign_board.py` for a board (QEMU). Not yet on a real board; section 6c |
 | A panel in `wm/settings` | **Done**: `appl/wm/settings.b`, `tests/host/settings_updates_test.sh` |
 | A machine enrolled from a code | **Done**: `lib/sh/enrol`, `tests/host/enrol_test.sh`; section 5b |

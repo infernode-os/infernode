@@ -4147,8 +4147,9 @@ appendb(l: list of array of byte, b: array of byte): list of array of byte
 # that credits its room back then pumped them out: the controller
 # drops a packet for a handle it no longer has and never reports it
 # completed, so each took a credit until the next link on that handle
-# went down. An idle Zero 2 W showed 7 credits of its 8 (1 Jan 2027),
-# and 6 on an earlier day.
+# went down, or for good where the next link has another handle:
+# against btmock one peer hanging up mid-write took all 8, and the next
+# connects could not send their first L2CAP request.
 aclpump()
 {
 	while(aclcredits > 0 && aclq != nil){

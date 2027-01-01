@@ -723,8 +723,8 @@ if {! ~ $"v 'links 0'} {
 # with our data still queued for it. The mock, as a controller does,
 # drops a packet for a handle it no longer has and reports nothing for
 # it: bt9p pumped a dead link's queued packets out after the
-# Disconnection Complete and lost a credit for each (an idle Zero 2 W
-# showed 7 of its 8, 1 Jan 2027). Idle, the count is the mock's 8.
+# Disconnection Complete and lost a credit for each: the code before
+# ended this with credits 0. Idle, the count is the mock's 8.
 v=`{cat $BT/status | grep '^acl '}
 if {! ~ $"v 'acl mtu 1021 credits 8'} {
 	raise 'fail:credits before the hang-up test: '^$"v

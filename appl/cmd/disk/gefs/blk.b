@@ -42,9 +42,14 @@ Arena: adt {
 	loghd:	Bptr;
 	logtl:	ref Blk;	# end of the log, open for writing
 	# the tail as it is on disk, for rewriting it safely (tailstage)
-	dsz:	int;		# its logsz there, or -1 if it has no copy there
+	dsz:	int;		# its logsz there, or -1 if no commit has it
 	dlogp:	Bptr;		# and its chain
 	staged:	int;		# the new contents are there, under the old header
+	# the last commit's tail, when it has filled since (holdtail)
+	held:	ref Blk;
+	heldsz:	int;		# its logsz on the disk
+	heldlogp:	Bptr;
+	heldstaged:	int;
 };
 
 Pend: adt {
@@ -448,12 +453,15 @@ logappend(a: ref Arena, off, ln: big, op: int)
 	if(lb != a.logtl){
 		finalize(lb);
 		syncblk(lb);
-		if(tailstage(a))
-			devflush();
-		tailwrite(a);
+		if(a.dsz >= 0)
+			holdtail(a);
+		else
+			tailput(a);
 		a.logtl = lb;
-		a.dsz = lb.logsz;
-		a.dlogp = lb.logp;
+		# in no commit yet, and a load stops at the last commit's
+		# barrier, before it: nothing in it to keep from a torn write
+		a.dsz = -1;
+		a.dlogp = Zb();
 		a.nlog++;
 	}
 }
@@ -476,28 +484,78 @@ logappend(a: ref Arena, off, ln: big, op: int)
 # then a block whose header and hashed entries agree, the old commit's
 # or the new. The disk format is unchanged.
 #
+# Only a block a commit holds needs this, and an arena has one at most:
+# the tail as of that commit. When it fills, it is held in memory
+# (holdtail) until the next commit, whose flush does for every arena's,
+# rather than flushed for then, in the middle of a big write: on a disk
+# that turns, those flushes were most of the time a big write took.
+#
 tailstage(a: ref Arena): int
 {
+	n := 0;
+	if(a.held != nil && !a.heldstaged){
+		stageblk(a.held, a.heldsz, a.heldlogp);
+		a.heldstaged = 1;
+		n = 1;
+	}
 	b := a.logtl;
 	if(a.dsz < 0 || a.staged || (b.logsz == a.dsz && b.logp.addr == a.dlogp.addr))
-		return 0;
+		return n;
 	if(b.logsz < a.dsz)
 		broke("tailstage: the log tail was cut back and not written");
+	stageblk(b, a.dsz, a.dlogp);
+	a.staged = 1;
+	return 1;
+}
+
+# b's contents, under the header it has on the disk
+stageblk(b: ref Blk, dsz: int, dlogp: Bptr)
+{
 	m := newblkbuf();
 	m.buf[0:] = b.buf;
 	m.ty = Tlog;
 	m.data = m.buf[Loghdsz:];
 	m.bp = b.bp;
-	m.logsz = a.dsz;
-	m.logp = a.dlogp;
+	m.logsz = dsz;
+	m.logp = dlogp;
 	finalize(m);
 	syncblk(m);
-	a.staged = 1;
-	return 1;
 }
 
-# the tail's new header, after tailstage
+# the tail is full, and the last commit has it: keep a copy, since its
+# buffer is used again, for the next commit to write
+holdtail(a: ref Arena)
+{
+	b := a.logtl;
+	bassert(b, a.held == nil && !a.staged, "holdtail: one is held");
+	h := newblkbuf();
+	h.buf[0:] = b.buf;
+	h.ty = Tlog;
+	h.data = h.buf[Loghdsz:];
+	h.bp = b.bp;
+	h.logsz = b.logsz;
+	h.logp = b.logp;
+	h.flag = Bstatic|Bdirty;
+	a.held = h;
+	a.heldsz = a.dsz;
+	a.heldlogp = a.dlogp;
+	a.heldstaged = 0;
+}
+
+# the new headers, after tailstage and a flush
 tailwrite(a: ref Arena)
+{
+	if(a.held != nil){
+		bassert(a.held, a.heldstaged, "tailwrite: not staged");
+		finalize(a.held);
+		syncblk(a.held);
+		a.held = nil;
+		a.heldstaged = 0;
+	}
+	tailput(a);
+}
+
+tailput(a: ref Arena)
 {
 	b := a.logtl;
 	finalize(b);
@@ -592,7 +650,7 @@ loadlog(a: ref Arena, bp: Bptr)
 
 flushlog(a: ref Arena)
 {
-	if((a.logtl.flag & Bdirty) == 0)
+	if((a.logtl.flag & Bdirty) == 0 && a.held == nil)
 		return;
 	if(tailstage(a))
 		devflush();
@@ -637,9 +695,10 @@ compresslog(a: ref Arena)
 	# a valid freelist now: give back the blocks not used
 	a.loghd = Bptr(blks[0], big -1, big -1);
 	a.logtl = b;	# written back by sync() later
-	a.dsz = b.logsz;
-	a.dlogp = b.logp;
+	a.dsz = -1;	# in no commit yet
+	a.dlogp = Zb();
 	a.staged = 0;
+	nlog++;		# b itself: a log of one block is 1, as loadlog counts it
 	a.nlog = big nlog;
 	a.lastlogsz = big nlog;
 	for(; i < nblks; i++)
@@ -805,8 +864,12 @@ getblk(bp: Bptr, flg: int): ref Blk
 		#
 		for(i := 0; i < len fs.arenas; i++){
 			a := fs.arenas[i];
-			if(a != nil && a.logtl != nil && a.logtl.bp.addr == bp.addr)
+			if(a == nil)
+				continue;
+			if(a.logtl != nil && a.logtl.bp.addr == bp.addr)
 				return a.logtl;
+			if(a.held != nil && a.held.bp.addr == bp.addr)
+				return a.held;
 		}
 		b = newblkbuf();
 		readblk(b, bp, flg);

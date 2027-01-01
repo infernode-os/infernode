@@ -160,7 +160,7 @@ sync0(): int
 	staged := 0;
 	for(i = 0; i < fs.narena; i++){
 		a := fs.arenas[i];
-		if((a.logtl.flag & Bdirty) != 0 && tailstage(a))
+		if(((a.logtl.flag & Bdirty) != 0 || a.held != nil) && tailstage(a))
 			staged = 1;
 	}
 	if(staged)
@@ -211,11 +211,24 @@ syncfs()
 	if(!fs.snap.dirty || fs.rdonly)
 		return;
 	oldhd := array[fs.narena] of Bptr;
+	# compress when the log has doubled, and is long enough to be worth
+	# it. The old logs' tails are staged together, for one flush
+	compress := array[fs.narena] of {* => 0};
+	staged := 0;
 	for(i := 0; i < fs.narena; i++){
 		a := fs.arenas[i];
+		if(a.nlog >= Mincompress && a.nlog >= big 2*a.lastlogsz){
+			compress[i] = 1;
+			if(tailstage(a))
+				staged = 1;
+		}
+	}
+	if(staged)
+		devflush();
+	for(i = 0; i < fs.narena; i++){
+		a := fs.arenas[i];
 		oldhd[i] = Zb();
-		# compress when the log has doubled
-		if(a.nlog >= big 2*a.lastlogsz){
+		if(compress[i]){
 			oldhd[i] = a.loghd;
 			compresslog(a);
 		}

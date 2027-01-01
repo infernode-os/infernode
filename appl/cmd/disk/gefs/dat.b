@@ -49,6 +49,7 @@ Pivsz:	con Blksz-Pivhdsz;
 Bufspc:	con (Blksz-Pivhdsz)/2;
 Pivspc:	con Blksz-Pivhdsz-Bufspc;
 Logspc:	con Blksz-Loghdsz;
+Mincompress: con big 8;	# blocks of log, before it is compressed
 Logslop: con 16+16+8;
 Leafspc: con Blksz-Leafhdsz;
 Msgmax:	con 1+Kvmax;		# Kvmax > Kpmax

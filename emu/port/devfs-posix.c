@@ -717,7 +717,10 @@ fsremove(Chan *c)
  * What was written to fd is on the medium when this returns.  On macOS
  * and iOS fsync leaves it in the drive's own cache, which the drive may
  * write in any order; F_FULLFSYNC empties that too.  A file system that
- * has no F_FULLFSYNC (a network's) has fsync.
+ * has no F_FULLFSYNC (a network's) has fsync.  On Linux fdatasync does
+ * the same for the contents and the length, without a commit of the host
+ * file system's journal for the mtime each time, which is a flush and a
+ * seek more on a disk that turns.
  */
 #ifdef __APPLE__
 #ifndef F_FULLFSYNC
@@ -733,7 +736,11 @@ fssync(int fd)
 	if(errno == EIO)
 		return -1;
 #endif
+#ifdef __linux__
+	return fdatasync(fd);
+#else
 	return fsync(fd);
+#endif
 }
 
 static int

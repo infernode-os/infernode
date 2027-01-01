@@ -51,6 +51,8 @@ SYSMODULES=\
 	oauth.m\
 	plumbmsg.m\
 	legacy.m\
+	dis.m\
+	factotum.m\
 
 DISBIN=$ROOT/dis/auth
 

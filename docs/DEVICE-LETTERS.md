@@ -130,7 +130,7 @@ Regenerate the facts with `tools/devletters.py --builds`.
 | `Ι` |  | kbin |  |  | free here |  |
 | `Λ` | video (hosted) | video | video |  | in use | a phone's camera as a live YUV4MPEG2 stream (video(3)), video in as in Plan 9 and 9front; `#V` is the bare-metal CSI receiver, a sensor's raw samples |
 | `Θ` | sensor (hosted) |  |  |  | in use | the phone's sensors that are not a position (sensor(3)): compass, barometer, motion, power. No ASCII letter is free in all three |
-| `Σ` |  |  |  | sign | free here | Inferno's sign (man/3/sign, no source here) |
+| `Σ` | sign (hosted/native) |  |  | sign | in use | the keys that modules must be signed by (sign(3)) |
 | `Φ` |  |  | mii |  | free here |  |
 | `Ψ` | codec (hosted) |  |  |  | in use | codec(3), the host's video hardware (#1345); free in all three |
 | `κ` |  | kbmap |  |  | free here |  |

@@ -108,8 +108,10 @@ for c in ${1:-1 0}; do
 	for w in m6 m7; do
 		"$EMU" -c$c -r"$ROOT" /dis/sh.dis -c "load std; bind -a '#I' /net; ndb/cs; sh /lib/sh/distwatch '#U*'^$D/$w 1" > "$D/$w.out" 2>&1 < /dev/null & pids="$pids $!"
 	done
-	m=m6; n=100; until [ "$(sed -n 9p "$D/m6/cert")" = 2082758399 ] || [ $n = 0 ]; do n=$((n-1)); sleep .2; done
-	is "-c$c: renewed by the watcher, nobody doing anything" has m6 'certificate renewed'
+	# (the certificate is there a moment before the watcher says so)
+	renewed() { [ "$(sed -n 9p "$D/m6/cert")" = 2082758399 ] && has m6 'certificate renewed'; }
+	m=m6; n=100; until renewed || [ $n = 0 ]; do n=$((n-1)); sleep .2; done
+	is "-c$c: renewed by the watcher, nobody doing anything" renewed
 	kill -9 $! 2>/dev/null; sleep 4
 	is "-c$c: once" [ "$(grep -c 'authok user=near2345' "$D/server.out")" = 2 ]
 	is "-c$c: one with years to go: left" sh -c "! grep -q renewed $D/m7.out && [ -s $D/m7.out ]"

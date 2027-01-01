@@ -23,6 +23,9 @@ static int parsedmodule;
 char exNomem[] = "out of memory";
 int cflag;
 Type Tarray = { 1, nil, nil, sizeof(Array) };
+#ifdef DISLINK
+Type Tmodlink = { 1, nil, nil, sizeof(Modlink) };
+#endif
 
 /*
  * load.c names the first VM, and takes a lock around compiling (#944); the
@@ -219,6 +222,12 @@ destroy(void *data)
 		}
 		freetype(a->t);
 		Tarray.ref--;
+#ifdef DISLINK
+	}else if(t == &Tmodlink){
+		destroy(((Modlink*)data)->MP);
+		unload(((Modlink*)data)->m);
+		Tmodlink.ref--;
+#endif
 	}else if(t != nil){
 		words = data;
 		for(i = 0; i < t->np; i++){
@@ -258,6 +267,7 @@ acheck(int elementsize, int count)
 		error("invalid array size");
 }
 
+#ifndef DISLINK	/* fuzz_dis_link.c: libinterp/link.c has them */
 void
 mlink(Module *m, Link *l, uchar *name, int sig, int pc, Type *frame)
 {
@@ -279,6 +289,7 @@ destroylinks(Module *m)
 	free(m->ext);
 	m->ext = nil;
 }
+#endif
 
 int
 verifysigner(uchar *signature, int siglen, uchar *data, ulong datalen)
@@ -332,6 +343,7 @@ freejitcode(void *p, ulong size)
 	USED(size);
 }
 
+#ifndef DISLINK
 int
 LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
@@ -402,3 +414,4 @@ main(int argc, char **argv)
 	return failed;
 }
 #endif
+#endif	/* DISLINK */

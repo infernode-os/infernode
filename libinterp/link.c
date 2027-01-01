@@ -122,6 +122,8 @@ mklinkmodok(Module *m, int n)
 	ml->compiled = m->compiled;
 	ml->MP = H;
 	ml->data = nil;
+	ml->by = 0;
+	ml->list = 0;
 
 	return ml;
 }

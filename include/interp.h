@@ -342,6 +342,7 @@ struct Vm
 	void*	ptrfree;
 	Pool*	vheap;		/* the pool its Dis objects live in: no other VM's sweeper ever walks it */
 	Module*	vmodules;	/* the modules loaded into it */
+	ulong	nmodules;	/* how many have been: Module.id */
 	Modlink*	vretpending;	/* the module OP(ret) is holding for release: xec.c */
 	void*	vsched;		/* its scheduler: the interpreter token, run queue and Progs (os/port/dis.c) */
 	Heap**	dq;		/* destroy()'s queue of what is too deep to destroy now: heap.c */
@@ -418,6 +419,7 @@ struct Module
 	ulong	rt;		/* Runtime flags */
 	ulong	mtime;		/* Modtime of dis file */
 	uchar	hash[48];	/* SHA-384 of the file, for relink */
+	ulong	id;		/* no other module's, ever: Modlink.by */
 	Qid		qid;		/* Qid of dis file */
 	ushort	dtype;		/* type of dis file's server*/
 	uint	dev;	/* subtype of dis file's server */
@@ -454,6 +456,8 @@ struct Modlink
 	Inst*	prog;		/* text segment */
 	Type**	type;		/* Type descriptors */
 	uchar*	data;		/* for dynamic C modules */
+	ulong	by;		/* id of the module that loaded it, 0 if none did */
+	int	list;		/* and which of its ldt links is in the order of */
 	int	nlinks;		/* ?apparently required by Java */
 	Modl	links[1];
 };
@@ -480,7 +484,20 @@ struct Carry
 	ulong	o;	/* in the old module's data */
 	ulong	w;	/* in the new one's */
 	ulong	n;	/* bytes */
-	int	code;	/* o, w and n are instructions: the same in both */
+	int	code;	/* 'c': o, w and n are instructions: the same in both;
+			   's': n from o in the old, at any of which what is left of the call sets no variable */
+};
+
+/* what a relink under way holds, for relinkfail if it raises */
+typedef struct Relinking Relinking;
+struct Relinking
+{
+	Carry*	carry;
+	Module*	nm;
+	Module*	om;
+	struct Old*	old;
+	int	nold;
+	struct Seg*	seg;
 };
 
 struct Import
@@ -650,7 +667,8 @@ extern	void		killcomm(Progq **p);
 extern	int		killprog(Prog*, char*);
 extern	int		killgrp(Prog*, char*, int);
 extern	int		killgrptree(Prog*, char*, int);
-extern	char*		relink(char*, char*, int);
+extern	char*		relink(Relinking*, char*, char*, int);
+extern	void		relinkfail(Relinking*);
 extern	Modlink*	linkmod(Module*, Import*, int);
 extern	Modlink*	mklinkmod(Module*, int);
 extern	Module*		load(char*);
@@ -674,6 +692,7 @@ extern	Module*		newmod(char*);
 extern	Module*		newdyncode(int, char*, Dir*);
 extern	void		newdyndata(Modlink*);
 extern	void	newgrp(Prog*);
+extern	void*		arraycpy(Array*);
 extern	void		newmp(void*, void*, Type*);
 extern	Prog*		newprog(Prog*, Modlink*);
 extern	void		newstack(Prog*);

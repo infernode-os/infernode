@@ -17,6 +17,8 @@ Relinkmod: module
 	parse:	fn(s: string): int;
 	slow:	fn(c: chan of int): string;
 	call:	fn(n: int): string;
+	late:	fn(c: chan of int);
+	lates:	fn(): int;
 };
 
 dir: string;
@@ -118,6 +120,12 @@ worker(mm: Relinkmod, d: chan of int)
 	d <-= 1;
 }
 
+la(mm: Relinkmod, c: chan of int, r: chan of string)
+{
+	mm->late(c);
+	r <-= "late";
+}
+
 sl(mm: Relinkmod, c: chan of int, r: chan of string)
 {
 	r <-= mm->slow(c);
@@ -165,7 +173,17 @@ init(nil: ref Draw->Context, args: list of string)
 	ck(has(e, "not replaced") && has(e, "extra is a new variable"), "a new variable refused: " + e);
 	ck(m->version() == "v1 inited 1 names 6 helper 8 str abc", "the old module still");
 
+	# a call in a changed function that has yet to set a variable
+	lc := chan of int;
+	spawn la(m, lc, r);
+	sys->sleep(100);
 	e = relink("1", "2", "1");
+	ck(has(e, "not replaced") && has(e, "may still set its variables") && has(e, "restart"), "a call that would lose what it sets is waited for, and then the new refused: " + e);
+	ck(m->version() == "v1 inited 1 names 6 helper 8 str abc", "the old module still");
+	lc <-= 1;
+	<-r;
+	e = relink("1", "2", "1");
+	ck(m->lates() == 2, "once it is over the new is put in, with what the call set");
 	ck(has(e, "replaced 1,") && has(e, "of another version 0"), "replaced: " + e);
 	ck(m->version() == "v2 inited 1 names 6 helper 8 str abc", "the next call is the new code, its data kept: " + m->version());
 	ck(m->count() == 6, "its count goes on");

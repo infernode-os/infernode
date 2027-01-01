@@ -28,6 +28,21 @@ include "dis.m"; dism: Dis;
 Relink: module { init: fn(nil: ref Draw->Context, args: list of string); };
 
 IBEQB: con 87;
+ICONSP: con 28;
+IEXIT: con 15;
+IINDB: con 116;
+IINDC: con 82;
+IINDF: con 115;
+IINDL: con 145;
+IINDW: con 114;
+IINDX: con 40;
+ILEA: con 39;
+IMOVMP: con 43;
+IMOVP: con 41;
+IRAISE: con 158;
+IRET: con 12;
+ISEND: con 24;
+ISLICEA: con 111;
 IBGEC: con 110;
 IBNEL: con 129;
 IBEQL: con 134;
@@ -56,11 +71,12 @@ Mv: adt {
 	mod:	ref Dis->Mod;
 	at:	array of string;	# what the file puts in each word of the data
 	ends:	array of int;	# where each function ends
+	lists:	array of int;	# of each variable, listof's answer
 };
 
 mkmv(m: ref Dis->Mod): ref Mv
 {
-	v := ref Mv(m, array[m.dsize/8+1] of string, array[len m.funcs] of int);
+	v := ref Mv(m, array[m.dsize/8+1] of string, array[len m.funcs] of int, array[len m.vars] of {* => -3});
 	in := -1;	# the word whose array is being filled
 	deep := 0;
 	for(l := m.data; l != nil; l = tl l){
@@ -209,6 +225,76 @@ fnat(m: ref Mv, pc: int): string
 	return "?";
 }
 
+#
+# Which list of imports a call through the variable at offset v is by:
+# that which it, or another variable of the same type, is loaded with.
+# -1 if that cannot be said; -2 if nothing of the type is loaded here:
+# the module was given to this one, and is called by its place in the
+# whole type (limbo's modrefable), which is the same in both versions.
+#
+listof(m: ref Mv, v: int): int
+{
+	for(i := 0; i < len m.mod.vars; i++)
+		if(m.mod.vars[i].off == v){
+			if(m.lists[i] == -3)
+				m.lists[i] = listof1(m, m.mod.vars[i]);
+			return m.lists[i];
+		}
+	return -1;
+}
+
+listof1(m: ref Mv, d: ref Dis->Var): int
+{
+	if(d.dig == nil)
+		return -1;
+	k := -2;
+	for(p := 0; p < len m.mod.inst; p++){
+		l := m.mod.inst[p];
+		if(l.op != ILOAD)
+			continue;
+		# loaded into something else first: it may be this, or not
+		into: ref Dis->Var;
+		if((l.addr&7) == Dis->AMP)
+			for(i := 0; i < len m.mod.vars; i++)
+				if(m.mod.vars[i].off == l.dst)
+					into = m.mod.vars[i];
+		if(into == nil || (l.addr&Dis->ARM) != Dis->AXIMM)
+			return -1;
+		if(eq(into.dig, d.dig)){
+			if(k >= 0 && k != l.mid)
+				return -1;
+			k = l.mid;
+		}
+	}
+	return k;
+}
+
+# whether instructions a of the old and b of the new, otherwise the same, call the same function
+samecall(o, n: ref Mv, a, b: ref Dis->Inst): int
+{
+	(am, ao, bm, bo) := (a.addr&7, a.dst, b.addr&7, b.dst);
+	if(a.op == IMFRAME)
+		(am, ao, bm, bo) = ((a.addr>>3)&7, a.src, (b.addr>>3)&7, b.src);
+	if(am == Dis->AMP && bm == Dis->AMP){
+		k := listof(o, ao);
+		if(k == listof(n, bo)){
+			if(k == -2)
+				return a.mid == b.mid;
+			if(k >= 0 && k < len o.mod.imports && k < len n.mod.imports){
+				x := o.mod.imports[k];
+				y := n.mod.imports[k];
+				return a.mid >= 0 && b.mid >= 0 && a.mid < len x && b.mid < len y && sameimport(x[a.mid], y[b.mid]);
+			}
+		}
+	}
+	return linked(o, n, a.mid, b.mid);
+}
+
+sameimport(a, b: ref Dis->Import): int
+{
+	return a.name == b.name && a.sig == b.sig && eq(a.dig, b.dig);
+}
+
 # a call by link i of the old is the call by link j of the new, in every list of imports that has it
 linked(o, n: ref Mv, i, j: int): int
 {
@@ -220,7 +306,7 @@ linked(o, n: ref Mv, i, j: int): int
 		b := n.mod.imports[k];
 		if(i >= len a && j >= len b)
 			continue;
-		if(i >= len a || j >= len b || a[i].name != b[j].name || a[i].sig != b[j].sig || !eq(a[i].dig, b[j].dig))
+		if(i >= len a || j >= len b || !sameimport(a[i], b[j]))
 			return 0;
 		some = 1;
 	}
@@ -275,6 +361,33 @@ inst(m: ref Mv, i: ref Dis->Inst): string
 	return s;
 }
 
+# what the code from pc to end catches, and where it goes for it: no
+# instruction says so
+handlers(m: ref Mv, pc, end: int): string
+{
+	s := "";
+	for(i := 0; i < len m.mod.handlers; i++){
+		h := m.mod.handlers[i];
+		if(h.pc1 < pc || h.pc1 >= end)
+			continue;
+		s += sys->sprint("%d-%d %d %d", h.pc1-pc, h.pc2-pc, h.eoff, h.ne);
+		if(h.t != nil){
+			s += " " + string h.t.size;
+			for(j := 0; j < len h.t.map; j++)
+				s += sys->sprint(".%2.2x", int h.t.map[j]);
+		}
+		for(j := 0; j < len h.etab; j++){
+			e := h.etab[j];
+			at := "none";
+			if(e.pc >= 0)
+				at = string (e.pc-pc);
+			s += sys->sprint(" %q:%s", e.s, at);
+		}
+		s += "\n";
+	}
+	return s;
+}
+
 # the functions that are the same in both
 code(o, n: ref Mv): string
 {
@@ -295,11 +408,186 @@ code(o, n: ref Mv): string
 			b := n.mod.inst[g.pc+p];
 			if(inst(o, a) != inst(n, b))
 				break;
-			if((a.op == IMFRAME || a.op == IMCALL || a.op == IMSPAWN) && (a.addr&Dis->ARM) == Dis->AXIMM && !linked(o, n, a.mid, b.mid))
+			if((a.op == IMFRAME || a.op == IMCALL || a.op == IMSPAWN) && (a.addr&Dis->ARM) == Dis->AXIMM && !samecall(o, n, a, b))
 				break;
 		}
-		if(p == k)
+		if(p == k && handlers(o, f.pc, o.ends[i]) == handlers(n, g.pc, n.ends[j]))
 			r += sys->sprint("c %d %d %d\n", f.pc, g.pc, k);
+	}
+	return r;
+}
+
+#
+# Where in the old code what is left of a call sets no variable of the
+# module's: a call that has to finish there is waited for, if it may,
+# as what it sets is not seen again (libinterp/relink.c).  It is asked
+# of every instruction: may it, or any that can follow it in the
+# function, a handler's too, or any function called from one of them?
+# What is not known may.
+#
+isvar(m: ref Mv, o: int): int
+{
+	for(i := 0; i < len m.mod.vars; i++){
+		v := m.mod.vars[i];
+		if(o >= v.off && o < v.off+v.size)
+			return 1;
+	}
+	return 0;
+}
+
+# a variable begun with an array of the file's, which each version has its own of
+isarray(m: ref Mv, o: int): int
+{
+	return o >= 0 && o/8 < len m.at && m.at[o/8] != nil && m.at[o/8][0] == 'A' && isvar(m, o);
+}
+
+# the instruction itself; pc to end is the function it is in
+sets(m: ref Mv, i: ref Dis->Inst, pc, end: int): int
+{
+	smode := (i.addr>>3)&7;
+	dmode := i.addr&7;
+	index := 0;
+	case i.op {
+	IINDX or IINDB or IINDW or IINDF or IINDL =>
+		index = 1;
+		if((i.addr&Dis->ARM) == Dis->AXINM)
+			return isvar(m, i.mid);
+	ISEND or IMCALL or IMSPAWN or IMFRAME =>
+		;	# the last operand is only read
+	* =>
+		if(dmode == Dis->AMP && isvar(m, i.dst))
+			return 1;
+	}
+	if(smode != Dis->AMP)
+		return 0;
+	case i.op {
+	ILEA =>
+		return isvar(m, i.src);
+	IMOVP or IMOVMP or ICONSP or ISLICEA or ISEND =>
+		# held elsewhere, and set there perhaps
+		return isarray(m, i.src);
+	}
+	if(!index || !isarray(m, i.src))
+		return 0;
+	# the element's address: is anything in the function put where such a one says?
+	for(; pc < end; pc++){
+		j := m.mod.inst[pc];
+		if((j.addr&7) == (Dis->AIND|Dis->AFP) && ((j.dst>>16)&16rFFFF) == i.mid
+		|| j.op == ILEA && ((j.addr>>3)&7) == (Dis->AIND|Dis->AFP) && ((j.src>>16)&16rFFFF) == i.mid)
+			return 1;
+	}
+	return 0;
+}
+
+fnof(m: ref Mv, pc: int): int
+{
+	for(i := 0; i < len m.mod.funcs; i++)
+		if(pc >= m.mod.funcs[i].pc && pc < m.ends[i])
+			return i;
+	return -1;
+}
+
+# where a case or goto goes
+targets(m: ref Mv, op, o: int): list of int
+{
+	wide := 3;
+	first := o+8;
+	pcat := 2;
+	n := word(m, o);
+	case op {
+	IGOTO =>
+		n = word(m, o-8);
+		first = o;
+		wide = 1;
+		pcat = 0;
+	ICASEL =>
+		first = o+16;
+		wide = 4;
+	}
+	if(op != IGOTO && n < 0)
+		n = -n-1;
+	if(n < 0 || n > len m.at)
+		raise "relink:bad case table";
+	l: list of int;
+	for(i := 0; i < n; i++)
+		l = word(m, first + 8*(i*wide+pcat)) :: l;
+	if(op != IGOTO)
+		l = word(m, first+8*n*wide) :: l;
+	return l;
+}
+
+still(m: ref Mv): string
+{
+	n := len m.mod.inst;
+	nf := len m.mod.funcs;
+	pc: int;
+	may := array[n] of {* => 1};
+	call := array[n] of {* => -2};		# function called, -1 not known, -2 none
+	next := array[n] of list of int;
+	on := array[n] of {* => 1};		# the next instruction may follow
+	fset := array[nf] of {* => 0};
+	for(f := 0; f < nf; f++)
+		for(pc = m.mod.funcs[f].pc; pc < m.ends[f]; pc++){
+			i := m.mod.inst[pc];
+			may[pc] = sets(m, i, m.mod.funcs[f].pc, m.ends[f]);
+			case i.op {
+			ICALL or ISPAWN =>
+				call[pc] = fnof(m, i.dst);
+			IMOVPC =>
+				call[pc] = fnof(m, i.src);
+			IRET or IEXIT or IRAISE =>
+				on[pc] = 0;
+			IGOTO or ICASE or ICASEC or ICASEL =>
+				next[pc] = targets(m, i.op, i.dst);
+				on[pc] = 0;
+			* =>
+				if(branch(i.op) && (i.addr&7) == Dis->AIMM)
+					next[pc] = i.dst :: nil;
+				if(i.op == IJMP)
+					on[pc] = 0;
+			}
+			if(call[pc] == -1)
+				may[pc] = 1;
+			fset[f] |= may[pc];
+		}
+	# an exception anywhere in what a handler covers, and as it is called
+	# from there (the place to go on from is then the one after)
+	for(k := 0; k < len m.mod.handlers; k++){
+		h := m.mod.handlers[k];
+		for(pc = h.pc1; pc <= h.pc2 && pc < n; pc++)
+			if(pc >= 0)
+				for(j := 0; j < len h.etab; j++)
+					if(h.etab[j].pc >= 0)
+						next[pc] = h.etab[j].pc :: next[pc];
+	}
+	for(more := 1; more;){
+		more = 0;
+		for(f = 0; f < nf; f++)
+			for(pc = m.mod.funcs[f].pc; !fset[f] && pc < m.ends[f]; pc++)
+				if(call[pc] >= 0 && fset[call[pc]])
+					fset[f] = more = 1;
+	}
+	for(pc = 0; pc < n; pc++)
+		if(call[pc] >= 0 && fset[call[pc]])
+			may[pc] = 1;
+	for(more = 1; more;){
+		more = 0;
+		for(pc = n-1; pc >= 0; pc--){
+			if(may[pc])
+				continue;
+			s := on[pc] && (pc+1 >= n || may[pc+1]);
+			for(l := next[pc]; l != nil && !s; l = tl l)
+				s = hd l < 0 || hd l >= n || may[hd l];
+			if(s)
+				may[pc] = more = 1;
+		}
+	}
+	r := "";
+	for(pc = 0; pc < n; pc = k){
+		for(k = pc+1; k < n && may[k] == may[pc]; k++)
+			;
+		if(!may[pc])
+			r += sys->sprint("s %d 0 %d\n", pc, k-pc);
 	}
 	return r;
 }
@@ -346,7 +634,8 @@ request(path, old: string): string
 			raise "relink:" + v.name + " is of another type";
 		r += sys->sprint("v %d %d %d\n", o.vars[j].off, v.off, v.size);
 	}
-	return r + code(mkmv(o), mkmv(n));
+	mo := mkmv(o);
+	return r + code(mo, mkmv(n)) + still(mo);
 }
 
 # one module; what became of it, a line
@@ -379,7 +668,11 @@ ask(ctl: ref Sys->FD, r: string): (string, string)
 {
 	b := array of byte r;
 	e := "";
-	# busy: a call into the module half made, over in a time slice
+	# busy: a call into the module half made, over in a time slice, or
+	# (and why) one that has to finish first, which may never.  That is
+	# waited for by the clock: beside busy programs on a slow machine a
+	# try can take a second, and two hundred took minutes
+	t0 := sys->millisec();
 	for(i := 0; i < 200; i++){
 		if(sys->write(ctl, b, len b) == len b){
 			buf := array[1024] of byte;
@@ -389,11 +682,15 @@ ask(ctl: ref Sys->FD, r: string): (string, string)
 			return ("", string buf[:k]);
 		}
 		e = sys->sprint("%r");
-		if(e != "busy")
+		if(len e < 4 || e[:4] != "busy")
+			return (e, nil);
+		if(len e > 6 && i >= 4 && sys->millisec()-t0 >= 1000)
 			break;
 		sys->sleep(5);
 	}
-	return (e, nil);
+	if(len e > 6)
+		e = e[6:];
+	return (e + ": a program needs a restart to have the new one", nil);
 }
 
 # the file: a line written to it is done when the write is answered

@@ -16,6 +16,11 @@
 #     was waiting for its next message since before: nothing breaks, no
 #     server was restarted, and the stream never stopped.
 #
+#  3. a call in a changed function that has yet to set a variable: the new
+#     is not put in until it is over, and what it set is kept.
+#  4. styxservers(2) with another list of what it calls of sys, under a
+#     server that is waiting for its next message.
+#
 # An argument of 1 or 0 runs one mode.
 . "$(dirname "$0")/common.sh"
 cd "$ROOT"
@@ -80,6 +85,29 @@ M
 		{ echo "FAIL: -c$c: a server waiting in code that was only moved"; tail -5 "$D/m.out"; rc=1; }
 	if grep -q '^v ' "$D/m.out" && ! grep -q '^c ' "$D/m.out"; then echo "PASS: -c$c: another constant index is another function"
 	else echo "FAIL: -c$c: another constant index taken for the same"; tail -8 "$D/m.out"; rc=1; fi
+
+	# a module given another by its caller (styxservers has its styx so) calls
+	# it by the whole of its type: a server of it waiting for a message goes on
+	# in a version whose own list of what it calls of sys is another
+	mkdir -p "$D/m4"
+	sed 's/^	styx = styxmod;$/	styx = styxmod;\n	sys->chdir("");/' appl/lib/styxservers.b > "$D/m4/styxservers.b"
+	cmp -s appl/lib/styxservers.b "$D/m4/styxservers.b" && { echo "FAIL: -c$c: styxservers.b has no such line to add to"; rc=1; }
+	(cd "$D/m4" && "$LIMBO" -I"$ROOT/module" -o styxservers.dis styxservers.b) || rc=1
+	cp dis/lib/styxservers.dis "$D/was.dis"
+	cat > "$D/m.sh" <<M
+load std
+mkdir -p /tmp/run /tmp/q; memfs /tmp/q; mkdir /tmp/q/c
+mount {countfs} /tmp/q/c
+echo add 41 > /tmp/q/c/ctl
+bind $T/m4/styxservers.dis /dis/lib/styxservers.dis
+relink /tmp/q/relink <>[0=3] &
+sleep 1; echo /dis/lib/styxservers.dis $T/was.dis > /tmp/q/relink; cat /tmp/q/relink
+echo add 1 > /tmp/q/c/ctl; echo value is "{cat /tmp/q/c/value}
+echo halt > /dev/sysctl
+M
+	with_timeout 60 "$EMU" -c$c -r"$ROOT" /dis/sh.dis $T/n.sh < /dev/null > "$D/m.out" 2>&1
+	grep -q 'styxservers.dis: replaced 1, ' "$D/m.out" && grep -q '^value is 42' "$D/m.out" && echo "PASS: -c$c: styxservers, given its styx by its caller, replaced under a server that goes on serving" ||
+		{ echo "FAIL: -c$c: styxservers under a server"; tail -12 "$D/m.out"; rc=1; }
 	rm -rf "$D"
 }
 case "$1" in

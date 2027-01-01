@@ -15,6 +15,8 @@ Relinkmod: module
 	parse:	fn(s: string): int;
 	slow:	fn(c: chan of int): string;
 	call:	fn(n: int): string;
+	late:	fn(c: chan of int);
+	lates:	fn(): int;
 };
 
 EXTRA
@@ -22,6 +24,7 @@ inited := 0;
 n := 0;
 SPARE
 names: list of string;
+nlate := 0;
 tab := array[] of {1, 2, 3};
 helper: ref fn(x: int): int;
 
@@ -63,6 +66,19 @@ slow(c: chan of int): string
 {
 	<-c;
 	return "VERSION slow";
+}
+
+# sets a variable when it is let go, in code that each version has of its own
+late(c: chan of int)
+{
+	s := "VERSION";
+	<-c;
+	nlate += len s;
+}
+
+lates(): int
+{
+	return nlate;
 }
 
 call(k: int): string

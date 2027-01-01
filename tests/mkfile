@@ -212,6 +212,8 @@ TARG=\
 	jit_byte_test.dis\
 	jit_movm_test.dis\
 	sysfuzz.dis\
+	relinkfuzz.dis\
+	relinkfuzzdep.dis\
 	jit_nilmod_test.dis\
 	jit_killcall_test.dis\
 	jit_builtinexc_test.dis\
@@ -619,6 +621,7 @@ MODULES=\
 	$ROOT/appl/xenith/xenith.m\
 	$ROOT/appl/cmd/auth/factotum/authio.m\
 	distmod.m\
+	relinkfuzz.m\
 	$ROOT/appl/lib/js/jspq.m\
 	$ROOT/appl/xenith/xfid.m
 

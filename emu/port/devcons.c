@@ -740,17 +740,20 @@ static long
 conrelink(void *va, long n)
 {
 	char *volatile b, *e;
+	Relinking k;
 
 	b = smalloc(n+1);
 	memmove(b, va, n);
 	b[n] = 0;
+	memset(&k, 0, sizeof k);
 	acquire();
 	if(waserror()){
+		relinkfail(&k);
 		release();
 		free(b);
 		nexterror();
 	}
-	e = relink(b, relinksaid, sizeof relinksaid);
+	e = relink(&k, b, relinksaid, sizeof relinksaid);
 	poperror();
 	release();
 	free(b);

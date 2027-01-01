@@ -412,6 +412,11 @@ in bytes) and which functions are
 .RB ( c
 .I "old new n"
 in instructions).
+.B s
+.I "old \fB0\fP n"
+says that from any of
+.I n
+instructions of the old, what is left of the call sets no variable.
 The module's exported functions must have the types they had; its data
 is carried over by the list; a call in progress in the old module
 finishes there, or goes on in the new one where the list says its
@@ -423,8 +428,13 @@ A first line that ends in
 with nothing after it, only asks how many there are of each.
 Nothing is changed unless all of it can be; the error
 .B busy
-means a call into the module is half made, and the write can be made
-again.
+means a call into the module is half made, or is part way through a
+load, or something is part way through being freed; it is over in a
+moment, and the write can be made again.
+.B busy:
+with a reason is a call that has to finish in the old module first, as
+it may still set a variable or pass on a module it has loaded; that may
+never be.
 Reading the file gives what the last request did.
 The file changes the code of every program, those whose memory is
 private too, so it is opened for writing once in the life of the system,

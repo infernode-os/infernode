@@ -1,5 +1,15 @@
 name: Publish Container Image
 
+# A v* tag publishes ghcr.io/<repository>:<version>, and moves :<major.minor>
+# and :latest when the version is the newest of its line and of all.
+#
+# What is published is a version tag on a commit of master (the "Release
+# gate" step): a tag can be put on any commit by whoever may push one, and
+# the tag was the whole of the authority to publish :latest, which is what
+# README.md tells people to run.  The job runs in the environment "release",
+# where the repository's owner can ask for a reviewer and name the tags it
+# takes.
+
 on:
   push:
     tags: ['v*']
@@ -7,11 +17,17 @@ on:
 
 permissions: {}
 
+concurrency:
+  # one at a time: two tags pushed together left floating tags from two runs
+  group: publish
+  cancel-in-progress: false
+
 jobs:
   publish:
     name: Build & Push
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    environment: release
     permissions:
       contents: read
       packages: write
@@ -20,6 +36,61 @@ jobs:
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0               # the gate needs the history, and the tags
+        persist-credentials: false   # no step pushes to git
+
+    - name: Release gate
+      id: gate
+      run: |
+        latest=false
+        minor=false
+        version=
+        if [ "$GITHUB_REF_TYPE" != tag ]; then
+          echo "not a tag run: an image is published by its commit alone"
+        else
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?'; then
+            echo "::error::the tag is not a version (v1.2.3, v1.2.3-rc1): nothing is published from it"
+            exit 1
+          fi
+          git rev-parse -q --verify refs/remotes/origin/master >/dev/null ||
+            git fetch --no-tags origin '+refs/heads/master:refs/remotes/origin/master'
+          if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+            git fetch --no-tags --unshallow origin '+refs/heads/master:refs/remotes/origin/master'
+          fi
+          if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+            echo "::error::the checkout is shallow: whether the commit is on master cannot be decided"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/master; then
+            echo "::error::the tagged commit is not on master: nothing is published from it"
+            exit 1
+          fi
+          # :latest and :<major.minor> move forward only.  They were moved
+          # by whichever tag was pushed last, so a patch release on an older
+          # line, or an old tag pushed again, took :latest back.  A
+          # pre-release moves neither.
+          version=${GITHUB_REF_NAME#v}
+          case "$version" in
+          *-*) ;;
+          *)
+            # the releases there are, by their tags, this one among them
+            # (a tag on a commit that is not master's is no release: it
+            # was refused above when it was pushed)
+            all=$(git tag -l --merged refs/remotes/origin/master 'v[0-9]*' | sed 's/^v//' | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+' || true)
+            all=$(printf '%s\n%s\n' "$all" "$version" | sort -u)
+            line=${version%.*}
+            newest=$(printf '%s\n' "$all" | sort -V | tail -1)
+            newestofline=$(printf '%s\n' "$all" | grep -E "^${line//./\\.}\.[0-9]+$" | sort -V | tail -1)
+            if [ "$version" = "$newest" ]; then latest=true; fi
+            if [ "$version" = "$newestofline" ]; then minor=true; fi
+            ;;
+          esac
+          echo "$GITHUB_REF_NAME is $(git rev-parse --short HEAD), on master; latest=$latest major.minor=$minor"
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "latest=$latest" >> "$GITHUB_OUTPUT"
+        echo "minor=$minor" >> "$GITHUB_OUTPUT"
 
     - name: Set up QEMU
       uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -29,15 +100,29 @@ jobs:
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-    - name: Extract metadata
+    # The image is pushed under its commit alone, attested, and only then
+    # given its version's names: it was named first, so a failed attestation
+    # left :latest with none.
+    - name: Extract metadata (the commit's name)
       id: meta
       uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
       with:
         images: ghcr.io/${{ github.repository }}
+        flavor: |
+          latest=false
+        tags: |
+          type=sha
+
+    - name: Extract metadata (the version's names)
+      id: names
+      uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+      with:
+        images: ghcr.io/${{ github.repository }}
+        flavor: |
+          latest=${{ steps.gate.outputs.latest }}
         tags: |
           type=semver,pattern={{version}}
-          type=semver,pattern={{major}}.{{minor}}
-          type=sha
+          type=semver,pattern={{major}}.{{minor}},enable=${{ steps.gate.outputs.minor }}
 
     - name: Log in to GitHub Container Registry
       uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -45,6 +130,25 @@ jobs:
         registry: ghcr.io
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+
+    # A version is published once.  A tag deleted and pushed again replaced
+    # the image people had already pulled under that version.
+    - name: The version is not published yet
+      if: github.ref_type == 'tag'
+      env:
+        VERSION: ${{ steps.gate.outputs.version }}
+      run: |
+        image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr A-Z a-z):${VERSION}"
+        if out=$(docker buildx imagetools inspect "$image" 2>&1); then
+          echo "::error::$image is published already: a version is not published twice"
+          exit 1
+        fi
+        # anything but "there is no such image" is a failure to ask
+        if ! printf '%s\n' "$out" | grep -Eiq 'not found|manifest unknown|name unknown'; then
+          printf '%s\n' "$out"
+          echo "::error::could not ask the registry whether $image is there"
+          exit 1
+        fi
 
     - name: Build and push
       id: build
@@ -54,7 +158,7 @@ jobs:
         platforms: linux/amd64,linux/arm64
         push: true
         tags: ${{ steps.meta.outputs.tags }}
-        labels: ${{ steps.meta.outputs.labels }}
+        labels: ${{ steps.names.outputs.labels }}
 
     - name: Attest build provenance
       uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -62,3 +166,20 @@ jobs:
         subject-name: ghcr.io/${{ github.repository }}
         subject-digest: ${{ steps.build.outputs.digest }}
         push-to-registry: true
+
+    - name: Name the attested image by its version
+      if: github.ref_type == 'tag'
+      env:
+        NAMES: ${{ steps.names.outputs.tags }}
+        DIGEST: ${{ steps.build.outputs.digest }}
+        VERSION: ${{ steps.gate.outputs.version }}
+      run: |
+        repo="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr A-Z a-z)"
+        # the version's own name last: while it is not there, a run that
+        # stopped part way can be run again
+        for name in $NAMES; do
+          if [ "$name" != "$repo:$VERSION" ]; then
+            docker buildx imagetools create -t "$name" "$repo@$DIGEST"
+          fi
+        done
+        docker buildx imagetools create -t "$repo:$VERSION" "$repo@$DIGEST"

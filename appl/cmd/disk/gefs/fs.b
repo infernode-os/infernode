@@ -180,6 +180,7 @@ sync0(): int
 	finalize(fs.sb0);
 	finalize(fs.sb1);
 	fs.snap.dirty = 0;
+	flushedto = fs.nwritten;
 	devflush();
 	# pass 1: arena headers; a crash here leaves the footers good
 	for(i = 0; i < fs.narena; i++)

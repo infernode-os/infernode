@@ -13,6 +13,8 @@
 #		one, for a ream, commits, a snapshot and a halt
 #	fail	an fsync that fails with EIO: the sync fails, the file
 #		system is read only, and nothing more is written to the disk
+#	behind	a big write is flushed as it goes, not left for the commit to
+#		wait for; and if that flush fails, read only as well
 #	refuse	a file that cannot be synced (EINVAL): said, and used
 #
 # Skips (exit 77) with no emulator, off Linux, and with no C compiler.
@@ -42,7 +44,7 @@ cat > "$D/shim.c" <<'E2'
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-/* gefs has one process writing its disk: the log needs no lock */
+/* each line is one write to a file opened to append: no lock */
 static int ours(int fd)
 {
 	char l[64], p[4096];
@@ -189,6 +191,32 @@ cat $T/m/before
 echo halt > $T/a/ctl")
 printf '%s\n' "$out" | grep -qx ok && printf '%s\n' "$out" | grep -qx before
 check $? "the disk is as the last good commit left it" "$out"
+
+# behind
+disk
+head -c 100000000 /dev/urandom > "$D/huge"
+out=$(run behind.log "" "load std
+disk/gefs -r \`{cat /dev/user} $T/g.img
+disk/gefs -M main:$T/m -M adm:$T/a $T/g.img
+cp $T/huge $T/m/huge
+cmp $T/huge $T/m/huge && echo HUGE^SAME
+echo halt > $T/a/ctl
+disk/gefs -c $T/g.img")
+printf '%s\n' "$out" | grep -qx HUGESAME && printf '%s\n' "$out" | grep -qx ok
+check $? "a big write is whole, and the disk checks" "$out"
+# flushes begin 2048 blocks apart at most, and a request's few more
+most=$(awk '/^F/ { n = 0 } /^W/ { if(++n > m) m = n } END { print m+0 }' "$D/behind.log")
+[ "$most" -gt 0 ] && [ "$most" -le 2200 ]
+check $? "it is flushed as it goes ($most blocks at most between flushes)" "over 2200"
+out=$(run behindfail.log "$D/failnow" "load std
+disk/gefs -M main:$T/m -M adm:$T/a $T/g.img
+echo > $T/failnow
+if {cp $T/huge $T/m/huge2} {echo STILL^WRITABLE} {echo READ^ONLY}
+cmp $T/huge $T/m/huge && echo HUGE^SAME")
+rm -f "$D/failnow"
+printf '%s\n' "$out" | grep -qx READONLY && printf '%s\n' "$out" | grep -qx HUGESAME
+check $? "a flush that fails in a big write leaves it read only" "$out"
+rm -f "$D/huge"
 
 # refuse
 disk

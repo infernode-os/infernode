@@ -260,12 +260,65 @@ flushinit()
 }
 
 #
+# What is written to a file of the host's stays in the host's memory
+# until a flush, and a commit's first flush then waits for all of it,
+# and everyone for the commit: seconds, on a disk that turns. So it is
+# flushed as it is written, by another process, while requests are
+# served; and when the disk does not keep up, the writer waits, a little
+# at a time. A disk under #S has no such memory before it.
+#
+# An error is the commit's to know of, and the host may tell of it only
+# once, so devflush takes the answer of one begun before its own.
+#
+Behind: con 1024;	# blocks written, to begin a flush: 16 MB
+Maxbehind: con 2048;	# and to wait for the one begun
+flushing := 0;
+flushedto := 0;		# fs.nwritten when the last flush began
+flushc: chan of string;
+
+flusher(c: chan of string)
+{
+	r: string;
+	if(sys->fwstat(fs.fd, sys->nulldir) < 0)
+		r = sys->sprint("flush %s: %r", fs.dev);
+	c <-= r;
+}
+
+flushdone(r: string)
+{
+	flushing = 0;
+	if(r != nil)
+		broke(r);
+}
+
+flushwait()
+{
+	if(flushing)
+		flushdone(<-flushc);
+}
+
+writebehind()
+{
+	if(fs.ctl != nil || !fs.cansync || fs.rdonly)
+		return;
+	n := fs.nwritten - flushedto;
+	if(n >= Maxbehind)
+		flushwait();
+	if(n >= Behind && !flushing){
+		flushedto = fs.nwritten;
+		flushing = 1;
+		spawn flusher(flushc);
+	}
+}
+
+#
 # The commit barriers: what was written must be on the medium, not in a
 # drive's cache or the host's. A flush that fails is a disk that cannot
 # keep its order, and the file system goes read only.
 #
 devflush()
 {
+	flushwait();
 	if(wjfd != nil)
 		sys->write(wjfd, array[] of {byte 'F'}, 1);
 	if(fs.ctl != nil){
@@ -326,6 +379,7 @@ serve()
 {
 	tc := chan of ref Tmsg;
 	tk := chan of int;
+	flushc = chan[1] of string;
 	pid := chan of int;
 	spawn reader(tc, pid);
 	rpid := <-pid;
@@ -343,7 +397,15 @@ serve()
 					halting = 1;
 				* =>
 					request(t);
+					behind();
 				}
+			}
+		r := <-flushc =>
+			{
+				flushdone(r);
+			} exception {
+			"gefs:*" =>
+				;	# said, and read only from here
 			}
 		<-tk =>
 			{
@@ -364,6 +426,16 @@ serve()
 	}
 	kill(tpid);
 	kill(rpid);
+}
+
+behind()
+{
+	{
+		writebehind();
+	} exception {
+	"gefs:*" =>
+		;	# said, and read only from here
+	}
 }
 
 kill(pid: int)

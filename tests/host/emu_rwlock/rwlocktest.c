@@ -19,12 +19,17 @@
  *   punt	a writer holding the lock, and one waiting for it behind
  *		readers: canrlock refuses in both, and takes it again once
  *		the writers are gone.
+ *   brief	a spin lock held for half a millisecond, as one is by a
+ *		thread in a system call or put aside by the host: who
+ *		waits has it within a few milliseconds.  The first sleep
+ *		was 10 ms, the next 20, and so on to a second.
  */
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define nil ((void*)0)
@@ -237,6 +242,71 @@ punt(void)
 	return fails;
 }
 
+static Lock brieflock;
+static volatile int briefheld;
+
+static double
+msec(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec*1e3 + ts.tv_nsec/1e6;
+}
+
+static void*
+briefholder(void *a)
+{
+	double t;
+
+	(void)a;
+	procinit();
+	lock(&brieflock);
+	__atomic_store_n(&briefheld, 1, __ATOMIC_RELEASE);
+	for(t = msec(); msec() - t < .5;)
+		;
+	unlock(&brieflock);
+	return nil;
+}
+
+static int
+cmpd(const void *a, const void *b)
+{
+	double x = *(double*)a, y = *(double*)b;
+
+	return x < y ? -1 : x > y;
+}
+
+enum { Nbrief = 41 };
+
+static int
+brief(void)
+{
+	pthread_t th;
+	double w[Nbrief], t;
+	int i;
+
+	for(i = 0; i < Nbrief; i++){
+		briefheld = 0;
+		pthread_create(&th, nil, briefholder, nil);
+		while(!__atomic_load_n(&briefheld, __ATOMIC_ACQUIRE))
+			;
+		t = msec();
+		lock(&brieflock);
+		w[i] = msec() - t;
+		unlock(&brieflock);
+		pthread_join(th, nil);
+	}
+	/* the median: a busy host may put any one wait aside */
+	qsort(w, Nbrief, sizeof w[0], cmpd);
+	printf("brief: a lock held .5 ms is had in %.2f ms (median; most %.2f)\n", w[Nbrief/2], w[Nbrief-1]);
+	if(w[Nbrief/2] > 5){
+		printf("FAIL: a brief wait for a lock is a long one\n");
+		return 1;
+	}
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -271,6 +341,7 @@ main(int argc, char **argv)
 	}
 
 	fails += punt();
+	fails += brief();
 
 	printf(fails ? "%d FAILED\n" : "ALL PASS\n", fails);
 	return fails != 0;

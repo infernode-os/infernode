@@ -514,7 +514,13 @@ Add an ordinary filesystem capability. Repeat as needed.
 .B /tmp/veltro/.ns/manifest
 Effective restricted namespace manifest, sealed into the audit chain when
 auditing is enabled; an agent's is
-.BI manifest.agent. tree . idR.
+.BI manifest.agent. tree . id\fR.
+.TP
+.B /tmp/.veltro-ns/audit
+The manifest of each restriction the audit chain records, by the name its
+record gives.
+A subagent's is made in a directory of its call's own, and is kept here
+when the call's is removed.
 .TP
 .B /lib/veltro/limits
 The agent limits at start.

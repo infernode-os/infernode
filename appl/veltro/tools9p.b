@@ -174,6 +174,7 @@ vers: int;
 # Shadow directories for per-invocation namespace restriction
 # Must match SHADOW_BASE in nsconstruct.b
 SHADOW_BASE: con "/tmp/.veltro-ns/shadow";
+AUDIT_DIR: con "/tmp/.veltro-ns/audit";	# nsconstruct's
 
 # Buffered channel for async shadow dir cleanup; asyncexec sends PID when done.
 # Reclaim, with linger set, waits until the call's process group is empty:
@@ -1790,6 +1791,92 @@ rfall(f: string, max: int): string
 	return string b[0:n];
 }
 
+# A subagent's name space is made inside its parent's, so the manifest of its
+# restriction is written in a /tmp/.veltro-ns of its own, which is a shadow
+# directory here and goes with the call. The audit chain has the manifest's
+# hash for good: keep the manifest too, where the others are, or the record
+# is of something nobody can read.
+#
+# The agent may have been able to write there. So a file is taken only if it
+# is named as a manifest is, is a file, and is no bigger than one; it never
+# replaces one that is here; and a call leaves only so many. What one says
+# is believed only as far as its hash is in the chain.
+MANIFEST_MAX: con 256*1024;	# bytes
+MANIFESTS_MAX: con 256;		# from one shadow directory
+
+keepmanifests(dir: string, left: int): int
+{
+	for(base := dir :: (dir + "/.veltro-ns") :: nil; base != nil; base = tl base) {
+		for(names := dirnames(hd base + "/audit", 0); names != nil && left > 0; names = tl names)
+			if(ismanifest(hd names) && keepmanifest(hd base + "/audit/" + hd names, hd names))
+				left--;
+		for(names = dirnames(hd base + "/shadow", 1); names != nil && left > 0; names = tl names)
+			left = keepmanifests(hd base + "/shadow/" + hd names, left);
+	}
+	return left;
+}
+
+# The names in a directory: of its directories, or of its files.
+dirnames(path: string, wantdir: int): list of string
+{
+	names: list of string;
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return nil;
+	for(;;) {
+		(n, d) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < n; i++)
+			if(((d[i].mode & Sys->DMDIR) != 0) == wantdir && d[i].name != "." && d[i].name != "..")
+				names = d[i].name :: names;
+	}
+	return names;
+}
+
+# PID.ns or PID.N.ns, as nsconstruct names them.
+ismanifest(name: string): int
+{
+	if(len name < 4 || name[len name - 3:] != ".ns")
+		return 0;
+	name = name[0:len name - 3];
+	dots := 0;
+	for(i := 0; i < len name; i++) {
+		if(name[i] == '.') {
+			if(i == 0 || i == len name - 1 || ++dots > 1)
+				return 0;
+		} else if(name[i] < '0' || name[i] > '9')
+			return 0;
+	}
+	return 1;
+}
+
+# Copy a manifest to AUDIT_DIR. 1 if it was.
+keepmanifest(path, name: string): int
+{
+	kept := AUDIT_DIR + "/" + name;
+	if(sys->stat(kept).t0 >= 0)
+		return 0;
+	fd := sys->open(path, Sys->OREAD);
+	if(fd == nil)
+		return 0;
+	(ok, d) := sys->fstat(fd);
+	if(ok < 0 || (d.mode & Sys->DMDIR) || d.length <= big 0 || d.length > big MANIFEST_MAX)
+		return 0;
+	buf := array[int d.length] of byte;
+	n := sys->readn(fd, buf, len buf);
+	if(n != len buf) {
+		sys->fprint(stderr, "tools9p: %s: cannot read the manifest: %r\n", path);
+		return 0;
+	}
+	ofd := sys->create(kept, Sys->OWRITE|Sys->OEXCL, 8r600);
+	if(ofd == nil || sys->write(ofd, buf, n) != n) {
+		sys->fprint(stderr, "tools9p: %s: a subagent's manifest is not kept: %r\n", kept);
+		return 0;
+	}
+	return 1;
+}
+
 # Remove a shadow directory and everything beneath it.
 #
 # From the parent namespace (no FORKNS) a shadow dir's own entries are just
@@ -1843,8 +1930,10 @@ removeshadowdir(dir: string)
 # Those its restriction recorded, by name (see callshadows).
 removepidshadows(pid: int)
 {
-	for(names := takeshadows(pid); names != nil; names = tl names)
+	for(names := takeshadows(pid); names != nil; names = tl names) {
+		keepmanifests(hd names, MANIFESTS_MAX);
 		removeshadowdir(hd names);
+	}
 }
 
 # Remove the shadow dirs left by processes that are gone — used at startup to
@@ -1878,6 +1967,7 @@ cleanshadows()
 				continue;
 			if(now - dirs[i].mtime < SHADOW_STALE)
 				continue;
+			keepmanifests(SHADOW_BASE + "/" + name, MANIFESTS_MAX);
 			removeshadowdir(SHADOW_BASE + "/" + name);
 		}
 	}

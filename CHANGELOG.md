@@ -373,6 +373,9 @@ All notable changes to InferNode are documented in this file.
 - **MCP servers keep the order they are given in.** They were reversed, so
   when their tools did not all fit it was the first server's that were left
   out.
+- **`mk` inside InferNode keeps a variable set to nothing** after a
+  backquote or a recipe has run. Its value was wiped, and a later
+  `${A:x%=y%}` ended `mk` with "array bounds error".
 - **Upgrading from 0.12.1 is tested, and three things that went wrong are
   mended.** The keys, settings and audit log of a 0.12.1 home open as they
   are, and go back to 0.12.1 (`docs/UPGRADING.md`).

@@ -305,6 +305,7 @@ CASES = {
     'long names to compare': (['-n'], 'all:V: %s\n%s:VPcmp: %s\n\techo made\n%s:V:\n\techo that\n' % (N, N, Q, Q), 0, 'echo made\n'),
     'long expression': ([], '%s:R: b\n\techo a\nx:V:\n\techo got it\n' % Q, 0, '\ngot it\n'),
     'many mkfiles': (['-f', 'mkfile']*400, 'x:V:\n\techo hi\n', 1, 'too many mkfiles'),
+    'nothing in a variable, after a command': ([], 'A=\nB=`{echo hi}\nC=${A:os%=I%}\nx:V:\n\techo got $B$C\n', 0, '\ngot hi\n'),
     'going on after an error': (['-k'], 'all:V: a b\na:V:\n\tnosuchcommand\nb:V:\n\techo got b\n', 1, '\ngot b\n'),
     'an error after many commands': ([], ''.join('A%d=`{echo %d}\n' % (i, i) for i in range(150)) + 'nonsense\n', 1, 'syntax error'),
 }

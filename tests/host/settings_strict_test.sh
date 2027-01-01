@@ -30,69 +30,83 @@ for k in strict strict2 strict2b dev dev2; do
 	printf '%s\n' '/tmp/bin/settings.dis /dis/wm/settings.dis' '/tmp/bin/twofaslot.dis /dis/lib/twofaslot.dis' '/tmp/bin/twofa.dis /dis/lib/twofa.dis' > "$d/bins"
 	: > "$d/key"
 done
-# is: what the switch is set to, and what the password store has been asked so far
+# is NAME STATE [store]: what the switch is set to, and what the password store has been
+# asked so far, once it is STATE and the store has been asked again: on a slow machine
+# that is later than the step waits.  What is still not so after 30 s more is said as it is
 # again: the panel as it is when it is opened, with no answer in it to move the rest
-say='fn is {cp /tmp/secd /tmp/secd.$1; shot $1; if {ftest -e /tmp/st/unsigned} {echo R $1 off} {echo R $1 on}}
+late='load std
+fn lines {wc -l < $1}
+fn late {and {! ~ $#w 0} {or {! ~ `{got} $2} {and {~ $3 store} {~ `{lines /tmp/secd} `{lines /tmp/last}}}}}
+fn settle {w=(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30); while {late $*} {w=${tl $w}; sleep 1}; cp /tmp/secd /tmp/last}
+> /tmp/last'
+say='fn got {if {ftest -e /tmp/st/unsigned} {echo off} {echo on}}
+fn is {settle $*; cp /tmp/secd /tmp/secd.$1; shot $1; echo R $1 `{got}}
 fn again {click 80 302; click 80 324; sleep 2}
 fn off {click 248 353; sleep 6}
 fn off2 {click 248 397; sleep 6}
 fn pass {click 364 321; type $1}
 fn pin {click 364 365; type $1}'
 cat > "$T/strict/steps.sh" <<M
+$late
 $say
-is start
-off; is none
-again; pass 'wrong pass'; off; is wrong
-again; pass 'right pass'; off; is right
-click 248 255; sleep 4; is turnedon
+is start on
+off; is none on
+again; pass 'wrong pass'; off; is wrong on store
+again; pass 'right pass'; off; is right off store
+click 248 255; sleep 4; is turnedon on
 M
 cat > "$T/strict2/steps.sh" <<M
+$late
 $say
-is start
-pass 'right pass'; off2; is nopin
-again; pass 'right pass'; pin 9999; off2; is badpin
-again; pass 'wrong pass'; pin 1234; off2; is badpass
+is start on
+pass 'right pass'; off2; is nopin on store
+again; pass 'right pass'; pin 9999; off2; is badpin on store
+again; pass 'wrong pass'; pin 1234; off2; is badpass on store
 M
 cat > "$T/strict2b/steps.sh" <<M
+$late
 $say
-is start
+is start on
 mv /tmp/key /tmp/nokey
-pass 'right pass'; pin 1234; off2; is nokey
+pass 'right pass'; pin 1234; off2; is nokey on store
 mv /tmp/nokey /tmp/key
-again; pass 'right pass'; pin 1234; off2; is both
+again; pass 'right pass'; pin 1234; off2; is both off store
 M
 # is: whether zoe is trusted; look: a developer looked up, from the panel's first screen
-dsay='fn is {cp /tmp/secd /tmp/secd.$1; shot $1; if {grep -s '\''^zoe '\'' /tmp/st/developers >[2] /dev/null} {echo R $1 on} {echo R $1 off}}
+dsay='fn got {if {grep -s '\''^zoe '\'' /tmp/st/developers >[2] /dev/null} {echo on} {echo off}}
+fn is {settle $*; cp /tmp/secd /tmp/secd.$1; shot $1; echo R $1 `{got}}
 fn type {echo -n $1 > /dev/keyboard; sleep 2}
 fn again {click 80 324; click 80 346; sleep 2}
 fn look {click 364 99; type $1; click 218 131; sleep 2}'
 cat > "$T/dev/steps.sh" <<M
+$late
 $dsay
 fn trust {click 218 203; sleep 6}
 fn untrust {click 218 131; sleep 6}
-is start
-look /tmp/junk; click 364 171; type 'right pass'; trust; is junk
-again; look /tmp/zoe.pub; trust; is none
-again; click 364 171; type 'wrong pass'; trust; is wrong
-again; click 364 171; type 'right pass'; trust; is right
-again; look zoe; click 364 99; type 'wrong pass'; untrust; is rmwrong
-again; click 364 99; type 'right pass'; untrust; is removed
+is start off
+look /tmp/junk; click 364 171; type 'right pass'; trust; is junk off
+again; look /tmp/zoe.pub; trust; is none off
+again; click 364 171; type 'wrong pass'; trust; is wrong off store
+again; click 364 171; type 'right pass'; trust; is right on store
+again; look zoe; click 364 99; type 'wrong pass'; untrust; is rmwrong on store
+again; click 364 99; type 'right pass'; untrust; is removed off store
 M
 cat > "$T/dev2/steps.sh" <<M
+$late
 $dsay
 fn pass {click 364 171; type \$1}
 fn pin {click 364 215; type \$1}
 fn trust {click 218 247; sleep 6}
-is start
-look /tmp/zoe.pub; pass 'right pass'; trust; is nopin
-again; pass 'right pass'; pin 9999; trust; is badpin
+is start off
+look /tmp/zoe.pub; pass 'right pass'; trust; is nopin off store
+again; pass 'right pass'; pin 9999; trust; is badpin off store
 mv /tmp/key /tmp/nokey
-again; pass 'right pass'; pin 1234; trust; is nokey
+again; pass 'right pass'; pin 1234; trust; is nokey off store
 mv /tmp/nokey /tmp/key
-again; pass 'right pass'; pin 1234; trust; is both
+again; pass 'right pass'; pin 1234; trust; is both on store
 M
 for k in strict strict2 strict2b dev dev2; do
-	SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=256m -pimage=256m -g1000x800 -r"$ROOT" \
+	SDL_VIDEODRIVER=dummy with_timeout 300 "$EMU" -c1 -pheap=256m -pimage=256m -g1000x800 -r"$ROOT" \
 		/dis/sh.dis -c "bind -c /$T/$k /tmp; wm/wm sh /tests/wm/updates.sh ${k%b}" </dev/null >"$T/$k/log" 2>&1 &
 done
 wait

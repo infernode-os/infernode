@@ -332,6 +332,18 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **On the native kernel, half of the TCP connections made to it ignored
+  the other end's window.** Where the caller's first sequence number was in
+  the upper half of its range, every window it told of after its first was
+  taken for an old one: data was sent when it had said to stop, and never
+  more at once than its first window.
+- **The native kernel reset some of the connections made to it when many
+  came at once.** One whose first data was lost in the crowd was answered
+  with a reset as its next data came (#1238).
+- **On the native kernel, a machine can connect to its own address.** A
+  packet to an address of its own, other than the loopback one, went out on
+  the wire and was answered by nobody (#736). And `/net/arp` gave out a few
+  bytes of the kernel's stack at the end of each line.
 - **An agent's `exec` can send a command's output to a file.** `cmd > file`
   failed with "cannot open wait file", wherever the file was: the process
   the shell starts for a redirection has no wait file in a confined name

@@ -10166,6 +10166,8 @@ webfsp(url, method, reqctype: string, body: array of byte, accept: string, page:
 		return (nil, t, sys->sprint("%s is %s, which Charon does not show", final, t), final, nil);
 	}
 	data := readbody(bfd, accept == ACCEPTIMAGE);
+	if(page && ((st := readstr(dir + "/status")) != nil && (prefix(st, "204") || prefix(st, "205"))))
+		return (nil, nil, NOCONTENT, url, nil);
 	final := readstr(dir + "/url");
 	if(final == "")
 		final = url;	# an older webfs

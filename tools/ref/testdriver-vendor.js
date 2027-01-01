@@ -64,7 +64,14 @@
 		const where = (a, p) => {	// from the viewport, the pointer or an element's middle
 			if (a.origin && a.origin.getBoundingClientRect) {
 				const r = a.origin.getBoundingClientRect();
-				return [r.left + r.width / 2 + a.x, r.top + r.height / 2 + a.y];
+				let [x, y] = [r.left + r.width / 2 + a.x, r.top + r.height / 2 + a.y];
+				// (one in a frame, by where its frame shows it)
+				for (let w = a.origin.ownerDocument.defaultView; w && w !== window && w.frameElement; w = w.parent) {
+					const f = w.frameElement, b = f.getBoundingClientRect(), st = f.ownerDocument.defaultView.getComputedStyle(f);
+					x += b.left + f.clientLeft + (parseFloat(st.paddingLeft) || 0);
+					y += b.top + f.clientTop + (parseFloat(st.paddingTop) || 0);
+				}
+				return [x, y];
 			}
 			return a.origin === 'pointer' ? [p.x + a.x, p.y + a.y] : [a.x, a.y];
 		};

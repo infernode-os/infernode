@@ -84,6 +84,7 @@ Browser: module
 		held:	int;
 		gen:	int;	# its document's then
 		lazy:	int;	# loading=lazy, and not come near the view: not sent there yet
+		nothing:	int;	# what it was last sent to had no page (Page->NOCONTENT)
 	};
 
 	Session: adt {

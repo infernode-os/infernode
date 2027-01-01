@@ -88,6 +88,32 @@ const reaches = (f) => f.contentDocument !== null;
 	eq(w.title + ' ' + w.body.textContent + ' ' + w.compatMode, 'written written CSS1Compat', 'document.write writes it');
 	eq(window[document.querySelectorAll('iframe').length - 1], f.contentWindow, 'window[n] is its window');
 	eq(f.contentWindow.parent, window, 'whose parent is this one');
+
+	// a frame in a frame: every page from here to it is of this origin, or
+	// it is not had; and its scripts do not run
+	const inner = (f) => f.contentDocument.querySelector('iframe');
+	f = await frame({src: '/holds?/one'});
+	let n = inner(f);
+	eq(reaches(n) && n.contentDocument.body.firstElementChild.textContent, 'one', 'a frame in a frame has its document read');
+	eq(n.contentDocument.URL, new URL('/one', location).href, '... with its address');
+	ok(n.contentWindow.parent === f.contentWindow && n.contentWindow.top === window && f.contentWindow[0] === n.contentWindow && f.contentWindow.length === 1, '... and its place among the windows');
+	n.contentDocument.body.innerHTML = '<div id=in style="width: 50%; height: 9px">';
+	eq(n.contentDocument.getElementById('in').offsetWidth, 150, '... and is laid out there');
+	l = loaded(n);
+	n.src = OTHER + '/two';
+	await l;
+	ok(!reaches(n) && threw(() => n.contentWindow.document) === 'SecurityError', 'once it has gone to another site there is no document');
+	l = loaded(n);
+	n.src = '/two';
+	await l;
+	eq(reaches(n) && n.contentDocument.body.textContent, 'two', 'come back, it has one again');
+	ok(!reaches(inner(await frame({src: '/holds?' + OTHER + '/one'}))), 'another site\'s in it has none');
+	ok(!reaches(inner(await frame({src: '/holds?' + encodeURIComponent('/hop?' + OTHER + '/one')}))), 'nor one sent there');
+	ok(!reaches(inner(await frame({srcdoc: '<iframe sandbox src=/one></iframe>'}))), 'nor a sandboxed one');
+	ok(!reaches(inner(await frame({srcdoc: '<iframe src="data:text/html,x"></iframe>'}))), 'nor a data: page');
+	eq(inner(await frame({srcdoc: '<iframe srcdoc="<p>deep"></iframe>'})).contentDocument.body.textContent, 'deep', 'a srcdoc\'s srcdoc has');
+	f = await frame({src: '/holds?/runsup'});
+	ok(reaches(inner(f)) && f.contentWindow.reached === undefined, '... and its scripts do not run');
 	out.textContent = lines.join('\n') + '\nEND';
 })().catch((e) => { out.textContent = lines.join('\n') + '\nFAIL: ' + e + ' ' + e.stack + '\nEND'; });
 </script>

@@ -417,7 +417,12 @@ scripts1(base, setting, said, what: string)
 	settled(s);
 	sys->sleep(1500);
 	settled(s);
+	# (its scripts begin when the engine has: seconds, on a slow machine)
 	fl := frames(s);
+	for(i := 0; i < 200 && (len fl != 2 || text(fl[0].s) != "two" || !contains(text(fl[1].s), "script")); i++) {
+		sys->sleep(100);
+		fl = frames(s);
+	}
 	ok(len fl == 2, sys->sprint("a script took one frame out and put one in (%d)", len fl));
 	if(len fl == 2) {
 		eq(text(fl[0].s), "two", "a frame whose src a script changed is sent there");

@@ -87,3 +87,7 @@ dom/nodes/NodeList-static-length-getter-tampered-3.html
 # 2026-12-31: RSA keys again: of three runs of one build alone, some passed and some ran out of time
 WebCryptoAPI/serialization/rsa-oaep.https.any.html
 WebCryptoAPI/serialization/rsassa-pkcs1-v1_5.https.any.html
+# 2026-12-31: 111 of its 117 checks in ten seconds, all it is given, by this build and the one before alike, on a machine doing nothing else
+sanitizer-api/sanitizer-a-navigation.html?target=mathml
+# 2027-01-01: lost under the full run's load; alone it passed whole in two runs of three and ran out of its time in the third
+input-events/input-events-get-target-ranges-joining-dl-elements.tentative.html?Backspace

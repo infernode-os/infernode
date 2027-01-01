@@ -2,11 +2,11 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29502 of 30885. Of the 1383 it fails, 686 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29501 of 30885. Of the 1384 it fails, 687 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 139 | 111 |
+| Bugs, known | 140 | 112 |
 | Not looked into yet (Chromium passes) | 174 | 174 |
 | Features Charon lacks | 391 | 276 |
 | Needs the user's decision (data, fonts) | 13 | 13 |
@@ -212,8 +212,9 @@ Charon passes 29502 of 30885. Of the 1383 it fails, 686 pass in Chrome or Edge (
   - **C** `css/css-multicol/multicol-zero-height-003.html`
   - **C** `css/css-multicol/nested-floated-multicol-with-monolithic-child.html`
   - **C** `css/css-multicol/with-custom-layout-on-same-element.https.html`
-- Zoom and what is measured by a script or drawn in an svg (1)
+- Zoom and what is measured by a script or drawn in an svg (2)
   - `css/css-viewport/zoom/block-step-size.html`
+  - **C** `css/css-viewport/zoom/iframe-zoom-nested.html`
 
 ## Not looked into yet (Chromium passes)
 

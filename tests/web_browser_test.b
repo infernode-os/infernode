@@ -1307,6 +1307,24 @@ testTouch(t: ref T)
 		sys->sleep(50);
 	t.asserteq(sess.scroll, 100, "the page, where no box is");
 	t.asserteq(len sess.fingers, 0, "none left");
+	sess.scrollto(0, 0);
+	sess.touch(0, 7, 20, 455);
+	sess.touch(1, 7, 100, 455);
+	sess.touch(1, 7, 150, 455);
+	sess.touch(2, 7, 150, 455);
+	v := -1;
+	for(l := sys->tokenize(rd("forms"), "\n").t1; l != nil; l = tl l)
+		if(len (w := sys->tokenize(hd l, " ").t1) > 4 && hd tl tl w == "range")
+			v = int hd tl tl tl tl w;
+	t.assert(v > 60 && v < 90, sys->sprint("a slider goes with the finger: %d", v));
+	t.asserteq(sess.scroll, 0, "and the page does not");
+	sess.touch(0, 7, 50, 550);
+	sess.touch(1, 7, 52, 550);
+	sess.touch(2, 7, 50, 550);
+	for(i = 0; i < 40 && !contains(rd("title"), "lost"); i++)
+		sys->sleep(50);
+	s = rd("title");
+	t.assert(contains(s, "lost") && !contains(s, "lost!"), "what it held, taken out, holds it no more: " + s);
 	nav(t, "scripts off");
 	t.assertseq(nav(t, "open " + DIR + "a.html"), "done " + DIR + "a.html", "load");
 	t.assertseq(nav(t, "open " + u), "done " + u, "with no scripts");
@@ -1718,7 +1736,7 @@ testEmptyHash(t: ref T)
 	t.asserteq(loads, 1, "the page loaded once in 3 s");
 	t.assert(shown >= 1, "the empty fragment moved the view");
 	t.assertseq(rd("url"), DIR + "hashempty.html#\n", "the URL has the empty fragment");
-	t.assertseq(rd("title"), "Empty hash\n", "the page is still there");
+	t.assertseq(titled("pictured"), "pictured", "and its picture came");
 	scripts(t, "off");
 }
 
@@ -1871,6 +1889,21 @@ testUiKeys(t: ref T)
 	b = "dom/" + chomp(uinode("pw")) + "/";
 	t.assert(contains(rd(b + "label"), "Secret"), "a password field's label: " + rd(b + "label"));
 	t.assert(!contains(rd(b + "label") + rd(b + "role"), "hunter2"), "which is not what is in it");
+	scripts(t, "off");
+}
+
+# Tab goes into a frame, through it and out, and keys to what has the
+# focus in it
+testFrameKeys(t: ref T)
+{
+	scripts(t, "on");
+	t.assertseq(nav(t, "open " + DIR + "framekeys.html"), "done " + DIR + "framekeys.html", "load");
+	sys->sleep(500);
+	for(k := "\tx\t\ty"; k != nil; k = k[1:])
+		sess.key(k[0], 0);
+	for(i := 0; i < 50 && chomp(rd("title")) != "one|x|j|y|b" && chomp(rd("title")) != "one|x||y|b"; i++)
+		sys->sleep(20);
+	t.assert(contains(rd("title"), "one|x|") && contains(rd("title"), "|y|b"), "typed in the frame's field and the one after it: " + rd("title"));
 	scripts(t, "off");
 }
 
@@ -2210,6 +2243,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("RelayoutWords", testRelayoutWords);
 	run("FilesMisused", testFilesMisused);
 	run("UiKeys", testUiKeys);
+	run("FrameKeys", testFrameKeys);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

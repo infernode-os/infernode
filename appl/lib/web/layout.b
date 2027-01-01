@@ -330,6 +330,11 @@ forgetdoc(d: ref Doc)
 		(ancs, ancdefs, ancfols, ancmine, stuckv) = (nil, nil, nil, nil, nil);
 		ancicb = nil;
 	}
+	ol: list of ref Pagelast;
+	for(kl := others; kl != nil; kl = tl kl)
+		if((hd kl).root.doc != d)
+			ol = hd kl :: ol;
+	others = ol;
 	lp: list of ref Lastpos;
 	for(pl := lastpos; pl != nil; pl = tl pl)
 		if((hd pl).doc != d)
@@ -884,6 +889,8 @@ foreignlay(root: ref Box, w, h: int)
 	(olast, ovw, ovh, olaid) := (lastroot, lastvw, lastvh, lastlaid);
 	(ostuck, ostuckf, ostucka) := (stuck, stuckf, stucka);
 	(oscr, oset, osnaps, ocolgs, ogrid) := (scrolledl, scrollset, snaps, colgs, gridrecs);
+	(oanc, oothers) := (ref Pagelast(nil, 0, 0, nil, nil, nil, stuckv, ancs, ancdefs, ancfols, ancfixed, ancscroll, ancwhere), others);
+	others = nil;
 	lastroot = nil;
 	scrolledl = nil;
 	scrollset = nil;
@@ -897,6 +904,9 @@ foreignlay(root: ref Box, w, h: int)
 	}
 	(lastroot, lastvw, lastvh, lastlaid) = (olast, ovw, ovh, olaid);
 	(stuck, stuckf, stucka) = (ostuck, ostuckf, ostucka);
+	(stuckv, ancs, ancdefs, ancfols, ancfixed) = (oanc.stuckv, oanc.ancs, oanc.ancdefs, oanc.ancfols, oanc.ancfixed);
+	(ancscroll, ancwhere) = (oanc.ancscroll, oanc.ancwhere);
+	others = oothers;
 	(scrolledl, scrollset, snaps, colgs, gridrecs) = (oscr, oset, osnaps, ocolgs, ogrid);
 }
 
@@ -6408,6 +6418,8 @@ lay(root: ref Box, width, height: int)
 		tsegs = nil;
 		tsegdoc = curdoc;
 	}
+	if(curdoc != nil && (lastroot == nil || lastroot.doc != curdoc))
+		pageback(nil, curdoc);
 	if(lastroot != nil && lastroot.doc == curdoc)
 		inflow();	# (kept boxes back in the flow; another document's left as they are)
 	unscroll(curdoc);
@@ -9598,6 +9610,53 @@ Stuck: adt {
 stuck: list of ref Stuck;
 lastroot: ref Box;	# the tree last laid out, and its viewport
 lastvw, lastvh: int;
+
+# What is above of the tree last laid out, and what its anchors place,
+# kept of each other page that has any: a frame's, and the page it is in.
+# There was one alone, so that a frame scrolled had its sticky boxes, and
+# the list of a select in it, where they were before, once the page round
+# it had been laid out.
+Pagelast: adt {
+	root: ref Box;
+	vw, vh: int;
+	stuck: list of ref Stuck;
+	stuckf: list of (ref Frag, int, int);
+	stucka: list of (ref Box, int, int);
+	stuckv: list of (ref Box, int, int);
+	ancs: list of ref Anc;
+	ancdefs: list of (ref Box, ref Box, ref Box);
+	ancfols: list of (ref Box, int);
+	ancfixed: int;
+	ancscroll: Point;
+	ancwhere: list of (int, int, int);
+};
+others: list of ref Pagelast;
+
+# the tree last laid out is root again, or document d's (root nil), if
+# there is anything kept of it; what there is of the one that was, kept
+pageback(root: ref Box, d: ref Doc)
+{
+	got: ref Pagelast;
+	keep: list of ref Pagelast;
+	for(l := others; l != nil; l = tl l) {
+		o := hd l;
+		if(o.root == root || root == nil && o.root.doc == d)
+			got = o;
+		else if(lastroot == nil || o.root.doc != lastroot.doc)
+			keep = o :: keep;
+	}
+	if(root != nil && got == nil)
+		return;
+	if(lastroot != nil && (stuck != nil || stuckf != nil || stucka != nil || ancs != nil))
+		keep = ref Pagelast(lastroot, lastvw, lastvh, stuck, stuckf, stucka, stuckv, ancs, ancdefs, ancfols, ancfixed, ancscroll, ancwhere) :: keep;
+	others = keep;
+	if(got == nil)
+		got = ref Pagelast(nil, 0, 0, nil, nil, nil, nil, nil, nil, nil, 0, Point(0, 0), nil);
+	(lastroot, lastvw, lastvh) = (got.root, got.vw, got.vh);
+	(stuck, stuckf, stucka, stuckv) = (got.stuck, got.stuckf, got.stucka, got.stuckv);
+	(ancs, ancdefs, ancfols, ancfixed) = (got.ancs, got.ancdefs, got.ancfols, got.ancfixed);
+	(ancscroll, ancwhere) = (got.ancscroll, got.ancwhere);
+}
 
 stickone(s: ref Stuck, sx, sy: int)
 {
@@ -36691,6 +36750,8 @@ setdoc(root: ref Box)
 {
 	if(root != nil && root.doc != nil)
 		curdoc = root.doc;
+	if(root != nil && root != lastroot && laying == 0)
+		pageback(root, root.doc);
 }
 
 hasimage(st: ref St): int
@@ -36890,6 +36951,8 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 		curdoc = root.doc;
 	viewport = clip;
 	scrolled = clip.min.sub(origin);
+	if(root != lastroot && laying == 0)
+		pageback(root, root.doc);
 	if(root == lastroot) {
 		reanchor(scrolled.x, scrolled.y);
 		anchframe();

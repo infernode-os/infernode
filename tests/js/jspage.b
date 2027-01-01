@@ -124,6 +124,7 @@ init(nil: ref Draw->Context, args: list of string)
 		if(e[0] == 'e')
 			sys->fprint(stderr, "jspage: %s\n", e);
 		sys->fprint(stderr, "jspage: shown in %d ms\n", sys->millisec() - t0);
+		s.text();	# (once its script engine has started: a session's first takes seconds)
 		sys->sleep(wait);
 		if(quiet)
 			sys->fprint(stderr, "jspage: memory:\n%s%s", memory(), readall("#%/memgc"));

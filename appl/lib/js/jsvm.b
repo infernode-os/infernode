@@ -892,7 +892,7 @@ loop(entry: int): V
 			n := ops[pc+4];
 			flags := ops[pc+5];
 			v: V;
-			if(f.t == Tobj && f.x == ievalfn)
+			if(f.t == Tobj && (f.x == ievalfn || okind[f.x] == Knative && capof(f.x, 1).t == Tempty))	# (or a frame's own: framedevalfn)
 				v = directeval(a, n, flags);
 			else
 				v = callv(f, undef, a, n, undef);

@@ -11,6 +11,7 @@ def says(name):
     return '<!doctype html><title>s</title><body><script>(parent.ran || top.ran).push(%r)</script>' % name
 
 SUMMED = b'parent.ran.push("summed")'
+ASKED = []	# how often /ask has been
 POSTED = []	# what has been posted, and where
 
 PAGES = {
@@ -49,6 +50,11 @@ class H(http.server.BaseHTTPRequestHandler):
         q = urllib.parse.unquote(q)
         if path in PAGES:
             return self.reply(PAGES[path])
+        if path == '/ask':
+            ASKED.append(q)
+            return self.reply(box('#fff', 'asked'))
+        if path == '/asked':
+            return self.reply(str(len(ASKED)), type='text/plain')
         if path == '/frame':
             return self.reply('<!doctype html>' + CSS + '<iframe src="%s" width=200 height=100></iframe>' % q)
         if path == '/xfo':
@@ -165,6 +171,15 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.reply(box('#fff', 'set'), ('Set-Cookie', 'c=1; Path=/'))
         if path == '/cookie':
             return self.reply(box('#fff', self.headers.get('Cookie') or 'none'))
+        if path == '/mod/a.js':
+            return self.reply('import {b} from "./b.js"; self.saw = b + (typeof mine) + (this === undefined); self.own = 5; export const url = import.meta.url;', type='text/javascript')
+        if path == '/mod/b.js':
+            return self.reply('self.bs = (self.bs || 0) + 1; export const b = "b";', type='text/javascript')
+        if path == '/mod/says.js':	# (its imports are by its own address, however it makes them)
+            return self.reply('eval("import(\\"./b.js\\")").then((m) => { self.evald = m.b; }); setTimeout("import(\\"./b.js\\").then((m) => { timed = m.b; })", 0);'
+                              'Function("return import(\\"./b.js\\")")().then((m) => { made = m.b; });', type='text/javascript')
+        if path == '/nothing':	# (no page: what is shown stays)
+            return self.reply('', status=204)
         if path == '/hop':
             return self.reply('', ('Location', q), status=302)
         if path == '/nest':

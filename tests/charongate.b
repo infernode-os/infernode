@@ -119,7 +119,10 @@ init(nil: ref Draw->Context, args: list of string)
 	# a page's script posts nothing on a gated session
 	check(ctl("scripts on") == nil, "scripts on");
 	go("/script");
-	sys->sleep(1500);
+	# (a session's first page with scripts makes the engine's image first)
+	for(i := 0; i < 300 && !contains(readfile(D + "/console"), "a script's post is not sent"); i++)
+		sys->sleep(100);
+	sys->sleep(500);
 	check(!contains(log(), "by=script"), "a script's post not sent");
 	check(contains(readfile(D + "/console"), "a script's post is not sent"), "and the page's console says so");
 

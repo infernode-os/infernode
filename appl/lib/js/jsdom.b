@@ -506,7 +506,13 @@ framesheld := 0;
 askframe(el: int, op, a: string): (int, ref Dom->Doc, string)
 {
 	framesheld = 1;
-	return pgh.frame(pgh.id, el, op, a);
+	m := mirrorof(el);
+	if(m == nil)
+		return pgh.frame(pgh.id, el, op, a);
+	# (one in a frame's page: that page's, by its number there)
+	if(!agree(m) || (y := m.theirs(el)) == 0)
+		return (0, nil, "no frame");
+	return pgh.frame(m.id, y, op, a);
 }
 
 # an event of a frame's page as one of this Doc's, whose nodes are the
@@ -557,6 +563,12 @@ unframed(e: ref Event): ref Event
 		Move =>
 			if(ok && ev.node != 0)
 				ok = (ev.node = m.ours(ev.node)) != 0;
+		Frame =>
+			if(ok)
+				ok = (ev.node = m.ours(ev.node)) != 0;
+		Framed =>
+			if(ok)
+				ok = (ev.node = m.ours(ev.node)) != 0;
 		* =>
 			ok = 0;
 		}
@@ -566,7 +578,7 @@ unframed(e: ref Event): ref Event
 		}
 		pgh.unlock(pgh.id);
 		if(ok)
-			return f.e;
+			return unframed(f.e);	# (it may be of a frame in that one)
 		if(reply != nil)
 			reply <-= 0;
 		return nil;
@@ -639,9 +651,16 @@ inpage(x: int): int
 		for(s := pgd.shadows; s != nil; s = tl s)
 			if((hd s).t1 == x)
 				break;
-		if(s == nil)
+		if(s != nil) {
+			x = (hd s).t0;
+			continue;
+		}
+		for(l := mirrors; l != nil; l = tl l)
+			if((hd l).root == x)
+				break;
+		if(l == nil)
 			return 0;
-		x = (hd s).t0;
+		x = (hd l).el;	# (a frame's in a frame's page)
 	}
 	return 0;
 }
@@ -851,6 +870,15 @@ dn_frameload(nil: V, a, n: int, nil: V, nil: int): V
 	if(pgh.frame == nil)
 		return null;
 	(ok, d, what) := askframe(el, "load", nil);
+	if(!ok && what == "nothing")
+		return objv(arrayof(array[] of {inum(-1)}));	# (it shows what it did)
+	if(mirrorof(el) != nil) {	# (a frame in a frame's page: loading yet, or here already)
+		if(!ok && (what == "loading" || what == "no frame"))
+			return null;
+		for(ml := mirrors; ok && ml != nil; ml = tl ml)
+			if((hd ml).el == el && (hd ml).child == d && !(hd ml).blank)
+				return null;
+	}
 	unbind(el);
 	if(!ok || d == nil)
 		return objv(arrayof(array[] of {inum(0), strv(tojs(what))}));
@@ -897,7 +925,16 @@ dn_frameglobal(nil: V, a, n: int, nil: V, nil: int): V
 	return objv(framedenv(o.x, arg(a, n, 1)));
 }
 
-# evalin(env, source, name): eval's, for a script of that global's
+# frameeval(env, asked): the eval of that global's
+dn_frameeval(nil: V, a, n: int, nil: V, nil: int): V
+{
+	e := arg(a, n, 0);
+	if(e.t != Tobj || okind[e.x] != Kenv)
+		return undef;
+	return objv(framedevalfn(e.x, truthy(arg(a, n, 1))));
+}
+
+# evalin(env, source, name, refer): eval's, for a script of that global's
 dn_evalin(nil: V, a, n: int, nil: V, nil: int): V
 {
 	e := arg(a, n, 0);
@@ -906,7 +943,10 @@ dn_evalin(nil: V, a, n: int, nil: V, nil: int): V
 	sp0 := sp;
 	nf := nframe;
 	{
-		v := runframed(e.x, tostring(arg(a, n, 1)), fromjs(tostring(arg(a, n, 2))));
+		refer: string;
+		if(arg(a, n, 3).t == Tstr)
+			refer = str(arg(a, n, 3).x);
+		v := runframed(e.x, tostring(arg(a, n, 1)), fromjs(tostring(arg(a, n, 2))), refer);
 		sp = sp0;
 		return objv(arrayof(array[] of {inum(0), v}));
 	} exception {
@@ -919,22 +959,23 @@ dn_evalin(nil: V, a, n: int, nil: V, nil: int): V
 	return undef;
 }
 
+# referrer(): what an import() in the script that is running is of
+dn_referrer(nil: V, nil, nil: int, nil: V, nil: int): V
+{
+	for(i := nframe - 1; i >= 0; i--)
+		if((u := refersto(frames[i].code)) != nil && u != Prelude)
+			return strv(u);
+	return undef;
+}
+
 # incumbent(): this of the second global whose script it is that is
 # running, past our own functions; undefined, the page's
-dn_incumbent(nil: V, nil, nil: int, nil: V, nil: int): V
+dn_incumbent(nil: V, a, n: int, nil: V, nil: int): V
 {
-	for(i := nframe - 1; i >= 0; i--) {
-		c := frames[i].code;
-		if(c.flags & Cframed) {
-			e := vs[frames[i].base+Renv];
-			if(e.t == Tobj)
-				return globalof(e.x);
-			return undef;
-		}
-		if(c.file != nil && c.file != Prelude)	# (our own have no name)
-			return undef;
-	}
-	return undef;
+	g := framedglobal(truthy(arg(a, n, 0)));
+	if(g < 0)
+		return undef;
+	return objv(g);
 }
 
 fromthere(m: ref Mirror, y: int): int
@@ -956,15 +997,16 @@ fromthere(m: ref Mirror, y: int): int
 }
 
 # framego(el, url): the frame sent there, once this task is done; "", given
-# an empty page now; "stay", not loaded when it comes into view
+# an empty page now; "stay", not loaded when it comes into view;
+# "again", to what its element says, the same as before
 dn_framego(nil: V, a, n: int, nil: V, nil: int): V
 {
 	if(pgh.frame == nil)
 		return undef;
 	if((u := jsarg(a, n, 1)) == "")
 		askframe(nodearg(a, n, 0), "blank", nil);
-	else if(u == "stay")
-		askframe(nodearg(a, n, 0), "stay", nil);
+	else if(u == "stay" || u == "again")
+		askframe(nodearg(a, n, 0), u, nil);
 	else
 	{
 		if(n > 2)	# by POST: its type and body
@@ -1089,9 +1131,9 @@ rejections()
 		return;
 	f := getv(objv(pghooks), intern("rejected"));
 	for(l := takeunhandled(); l != nil; l = tl l) {
-		(p, why) := hd l;
+		(p, why, at) := hd l;
 		if(f.t == Tobj)
-			call3(f, objv(pghooks), objv(p), why, bool(1));
+			call4(f, objv(pghooks), objv(p), why, bool(1), at);
 		else
 			pageconsole("Uncaught (in promise) " + showexc(why));
 	}
@@ -1605,6 +1647,8 @@ domnatives(): int
 	method(o, "frameglobal", 2, dn_frameglobal);
 	method(o, "evalin", 3, dn_evalin);
 	method(o, "incumbent", 0, dn_incumbent);
+	method(o, "frameeval", 2, dn_frameeval);
+	method(o, "referrer", 0, dn_referrer);
 	method(o, "framego", 2, dn_framego);
 	method(o, "worker", 3, dn_worker);
 	value(o, "inworker", bool(pgh.inworker));
@@ -3197,6 +3241,8 @@ dn_eval(nil: V, a, n: int, nil: V, nil: int): V
 		if(err != nil)
 			return objv(arrayof(array[] of {inum(1), objv(newerror(SyntaxError, name + ":" + err + near(src, err)))}));
 		keepcode(c);
+		if(arg(a, n, 2).t == Tstr)
+			setrefer(c, str(arg(a, n, 2).x));
 		t2 := sys->millisec();
 		v := runcode(c);
 		t3 := sys->millisec();
@@ -3259,11 +3305,23 @@ near(src, err: string): string
 # modules (modules.js, which has what they are of, fetches them and says
 # which imports which)
 
-# modparse(name, source, inline): [its number, the specifiers it imports,
-# each with its type after a NUL if it has one]
+# modparse(name, source, inline, env): [its number, the specifiers it imports,
+# each with its type after a NUL if it has one]; env, of a second global (frameglobal)
 dn_modparse(nil: V, a, n: int, nil: V, nil: int): V
 {
-	m := parsemodule(jsarg(a, n, 0), tostring(arg(a, n, 1)), truthy(arg(a, n, 2)));
+	(url, src, inline) := (jsarg(a, n, 0), tostring(arg(a, n, 1)), truthy(arg(a, n, 2)));
+	if((e := arg(a, n, 3)).t == Tobj && okind[e.x] == Kenv)
+		modtop = e.x;
+	m: ref Mod;
+	{
+		m = parsemodule(url, src, inline);
+	} exception x {
+	"*" =>
+		modtop = -1;
+		framedin = 0;
+		raise x;
+	}
+	modtop = -1;
 	r := array[1 + len m.requested] of V;
 	r[0] = inum(m.id);
 	i := 1;

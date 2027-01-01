@@ -1991,6 +1991,7 @@ lazycompile1(c: ref Code)
 		send := c.send;
 		pg := c.pg;
 		modid := c.modid;
+		refer := c.refer;
 		z2 := sys->millisec();
 		tlzscope += z2 - z1;
 		nc := compilebody(nf, fs, l.parent, c.whole, nf.flags, l.extra);
@@ -2001,6 +2002,8 @@ lazycompile1(c: ref Code)
 		c.file = file;
 		if(modid != 0)
 			setmodid(c, modid);	# (import.meta and import() in it are its module's)
+		if(refer != nil)
+			setrefer(c, refer);
 		c.spos = spos;
 		c.send = send;
 		if(file != nil)
@@ -2153,6 +2156,7 @@ compilemodule(prog: ref Node.Program, src: string, modid: int): ref Code
 	if(nfid < 1)
 		nfid = 1;	# (never reset: a lazy function compiled later must not share an id)
 	top := newscope(Smodule, nil, 0, 1);
+	top.framed = framedin;
 	body := modulebody(prog.body);
 	hoistbody(top, body, 1, 0);
 	for(i := 0; i < len body; i++) {
@@ -2198,6 +2202,8 @@ compilemodule(prog: ref Node.Program, src: string, modid: int): ref Code
 	saved := cs;
 	cs = newcfunc(nil, f, top, src);
 	cs.flags = Cmodule | Cstrict;
+	if(framedin)
+		cs.flags |= Cframed;
 	if(listawait(prog.body))
 		cs.flags |= Casync;
 	cs.tmp = Rarg0;

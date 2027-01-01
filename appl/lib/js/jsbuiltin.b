@@ -1072,6 +1072,8 @@ dynamicfunction(a, n: int, nt: V, kind: int): V
 		fc := c.funcs[0];
 		fc.src = src;
 		fc.name = "anonymous";
+		if((u := madeby()) != nil)
+			setrefer(fc, u);
 		h := closure(fc, env);
 		defown(h, aname, Aconf, strv("anonymous"));
 		if(nt.t != Tundef) {
@@ -1610,8 +1612,31 @@ globalfnsinit()
 global_eval(nil: V, a, n: int, nil: V, nil: int): V
 {
 	if(nframe > 0 && (code.flags & Cframed) && (e := vs[base+Renv]).t == Tobj && arg(a, n, 0).t == Tstr)
-		return runframed(topenv(e.x), str(arg(a, n, 0).x), code.file);
+		return runframed(topenv(e.x), str(arg(a, n, 0).x), code.file, madeby());
 	return indirecteval(arg(a, n, 0));
+}
+
+# the eval of the global whose environment is e: indirect, it is of that
+# global whoever calls it.  asked: its strings are the page's policy's
+# to pass (an empty value in its cap tells a direct call what it is)
+framedevalfn(e, asked: int): int
+{
+	f := nativefn("eval", 1, framed_eval);
+	setcap(f, array[] of {objv(e), empty, bool(asked)});
+	return f;
+}
+
+framed_eval(nil: V, a, n: int, nil: V, f: int): V
+{
+	x := arg(a, n, 0);
+	if((truthy(capof(f, 2)) || x.t == Tobj) && evalhook.t != Tundef && (x.t == Tstr || x.t == Tobj) && (hv := hookasked(0, x, undef)).t == Tstr)
+		x = hv;
+	if(x.t != Tstr)
+		return x;
+	file: string;
+	if(nframe > 0)
+		file = code.file;
+	return runframed(capof(f, 0).x, str(x.x), file, madeby());
 }
 
 global_isnan(nil: V, a, n: int, nil: V, nil: int): V

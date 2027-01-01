@@ -558,11 +558,13 @@ a copy to run
 by hand trusts the tree it is given: only
 .I distwatch
 looks for signatures, but for those of the modules in strict mode.
-It does not wait for a release that
+It does not wait for what
 .I distwatch
-is installing:
+is doing, a release it is installing or, after a start, the copy to fall back to:
 .B pause
-first.
+first, once
+.B status
+has the watcher connected.
 .br
 The first log a machine sees of a key can be an old one, truly signed; it is
 held to nothing but the date the application was built.

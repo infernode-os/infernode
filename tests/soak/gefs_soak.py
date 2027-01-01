@@ -61,16 +61,18 @@ LIVE = PRE + r'''
 mnt
 cmp $w/src/k $w/m/keep/k || bad keep at mount
 fn client {
-	c=$w/m/c$1; n=0
+	# by name: in a block that || runs, $1 is the block's own, and null
+	id=$1; c=$w/m/c$id; n=0
 	while {going} {
-		mkdir -p $c
+		if {mkdir $c >[2] $w/e$id} {
 		ok=1
-		for(i in `{seq 1 60}) { cp $w/src/s $c/s$i >[2] $w/e$1 || { grep -s 'full' $w/e$1 || ok=0 } }
-		~ $ok 1 || bad client $1 write `{cat $w/e$1}
-		if {cp $w/src/m $c/m >[2] $w/e$1} { cmp $w/src/m $c/m || bad client $1 compare m } { grep -s full $w/e$1 || bad client $1 write m `{cat $w/e$1} }
-		for(i in `{seq 1 60}) { if {ftest -s $c/s$i} { cmp $w/src/s $c/s$i || bad client $1 compare $i } }
-		rm -r $c >[2] $w/e$1 || { grep -s full $w/e$1 || bad client $1 remove `{cat $w/e$1} }
-		n=${expr $n 1 +}; echo $n > $w/n.$1
+		for(i in `{seq 1 60}) { cp $w/src/s $c/s$i >[2] $w/e$id || { grep -s 'full' $w/e$id || ok=0 } }
+		~ $ok 1 || bad client $id write `{cat $w/e$id}
+		if {cp $w/src/m $c/m >[2] $w/e$id} { cmp $w/src/m $c/m || bad client $id compare m } { grep -s full $w/e$id || bad client $id write m `{cat $w/e$id} }
+		for(i in `{seq 1 60}) { if {ftest -s $c/s$i} { cmp $w/src/s $c/s$i || bad client $id compare $i } }
+		rm -r $c >[2] $w/e$id || { grep -s full $w/e$id || bad client $id remove `{cat $w/e$id} }
+		} { if {ftest -d $c} {rm -r $c >[2] $w/e$id} { grep -s full $w/e$id || bad client $id mkdir `{cat $w/e$id} }; sleep 1 }
+		n=${expr $n 1 +}; echo $n > $w/n.$id
 	}
 }
 fn churn {
@@ -116,6 +118,9 @@ echo halt > $w/a/ctl; echo HALTED $status
 echo halt > /dev/sysctl
 '''
 
+# seconds within which each must have done another turn
+LIMITS = {'1': 300, '2': 300, '3': 300, 'churn': 300, 'snaps': 300, 'check': 300, 'full': 600}
+
 def script(name, s):
     with open('%s/%s.sh' % (d, name), 'w') as f:
         f.write(s)
@@ -153,6 +158,14 @@ try:
                     break
                 try:
                     rss.append(int(re.search(r'VmRSS:\s+(\d+)', open('/proc/%d/status' % p.pid).read())[1])//1024)
+                    # each counts its turns in a file, n.NAME
+                    for k, most in LIMITS.items():
+                        f = d + '/n.' + k
+                        at = os.path.getmtime(f) if os.path.exists(f) else 0
+                        if time.time() - max(at, end - a.stretch*60) > most:
+                            fail = '%s has done nothing for %d minutes' % (k, most/60)
+                    if fail:
+                        break
                     if time.time() - os.path.getmtime(d + '/beat') > 300:
                         fail = 'stuck: no sign of life for five minutes'
                         break
@@ -186,11 +199,6 @@ try:
                     pass
         for k, v in c.items():
             tot[k] = tot.get(k, 0) + v
-        # each of them must still have been going: every one does several in
-        # ten minutes, and fills the disk in twenty
-        idle = [k for k in ('1', '2', '3', 'churn', 'snaps', 'check', 'full') if c.get(k, 0) < (1 if k == 'full' else 3)]
-        if not fail and idle and a.stretch >= 20:
-            fail = 'stopped, or all but: ' + ' '.join(idle)
         out = once('check', '$gefs -c $w/g.img\n')
         if '\nok\n' not in out:
             fail = (fail or '') + ' the offline check is not ok'

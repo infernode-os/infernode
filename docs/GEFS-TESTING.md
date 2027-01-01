@@ -58,7 +58,8 @@ These take the drive to honour a flush. **No real power cut has been done.**
 | 2026-11-13 | Pi 5, 1 GB of NVMe, `soak.py` (`pi5-20261113-0902`) | 24 h | 2 gefs and 1 kfs failures: the harness's, see below |
 | 2026-11-16 | the same (`pi5-20261116-1608`) | 48 h | 94 of 94 cycles |
 | 2026-11-18 | the same (`pi5-20261118-1907`) | 48 h | 94 of 94 cycles |
-| 2027-01-01 | x86-64 host, 1 GB in tmpfs, `gefs_soak.py`, `00fbf0b4b` | 12 h | RUNNING: to be filled in |
+| 2027-01-01 | x86-64 host, 1 GB in tmpfs, `gefs_soak.py`, `00fbf0b4b` | 5.6 h | nothing wrong in gefs: 260 times full, 2471 snapshots, 413 checks in use, 5 kills, 11 offline checks. Ended by a fault of the script: its three clients died at the first full disk of each stretch, so this was not a test of clients beside a full disk |
+| 2027-01-02 | the same, the script corrected | 12 h | RUNNING: to be filled in |
 
 **The failures of 2026-11-13 were not gefs's.** At 18:02 the network went, and `soak.py` held its loads again over new sessions while the old ones went on running: from then on there were two of each, and the cycle counts in `soak.log` go back and forth between them (18, 2, 19, 20, 3, 4, 21). The second load's setup reamed the same partitions and started second servers on them, under the first's. Two servers on one disk wreck it, as gefs(4) says. kfs's log has its second ream, then tag errors; gefs's ends with `file system read only`. Done again on purpose on 2027-01-01: with a second ream and server on the disk, gefs went read only with the same message in the second cycle; one server alone ran the same ten cycles clean. `soak.py` has kept to one instance since `b0d9873cf` and `b55982b34` (2026-12-04). The saved failures did not say what had failed, as only their last 2000 bytes were kept; they now keep their first lines too.
 

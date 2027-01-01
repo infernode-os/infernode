@@ -215,6 +215,7 @@ Conv: adt {
 	rq:	list of array of byte;	# SDUs waiting to be read
 	rpending: ref Tmsg.Read;
 	cpending: ref Tmsg.Write;	# a connect waiting for the channel
+	wpending: ref Tmsg.Write;	# a serial write waiting for its port's queue to go down
 	lpending: ref Tmsg.Open;	# a listen waiting for a call
 	lq:	list of int;		# calls accepted, not yet handed to a listener
 	# a serial conversation: RFCOMM over the link's multiplexer
@@ -855,6 +856,8 @@ cancelconv(srv: ref Styxserver, tag: int)
 			cv.rpending = nil;
 		if(cv.cpending != nil && cv.cpending.tag == tag)
 			cv.cpending = nil;
+		if(cv.wpending != nil && cv.wpending.tag == tag)
+			cv.wpending = nil;	# its bytes stay queued: a stream cannot take them back
 		if(cv.lpending != nil && cv.lpending.tag == tag){
 			cv.lpending = nil;
 			release(srv, cv);
@@ -2221,7 +2224,7 @@ cancelinquiry()
 
 newconv(): ref Conv
 {
-	cv := ref Conv(nconv++, "Closed", nil, nil, 0, nil, 0, 0, 0, 0, nil, nil, nil, nil, nil, Kl2cap, 0, nil, nil, nil, nil, 0, nil, 0, nil, 0, 0, nil, nil);
+	cv := ref Conv(nconv++, "Closed", nil, nil, 0, nil, 0, 0, 0, 0, nil, nil, nil, nil, nil, nil, Kl2cap, 0, nil, nil, nil, nil, 0, nil, 0, nil, 0, 0, nil, nil);
 	convs = cv :: convs;
 	id := cv.id;
 	nm := sys->sprint("%d", id);
@@ -2464,9 +2467,18 @@ convwrite(srv: ref Styxserver, tm: ref Tmsg.Write, c: ref Fid)
 				srv.reply(ref Rmsg.Error(tm.tag, "not connected"));
 				return;
 			}
-			# a byte stream: the multiplexer frames it and credits pace it
+			# a byte stream: the multiplexer frames it and credits pace
+			# it, and the write is answered once what is queued is back
+			# under Rfqueue. Answered at once, a writer ran ahead of the
+			# peer's credits without bound: cat of a 512 KB file had it
+			# all queued in moments, closed the port and sent DISC with
+			# nearly all of it unsent (1 Jan 2027).
+			if(cv.wpending != nil){
+				srv.reply(ref Rmsg.Error(tm.tag, "a write is already waiting"));
+				return;
+			}
+			cv.wpending = tm;
 			rfevents(srv, cv.lnk, cv.lnk.rf.send(cv.dlc, tm.data));
-			srv.reply(ref Rmsg.Write(tm.tag, len tm.data));
 			return;
 		}
 		if(!isconn(cv) || cv.lnk == nil || cv.ch == nil){
@@ -2833,6 +2845,10 @@ closed(srv: ref Styxserver, cv: ref Conv, why: string)
 		srv.reply(ref Rmsg.Error(cv.cpending.tag, why));
 		cv.cpending = nil;
 	}
+	if(cv.wpending != nil){
+		srv.reply(ref Rmsg.Error(cv.wpending.tag, why));
+		cv.wpending = nil;
+	}
 	if(cv.rpending != nil){
 		srv.reply(ref Rmsg.Read(cv.rpending.tag, nil));
 		cv.rpending = nil;
@@ -3170,7 +3186,28 @@ rfconsumed(srv: ref Styxserver, cv: ref Conv)
 }
 
 # what RFCOMM asked for
+# bytes a serial port may have queued before a write to it waits
+Rfqueue: con 4096;
+
 rfevents(srv: ref Styxserver, lk: ref Lnk, evs: list of ref Rfcomm->Ev)
+{
+	rfevents1(srv, lk, evs);
+	# writes waiting for their port's queue to go down
+	for(cl := convs; cl != nil; cl = tl cl){
+		cv := hd cl;
+		if(cv.wpending == nil || cv.lnk != lk)
+			continue;
+		if(cv.dlc == nil){
+			srv.reply(ref Rmsg.Error(cv.wpending.tag, "not connected"));
+			cv.wpending = nil;
+		}else if(len cv.dlc.txq <= Rfqueue){
+			srv.reply(ref Rmsg.Write(cv.wpending.tag, len cv.wpending.data));
+			cv.wpending = nil;
+		}
+	}
+}
+
+rfevents1(srv: ref Styxserver, lk: ref Lnk, evs: list of ref Rfcomm->Ev)
 {
 	for(; evs != nil; evs = tl evs){
 		pick e := hd evs {
@@ -4139,25 +4176,35 @@ appendb(l: list of array of byte, b: array of byte): list of array of byte
 }
 
 # ACL packets go out as the controller has room, Read_Buffer_Size's
-# count at a time, Number Of Completed Packets giving room back
+# count at a time, Number Of Completed Packets giving room back.
+#
+# A packet for a handle with no link up is dropped here, not sent. A
+# link's last frames (L2CAP's and RFCOMM's closing, an echo's last
+# write) were queued as it went down, and the Disconnection Complete
+# that credits its room back then pumped them out: the controller
+# drops a packet for a handle it no longer has and never reports it
+# completed, so each took a credit until the next link on that handle
+# went down, or for good where the next link has another handle:
+# against btmock one peer hanging up mid-write took all 8, and the next
+# connects could not send their first L2CAP request.
 aclpump()
 {
 	while(aclcredits > 0 && aclq != nil){
 		p := hd aclq;
 		aclq = tl aclq;
-		if(hci.send(p) < 0)
+		(h, nil) := bthci->aclheader(p);
+		if(linkbyhandle(h) == nil || hci.send(p) < 0)
 			continue;
 		aclcredits--;
-		(h, nil) := bthci->aclheader(p);
 		sent(h, 0);
 	}
 	while(leaclcredits > 0 && leaclq != nil){
 		p := hd leaclq;
 		leaclq = tl leaclq;
-		if(hci.send(p) < 0)
+		(h, nil) := bthci->aclheader(p);
+		if(linkbyhandle(h) == nil || hci.send(p) < 0)
 			continue;
 		leaclcredits--;
-		(h, nil) := bthci->aclheader(p);
 		sent(h, 1);
 	}
 }

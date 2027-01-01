@@ -96,16 +96,27 @@ init(nil: ref Draw->Context, nil: list of string)
 	n = 0; t = sys->millisec(); for(i = 0; i < na; i++){ (r1, e1) := loads(sg[i]); if(!r1){ n++; if(n < 5) sys->print("  %s: %s\n", nm[i], e1); } }
 	check(sys->sprint("every module of the release, signed: %d of %d load (%d ms)", na-n, na, sys->millisec()-t), n == 0, "");
 	n = 0; for(i = 0; i < na; i++){ q := sg[i]; (r1, nil) := loads(set(q, len q-1, int q[len q-1]^1)); n += r1; } check(sys->sprint("every module of the release, one byte changed: %d load", n), n == 0, "");
+	# developers the owner trusts: allowed before the lock, by SHA-384, added after it
+	dev := kr->genSK("mldsa87", "dev", 0); dk := array of byte kr->pktostr(kr->sktopk(dev)); nb := array of byte kr->pktostr(kr->sktopk(other));
+	imp := kr->genSK("mldsa87", bad.owner, 0); ik := array of byte kr->pktostr(kr->sktopk(imp));
+	check("keys to come are allowed", ctl("allow "+hex(dk)) > 0 && ctl("allow "+hex(ik)) > 0, sys->sprint("%r")); check("  by nothing but a hash", ctl("allow "+hex(dk)[1:]+"g") < 0 && ctl("allow") < 0 && ctl("keep") < 0, sys->sprint("%r"));
 	# who can add a key
 	cf := sys->open("#Σ/signerctl", Sys->OWRITE); lk := -1; if(cf != nil) lk = sys->write(cf, array of byte "lock", 4); check("the keys are locked, as the boot would", lk == 4, sys->sprint("%r"));
 	ok := kr->pktostr(kr->sktopk(other)); fd = sys->open("#Σ/signerkey", Sys->OWRITE); k := -1; if(fd != nil) k = sys->write(fd, array of byte ok, len array of byte ok);
 	check("a later program adds its own key", k < 0, sys->sprint("write gave %d", k));
 	same := array of byte kr->pktostr(kr->sktopk(bad)); fd = sys->open("#Σ/signerkey", Sys->OWRITE); k = -1; if(fd != nil) k = sys->write(fd, same, len same); check("a later program replaces the key of the same name", k < 0, sys->sprint("%r"));
 	want("  so what that key signed", sign(bad, 0, u), 0); want("  and a signed module still loads", g, 1);
+	check("once locked, no other is allowed", ctl("allow "+hex(nb)) < 0 && addk(nb) < 0, sys->sprint("%r")); want("a developer's module, before their key", sign(dev, 0, u), 0);
+	check("one allowed, of the name of a release's key", addk(ik) < 0, sys->sprint("%r")); want("  so what that one signed", sign(imp, 0, u), 0);
+	check("one allowed is added", addk(dk) > 0, sys->sprint("%r")); want("  their module loads", sign(dev, 0, u), 1); want("  and one of theirs altered", set(sign(dev, 0, u), 4700, 255), 0); want("  and the release's still do", g, 1);
+	check("  it is not replaced", addk(dk) < 0, sys->sprint("%r"));
 	nc := chan of (int, string, int); wr(D+"late2.dis", g); k2 := array of byte kr->pktostr(kr->sktopk(other)); spawn nodev(k2, nc); (w, e2, ld) := <-nc;
 	check("the same, once devices are given up (pctl nodevs)", w < 0, e2); check("  and it still loads signed modules", ld, "");
 	sys->print("RESULT pass %d fail %d\n", pass, fail);
 }
+ctl(t: string): int { fd := sys->open("#Σ/signerctl", Sys->OWRITE); if(fd == nil) return -1; b := array of byte t; return sys->write(fd, b, len b); }
+addk(b: array of byte): int { fd := sys->open("#Σ/signerkey", Sys->OWRITE); if(fd == nil) return -1; return sys->write(fd, b, len b); }
+hex(b: array of byte): string { d := array[Keyring->SHA384dlen] of byte; kr->sha384(b, len b, d, nil); r := ""; for(i := 0; i < len d; i++) r += sys->sprint("%.2x", int d[i]); return r; }
 mk(f: string) { for(i := len D; i < len f; i++) if(f[i] == '/') sys->create(f[0:i], Sys->OREAD, Sys->DMDIR|8r755); }
 nodev(k: array of byte, c: chan of (int, string, int)) { sys->pctl(Sys->NODEVS, nil); fd := sys->open("#Σ/signerkey", Sys->OWRITE); n := -1; if(fd != nil) n = sys->write(fd, k, len k); e := sys->sprint("%r"); m := load Any D+"late2.dis"; c <-= (n, e, m != nil); }
 runrelink(r: Cmd, done: chan of int) { sys->pctl(Sys->FORKFD, nil); fd := sys->open(D+"in", Sys->OREAD); sys->dup(fd.fd, 0); { r->init(nil, "relink" :: nil); } exception ex { "*" => sys->print("relink: %s\n", ex); } done <-= 1; }

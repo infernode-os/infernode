@@ -173,6 +173,7 @@ dis/auth/convpasswd.dis
 dis/auth/countersigner.dis
 dis/auth/createsignerkey.dis
 dis/auth/createuser.dis
+dis/auth/dissign.dis
 dis/auth/dsagen.dis
 dis/auth/factotum.dis
 dis/auth/getpk.dis
@@ -464,6 +465,7 @@ dis/lib/debdata.dis
 dis/lib/debsrc.dis
 dis/lib/debug.dis
 dis/lib/deflate.dis
+dis/lib/developers.dis
 dis/lib/devpointer.dis
 dis/lib/dhcpclient.dis
 dis/lib/dial.dis

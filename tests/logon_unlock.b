@@ -17,6 +17,11 @@ implement LogonUnlock;
 #	logon_unlock slots user password recovery
 #	logon_unlock mark user
 #
+#	logon_unlock developer dir addr user password add|remove what
+#
+# developer: what Settings does to trust a developer whose key is in the file
+# what, or one of that name no longer (developers.m).
+#
 # slots: gives the account a second factor's recovery slot (a data key
 # wrapped under the recovery passphrase), as an enrolment's first step
 # does, and prints the state twofaslot(2) then reports.  mark: records
@@ -34,6 +39,8 @@ include "dial.m";
 include "secstore.m";
 
 include "twofaslot.m";
+
+include "developers.m";
 
 LogonUnlock: module
 {
@@ -59,6 +66,28 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:usage";
 	addr, pass: string;
 	case hd args {
+	"developer" =>
+		d := load Developers Developers->PATH;
+		if(d == nil || len args != 7)
+			raise "fail:usage";
+		d->init();
+		a := array[7] of string;
+		for(i := 0; args != nil; args = tl args)
+			a[i++] = hd args;
+		line, err: string;
+		if(a[5] == "add"){
+			b := array[16384] of byte;
+			fd := sys->open(a[6], Sys->OREAD);
+			n := 0;
+			if(fd != nil)
+				n = sys->readn(fd, b, len b);
+			(line, nil, nil, err) = d->parse(string b[0:n]);
+			a[6] = nil;
+		}
+		if(err == nil)
+			err = d->change(a[1], a[2], a[3], a[4], "", line, a[6]);
+		sys->print("DEVELOPER err=<%s>\n", err);
+		return;
 	"slots" or "mark" =>
 		secstore := load Secstore Secstore->PATH;
 		ts := load Twofaslot Twofaslot->PATH;

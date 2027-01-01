@@ -52,6 +52,23 @@ those that none of the keys signed.
 With
 .B -s
 the signature is taken off, which leaves the module as the compiler made it.
+.PP
+.B "Sign module"
+in
+.B wm/rt
+.RI ( wm-misc (1))
+does it for one module.
+.SH EXAMPLE
+Make a key of your own, in your name, sign a program you compiled, and keep the public key to give
+to those who trust you with their machines, yourself perhaps
+.RI ( dist (8),
+Strict mode):
+.IP
+.EX
+sh /lib/sh/audit-setup
+auth/dissign hello.dis
+cat /mnt/audit/pubkey > $home/me.pub
+.EE
 .SH SOURCE
 .B /appl/cmd/auth/dissign.b
 .SH SEE ALSO

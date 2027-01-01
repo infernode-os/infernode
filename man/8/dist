@@ -470,6 +470,27 @@ with what is so now, what will be at the next start, and
 .B unsigned
 if the release that runs has modules with no signature.
 The application's own tree is not signed: strict mode begins with the first signed release.
+.PP
+The owner can trust other developers, in Settings, under Trusted Developers:
+a program one of them signed
+.RI ( dissign (8))
+is loaded as the release's are.
+It asks for the owner's password, and for the security key if the account has one.
+Their public keys are in the owner's
+.IR secstore (8),
+in the file
+.BR developers ,
+and
+.B $distdir/developers
+has a line for each, a name and the SHA-384 of the key.
+.I Distboot start
+says whose they are and has
+.IR sign (3)
+allow those keys and no others; the login adds them.
+So a change takes effect at the next start, and a developer's programs do not run before the login,
+or at all if it is skipped.
+A developer's key counts for nothing in a release,
+and one that has the name of a release's key, or is one, is not taken.
 .SH EXAMPLES
 Ask for updates, from the next login on:
 .IP
@@ -523,6 +544,9 @@ the public keys that the modules of the copy are signed with
 .TP
 .B /usr/inferno/dist/unsigned
 strict mode is off while it is there
+.TP
+.B /usr/inferno/dist/developers
+the developers the owner trusts, and the SHA-384 of their keys
 .TP
 .B /lib/dist/parts
 what a release has
@@ -580,6 +604,14 @@ Someone who can write
 .I dir
 or the application's files while it does not can change what it starts from, the keys among it;
 only a machine that verifies its own start can refuse that.
+So can a script that is run as the host owner: it can put the file
+.B unsigned
+there, or a line in
+.BR developers ,
+for the next start.
+That start says that strict mode is off, or names the developer, and the login says that the owner did not trust them.
+.br
+A developer who is trusted is trusted with everything: nothing holds their programs to less than the release's own can do.
 .br
 The login profile and
 .I distboot start

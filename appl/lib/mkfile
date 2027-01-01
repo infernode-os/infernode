@@ -177,6 +177,7 @@ TARG=\
 	translate.dis\
 	twofa.dis\
 	twofaslot.dis\
+	developers.dis\
 	ubfa.dis\
 	url.dis\
 	vac.dis\
@@ -362,6 +363,7 @@ SYSMODULES=\
 	translate.m\
 	twofa.m\
 	twofaslot.m\
+	developers.m\
 	ubfa.m\
 	url.m\
 	vac.m\

@@ -52,6 +52,8 @@ include "bioauth.m";
 include "dial.m";	# secstore.m names Dial->Connection
 include "secstore.m";	# twofaslot.m names Secstore->Creds
 include "twofaslot.m";
+
+include "developers.m";
 	twofaslot: Twofaslot;
 
 include "twofa.m";
@@ -90,8 +92,8 @@ Runnable: module
 # ── Categories ─────────────────────────────────────────────────
 
 # What the system does first, how it looks last.
-CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatSpeech, CatTheme, CatNetwork, CatUpdates: con iota;
-NCATS: con 15;
+CatLLM, CatTools, CatBudget, CatPaths, CatPrompts, CatProfile, CatMessaging, CatSecurity, CatAudit, CatSnapshots, CatWeb, CatSpeech, CatTheme, CatNetwork, CatUpdates, CatDevelopers: con iota;
+NCATS: con 16;
 
 catnames := array[] of {
 	"LLM Service",
@@ -109,6 +111,7 @@ catnames := array[] of {
 	"Theme",
 	"Network",
 	"Updates",
+	"Trusted Developers",
 };
 
 # Short aliases for -c <name>: tab-friendly identifiers a launcher can
@@ -130,6 +133,7 @@ catshortnames := array[] of {
 	"theme",
 	"network",
 	"updates",
+	"developers",
 };
 
 # ── State ──────────────────────────────────────────────────────
@@ -458,6 +462,7 @@ buildpanel(cat: int)
 	CatSpeech =>	panelspeech();
 	CatNetwork =>	panelnetwork();
 	CatUpdates =>	panelupdates();
+	CatDevelopers =>	paneldevelopers();
 	}
 	tk->cmd(top, "update");
 	if(mobile){
@@ -2135,6 +2140,9 @@ handleaction(a: string)
 	"snapdisable" =>	dosnapdisable();
 	"snapnow" =>	dosnapnow();
 	"updpaste" =>	updpaste();
+	"devlook" =>	devlook(eget(".content.devwhat"));
+	"devdo" =>	devdo(eget(".content.devpass"), eget(".content.devpin"));
+	"devback" =>	devforget(); buildpanel(CatDevelopers);
 	"updenrol" =>	updenrol(eget(".content.updcode"));
 	"updpause" =>	updpause(1);
 	"updresume" =>	updpause(0);
@@ -3229,6 +3237,137 @@ updenrol(s: string)
 # Strict mode: modules are loaded only if signed (sign(3)).  The keys are set,
 # and locked, as InferNode starts (distboot), so a change here is for the next start.
 # Less protection is asked for with what the user logs in with.
+# ── Trusted developers ─────────────────────────────────────────
+# Whose programs run in strict mode besides InferNode's (developers.m): one
+# is looked up first, a key file or a name that is there, and shown; then the
+# owner's password does it.
+
+devadd, devremove, devwho, devsum, devsaid: string;
+
+devforget()
+{
+	devadd = devremove = devwho = devsum = devsaid = "";
+}
+
+developers(): Developers
+{
+	d := load Developers Developers->PATH;
+	if(d != nil)
+		d->init();
+	return d;
+}
+
+paneldevelopers()
+{
+	updgen++;
+	hdr("devh", "Developers whose programs you trust");
+	d := developers();
+	if(d == nil){
+		lbl("devres", sys->sprint("This cannot be shown: %r"));
+		return;
+	}
+	if(devwho != ""){
+		if(devadd != ""){
+			lbl("devq", updfold("Trust " + devwho + "? Every program they sign will run here, and can do what InferNode's own can. They cannot send you updates."));
+			lbl("devs", "Ask them for this, by another way than the key came:\n" + devsum[0:48] + "\n" + devsum[48:]);
+		}else
+			lbl("devq", updfold("Stop trusting " + devwho + "? Programs they signed will not run in strict mode."));
+		lbl("devres", updfold(devsaid));
+		devsaid = "";
+		secentry("devpass", "password");
+		if(twofaslot != nil && twofaslot->is2fa(getuser2fa()))
+			secentry("devpin", "YubiKey PIN (blank if it has none), then touch the key");
+		verb := "Trust " + devwho;
+		if(devadd == "")
+			verb = "Stop trusting " + devwho;
+		tkcmds(array[] of {
+			"frame .content.devb -background " + c_bg,
+			"button .content.devb.y -text " + tk->quote(verb) + " -command {send act devdo}",
+			"button .content.devb.n -text Back -command {send act devback}",
+			"pack .content.devb.y .content.devb.n -side left -padx 2",
+			"pack .content.devb -side top -anchor w -pady 3",
+		});
+		return;
+	}
+	l := d->names(upddir());
+	s := "";
+	for(; l != nil; l = tl l){
+		(w, h) := hd l;
+		if(len h > 16)
+			h = h[0:16];
+		s = w + "  " + h + "...\n" + s;
+	}
+	if(s == "")
+		s = "None. In strict mode only InferNode's own programs run.";
+	else
+		s = s[0:len s - 1];
+	lbl("devl", s);
+	lbl("devhint", updfold("To add one, the file with their public key. To remove one, their name."));
+	entryrow("devwhat", "");
+	tk->cmd(top, "bind .content.devwhat <Key-\n> {send act devlook}");
+	btn("devlook", "Look it up", "devlook");
+	lbl("devres", updfold(devsaid));
+	devsaid = "";
+}
+
+devlook(what: string)
+{
+	what = strip(what);
+	devforget();
+	d := developers();
+	if(d == nil || what == "")
+		return;
+	for(l := d->names(upddir()); l != nil; l = tl l)
+		if((hd l).t0 == what)
+			(devremove, devwho) = (what, what);
+	if(devremove == ""){
+		b := array[16384] of byte;
+		fd := sys->open(what, Sys->OREAD);
+		n := -1;
+		if(fd != nil)
+			n = sys->readn(fd, b, len b);
+		if(n < 0)
+			devsaid = sys->sprint("There is no developer of that name, and no such file can be read: %r");
+		else {
+			(line, who, sum, err) := d->parse(string b[0:n]);
+			if(err != nil)
+				devsaid = "Not added: " + err + ".";
+			else
+				(devadd, devwho, devsum) = (line, who, sum);
+		}
+	}
+	buildpanel(CatDevelopers);
+}
+
+devdo(pass, pin: string)
+{
+	if(updstrictbusy || devwho == "")
+		return;
+	if(pass == ""){
+		setpanellbl("devres", "Your password is needed.");
+		return;
+	}
+	updstrictbusy = 1;
+	setpanellbl("devres", "Checking...");
+	tk->cmd(top, ".content.devpass delete 0 end");
+	tk->cmd(top, ".content.devpin delete 0 end");
+	spawn devproc(updgen, devadd, devremove, devwho, pass, pin);
+}
+
+devproc(gen: int, add, remove, who, pass, pin: string)
+{
+	d := developers();
+	err := sys->sprint("%r");
+	if(d != nil)
+		err = d->change(upddir(), Twofaslot->Addr, getuser2fa(), pass, pin, add, remove);
+	if(err != nil)
+		updch <-= (gen, "developer", "-Nothing was changed: " + err);
+	else if(add != "")
+		updch <-= (gen, "developer", "+" + who + "'s programs will run the next time InferNode starts, once you have logged in.");
+	else
+		updch <-= (gen, "developer", "+" + who + "'s programs will not run from the next time InferNode starts.");
+}
+
 updstrictpanel(off: int)
 {
 	hdr("updsh", "Strict mode");
@@ -3436,6 +3575,15 @@ updresult(gen: int, what, said: string)
 			updsaid = "Anything published while paused will be installed in a minute or two.";
 		if(category == CatUpdates)
 			buildpanel(CatUpdates);
+		return;
+	}
+	if(what == "developer"){
+		updstrictbusy = 0;
+		if(ok)
+			devforget();
+		devsaid = strip(said);
+		if(category == CatDevelopers)
+			buildpanel(CatDevelopers);
 		return;
 	}
 	if(what == "stricton" || what == "strictoff"){

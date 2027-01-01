@@ -21,8 +21,10 @@ if {! ftest -e /mnt/factotum/ctl} {
 mkdir -p /usr/inferno/audit
 touch /usr/inferno/audit/on
 
+# In the user's name: programs signed with it (dissign(8)) are theirs, and a
+# machine that trusts two developers tells them apart by it (sign(3)).
 # One short ctl line — factotum does the (large) key generation in-process.
-echo 'genkey proto=sign service=audit alg=mldsa87 owner=audit' > /mnt/factotum/ctl
+echo 'genkey proto=sign service=audit alg=mldsa87 owner='^`{cat /dev/user} > /mnt/factotum/ctl
 
 # Start the service now (so signing takes effect this session, not just
 # after the next boot) if it is not already mounted.

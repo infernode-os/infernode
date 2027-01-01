@@ -20,7 +20,7 @@ enum
 
 	Maxkey = 8192,
 
-	Skeylock = 1<<0,	/* Skeyset.flags: no more keys, for good */
+	Skeylock = 1<<0,	/* Skeyset.flags: no more keys, for good, but those allowed before */
 
 	Algsha384mldsa87 = 3	/* 2 was SHA1/RSA */
 };
@@ -382,13 +382,24 @@ signread(Chan *c, void *va, long n, vlong offset)
 	return 0;
 }
 
+static int
+hexdigit(int c)
+{
+	if(c >= '0' && c <= '9')
+		return c-'0';
+	if(c >= 'a' && c <= 'f')
+		return c-'a'+10;
+	return -1;
+}
+
 static long
 signwrite(Chan *c, void *va, long n, vlong offset)
 {
 	char *buf;
 	Skeyset *sigs;
 	Signerkey *okey, *key;
-	int i;
+	uchar digest[SHA384dlen];
+	int i, n1;
 
 	if(c->qid.type & QTDIR)
 		error(Eisdir);
@@ -408,6 +419,7 @@ signwrite(Chan *c, void *va, long n, vlong offset)
 		key = strtopk(buf);
 		if(key == nil)
 			error("bad key syntax");
+		sha384((uchar*)buf, n, digest, nil);
 		poperror();
 		free(buf);
 
@@ -423,8 +435,17 @@ signwrite(Chan *c, void *va, long n, vlong offset)
 			qunlock(&sigs->l);
 			nexterror();
 		}
-		if(sigs->flags & Skeylock)
-			error(Eperm);
+		if(sigs->flags & Skeylock){
+			/* one allowed before, and never in the place of another */
+			for(i=0; i<sigs->nallow; i++)
+				if(memcmp(sigs->allow[i], digest, SHA384dlen) == 0)
+					break;
+			if(i >= sigs->nallow)
+				error(Eperm);
+			for(i=0; i<sigs->nkey; i++)
+				if(strcmp(sigs->keys[i]->owner, key->owner) == 0)
+					error(Eperm);
+		}
 		for(i=0; i<sigs->nkey; i++){
 			okey = sigs->keys[i];
 			if(strcmp(okey->owner, key->owner) == 0){
@@ -447,13 +468,37 @@ signwrite(Chan *c, void *va, long n, vlong offset)
 	case Qctl:
 		if(n > 0 && ((char*)va)[n-1] == '\n')
 			n--;
-		if(n != 4 || memcmp(va, "lock", 4) != 0)
+		/* lock, or allow and the SHA-384 of a key's text in hexadecimal */
+		if(n == 6+2*SHA384dlen && memcmp(va, "allow ", 6) == 0){
+			for(i=0; i<2*SHA384dlen; i++){
+				n1 = hexdigit(((uchar*)va)[6+i]);
+				if(n1 < 0)
+					error(Ebadctl);
+				if(i & 1)
+					digest[i/2] |= n1;
+				else
+					digest[i/2] = n1<<4;
+			}
+		}else if(n != 4 || memcmp(va, "lock", 4) != 0)
 			error(Ebadctl);
 		sigs = up->env->sigs;
 		if(sigs == nil || sigs->nkey == 0)
 			error("no keys");
 		qlock(&sigs->l);
-		sigs->flags |= Skeylock;
+		if(waserror()){
+			qunlock(&sigs->l);
+			nexterror();
+		}
+		if(n == 4)
+			sigs->flags |= Skeylock;
+		else{
+			if(sigs->flags & Skeylock)
+				error(Eperm);
+			if(sigs->nallow >= nelem(sigs->allow))
+				error("too many keys");
+			memmove(sigs->allow[sigs->nallow++], digest, SHA384dlen);
+		}
+		poperror();
 		qunlock(&sigs->l);
 		return n;
 	}

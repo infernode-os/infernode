@@ -521,6 +521,16 @@ too, and the system loads no other.
   start: Settings asks for the password, and the security key if the account
   has one. Each start says that it is off.
 
+- **Other developers** (`appl/lib/developers.b`; Settings, Trusted Developers).
+  The owner can trust more keys than the release's: a friend's, or their own, to
+  run what they compile. The keys are in the owner's secstore, and adding or
+  removing one takes the password, and the security key if the account has one.
+  The start locks the set before anything else runs, having told sign(3) the
+  SHA-384 of each key that may still come; the login adds those from secstore.
+  A script between the two, the user's own profile among them, can add no other.
+  Such a key approves no release, takes the name of none of the release's keys,
+  and is not in `dist/keys`, which is for those who approve releases.
+
 What it costs: a program compiled on the machine does not run, and `js -J`
 falls back to its interpreter, since its compiler makes modules nobody signed.
 Pages are interpreted in any case. A check takes 0.10 to 0.15 ms a module on
@@ -530,7 +540,9 @@ What it does not do. It is about Dis modules: a shell script is not one, and a
 signed sh(1) runs any. A signature has no name or version in it: an older
 module of a release's, or another's, passes for one put in its place while
 the system runs, and the next start, which holds the copy to its list, does
-not run it. And see section 8, its last row.
+not run it. A developer who is trusted is trusted with everything: their
+programs are not confined, and one could stand in for a program of the
+release's until the next start. And see section 8, its last rows.
 
 ## 7. What building it found
 
@@ -588,6 +600,9 @@ last, the releases are copies of the built `/dis` archived in a real
 | A switch of release | What confines a program is a bind over `/dis`, and the switch uncovers it | Files are replaced, never directories; the release is put over `/dis` before anything is bound there; the core is `/dis/lib/crypt` as built, with nothing bound | **Done** (`distboot_test.sh`) |
 | A release without a piece the core names | An empty core: no TLS on the machine, updates included | Not installed, and not booted | **Done** (`distboot_test.sh`) |
 | A program on a running machine | Loads a module of its own, or alters one of the release's on the disk | Refused: no release key signed it (section 6c). **Done** (`sign_test.sh`, `dist_strict_test.sh`) |
+| The same, or a script, before the login | Adds a key of its own, while the developers' are still to come | Refused: the set is locked at the start but for the keys whose SHA-384 it was told | **Done** (`sign_test.sh`, `dist_strict_test.sh`) |
+| A developer the owner trusts | Signs a release, or has a key with a release key's name | A release needs its own keys on every module; the name is refused, in Settings and by sign(3) | **Done** (`dist_strict_test.sh`, `sign_test.sh`) |
+| A script run as the host owner | Writes `unsigned`, or a line in `developers`, for the next start | Not stopped. That start says strict mode is off, or names the developer, and the login says the owner did not trust them (`dist_strict_test.sh`) | Accepted: it could change the start-up files too |
 | Someone who can write the disk while the system is off | Changes the start-up scripts, the keys or the emulator | Not stopped: what would refuse it is on that disk. A machine that verifies its own start (secure boot) is needed |
 
 **Accepted costs:** twice what a release has on the disk (some 35 MB each), the check at

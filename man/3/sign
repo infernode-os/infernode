@@ -53,7 +53,7 @@ see
 A signed module is `acceptable' if it was signed by the secret key corresponding to one
 of the public keys written to
 .BR signerkey .
-There can be up to 8 such keys; the signature of one of them is enough.
+There can be up to 32 such keys; the signature of one of them is enough.
 The algorithm is ML-DSA-87 with SHA-384.
 What is signed is the text
 .B "dis sha384"
@@ -85,15 +85,29 @@ The actual key value is not currently shown.
 .B Signerctl
 can be read or written only by the host owner.
 Each write contains a textual control request.
-There is one:
+There are two:
+.TP
+.BI "allow " hash
+A key can still be added after the
+.BR lock ,
+if the SHA-384 of what is written to
+.B signerkey
+is
+.IR hash ,
+96 lower case hexadecimal digits, and no key there has its owner's name.
+It is refused once the keys are locked.
+.TP
 .B lock
-lets no key be added or replaced from then on, by anyone, while the system runs.
+No key can be replaced from then on, and none added but those allowed before, by anyone, while the system runs.
+.PP
 If security is not enabled, it is empty when read.
 Otherwise, it contains the number of keys loaded, as a decimal integer.
 .PP
 A machine that takes releases
 .RI ( dist (8))
 sets the keys, and locks them, as it starts from a release whose modules are signed.
+It allows those of the developers its owner trusts, which the login adds from
+.IR secstore (8).
 .SH SOURCE
 .B /emu/port/devsign.c
 .br

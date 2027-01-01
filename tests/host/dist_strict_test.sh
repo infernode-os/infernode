@@ -91,6 +91,41 @@ do_ run /lib/sh/distboot install $I/rel3 3; ok "a signed one put there by hand i
 stop; boot; ok "it restarts on that one" said m '^up mark release3'
 ok "strict mode is on in it" gives '^strict on on$' status
 ok "  and a program signed by nobody is refused" gives 'refused' try $I/other/unsigned.dis
+# a developer the owner trusts, whose key is c: in the owner's secstore, and the kernel's from the login on
+sport=$((port+7))
+up() { stop; boot; gives '^secstore there' secstore $sport || { echo "FAIL: no secstore"; bad=1; }; }
+up
+ok "a developer is not trusted with a wrong password" gives 'err=<the password was not accepted' developer wrongpass add $I/c.pub
+[ ! -e "$D/st/developers" ] && echo "PASS:   and nothing says so" || { echo "FAIL:   and nothing says so"; bad=1; }
+ok "a release's key is not taken for a developer's" gives "err=<a is the name of a key of InferNode" developer rightpass add $I/a.pub
+ok "a developer is trusted, with the right one" gives 'err=<>' developer rightpass add $I/c.pub
+grep -q '^c [0-9a-f]*$' "$D/st/developers" && ! grep -rqa 'mldsa87' "$D/sec" && echo "PASS:   the key in secstore, encrypted" || { echo "FAIL:   the key in secstore, encrypted"; bad=1; }
+ok "  not before the next start" gives 'refused' try $I/other/wrongkey.dis
+up
+ok "started again, it says who" said m 'signed by these are trusted too, once you log in: c$'
+ok "  and another key cannot be added before the login" gives 'key refused' addkey $I/b.pub
+ok "  nor theirs run" gives 'refused' try $I/other/wrongkey.dis
+ok "  and a wrong login does not do it" gives 'err=<.*[a-z]' login wrongpass
+ok "  still refused" gives 'refused' try $I/other/wrongkey.dis
+ok "logged in" gives 'programs signed by c are trusted too' login rightpass
+ok "the developer's program runs" gives ' ran' try $I/other/wrongkey.dis
+ok "one signed by nobody does not" gives 'refused' try $I/other/unsigned.dis
+ok "the release's do" gives ' ran' try /dis/date.dis
+ok "no key can be added after the login" gives 'key refused' addkey $I/b.pub
+do_ sh /lib/sh/dist "#U*$D/st" pause; until_ 120 gives '^watcher connected' status
+rm -f "$D/st/bad"; do_ run /lib/sh/distboot install $I/rel4 4; ok "a release the developer signed is not one" until_ 90 said m '^dist: release 4: a module of it is not signed'
+ok "the login again does no harm" gives 'programs signed by c are trusted too' login rightpass
+ok "the developer is trusted no longer" gives 'err=<>' developer rightpass remove c
+up; do_ login rightpass
+ok "and their program does not run" gives 'refused' try $I/other/wrongkey.dis
+ok "  the release's do" gives ' ran' try /dis/date.dis
+# a list written by something else: damaged, and with one whom the owner did not trust
+echo "c zz; $(printf '\001') not a hash" > "$D/st/developers"; up
+ok "a damaged list: still strict" gives 'refused' try $I/other/unsigned.dis
+ok "  and still locked" gives 'key refused' addkey $I/b.pub
+echo "zed $(printf '%096d' 0)" > "$D/st/developers"; up
+ok "one put in the list by something else is told at the login" gives 'zed, whom you did not trust' login rightpass
+ok "  and has nothing run" gives 'refused' try $I/other/wrongkey.dis
 stop
 [ $bad = 0 ] && rm -rf "$D"
 exit $bad

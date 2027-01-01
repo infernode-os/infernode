@@ -111,6 +111,7 @@ SYSMODULES=\
 	tabs.m\
 	twofa.m\
 	twofaslot.m\
+	developers.m\
 	viewport.m\
 	wmdeb.m\
 	workdir.m\

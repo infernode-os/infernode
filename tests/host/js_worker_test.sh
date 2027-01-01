@@ -5,12 +5,14 @@
 # no window), started from a URL, a blob and as a module; what is posted
 # cloned (every kind, cycles, a buffer shared by two views, NaN) and an
 # ArrayBuffer transferred, detached here; a MessagePort given to a worker,
-# and by it to a worker of its own, still joined to its other end;
+# and by it to a worker of its own, still joined to its other end; a
+# stream given to one and read there; a BroadcastChannel heard in each;
 # importScripts; an error nothing caught told to the page; close and
 # terminate; the page's timers going on while a worker is busy; a canvas
 # whose control a worker has, showing what it draws; a script of another
-# origin refused, by its address and by a redirect; no worker left when
-# the page is.  Two loopback servers.  Skipped without python3.
+# origin refused, by its address and by a redirect; a shared worker one
+# for all that ask for it by its script and name, and another by another
+# name; no worker left when the page is.  Two loopback servers.  Skipped without python3.
 
 . "$(dirname "$0")/common.sh"
 cd "$ROOT"
@@ -58,6 +60,17 @@ onload = async () => {
 		w.postMessage({op: 'nested', p: ch.port2}, [ch.port2]);
 		return new Promise((ok) => { ch.port1.onmessage = (e) => ok(e.data); ch.port1.postMessage('deep'); });
 	});
+	await step('stream', () => { const r = new ReadableStream({start(c) { c.enqueue('a'); c.enqueue(new Uint8Array([7])); c.close(); }}); return reply(w, {op: 'stream', r}, [r]); });
+	await step('broadcast', async () => {
+		const c = new BroadcastChannel('b'), l = [], w2 = new Worker('/w.js');
+		await reply(w2, 'scope');
+		const done = new Promise((ok) => { c.onmessage = (e) => { l.push(e.data); l.length === 2 && ok(); }; });
+		await reply(w, 'listen'); await reply(w2, 'listen');
+		c.postMessage('x');
+		await done;
+		w2.terminate();
+		return l.join();
+	});
 	await step('error', () => reply(w, 'throw'));
 	await step('blob', () => reply(new Worker(URL.createObjectURL(new Blob(['onmessage = (e) => postMessage(e.data + location.protocol)']))), 'b'));
 	await step('module', () => reply(new Worker('/m.js', {type: 'module'}), 21));
@@ -80,6 +93,9 @@ onload = async () => {
 	await step('other', () => { new Worker(OTHER + '/w.js'); return 'made'; });
 	await step('redirected', () => reply(new Worker('/r.js'), 'scope').then((r) => String(r).slice(0, 5)));
 	await step('missing', () => reply(new Worker('/none.js'), 'scope').then((r) => String(r).slice(0, 5)));
+	const ask = (name) => { const s = new SharedWorker('/s.js', name); return new Promise((ok) => { s.onerror = () => ok('ERROR'); s.port.onmessage = (e) => ok(e.data); s.port.postMessage('n'); }); };
+	await step('shared', async () => [await ask('a'), await ask('a'), await ask('b')].join());
+	await step('sharedmissing', () => new Promise((ok) => { new SharedWorker('/none.js').onerror = () => ok('ERROR'); }));
 	document.title = out.join(' ');
 };
 </script></body>"""),
@@ -89,16 +105,19 @@ onmessage = async (e) => {
 	if (m === 'scope')
 		return postMessage([typeof document, typeof window, self === globalThis, self instanceof DedicatedWorkerGlobalScope, name, location.pathname, typeof localStorage].join());
 	if (m === 'import') { importScripts('/lib1.js', '/lib2.js'); return postMessage(lib1() + lib2); }
+	if (m === 'listen') { const c = new BroadcastChannel('b'); c.onmessage = (e) => { if (e.data === 'x') c.postMessage('heard ' + e.data); }; return postMessage(1); }
 	if (m === 'fetch') return postMessage(await (await fetch('/text')).text());
 	if (m === 'throw') { setTimeout(() => { throw new Error('from worker'); }, 0); return; }
 	if (m === 'busy') { const t = Date.now(); let n = 0; while (Date.now() - t < 1500) n++; return postMessage('done'); }
 	if (m.op === 'clone') return postMessage(m.v);
 	if (m.op === 'sum') { const a = new Uint8Array(m.b); return postMessage(a[0] + a[1]); }
 	if (m.op === 'port') { m.p.onmessage = (e) => m.p.postMessage('port ' + e.data); return; }
+	if (m.op === 'stream') { let s = ''; for await (const x of m.r) s += x; return postMessage(s); }
 	if (m.op === 'nested') { const w = new Worker('/n.js'); w.postMessage(m.p, [m.p]); return; }
 	if (m.op === 'draw') { const x = m.o.getContext('2d'); x.fillStyle = 'rgb(10, 20, 30)'; x.fillRect(0, 0, 10, 10); return postMessage('drawn'); }
 };
 """),
+'/s.js': ('text/javascript', "let n = 0; onconnect = (e) => { n++; const p = e.ports[0]; p.onmessage = () => p.postMessage(name + n + (self instanceof SharedWorkerGlobalScope) + typeof postMessage); };"),
 '/n.js': ('text/javascript', "onmessage = (e) => { const p = e.data; p.onmessage = (e) => p.postMessage('nested ' + e.data); };"),
 '/m.js': ('text/javascript', "import {twice} from './twice.js'; onmessage = (e) => postMessage(twice(e.data));"),
 '/twice.js': ('text/javascript', "export const twice = (x) => 2 * x;"),
@@ -168,6 +187,8 @@ check import one+two "importScripts"
 check fetch some_text "a worker fetches"
 check port port_over "a port given to a worker is joined to its other end"
 check nested nested_deep "and one it gave to a worker of its own"
+check stream a7 "a stream given to a worker is read there"
+check broadcast heard_x,heard_x "a BroadcastChannel is heard in each worker, and they in the page"
 check error ERROR_Uncaught_Error:_from_worker "an error in a worker is told to its page"
 check blob bblob: "a worker from a blob"
 check module 42 "a module worker"
@@ -178,6 +199,8 @@ check terminated silent "nor does one terminated"
 check other SecurityError "another origin's script is refused"
 check redirected ERROR "and one the page's own address was redirected to"
 check missing ERROR "a script that is not there is an error"
+check shared a1trueundefined,a2trueundefined,b1trueundefined "a shared worker is one for all that ask for it by its name"
+check sharedmissing ERROR "one whose script is not there is an error"
 case "$out" in
 *"R_JS 0"*) echo "PASS: nothing is left of the page's realms";;
 *) echo "FAIL: engines left once the page was: $(echo "$out" | sed -n 's/^R_JS //p')"; failed=1;;

@@ -54,6 +54,8 @@ include "web/dom.m";
 	Doc: import dom;
 include "web/csp.m";
 	csp: Csp;
+include "jspq.m";
+	jspq: Jspq;
 
 include "web/originfs.m";
 	originfs: Originfs;
@@ -504,6 +506,32 @@ setfile(c: ref Code, name: string)
 		setfile(c.funcs[i], name);
 }
 
+# what an import() in c is of (Code.refer)
+setrefer(c: ref Code, u: string)
+{
+	c.refer = u;
+	for(i := 0; i < len c.funcs; i++)
+		setrefer(c.funcs[i], u);
+}
+
+# and in c, code its caller made of a string: what one in that is
+refersto(c: ref Code): string
+{
+	if(c.refer != nil)
+		return c.refer;
+	if(c.modid > 0)
+		return mods[c.modid].url;
+	return c.file;
+}
+
+# the same of what is making a string into code now
+madeby(): string
+{
+	if(jobrefer != nil || nframe == 0)
+		return jobrefer;
+	return refersto(code);
+}
+
 # a script's code, kept for its template objects' sake while it may run again
 keepcode(c: ref Code)
 {
@@ -650,6 +678,21 @@ shutdown()
 	hostfns = nil;
 	jsjit = nil;
 	jitok = -1;
+	# what else is large, and waited for the collector: the patterns
+	# parsed, Unicode's tables, code kept to be used again
+	patcache = nil;
+	(jsre, jslex, jsparse) = (nil, nil, nil);
+	spareops = array[Nspare] of array of int;	# (a module instance may be made a fresh realm again)
+	sparepos = array[Nspare] of array of int;
+	nspare = 0;
+	(linesof, symregistry) = (nil, nil);
+	(iwi, iws, iwr) = (nil, nil, nil);
+	(pgi, pgs, pgm) = (nil, nil, nil);
+	img = nil;
+	(markmore, markspare) = (nil, nil);
+	(glexconst, glexconsts) = (nil, nil);
+	(mods, nmod) = (nil, 0);
+	curtab = nil;
 }
 
 test262()

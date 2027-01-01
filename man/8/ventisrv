@@ -125,6 +125,25 @@ Explicit non-loopback listeners therefore expose every block to anyone
 who learns its score and should be isolated by the surrounding network.
 The server limits concurrent clients and pending writes to bound memory
 consumption under stalled or hostile connections.
+.IR Listen (1)
+can stand before it, and give it only callers with a certificate (see
+.IR vacfs (4)
+for the caller's side).
+.SH EXAMPLES
+A store for certified callers alone:
+.IP
+.EX
+ventisrv -b -r tcp!127.0.0.1!17036 -w tcp!127.0.0.1!17035 68719476736 8192
+load std
+listen -k $home/keyring/default tcp!*!17034 {
+	near=$net
+	dial -A tcp!127.0.0.1!17036 {
+		{cat <[0=3]; echo hangup > $net/ctl} &
+		cat >[1=3]
+		echo hangup > $near/ctl
+	} <[3=0]
+}
+.EE
 .SH SOURCE
 .B /appl/cmd/ventisrv.b
 .SH SEE ALSO

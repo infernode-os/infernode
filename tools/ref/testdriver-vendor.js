@@ -30,7 +30,12 @@
 			held &= ~m;
 		return hand('key', k, held | how);
 	};
-	T.send_keys = async (elem, keys) => {
+	// one sequence after another, as WebDriver performs them: a test that is
+	// done at its drop has its last release still to come, which would end the
+	// next test's drag, and one done at its key's going down has the key up
+	let last = Promise.resolve();
+	T.send_keys = (elem, keys) => last = last.catch(() => {}).then(() => typed(elem, keys));
+	const typed = async (elem, keys) => {
 		if (!elem.contains(document.activeElement) && !(elem.shadowRoot && elem.shadowRoot.activeElement))
 			elem.focus();
 		held = 0;
@@ -52,63 +57,62 @@
 	};
 	T.get_computed_role = (elem) => ask('role', elem);
 	T.get_computed_label = (elem) => ask('label', elem);
-	// one sequence after another, as WebDriver performs them: a test that is
-	// done at its drop has its last release still to come, which would end the
-	// next test's drag
-	let last = Promise.resolve();
 	T.action_sequence = (sources) => last = last.catch(() => {}).then(() => performed(sources));
 	const performed = async (sources) => {
 		const ticks = Math.max(0, ...sources.map((s) => s.actions.length));
-		let x = 0, y = 0, down = false, tapped = false;
-		const where = (a) => {	// from the viewport, the pointer or an element's middle
+		const states = new Map(sources.map((s, k) => [s, {x: 0, y: 0, down: false, finger: k}]));	// (each pointer its own)
+		const where = (a, p) => {	// from the viewport, the pointer or an element's middle
 			if (a.origin && a.origin.getBoundingClientRect) {
 				const r = a.origin.getBoundingClientRect();
-				return [r.left + r.width / 2 + a.x, r.top + r.height / 2 + a.y];
+				let [x, y] = [r.left + r.width / 2 + a.x, r.top + r.height / 2 + a.y];
+				// (one in a frame, by where its frame shows it)
+				for (let w = a.origin.ownerDocument.defaultView; w && w !== window && w.frameElement; w = w.parent) {
+					const f = w.frameElement, b = f.getBoundingClientRect(), st = f.ownerDocument.defaultView.getComputedStyle(f);
+					x += b.left + f.clientLeft + (parseFloat(st.paddingLeft) || 0);
+					y += b.top + f.clientTop + (parseFloat(st.paddingTop) || 0);
+				}
+				return [x, y];
 			}
-			return a.origin === 'pointer' ? [x + a.x, y + a.y] : [a.x, a.y];
+			return a.origin === 'pointer' ? [p.x + a.x, p.y + a.y] : [a.x, a.y];
 		};
 		for (let t = 0; t < ticks; t++)
 			for (const s of sources) {
-				const a = s.actions[t], touch = s.type === 'pointer' && s.parameters && s.parameters.pointerType === 'touch';
+				const a = s.actions[t], touch = s.type === 'pointer' && s.parameters && s.parameters.pointerType === 'touch', p = states.get(s);
 				switch (a && a.type) {
 				case 'pointerMove':
-					if (touch && down) {
-						// a finger that moves scrolls what is under it: here
-						// as two do, which a touch screen gives as the wheel
-						const [tx, ty] = where(a).map(Math.round), dx = x - tx, dy = y - ty;
-						if (dx || dy) {
-							await hand('wheel', x, y, dx, dy);
-							tapped = false;
-						}
-						[x, y] = [tx, ty];
-						break;
-					}
-					[x, y] = where(a).map(Math.round);
-					await hand('hover', x, y);
+					[p.x, p.y] = where(a, p).map(Math.round);
+					if (!touch)
+						await hand('hover', p.x, p.y);
+					else if (p.down)
+						await hand('touch', p.x, p.y, 1, p.finger);
 					break;
 				case 'pointerDown':
-					down = true;
-					tapped = touch;
-					if (!a.button && !touch)
-						await hand('press', x, y);
+					p.down = true;
+					p.held = !a.button || p.held && !!a.button;	// (the first button is)
+					if (touch)
+						await hand('touch', p.x, p.y, 0, p.finger);
+					else if (!a.button)
+						await hand('press', p.x, p.y);
+					else if (a.button < 3)
+						await hand('button', p.x, p.y, 1, a.button);
 					break;
 				case 'pointerUp':
-					if (touch && down) {
-						if (tapped) {
-							await hand('press', x, y);
-							await hand('click', x, y);
+					if (touch) {
+						if (p.down)
+							await hand('touch', p.x, p.y, 2, p.finger);
+					} else {
+						if (a.button && a.button < 3)
+							await hand('button', p.x, p.y, 0, a.button);
+						else {
+							if (p.down && !a.button)
+								await hand('click', p.x, p.y);
 							await hand('release', 0, 0);
 						}
-						down = false;
-						break;
 					}
-					if (down && !a.button)
-						await hand('click', x, y);
-					await hand('release', 0, 0);
-					down = false;
+					p.down = p.down && !touch && !!a.button && p.held;
 					break;
 				case 'scroll':
-					await hand('wheel', ...where(a).map(Math.round), a.deltaX || 0, a.deltaY || 0);
+					await hand('wheel', ...where(a, p).map(Math.round), a.deltaX || 0, a.deltaY || 0);
 					break;
 				case 'keyDown':
 					await key(a.value.codePointAt(0), 16);

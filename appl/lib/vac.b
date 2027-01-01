@@ -515,6 +515,33 @@ power(b, e: int): big
 	return r;
 }
 
+# The last blocks read.  A directory's entries are taken from its blocks one at a
+# time, and each block of a large file is found through the same block of
+# scores: every one of them was asked of the store again, each time.  A block is
+# what its score says it is, so one kept is never out of date, whosever session
+# it came by; and none is written in.  Two processes at once may each read a
+# block, and one of them be kept: a place holds one whole block or another.
+Kept: adt {
+	score:	Score;
+	d:	array of byte;
+};
+kept := array[256] of ref Kept;
+nextkept := 0;
+
+readblock(s: ref Session, score: Score, dtype, n: int): array of byte
+{
+	for(i := 0; i < len kept; i++)
+		if((k := kept[i]) != nil && len k.d <= n && k.score.eq(score))
+			return k.d;
+	d := s.read(score, dtype, n);
+	if(d != nil){
+		i = nextkept % len kept;
+		nextkept = i+1;
+		kept[i] = ref Kept(score, d);
+	}
+	return d;
+}
+
 blocksize(e: ref Entry): int
 {
 	if(e.psize > e.dsize)
@@ -551,7 +578,7 @@ Source.get(s: self ref Source, i: big, d: array of byte): int
 				dtype = Dirtype;
 			bsize = want;
 		}
-		buf = s.session.read(last, dtype, bsize);
+		buf = readblock(s.session, last, dtype, bsize);
 		if(buf == nil)
 			return -1;
 		if(depth > 0) {

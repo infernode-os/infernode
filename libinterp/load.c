@@ -921,6 +921,7 @@ parsemod(char *path, uchar *code, ulong length, Dir *dir, Module *volatile *buil
 		kwerrstr(exNomem);
 		goto bad;
 	}
+	m->id = ++VM->nmodules;
 	m->link = modules;
 	modules = m;
 

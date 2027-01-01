@@ -2988,6 +2988,9 @@ mntsetup()
 #
 # Run in this process and so in the name space everything inherits, as
 # the login profile runs it: system() returns when the script has.
+# Alone: nothing else of the machine runs yet, so this takes no lock.  The
+# login shell takes it, and is the one that installs releases; held here,
+# by a shell that has gone on to nothing, it was held for ever.
 #
 distsetup()
 {
@@ -2999,7 +3002,7 @@ distsetup()
 		return;
 	}
 	sys->print("init: dist: this machine's copy of the current release\n");
-	if((e := sh->system(nil, "load std; run /lib/sh/distboot start")) != nil)
+	if((e := sh->system(nil, "load std; run /lib/sh/distboot start alone")) != nil)
 		sys->print("init: dist: %s\n", e);
 }
 

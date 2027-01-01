@@ -182,6 +182,11 @@ NsConstruct: module {
 	ambientauthoritypath:	fn(path: string): int;
 	mailaccountancestor:	fn(path: string): int;
 	pathwithin:	fn(grant, want: string): int;
+	# True if a read-only grant of path is one a server keeps so: it is
+	# files, lent by a read-only export, which refuses every change
+	# whoever asks.  A program that does not ask what it may write (a
+	# shell) may be shown it.
+	lentgrant:	fn(path: string): int;
 	pathhascomponent:	fn(path, want: string): int;
 	prefix:	fn(s, p: string): int;
 	asciilower:	fn(s: string): string;

@@ -78,9 +78,12 @@ markroots()
 		markjob(hd l);
 	for(l = running; l != nil; l = tl l)
 		markjob(hd l);
-	for(ul := unhandled; ul != nil; ul = tl ul)
-		marko(hd ul);
-	for(ul = latehandled; ul != nil; ul = tl ul)
+	for(uh := unhandled; uh != nil; uh = tl uh) {
+		marko((hd uh).t0);
+		if((hd uh).t1 >= 0)
+			marko((hd uh).t1);
+	}
+	for(ul := latehandled; ul != nil; ul = tl ul)
 		marko(hd ul);
 	markv(thrown);
 	markv(genretval);
@@ -318,7 +321,16 @@ asyncstep(g: ref Genstate, mode: int, v: V)
 	} exception e {
 	"js:throw" =>
 		g.state = Gdone;
+		if(g.code.flags & Cframed)
+			pick fd := odata[g.fnh] {
+			Func =>
+				framedas = globalid(fd.env);
+			* =>
+				if(len g.regs > Renv && g.regs[Renv].t == Tobj)	# (a module's)
+					framedas = globalid(g.regs[Renv].x);
+			}
 		rejectpromise(g.promise, thrown);
+		framedas = -1;
 		return;
 	}
 	if(g.state == Gdone) {
@@ -538,7 +550,9 @@ Reaction: adt {
 	promise:	int;	# the derived promise, or -1
 	resolve, reject:	V;	# its capability's functions
 	onfulfil, onreject:	V;
+	refer:	string;	# what import() in what eval or Function makes as one of these is of
 };
+jobrefer: string;	# that of the job being run
 
 markreaction(r: ref Reaction)
 {
@@ -645,6 +659,7 @@ runjob(j: ref Job)
 			res = x.v;
 			threw = !x.fulfilled;
 		} else {
+			jobrefer = r.refer;
 			{
 				res = call1(handler, undef, x.v);
 			} exception e {
@@ -652,6 +667,7 @@ runjob(j: ref Job)
 				res = thrown;
 				threw = 1;
 			}
+			jobrefer = nil;
 		}
 		if(r.promise < 0 && r.resolve.t == Tundef)
 			return;
@@ -778,7 +794,7 @@ rejectpromise(p: int, v: V)
 	d.result = v;
 	d.reactions = nil;
 	if(!d.handled)
-		unhandled = p :: unhandled;
+		unhandled = (p, framedglobal(0)) :: unhandled;
 	for(l := revreact(rs); l != nil; l = tl l)
 		enqueue(ref Job.React(hd l, 0, v));
 }
@@ -789,7 +805,50 @@ rejectpromise(p: int, v: V)
 # unhandled promise rejections).  An async function that throws with
 # nobody awaiting it is one: a page's start-up that failed inside one
 # said nothing at all, and the page stayed as the server sent it.
-unhandled: list of int;
+unhandled: list of (int, int);	# and the global, if not the page's, of the script it was in
+framedas := -1;	# the global of an async function that has just thrown, its frame gone
+
+globalid(env: int): int
+{
+	g := globalof(env);
+	if(g.t == Tobj)
+		return g.x;
+	return -1;
+}
+
+# the second global whose script it is that is running, -1: the page's;
+# entry: that was begun with (HTML 8.1.3.4)
+framedglobal(entry: int): int
+{
+	if(entry) {
+		for(i := 0; i < nframe; i++) {
+			c := frames[i].code;
+			if(c.flags & Cframed) {
+				e := vs[frames[i].base+Renv];
+				if(e.t == Tobj)
+					return globalid(e.x);
+				return -1;
+			}
+			if(c.file != nil && c.file != Prelude)
+				return -1;
+		}
+		return -1;
+	}
+	if(framedas >= 0)
+		return framedas;
+	for(i := nframe - 1; i >= 0; i--) {
+		c := frames[i].code;
+		if(c.flags & Cframed) {
+			e := vs[frames[i].base+Renv];
+			if(e.t == Tobj)
+				return globalid(e.x);
+			return -1;
+		}
+		if(c.file != nil && c.file != Prelude)	# (our own have no name)
+			return -1;
+	}
+	return -1;
+}
 
 # those of which a host has told its scripts (toldof: handled is
 # Ptold), and which something has been told of since
@@ -810,13 +869,18 @@ promisehandled(p, told: int): int
 }
 
 # those still unhandled, oldest first, each with its reason
-takeunhandled(): list of (int, V)
+takeunhandled(): list of (int, V, V)
 {
-	r: list of (int, V);
+	r: list of (int, V, V);
 	for(l := unhandled; l != nil; l = tl l) {
-		d := promisedata(hd l);
-		if(d != nil && d.state == Prejected && !d.handled)
-			r = (hd l, d.result) :: r;
+		(p, g) := hd l;
+		d := promisedata(p);
+		if(d != nil && d.state == Prejected && !d.handled) {
+			at := undef;
+			if(g >= 0)
+				at = objv(g);
+			r = (p, d.result, at) :: r;
+		}
 	}
 	unhandled = nil;
 	return r;
@@ -836,13 +900,20 @@ performthen(p: int, onf, onr: V, derived: int)
 	performthencap(p, onf, onr, derived, undef, undef);
 }
 
+makescode(f: V): int
+{
+	return f.t == Tobj && (f.x == ievalfn || f.x == ifuncctor);
+}
+
 performthencap(p: int, onf, onr: V, derived: int, res, rej: V)
 {
 	if(!iscallable(onf))
 		onf = undef;
 	if(!iscallable(onr))
 		onr = undef;
-	r := ref Reaction(derived, res, rej, onf, onr);
+	r := ref Reaction(derived, res, rej, onf, onr, nil);
+	if(nframe > 0 && (makescode(onf) || makescode(onr)))
+		r.refer = refersto(code);
 	d := promisedata(p);
 	case d.state {
 	Ppending =>
@@ -1438,8 +1509,10 @@ directeval(a, n: int, flags: int): V
 		framedin = 0;
 		evalctxin = 0;
 		evalprivsin = nil;
-		setfile(c, code.file);
+		setfile(c, sourcename(src, code.file));
 		setmodid(c, code.modid);
+		if((u := refersto(code)) != nil)
+			setrefer(c, u);
 		c.flags |= Ceval;
 		if(strictcaller || p.strict)
 			c.flags |= Cstrict;
@@ -1461,6 +1534,27 @@ directeval(a, n: int, flags: int): V
 	return undef;
 }
 
+# what code calls itself, for its faults: a last line //# sourceURL=name
+# (ECMA-426 11.3's form, as browsers take it); dflt with none
+sourcename(src, dflt: string): string
+{
+	e := len src;
+	while(e > 0 && (src[e-1] == ' ' || src[e-1] == '\t' || src[e-1] == '\n' || src[e-1] == '\r'))
+		e--;
+	b := e;
+	while(b > 0 && src[b-1] != '\n' && e - b < 4096)
+		b--;
+	while(b < e && (src[b] == ' ' || src[b] == '\t'))
+		b++;
+	Mark: con "//# sourceURL=";
+	if(e - b <= len Mark || src[b:b+2] != "//" || src[b+2] != '#' && src[b+2] != '@' || src[b+3:b+len Mark] != Mark[3:])
+		return dflt;
+	for(i := b + len Mark; i < e; i++)
+		if(src[i] <= ' ' || src[i] == '"' || src[i] == '\'' || src[i] == '(' || src[i] == ')')
+			return dflt;
+	return src[b+len Mark:e];
+}
+
 # indirect eval: global code
 indirecteval(x: V): V
 {
@@ -1475,6 +1569,10 @@ indirecteval(x: V): V
 	pick p := prog {
 	Program =>
 		c := compilescript(p, src, 0, 0);
+		if((name := sourcename(src, nil)) != nil)
+			setfile(c, name);
+		if((u := madeby()) != nil)
+			setrefer(c, u);
 		c.flags |= Ceval | Cindirect;
 		return runcode(c);
 	}

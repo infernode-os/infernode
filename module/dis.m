@@ -12,8 +12,10 @@ Dis: module
 	HASEXCEPT:	con	1<<5;
 	HASLDT:	con	1<<6;
 	HASSIGS:	con	1<<7;	# type digests follow the source path
+	HASVARS:	con	1<<8;	# and then the variables and functions
 
 	SIGDLEN:	con	32;	# bytes in a type digest (SHA-256)
+	VDIGLEN:	con	16;	# and in a variable's
 
 	AMP:	con 16r00;	# Src/Dst op addressing
 	AFP:	con 16r01;
@@ -97,6 +99,20 @@ Dis: module
 		dig:	array of byte;	# as Link's
 	};
 
+	Var: adt
+	{
+		name:	string;
+		off:	int;		# in the module's data
+		size:	int;
+		dig:	array of byte;	# VDIGLEN bytes, a digest of its type
+	};
+
+	Func: adt
+	{
+		name:	string;
+		pc:	int;
+	};
+
 	Except: adt
 	{
 		s:	string;
@@ -134,6 +150,8 @@ Dis: module
 		links:	array of ref Link;
 		imports:	array of array of ref Import;
 		handlers:	array of ref Handler;
+		vars:	array of ref Var;	# nil if the file has none
+		funcs:	array of ref Func;
 
 		sign:	array of byte;
 	};

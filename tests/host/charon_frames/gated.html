@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>what a frame's scripts send from a gated session</title>
+<p id=p>waiting</p>
+<iframe id=f srcdoc="<form id=g method=post action=/post><input name=form value=1></form><script>
+fetch('/post?fetch', {method: 'POST', body: 'a'}).catch(() => {});
+const x = new XMLHttpRequest(); x.open('PUT', '/post?xhr'); x.onerror = () => {}; x.send('b');
+navigator.sendBeacon('/post?beacon', 'c');
+g.submit();
+parent.did = 1;
+</script>"></iframe>
+<script>
+onload = () => setTimeout(() => { p.textContent = window.did ? 'sent' : 'its script did not run'; }, 1500);
+</script>

@@ -5,6 +5,7 @@
 # N.crypt(op, [name,] bytes...): bytes, or null when the operation says no
 # (a tag that is not the text's, a signature that is none).  The lengths
 # are looked at by the script beside it; Keyring refuses what is no key.
+# ML-KEM and ML-DSA are jspq(.b)'s.
 # These are a page's own algorithms on the page's own data: none is used
 # for what this machine or the browser protects.
 #
@@ -99,6 +100,25 @@ cryptop(kr: Keyring, op, name: string, b: array of array of byte): array of byte
 		if(kr->ed25519_verify(b[0], b[1], b[2]))
 			return array[1] of {byte 1};
 		return nil;
+	"shake256" =>
+		return pq()->shake256(b[0], get4(b[1]));
+	"sha3-256" =>
+		return pq()->sha3_256(b[0]);
+	# ML-KEM and ML-DSA, name the k or the set (jspq.m)
+	"kemkey" =>
+		return pair(pq()->kemkey(int name, b[0]));
+	"kemok" =>
+		return yes(pq()->kemok(int name, b[0]));
+	"kem+" =>
+		return pair(pq()->kemenc(int name, b[0], b[1]));
+	"kem-" =>
+		return pq()->kemdec(int name, b[0], b[1]);
+	"dsakey" =>
+		return pair(pq()->dsakey(int name, b[0]));
+	"dsasign" =>
+		return pq()->dsasign(int name, b[0], b[1], b[2], b[3]);
+	"dsaverify" =>
+		return yes(pq()->dsaverify(int name, b[0], b[1], b[2], b[3]));
 	"ecgen" =>
 		if(name == "P-256") {
 			(priv, pub) := kr->p256_keygen();
@@ -124,6 +144,26 @@ cryptop(kr: Keyring, op, name: string, b: array of array of byte): array of byte
 			return array[1] of {byte 1};
 		return nil;
 	}
+	return nil;
+}
+
+pq(): Jspq
+{
+	if(jspq == nil)
+		raise "bad module";
+	jspq->init();
+	return jspq;
+}
+
+pair(p: (array of byte, array of byte)): array of byte
+{
+	return joined(p.t0, p.t1);
+}
+
+yes(ok: int): array of byte
+{
+	if(ok)
+		return array[1] of {byte 1};
 	return nil;
 }
 

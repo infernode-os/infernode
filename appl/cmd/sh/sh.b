@@ -433,13 +433,39 @@ assign(ctxt: ref Context, n: ref Node): list of ref Listnode
 	return val;
 }
 
+# A command of a pipeline, its words made and its end of each pipe a redirection
+Pipecmd: adt {
+	line: list of ref Listnode;
+	redirs: ref Redirlist;
+};
+
+# Every command's words are made before any of them is started.  A `{} among them
+# waits for its own process, and what it is told meanwhile of any other is lost:
+# in  a | b `{c}  a, started before c was run and ended by the time it had, was
+# then waited for for ever.
 walkpipeline(ctxt: ref Context, n: ref Node, wrpipe: ref Sys->FD, wfdno: int): list of int
+{
+	pids: list of int;
+	for (cmds := pipecmds(ctxt, n, wrpipe, wfdno); cmds != nil; cmds = tl cmds) {
+		c := hd cmds;
+		startchan := chan of (int, ref Expropagate);
+		spawn runasync(ctxt, 1, c.line, c.redirs, startchan);
+		(pid, nil) := <-startchan;
+		c.redirs = nil;		# its ends of the pipes: only it has them now
+		if (DEBUG) debug("started pipe process "+string pid);
+		pids = pid :: pids;
+	}
+	return pids;
+}
+
+# the commands of a pipeline, first to last
+pipecmds(ctxt: ref Context, n: ref Node, wrpipe: ref Sys->FD, wfdno: int): list of ref Pipecmd
 {
 	if (n == nil)
 		return nil;
 
 	fds := array[2] of ref Sys->FD;
-	pids: list of int;
+	left: list of ref Pipecmd;
 	rfdno := -1;
 	if (n.ntype == n_PIPE) {
 		if (sys->pipe(fds) == -1)
@@ -451,7 +477,7 @@ walkpipeline(ctxt: ref Context, n: ref Node, wrpipe: ref Sys->FD, wfdno: int): l
 				(fd1, fd2) = (fd2, fd1);
 			(nwfdno, rfdno) = (fd2, fd1);
 		}
-		pids = walkpipeline(ctxt, n.left, fds[1], nwfdno);
+		left = pipecmds(ctxt, n.left, fds[1], nwfdno);
 		fds[1] = nil;
 		n = n.right;
 	}
@@ -467,11 +493,13 @@ walkpipeline(ctxt: ref Context, n: ref Node, wrpipe: ref Sys->FD, wfdno: int): l
 			wfdno = 1;
 		r.r = Redirword(wrpipe, nil, Redir(Sys->OWRITE, wfdno, -1)) :: r.r;
 	}
-	startchan := chan of (int, ref Expropagate);
-	spawn runasync(ctxt, 1, rlist, r, startchan);
-	(pid, nil) := <-startchan;
-	if (DEBUG) debug("started pipe process "+string pid);
-	return pid :: pids;
+	all := ref Pipecmd(rlist, r) :: nil;
+	rev: list of ref Pipecmd;
+	for (; left != nil; left = tl left)
+		rev = hd left :: rev;
+	for (; rev != nil; rev = tl rev)
+		all = hd rev :: all;
+	return all;
 }
 
 makeredir(f: string, mode: int, fd: int): Redirword

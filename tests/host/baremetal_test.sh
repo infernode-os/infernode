@@ -6464,10 +6464,16 @@ try:
     # Prog, whatever its name space.  Typed a character at a time, CR
     # for Enter, as shell_session does.  Then lucibridge's log, which is
     # all there is to say why it is not among them (start.sh sends its
-    # errors there and nowhere else).
-    for c in "ps; cat /tmp/lucibridge.log\r":
-        p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
-    time.sleep(8)
+    # errors there and nowhere else).  The bridge is the last to be up,
+    # and on a slow host is not yet when the desktop is: look again until
+    # its log says so.
+    end = time.time() + 90
+    while True:
+        for c in "ps; cat /tmp/lucibridge.log\r":
+            p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
+        time.sleep(8)
+        if b"lucibridge: agent session at" in buf or time.time() > end:
+            break
     s.close()
 finally:
     p.kill(); p.communicate()
@@ -6813,6 +6819,18 @@ PYEOF
         *) echo "      $l" ;;
         esac
     done < <(python3 "$ROOT/tests/host/cryptroot_board.py" "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$ROOT" "$BUILD" 2>&1 || true)
+
+    #
+    # A module replaced under the programs that have it loaded (relink(1)),
+    # with this machine's JIT and without: tests/relinkdrive.b at the console.
+    #
+    while IFS= read -r l; do
+        case "$l" in
+        PASS:*) pass "${l#PASS: }" ;;
+        FAIL:*) fail "${l#FAIL: }" ;;
+        *) echo "      $l" ;;
+        esac
+    done < <(python3 "$ROOT/tests/host/relink_board.py" "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$ROOT" "$BUILD" 2>&1 || true)
 
     #
     # The login screen a board shows, and the Desktop chosen on it.

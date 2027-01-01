@@ -419,6 +419,10 @@ Beyond the record, the system is checked end to end:
   the rest of `/dis`: the cover that was bound over them before the legacy pieces
   had a tree of their own was read-only to a session's programs, and that is lost
   with it. Read-only roots and module signing are what would hold the rest.
+  A command run from another machine (cpu(1), rcmd(1)) is not such a program,
+  though it runs as the same user: rstyxd(8) gives it a root that is read only but
+  for `/tmp` and the services, without the host's disk, so it replaces no piece and
+  no program of the node's (`tests/host/cpu_boundary_test.sh`).
 - **A confined program.** An agent's name space and a tool call's are made from
   one with nothing bound, so they begin in the core; their `/dis` is the owner's
   files, which they cannot write (they run as `none`), and holds `lib`, `veltro` and what the shell needs, not `/dis/legacy`. Such a

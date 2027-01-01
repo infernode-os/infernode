@@ -22,7 +22,20 @@ extern char*	heapaudittext(void);	/* libinterp/heapaudit.c */
 #include	"keyboard.h"
 
 extern int cflag;
+#include	"interp.h"
 extern int strictlink;	/* libinterp/link.c */
+
+/*
+ * relink: a module replaced under the programs that have it loaded
+ * (libinterp/relink.c).  It puts code into every program, the ones
+ * whose memory is private too, so it is opened to write once, by eve,
+ * and never again while the system runs: whoever starts first has it
+ * (the boot, for the program that installs signed releases) and
+ * nothing that comes later can.
+ */
+static int	relinkopened;
+static char	relinksaid[512];
+
 extern int keepbroken;
 extern ulong intrcount[];	/* portclock.c: clock interrupts, per core */
 extern ulong fcallcount[];	/* portclock.c: Timer callbacks run, per core */
@@ -453,6 +466,7 @@ enum{
 	Qsysstat,
 	Qchaos,
 	Qstrictlink,
+	Qrelink,
 };
 
 static Dirtab consdir[]=
@@ -483,6 +497,7 @@ static Dirtab consdir[]=
 	"user",		{Quser},	0,	0644,
 	"jit",		{Qjit},	0,	0666,
 	"sysstat",	{Qsysstat},	0,	0444,
+	"relink",	{Qrelink},	0,	0600,
 	"strictlink",	{Qstrictlink},	0,	0644,
 #ifdef CHAOS
 	"chaos",	{Qchaos},	0,	0664,	/* chaos.c: faults made often */
@@ -844,6 +859,13 @@ consopen(Chan *c, int omode)
 	 * screen's console silent), one of keyboard with a mode no file
 	 * has left the local keyboard taken from the console for good.
 	 */
+	if((ulong)c->qid.path == Qrelink && (omode&3) != OREAD){
+		if(!iseve())
+			error(Eperm);
+		if(relinkopened)
+			error("relink: opened once already; restart to patch again");
+		relinkopened = 1;
+	}
 	c = devopen(c, omode, consdir, nelem(consdir), devgen);
 	if(waserror()){
 		c->flag &= ~COPEN;
@@ -1114,6 +1136,9 @@ consread(Chan *c, void *buf, long n, vlong offset)
 		snprint(tmp, sizeof(tmp), "%d", cflag);
 		return readstr(offset, buf, n, tmp);
 
+	case Qrelink:
+		return readstr(offset, buf, n, relinksaid);
+
 	case Qstrictlink:
 		snprint(tmp, sizeof(tmp), "%d", strictlink);
 		return readstr(offset, buf, n, tmp);
@@ -1259,6 +1284,32 @@ consread(Chan *c, void *buf, long n, vlong offset)
 	}
 	return -1;		/* never reached */
 }
+static long
+conrelink(void *va, long n)
+{
+	char *volatile b, *e;
+	Relinking k;
+
+	b = smalloc(n+1);
+	memmove(b, va, n);
+	b[n] = 0;
+	memset(&k, 0, sizeof k);
+	acquire();
+	if(waserror()){
+		relinkfail(&k);
+		release();
+		free(b);
+		nexterror();
+	}
+	e = relink(&k, b, relinksaid, sizeof relinksaid);
+	poperror();
+	release();
+	free(b);
+	if(e != nil)
+		error(e);
+	return n;
+}
+
 
 static long
 conswrite(Chan *c, void *va, long n, vlong offset)
@@ -1429,6 +1480,11 @@ conswrite(Chan *c, void *va, long n, vlong offset)
 			error(Ebadarg);
 		cflag = x;
 		return n;
+
+	case Qrelink:
+		if(n <= 0 || n > 1024*1024)
+			error(Ebadarg);
+		return conrelink(va, n);
 
 	case Qstrictlink:
 		/*

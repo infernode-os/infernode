@@ -563,6 +563,24 @@ staged(path: string, caps: ref Capabilities): int
 	return 0;
 }
 
+# True if a grant of path is files, which lendgrants lends: the host's
+# (/n/local), a tree mounted in /n, or something in a root of the tree
+# (/usr, /appl).  The rest is not lent as a grant: a service in /mnt is
+# given with its control files to write, whatever the grant's permission
+# says, and /dis, /lib and /tmp have rules of their own.  In any case of
+# the name, as a host may fold it.
+lentgrant(path: string): int
+{
+	if(len path < 2 || path[0] != '/')
+		return 0;
+	if(prefix(path, "/n/local/") || importpath(path) != nil)
+		return 1;
+	(first, nil) := splitfirst(path[1:]);
+	first = asciilower(first);
+	return first != "" && !reservedroot(first) &&
+		!inlist(first, "dev" :: "dis" :: "env" :: "lib" :: "n" :: "prog" :: "tmp" :: "tool" :: nil);
+}
+
 # The path grants outside the system's trees (/n/local, what is mounted
 # in /n, and the roots a grant adds), each lent to be read unless its
 # writes are staged.  A tree mounted from another machine is lent too:
@@ -572,11 +590,11 @@ lendgrants(caps: ref Capabilities, roots: list of string): string
 {
 	for(p := caps.paths; p != nil; p = tl p) {
 		path := hd p;
-		if(!prefix(path, "/n/local/") && importpath(path) == nil) {
-			(first, nil) := splitfirst(path[1:]);
-			if(!inlist(first, roots))
-				continue;
-		}
+		if(!lentgrant(path))
+			continue;
+		(first, nil) := splitfirst(path[1:]);
+		if(first != "n" && !inlist(first, roots))
+			continue;
 		if(staged(path, caps))
 			continue;
 		err := lendpath(path);

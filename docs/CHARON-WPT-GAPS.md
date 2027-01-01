@@ -2,18 +2,18 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29491 of 30885. Of the 1394 it fails, 692 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29501 of 30885. Of the 1384 it fails, 687 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
-| Bugs, known | 141 | 113 |
-| Not looked into yet (Chromium passes) | 173 | 173 |
-| Features Charon lacks | 395 | 280 |
-| Needs the user's decision (data, fonts) | 14 | 14 |
+| Bugs, known | 140 | 112 |
+| Not looked into yet (Chromium passes) | 174 | 174 |
+| Features Charon lacks | 391 | 276 |
+| Needs the user's decision (data, fonts) | 13 | 13 |
 | Needs more of the test harness | 44 | 11 |
 | Sub-pixel placement (held) | 79 | 78 |
 | Cannot pass with the tests beside them | 25 | 23 |
-| Failing in Chromium too | 523 | 0 |
+| Failing in Chromium too | 518 | 0 |
 
 ## Bugs, known
 
@@ -190,12 +190,9 @@ Charon passes 29491 of 30885. Of the 1394 it fails, 692 pass in Chrome or Edge (
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html`
 - Safe center of an abspos against its inset-modified containing block, as -001 (1)
   - **C** `css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-002.tentative.html`
-- Scroll-driven animations: a case of their ranges or triggers (3)
+- Scroll-driven animations: a case of their ranges or triggers (2)
   - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-both.tentative.html`
   - **C** `scroll-animations/animation-trigger/animation-trigger-fill-mode-none.tentative.html`
-  - **C** `scroll-animations/css/printing/scroll-timeline-default-iframe-print.html`
-- Sizes=auto of an image whose width changes (1)
-  - **C** `html/semantics/embedded-content/the-img-element/sizes/sizes-dynamic-002.html`
 - The gap between pages in the picture of a paged test (1)
   - **C** `css/css-anchor-position/anchor-position-005-print.html`
 - The order highlights' shadows are painted in across lines (2)
@@ -215,12 +212,17 @@ Charon passes 29491 of 30885. Of the 1394 it fails, 692 pass in Chrome or Edge (
   - **C** `css/css-multicol/multicol-zero-height-003.html`
   - **C** `css/css-multicol/nested-floated-multicol-with-monolithic-child.html`
   - **C** `css/css-multicol/with-custom-layout-on-same-element.https.html`
-- Zoom and what is measured by a script or drawn in an svg (1)
+- Zoom and what is measured by a script or drawn in an svg (2)
   - `css/css-viewport/zoom/block-step-size.html`
+  - **C** `css/css-viewport/zoom/iframe-zoom-nested.html`
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (173)
+- Not looked into yet (174)
+  - **C** `content-security-policy/generic/image-document-ignores-csp-for-loading-main-image.tentative.html`
+  - **C** `content-security-policy/img-src/shared-stylesheet-image-cache-bypass-strict-first.html`
+  - **C** `content-security-policy/img-src/shared-stylesheet-image-set-cache-bypass-strict-first.html`
+  - **C** `content-security-policy/img-src/shared-stylesheet-mask-cache-bypass-strict-first.html`
   - **C** `css/css-borders/border-shape/border-shape-outline-with-border-double-ellipse.html`
   - **C** `css/css-borders/border-shape/border-shape-stroke-from-border.html`
   - **C** `css/css-conditional/container-queries/custom-layout-container-001.https.html`
@@ -274,9 +276,6 @@ Charon passes 29491 of 30885. Of the 1394 it fails, 692 pass in Chrome or Edge (
   - **C** `html/canvas/element/text/2d.text.shape.strokeGlyphRun-direction-change.tentative.html`
   - **C** `html/canvas/element/text/2d.text.shape.strokeGlyphRun-drawing-styles-change.tentative.html`
   - **C** `html/canvas/element/text/2d.text.shape.strokeGlyphRun-font-change.tentative.html`
-  - **C** `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.drawImage.w.html`
-  - **C** `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.pattern.w.html`
-  - **C** `html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.pattern.w.html`
   - **C** `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.html`
   - **C** `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.colorInterpolationMethod.w.html`
   - **C** `html/canvas/offscreen/fill-and-stroke-styles/2d.gradient.hueInterpolationMethod.html`
@@ -472,8 +471,6 @@ Charon passes 29491 of 30885. Of the 1394 it fails, 692 pass in Chrome or Edge (
   - **C** `css/css-images/object-fit-dyn-aspect-ratio-001.html`
   - **C** `css/css-images/object-fit-dyn-aspect-ratio-002.html`
   - **C** `css/css-masking/mask-image/mask-image-cors-001.sub.html`
-- A frame's document reached from script (contentWindow.scrollTo) (1)
-  - **C** `css/css-transforms/transform-iframe-scroll-position.html`
 - A language's digraphs as one first letter (Dutch ij; Chromium has none) (2)
   - `css/css-pseudo/first-letter-digraph-document-lang-dynamic.html`
   - `css/css-pseudo/first-letter-digraph-dynamic.html`
@@ -735,10 +732,6 @@ Charon passes 29491 of 30885. Of the 1394 it fails, 692 pass in Chrome or Edge (
 - Frames: a frame in a canvas is not loaded (docs/CHARON-FRAMES.md) (2)
   - **C** `html/canvas/element/manual/draw-element-image/iframe-local.tentative.html`
   - **C** `html/canvas/element/manual/draw-element-image/iframe.tentative.html`
-- Frames: a frame's scripts do not run (docs/CHARON-FRAMES.md) (3)
-  - **C** `css/css-scroll-anchoring/vertical-rl-viewport-size-change-000.html`
-  - **C** `css/css-scroll-anchoring/vertical-rl-viewport-size-change-001.html`
-  - **C** `scroll-animations/css/scroll-timeline-default-iframe.html`
 - Gap rules in the pieces of a flex container broken between columns (6)
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-001.html`
   - **C** `css/css-gaps/flex/fragmentation/flex-gap-decorations-fragmentation-008.html`
@@ -871,8 +864,7 @@ Charon passes 29491 of 30885. Of the 1394 it fails, 692 pass in Chrome or Edge (
   - **C** `css/css-fonts/font-variant-emoji-004.html`
   - **C** `css/css-fonts/font-variant-emoji-005.html`
   - **C** `css/css-fonts/font-variant-emoji-1.html`
-- A page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first (3)
-  - **C** `css/css-backgrounds/background-image-shared-stylesheet.html`
+- A page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first (2)
   - **C** `css/css-display/display-change-object-iframe.html`
   - **C** `css/css-values/vh-update-and-transition-in-subframe.html`
 - Fonts for Chinese and Japanese, which differ by language (2)
@@ -1111,11 +1103,7 @@ Charon passes 29491 of 30885. Of the 1394 it fails, 692 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (523)
-  - `content-security-policy/generic/image-document-ignores-csp-for-loading-main-image.tentative.html`
-  - `content-security-policy/img-src/shared-stylesheet-image-cache-bypass-strict-first.html`
-  - `content-security-policy/img-src/shared-stylesheet-image-set-cache-bypass-strict-first.html`
-  - `content-security-policy/img-src/shared-stylesheet-mask-cache-bypass-strict-first.html`
+- Fails in Chrome and Edge too; not looked into (518)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1510,7 +1498,6 @@ Charon passes 29491 of 30885. Of the 1394 it fails, 692 pass in Chrome or Edge (
   - `html/semantics/forms/the-select-element/customizable-select/standalone-option-no-shadow-tree-after-select.html`
   - `html/semantics/forms/the-select-element/customizable-select/standalone-option-no-shadow-tree.html`
   - `html/semantics/grouping-content/the-li-element/grouping-li-reftest-007.html`
-  - `html/the-xhtml-syntax/parsing-xhtml-documents/adopt-while-parsing-001.html`
   - `mathml/presentation-markup/operators/mo-fallback-font.html`
   - `mathml/presentation-markup/operators/mo-lspace-rspace.html`
   - `mathml/presentation-markup/scripts/stretchy-mover-2a.html`

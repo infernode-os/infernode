@@ -23,6 +23,7 @@ cons \- console device
 .B /dev/hwrandomboot
 .B /dev/pointer
 .B /dev/random
+.B /dev/relink
 .B /dev/scancode
 .B /dev/strictlink
 .B /dev/sysctl
@@ -395,6 +396,50 @@ device are all single numbers:
 .B jit
 non-zero if `just in time' compilation is configured (can be written to change the state). Writing 0 turns off JIT compilation, 1 turns it on and larger values give increasingly
 detailed traces of the compilation for debugging purposes.
+.TP
+.B relink
+puts a new module in the place of one that programs have loaded, where
+they are, so that their next call into it is the new module's code:
+a request written to it is what
+.IR relink (1)
+makes, and says.
+It names the module's file, the SHA-384 of the file the programs loaded
+and of the file there now, and then which variables of the module's data
+are the same in both and where
+.RB ( v
+.I "old new n"
+in bytes) and which functions are
+.RB ( c
+.I "old new n"
+in instructions).
+.B s
+.I "old \fB0\fP n"
+says that from any of
+.I n
+instructions of the old, what is left of the call sets no variable.
+The module's exported functions must have the types they had; its data
+is carried over by the list; a call in progress in the old module
+finishes there, or goes on in the new one where the list says its
+function is the same in both.
+Every module loaded from the old file is replaced, by whatever name it was
+loaded; one loaded from another file of the name is left alone.
+A first line that ends in
+.BR loaded ,
+with nothing after it, only asks how many there are of each.
+Nothing is changed unless all of it can be; the error
+.B busy
+means a call into the module is half made, or is part way through a
+load, or something is part way through being freed; it is over in a
+moment, and the write can be made again.
+.B busy:
+with a reason is a call that has to finish in the old module first, as
+it may still set a variable or pass on a module it has loaded; that may
+never be.
+Reading the file gives what the last request did.
+The file changes the code of every program, those whose memory is
+private too, so it is opened for writing once in the life of the system,
+by the host owner, and not again until a restart: the boot opens it for
+the program that installs signed releases, or opens it and closes it.
 .TP
 .B strictlink
 1 if modules are linked only by their type digests, 0 if a module with

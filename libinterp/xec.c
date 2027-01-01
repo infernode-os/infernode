@@ -1002,7 +1002,8 @@ OP(iload)
 	Modlink *ml, **mp, *t;
 	Heap *h;
 	Prog *p;
-	int nn;
+	int nn, list = 0;
+	ulong by;
 	char path[1024];
 
 	/*
@@ -1025,12 +1026,13 @@ OP(iload)
 	n = path;
 	m = R.M->m;
 	if(m->rt & HASLDT)
-		ldt = m->ldt[W(m)];
+		ldt = m->ldt[list = W(m)];
 	else{
 		ldt = nil;
 		error("obsolete dis");
 	}
 
+	by = m->id;
 	if(strcmp(n, "$self") == 0) {
 		m->ref++;
 		ml = linkmod(m, ldt, 0);
@@ -1048,6 +1050,11 @@ OP(iload)
 			print("BUG: iload: R.PC=%p misaligned after linkmod %s\n", R.PC, n);
 	}
 
+	/* whose list it is called by, for relink */
+	if(ml != H){
+		ml->by = by;
+		ml->list = list;
+	}
 	mp = R.d;
 	t = *mp;
 	*mp = ml;

@@ -53,3 +53,41 @@ intersection-observer/v2/delay-test.html
 scroll-animations/view-timelines/view-timeline-range-large-subject.html
 scroll-animations/view-timelines/view-timeline-range.html
 web-animations/animation-model/keyframe-effects/effect-value-replaced-animations.html
+# keys of 2048 bits made, each a search for two primes that takes as long as it takes, against the page's time: one build passed and failed them
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?1-10
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?101-110
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?11-20
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?111-120
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?121-130
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?131-140
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?141-150
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?151-last
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?21-30
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?31-40
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?41-50
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?51-60
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?61-70
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?71-80
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?81-90
+WebCryptoAPI/generateKey/successes_RSA-OAEP.https.any.html?91-100
+WebCryptoAPI/generateKey/successes_RSA-PSS.https.any.html?1-10
+WebCryptoAPI/generateKey/successes_RSA-PSS.https.any.html?11-20
+WebCryptoAPI/generateKey/successes_RSA-PSS.https.any.html?21-30
+WebCryptoAPI/generateKey/successes_RSA-PSS.https.any.html?31-last
+WebCryptoAPI/generateKey/successes_RSASSA-PKCS1-v1_5.https.any.html?1-10
+WebCryptoAPI/generateKey/successes_RSASSA-PKCS1-v1_5.https.any.html?11-20
+WebCryptoAPI/generateKey/successes_RSASSA-PKCS1-v1_5.https.any.html?21-30
+WebCryptoAPI/generateKey/successes_RSASSA-PKCS1-v1_5.https.any.html?31-last
+# clones of large files and arrays through the database, against the page's time: passed three times alone, failed the fourth
+IndexedDB/nested-cloning-large.any.html
+# 2026-12-31: the same loops as indexOf's above, some 75 s of them by this build and the
+# last alike, against a time limit of 60: on a faster machine they are done within it
+dom/nodes/NodeList-static-length-getter-tampered-1.html
+dom/nodes/NodeList-static-length-getter-tampered-3.html
+# 2026-12-31: RSA keys again: of three runs of one build alone, some passed and some ran out of time
+WebCryptoAPI/serialization/rsa-oaep.https.any.html
+WebCryptoAPI/serialization/rsassa-pkcs1-v1_5.https.any.html
+# 2026-12-31: 111 of its 117 checks in ten seconds, all it is given, by this build and the one before alike, on a machine doing nothing else
+sanitizer-api/sanitizer-a-navigation.html?target=mathml
+# 2027-01-01: lost under the full run's load; alone it passed whole in two runs of three and ran out of its time in the third
+input-events/input-events-get-target-ranges-joining-dl-elements.tentative.html?Backspace

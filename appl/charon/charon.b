@@ -773,7 +773,12 @@ action(a: string)
 	"look" =>
 		# button 3, as Plan 9's look: the link under it, or the
 		# selection, to the plumber
+		# (a page with a menu of its own for it shows that)
 		(x, y) := xy(rest);
+		own := sess.button(1, 2, x + scrollx, y + scroll);
+		sess.button(0, 2, x + scrollx, y + scroll);
+		if(own)
+			return;
 		u := sess.linkat(x + scrollx, y + scroll);
 		if(u == nil)
 			u = seltext;

@@ -109,6 +109,7 @@ TARG=\
 	ninep_bench.dis\
 	persist_ops.dis\
 	readfault.dis\
+	relinkdrive.dis\
 	crossbench.dis\
 	ninep_msize_test.dis\
 	export_hostile_test.dis\
@@ -211,6 +212,8 @@ TARG=\
 	jit_byte_test.dis\
 	jit_movm_test.dis\
 	sysfuzz.dis\
+	relinkfuzz.dis\
+	relinkfuzzdep.dis\
 	jit_nilmod_test.dis\
 	jit_killcall_test.dis\
 	jit_builtinexc_test.dis\
@@ -311,6 +314,7 @@ TARG=\
 	mnt_unexpected.dis\
 	tool9call.dis\
 	exec_fd_probe.dis\
+	exec_ro_write_probe.dis\
 	load_heapfull.dis\
 	load_heapfull_mod.dis\
 	jit_4gb.dis\
@@ -343,6 +347,7 @@ TARG=\
 	shift_count_test.dis\
 	jit_test.dis\
 	js_engine_test.dis\
+	jspq_test.dis\
 	json_test.dis\
 	llmclient_think_gating_test.dis\
 	llmclient_reqshape_test.dis\
@@ -478,6 +483,7 @@ TARG=\
 	vm_size_edge_test.dis\
 	styx_pack_test.dis\
 	parread_test.dis\
+	readahead_test.dis\
 	devprog_read_test.dis\
 	devprog_nslock_test.dis\
 	kill_deadserver_test.dis\
@@ -620,6 +626,8 @@ MODULES=\
 	$ROOT/appl/xenith/xenith.m\
 	$ROOT/appl/cmd/auth/factotum/authio.m\
 	distmod.m\
+	relinkfuzz.m\
+	$ROOT/appl/lib/js/jspq.m\
 	$ROOT/appl/xenith/xfid.m
 
 SYSMODULES=\

@@ -9,6 +9,8 @@ include "sys.m";
 	sys: Sys;
 include "parread.m";
 
+WAYS: con 16;		# most reads in flight for span
+MAXUNIT: con 64*1024;	# most of one of them
 MINPIECE: con 16*1024;	# smaller pieces are not worth a process
 
 pread(fd: ref Sys->FD, b: array of byte, off: big, ways: int): (int, string)
@@ -50,6 +52,27 @@ pread(fd: ref Sys->FD, b: array of byte, off: big, ways: int): (int, string)
 			return (total, errs[i]);
 	}
 	return (total, nil);
+}
+
+span(fd: ref Sys->FD, off: big): (int, int)
+{
+	if(sys == nil)
+		sys = load Sys Sys->PATH;
+	(ok, d) := sys->fstat(fd);
+	if(ok < 0 || d.dtype != 'M' || (d.mode & (Sys->DMDIR|Sys->DMEXCL)))
+		return (0, 0);
+	unit := sys->iounit(fd);
+	if(unit <= 0)
+		unit = Sys->ATOMICIO;
+	if(unit > MAXUNIT)
+		unit = MAXUNIT;
+	left := d.length - off;
+	if(left <= big (2*unit))
+		return (0, 0);
+	if(left > big (WAYS*unit))
+		left = big (WAYS*unit);
+	n := int left;
+	return (n, (n + unit - 1) / unit);
 }
 
 worker(fd: ref Sys->FD, b: array of byte, off: big, k: int, done: chan of (int, int, string))

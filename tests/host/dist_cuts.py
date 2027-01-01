@@ -17,7 +17,9 @@
 #     installed whole.
 #  F  the disk full (a small tmpfs; Linux, where a user may mount one): not
 #     installed, and no file of the running copy changed (an empty
-#     directory of the release's may stay).
+#     directory of the release's may stay).  And a boot with the disk full makes
+#     room of a copy half put, and does not throw a good one away for want
+#     of room to check it.
 #
 import os, random, re, shutil, signal, subprocess, sys, time
 
@@ -35,12 +37,14 @@ for d in "dev env net prog chan fd n mnt/dist tmp usr rel st".split():
 	os.makedirs(f"{R}/{d}")
 for f in ["dist", "distboot", "core"]:
 	copy("lib/sh/" + f)
-for f in "sh emuinit echo cat cd fs sha1sum sort uniq comm cmp cp mv rm mkdir grep sed ftest wc bind post mount sleep".split():
+copy("lib/dist/parts")	# of them it has these, and acme is put in place after
+parts = ["acme", "dis", "lib"]
+for f in "sh emuinit echo tr unmount cat cd fs sha1sum sort uniq comm cmp cp mv rm mkdir grep sed ftest wc bind post mount sleep".split():
 	if os.path.exists(f"{root}/dis/{f}.dis"):
 		copy(f"dis/{f}.dis")
 for d in ["sh", "fs", "lib/crypt"]:
 	shutil.copytree(f"{root}/dis/{d}", f"{R}/dis/{d}")
-for f in "arg bufio string readdir regex fslib env filepat daytime names workdir post9p".split():
+for f in "arg bufio string readdir regex fslib fsfilter env filepat daytime names workdir post9p".split():
 	if os.path.exists(f"{root}/dis/lib/{f}.dis"):
 		copy(f"dis/lib/{f}.dis")
 
@@ -52,19 +56,28 @@ def tree(d):
 			t[os.path.relpath(p, d)] = open(p, "rb").read()
 	return t
 
-trees = {"shipped": tree(R + "/dis")}
+def whole(d):	# what a release is
+	return {p + "/" + f: b for p in parts for f, b in tree(d + "/" + p).items()}
+
+os.makedirs(R + "/acme/dis")
+for i in range(10):
+	open(f"{R}/acme/dis/cmd{i}", "w").write(str(i) * 500)
+for i in range(30):	# and data
+	open(f"{R}/lib/data{i}", "w").write(str(i) * 3000)
+trees = {"shipped": whole(R)}
 for n in "1234":
 	d = f"{R}/rel/{n}"
-	shutil.copytree(R + "/dis", d)
+	for p in parts:
+		shutil.copytree(f"{R}/{p}", f"{d}/{p}")
 	for i, f in enumerate(sorted(trees["shipped"])):
 		if i % 2 == int(n) % 2:
-			open(f"{d}/{f}", "ab").write(n.encode())
+			open(f"{d}/{f}", "ab").write(b"\n#" + n.encode())
 	if n == "4":
 		for l in ["string", "arg", "bufio", "readdir"]:
-			shutil.copy(f"{R}/dis/lib/regex.dis", f"{d}/lib/{l}.dis")
-	os.makedirs(d + "/only" + n)
-	open(f"{d}/only{n}/file", "w").write(n)
-	trees[n] = tree(d)
+			shutil.copy(f"{R}/dis/lib/regex.dis", f"{d}/dis/lib/{l}.dis")
+	os.makedirs(d + "/lib/only" + n)
+	open(f"{d}/lib/only{n}/file", "w").write(n)
+	trees[n] = whole(d)
 
 def reset(st):
 	for f in os.listdir(st):
@@ -86,6 +99,8 @@ def kill(p):
 		os.killpg(p.pid, signal.SIGKILL)
 	except ProcessLookupError:
 		pass
+	except PermissionError:	# macOS: of one that is exiting, or has and is not waited for
+		p.wait(10)
 	return p.communicate()[0].decode(errors="replace")
 
 def run(cmds):
@@ -109,7 +124,7 @@ def ran():
 	r = open(R + "/st/run").read().strip()
 	if r not in ("a", "b"):
 		return "the tree shipped"
-	t = tree(f"{R}/st/{r}/dis")
+	t = whole(f"{R}/st/{r}")
 	for n in trees:
 		if t == trees[n]:
 			return n
@@ -200,11 +215,23 @@ size = sum(len(b) // 4096 + 1 for b in trees["shipped"].values()) * 4	# K
 script = f"""mount -t tmpfs -o size={size*5//2}k none '{R}/st' || exit 77
 touch '{R}/st/on'
 '{emu}' -c{mode} '-r{R}' /dis/sh.dis -c "load std; distdir='#U*{R}/st'; run /lib/sh/distboot start; run /lib/sh/distboot done; run /lib/sh/distboot install /rel/1 1; echo halt > /dev/sysctl" < /dev/null
-diff -r '{R}/dis' "{R}/st/$(cat '{R}/st/run')/dis" | grep -v ': only1$' | grep -q . || echo SAME"""
-p = subprocess.run(["unshare", "-rm", "sh", "-c", script], capture_output=True, text=True, timeout=60) if shutil.which("unshare") else None
+for p in dis lib; do diff -r "{R}/$p" "{R}/st/$(cat '{R}/st/run')/$p"; done | grep -v ': only1$' | grep -q . || echo SAME
+# full to the last block, and a copy left half put: it makes room to check the other
+b() {{ '{emu}' -c{mode} '-r{R}' /dis/sh.dis -c "load std; distdir='#U*{R}/st'; run /lib/sh/distboot start; echo halt > /dev/sysctl" < /dev/null; }}
+cd '{R}/st'; rm -f new old names oldnames newdirs olddirs want got now; [ -e a/list ] && [ -e b/list ] && rm a/list
+dd if=/dev/zero of=fill bs=4k 2> /dev/null; b; echo "HALF $(cat run) $(ls -d a b 2> /dev/null | tr '\n' ' ')"
+# and with nothing to give up: not booted, not thrown away either, and booted once there is room
+rm -f now; dd if=/dev/zero of=fill2 bs=1k 2> /dev/null; b; ls */list; echo "NONE $(cat run)"
+rm fill fill2; b; echo "ROOM $(cat run)"
+"""
+p = subprocess.run(["unshare", "-rm", "sh", "-c", script], capture_output=True, text=True, timeout=100) if shutil.which("unshare") else None
 if p is None or p.returncode == 77 or "UP" not in p.stdout and "SAME" not in p.stdout and "unshare" in p.stderr:
 	print(f"SKIP: -c{mode}: F: cannot mount a small disk here")
 elif "SAME" in p.stdout and "release 1: not installed" in p.stdout + p.stderr:
 	print(f"PASS: -c{mode}: F: the disk full: not installed, and the running copy as it was")
+	if "HALF b b " in p.stdout and "ROOM b" in p.stdout and "NONE a" not in p.stdout:
+		print(f"PASS: -c{mode}: F: and at boot: room made of a copy half put, and a good one not thrown away unchecked")
+	else:
+		fail("F: a boot with the disk full", p.stdout + p.stderr)
 else:
 	fail("F: the disk full", p.stdout + p.stderr)

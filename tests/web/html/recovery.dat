@@ -1,0 +1,111 @@
+#data
+<script>a<!--b<script>c</script>d</script>e
+#errors
+#document
+| <html>
+|   <head>
+|     <script>
+|       "a<!--b<script>c</script>d"
+|   <body>
+|     "e"
+
+#data
+<script><!--<script>--></script>x
+#errors
+#document
+| <html>
+|   <head>
+|     <script>
+|       "<!--<script>-->"
+|   <body>
+|     "x"
+
+#data
+<script><!--><script></script>x
+#errors
+#document
+| <html>
+|   <head>
+|     <script>
+|       "<!--><script>"
+|   <body>
+|     "x"
+
+#data
+<script><!--<script </script 
+#errors
+#document
+| <html>
+|   <head>
+|     <script>
+|       "<!--<script </script "
+|   <body>
+
+#data
+<!DOCTYPE html><!--x--
+#errors
+#document
+| <!DOCTYPE html>
+| <!-- x -->
+| <html>
+|   <head>
+|   <body>
+
+#data
+<svg><g></p><foo>
+#errors
+#document
+| <html>
+|   <head>
+|   <body>
+|     <svg svg>
+|       <svg g>
+|     <p>
+|     <foo>
+
+#data
+<math></br><foo>
+#errors
+#document
+| <html>
+|   <head>
+|   <body>
+|     <math math>
+|     <br>
+|     <foo>
+
+#data
+<template>x</template><p><frameset>
+#errors
+#document
+| <html>
+|   <head>
+|     <template>
+|       content
+|         "x"
+|   <frameset>
+
+#data
+<template><table><form></table></template>
+#errors
+#document
+| <html>
+|   <head>
+|     <template>
+|       content
+|         <table>
+|           <form>
+|   <body>
+
+#data
+<nobr><table><marquee></table><nobr>
+#errors
+#document
+| <html>
+|   <head>
+|   <body>
+|     <nobr>
+|       <marquee>
+|       <table>
+|     <nobr>
+

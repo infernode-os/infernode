@@ -1,0 +1,81 @@
+#!/dis/sh
+#
+# enrol: a code becomes this machine's certificate, and releases are asked for
+# (dist(8)).
+#
+#	sh /lib/sh/enrol server code
+#	sh /lib/sh/enrol -c server code	# a new certificate, and nothing else
+#
+# server is the file server's address, as dir/from has it.  The code is an
+# account of the signer's on that host (logind(8)), its name and its password in
+# one: eight characters and sixteen, however they are grouped.  The machine makes
+# a key of its own and has it certified by getauthinfo(8).  The code is not
+# sent, and a server that does not know it is found out and learns nothing.
+#
+# A code may be good once, so the certificate is kept as soon as it is had
+# (dir/cert.new): run again with the same code, this goes on from there.
+#
+# With it the server is asked for what else is needed, none of it trusted:
+# from, the two addresses, and the release keys' public halves, each taken only
+# if it is the one whose SHA-384 is in /lib/dist/keys.  That file came with
+# InferNode: the number of the set, and its keys, as in  dist keys  (distwatch):
+#	n name=sha384 ...
+# The machine asks for releases (the file on) only when all of it is here.
+#
+load std
+fn no {echo enrol: $* >[1=2]; raise fail:enrol}
+# what came from elsewhere, one line of it with nothing a terminal acts on
+fn plain {sed -e 's/[^ -~]/?/g' -e 1q}
+only=no; args=$*
+if {~ $1 -c} {only=yes; args=${tl $*}}
+(server code more)=$args
+if {! ~ $#code 1 || ! ~ $#more 0} {echo usage: sh /lib/sh/enrol server code >[1=2]; raise fail:usage}
+if {~ $#distdir 0} {distdir=/usr/inferno/dist}
+(net host port)=${split '!' $server}
+if {! ~ $#port 1} {no $server is not an address, tcp!host!port}
+code=`{echo $code | tr A-Z a-z | tr -d ' -' | awk 'length($0) == 24 && /^[a-z0-9]+$/ {print substr($0, 1, 8), substr($0, 9)}'}
+if {! ~ $#code 2} {no that is not a code: it has 24 letters and digits}
+(name secret)=$code
+new=./cert.new
+
+pctl forkns
+# before the code is spent: is there a place for what it buys?
+mkdir -p $distdir >[2] /dev/null
+if {! cd $distdir || ! echo > try >[2] /dev/null || ! rm try} {no $distdir cannot be written}
+memfs -m 1048576 /tmp
+if {! ftest -s $new || ! grep -s '^'^$name^'$' $new} {
+	rm -f $new
+	# getauthinfo asks a person, who is answered for here
+	> /tmp/ctl
+	bind /tmp/ctl /dev/consctl
+	{echo $host; echo $name; echo $secret; echo yes} | getauthinfo $new > /tmp/said >[2=1]
+	if {! ftest -s $new} {
+		no no certificate: `{sed -n 's/^.*getauthinfo: //p' /tmp/said | plain}
+	}
+}
+if {~ $only no} {
+	(n set)=`{sed 1q /lib/dist/keys >[2] /dev/null}
+	if {~ $#set 0} {no no /lib/dist/keys: whose releases to take is not known}
+	mkdir /tmp/server
+	if {! dial -k $new $server {mount -A '#d/0' /tmp/server} >[2] /tmp/said} {no no answer from $server: `{plain < /tmp/said}}
+	from=`{cat /tmp/server/from >[2] /dev/null | plain}
+	if {! ~ $#from 2} {no $server does not say where releases are}
+	# keys already here are what this machine trusts, and may be a later set
+	if {! ftest -d keys && ~ `{ls keys.*/set >[2] /dev/null | wc -l} 0} {
+		d=keys.$n
+		mkdir -p $d
+		for kh in $set {
+			(k h)=${split '=' $kh}
+			cat /tmp/server/keys/$h > $d/$k >[2] /dev/null
+			if {! ~ `{sha1sum -2 384 < $d/$k} $h} {rm -f $d/$k; no $server has not the key $k}
+		}
+		echo $set > $d/set
+	}
+	echo $from > from
+}
+if {! mv $new cert} {no $distdir/cert cannot be written}
+if {~ $only no} {
+	> on
+	echo enrolled as $name. Releases are installed as they are published, from the next start of InferNode.
+}
+status ''

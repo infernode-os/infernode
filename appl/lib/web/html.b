@@ -6,8 +6,6 @@ implement Html;
 # living standard.
 #
 # Departures, all deliberate:
-#  - The script-data escape states (<!-- ... --> inside <script>) are not
-#    modelled: a script ends at the first </script>.
 #  - Parse errors are not reported; recovery is as specified.
 #  - Template contents are children of the template element rather than
 #    a separate fragment; the tree dump shows them under "content".
@@ -104,6 +102,7 @@ P: adt {
 	marks:	list of int;	# <?start name=..> and <?marker name=..>, the first last
 	patches:	list of ref Patch;
 	scripts:	int;	# (the scripting flag)
+	ctx:	int;		# the context element, of a fragment (§13.4): in no tree, and on no stack
 };
 
 # a <template for=name> being parsed, whose contents go where a marker of
@@ -151,9 +150,55 @@ parsewith(s, url: string, scripts: int): ref Doc
 	p := ref P(
 		Doc.new(url), normnl(s), 0, Sdata, nil,
 		Minitial, Minitial, nil, array[64] of int, 0, array[16] of ref Afe, 0,
-		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, scripts);
+		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, scripts, 0);
 	run(p);
 	return p.d;
+}
+
+# §13.4
+parsefragment(s, url, name: string, ns, flags: int, enc: string): ref Doc
+{
+	if(sys == nil)
+		init();
+	scripts := scriptingon && !(flags & Fscriptless);
+	p := ref P(
+		Doc.new(url), normnl(s), 0, Sdata, nil,
+		Minitial, Minitial, nil, array[64] of int, 0, array[16] of ref Afe, 0,
+		0, 0, 1, 0, nil, 0, 0, 0, nil, nil, scripts, 0);
+	d := p.d;
+	if(flags & Fquirks)
+		d.quirks = 1;
+	p.ctx = d.create(Element, name, ns);
+	if(enc != nil)
+		d.setattr(p.ctx, "encoding", enc);
+	p.endname = "\u0001";	# (no end tag closes the context)
+	case htag(p, p.ctx) {
+	Ttitle or Ttextarea =>
+		p.state = Srcdata;
+	Tstyle or Txmp or Tiframe or Tnoembed or Tnoframes =>
+		p.state = Srawtext;
+	Tscript =>
+		p.state = Sscript;
+	Tnoscript =>
+		if(scripts)
+			p.state = Srawtext;
+	Tplaintext =>
+		p.state = Splaintext;
+	Ttemplate =>
+		p.tmodes = Mintemplate :: nil;
+	}
+	root := d.create(Element, "html", HTML);
+	d.append(1, root);
+	push(p, root);
+	if(flags & Finform)
+		p.form = d.create(Element, "form", HTML);	# (which one is not asked: Doc's own mark goes, below)
+	resetmode(p);
+	run(p);
+	# (a fragment's form is in no document, and has only what is in it: informof)
+	for(i := 1; i < d.n; i++)
+		if(d.nodes[i] != nil && d.hasattr(i, "\u0000form"))
+			d.delattr(i, "\u0000form");
+	return d;
 }
 
 parse(data: array of byte, cs, url: string): ref Doc
@@ -692,8 +737,14 @@ declared(data: array of byte, transport: string): string
 		return "utf-16be";
 	if(len data >= 2 && data[0] == byte 16rFF && data[1] == byte 16rFE)
 		return "utf-16le";
-	if(transport != nil)
-		return canoncs(transport);
+	if(transport != nil && (tcs := canoncs(transport)) != nil)
+		return tcs;
+	if(len data >= 6) {	# <?x in two bytes each
+		if(string data[0:6] == "<\0?\0x\0")
+			return "utf-16le";
+		if(string data[0:6] == "\0<\0?\0x")
+			return "utf-16be";
+	}
 	# the first kilobyte, and on to the head's end (after-1kb)
 	for(n := 1024;; n *= 4) {
 		if(n > len data)
@@ -704,7 +755,43 @@ declared(data: array of byte, transport: string): string
 		if(done || n == len data)
 			break;
 	}
-	return nil;
+	return xmlencoding(data);
+}
+
+# what an XML declaration it begins with says, as no page should but
+# some do (13.2.3.2, get an XML encoding)
+xmlencoding(data: array of byte): string
+{
+	if(len data < 5 || string data[0:5] != "<?xml")
+		return nil;
+	for(e := 5; e < len data && data[e] != byte '>'; e++)
+		;
+	if(e == len data)
+		return nil;
+	for(i := 5; i + 8 <= e && string data[i:i+8] != "encoding"; i++)
+		;
+	if(i + 8 > e)
+		return nil;
+	for(i += 8; data[i] <= byte ' '; i++)
+		;
+	if(data[i++] != byte '=')
+		return nil;
+	while(i < len data && data[i] <= byte ' ')
+		i++;
+	if(i == len data || (q := data[i]) != byte '"' && q != byte '\'')
+		return nil;
+	i++;
+	for(k := i; k < len data && data[k] != q; k++)
+		if(data[k] <= byte ' ')
+			return nil;
+	if(k == len data)
+		return nil;
+	cs := canoncs(string data[i:k]);
+	if(cs == "x-user-defined")
+		return "windows-1252";
+	if(len cs >= 6 && cs[0:6] == "utf-16")
+		return "utf-8";
+	return cs;
 }
 
 # well-formed UTF-8 throughout (RFC 3629): no stray continuation or
@@ -752,31 +839,89 @@ validutf8(b: array of byte): int
 	return 1;
 }
 
+# the encodings, each by the name it has here (a converter's, where
+# convcs has one) and then its labels (Encoding 4.2)
+CSLABELS := array[] of {
+	"utf-8 unicode-1-1-utf-8 unicode11utf8 unicode20utf8 utf-8 utf8 x-unicode20utf8",
+	"ibm866 866 cp866 csibm866 ibm866",
+	"iso-8859-2 csisolatin2 iso-8859-2 iso-ir-101 iso8859-2 iso88592 iso_8859-2 iso_8859-2:1987 l2 latin2",
+	"iso-8859-3 csisolatin3 iso-8859-3 iso-ir-109 iso8859-3 iso88593 iso_8859-3 iso_8859-3:1988 l3 latin3",
+	"iso-8859-4 csisolatin4 iso-8859-4 iso-ir-110 iso8859-4 iso88594 iso_8859-4 iso_8859-4:1988 l4 latin4",
+	"iso-8859-5 csisolatincyrillic cyrillic iso-8859-5 iso-ir-144 iso8859-5 iso88595 iso_8859-5 iso_8859-5:1988",
+	"iso-8859-6 arabic asmo-708 csiso88596e csiso88596i csisolatinarabic ecma-114 iso-8859-6 iso-8859-6-e iso-8859-6-i iso-ir-127 iso8859-6 iso88596 iso_8859-6 iso_8859-6:1987",
+	"iso-8859-7 csisolatingreek ecma-118 elot_928 greek greek8 iso-8859-7 iso-ir-126 iso8859-7 iso88597 iso_8859-7 iso_8859-7:1987 sun_eu_greek",
+	"iso-8859-8 csiso88598e csisolatinhebrew hebrew iso-8859-8 iso-8859-8-e iso-ir-138 iso8859-8 iso88598 iso_8859-8 iso_8859-8:1988 visual",
+	"iso-8859-8-i csiso88598i iso-8859-8-i logical",
+	"iso-8859-10 csisolatin6 iso-8859-10 iso-ir-157 iso8859-10 iso885910 l6 latin6",
+	"iso-8859-13 iso-8859-13 iso8859-13 iso885913",
+	"iso-8859-14 iso-8859-14 iso8859-14 iso885914",
+	"iso-8859-15 csisolatin9 iso-8859-15 iso8859-15 iso885915 iso_8859-15 l9",
+	"iso-8859-16 iso-8859-16",
+	"koi8-r cskoi8r koi koi8 koi8-r koi8_r",
+	"koi8-u koi8-ru koi8-u",
+	"macintosh csmacintosh mac macintosh x-mac-roman",
+	"windows-874 dos-874 iso-8859-11 iso8859-11 iso885911 tis-620 windows-874",
+	"windows-1250 cp1250 windows-1250 x-cp1250",
+	"windows-1251 cp1251 windows-1251 x-cp1251",
+	"windows-1252 ansi_x3.4-1968 ascii cp1252 cp819 csisolatin1 ibm819 iso-8859-1 iso-ir-100 iso8859-1 iso88591 iso_8859-1 iso_8859-1:1987 l1 latin1 us-ascii windows-1252 x-cp1252",
+	"windows-1253 cp1253 windows-1253 x-cp1253",
+	"windows-1254 cp1254 csisolatin5 iso-8859-9 iso-ir-148 iso8859-9 iso88599 iso_8859-9 iso_8859-9:1989 l5 latin5 windows-1254 x-cp1254",
+	"windows-1255 cp1255 windows-1255 x-cp1255",
+	"windows-1256 cp1256 windows-1256 x-cp1256",
+	"windows-1257 cp1257 windows-1257 x-cp1257",
+	"windows-1258 cp1258 windows-1258 x-cp1258",
+	"x-mac-cyrillic x-mac-cyrillic x-mac-ukrainian",
+	"gb2312 chinese csgb2312 csiso58gb231280 gb2312 gb_2312 gb_2312-80 gbk iso-ir-58 x-gbk",
+	"gb18030 gb18030",
+	"big5 big5 big5-hkscs cn-big5 csbig5 x-x-big5",
+	"euc-jp cseucpkdfmtjapanese euc-jp x-euc-jp",
+	"iso-2022-jp csiso2022jp iso-2022-jp",
+	"cp932 csshiftjis ms932 ms_kanji shift-jis shift_jis sjis windows-31j x-sjis",
+	"euc-kr cseuckr csksc56011987 euc-kr iso-ir-149 korean ks_c_5601-1987 ks_c_5601-1989 ksc5601 ksc_5601 windows-949",
+	"replacement csiso2022kr hz-gb-2312 iso-2022-cn iso-2022-cn-ext iso-2022-kr replacement",
+	"utf-16be unicodefffe utf-16be",
+	"utf-16le utf-16le",
+	"utf-16 csunicode iso-10646-ucs-2 ucs-2 unicode unicodefeff utf-16",
+	"x-user-defined x-user-defined"
+};
+cslabels: array of list of (string, string);
+
 canoncs(cs: string): string
 {
 	cs = lower(trim(cs));
+	if(cslabels == nil) {
+		t := array[97] of list of (string, string);
+		for(i := 0; i < len CSLABELS; i++) {
+			(nil, l) := sys->tokenize(CSLABELS[i], " ");
+			name := hd l;
+			for(l = name :: l; l != nil; l = tl l)
+				t[cshash(hd l)] = (hd l, name) :: t[cshash(hd l)];
+		}
+		cslabels = t;
+	}
+	for(l := cslabels[cshash(cs)]; l != nil; l = tl l)
+		if((hd l).t0 == cs)
+			return (hd l).t1;
+	return nil;	# (no encoding there is)
+}
+
+cshash(s: string): int
+{
+	h := 0;
+	for(i := 0; i < len s; i++)
+		h = (h * 31 + s[i]) & 16rFFFFFF;
+	return h % 97;
+}
+
+# the converter for one there is no table for: the nearest there is
+convof(cs: string): string
+{
 	case cs {
-	"utf8" or "unicode-1-1-utf-8" or "x-unicode20utf8" =>
-		return "utf-8";
-	"latin1" or "iso-8859-1" or "iso8859-1" or "us-ascii" or "ascii" or "l1" or "cp1252" or "x-cp1252" or
-	"x-user-defined" =>
-		return "windows-1252";	# as the Encoding standard maps them
-	"gbk" or "gb18030" or "gb_2312" or "gb_2312-80" or "x-gbk" or "chinese" or "csgb2312" =>
-		return "gb2312";	# the superset's common characters; its own tables are not here
-	"shift_jis" or "shift-jis" or "sjis" or "x-sjis" or "ms_kanji" or "windows-31j" or "cp932" =>
-		return "cp932";
-	"iso-8859-11" or "iso8859-11" or "iso885911" or "tis-620" or "dos-874" =>
-		return "windows-874";	# as the Encoding standard maps them
-	"cp1250" or "x-cp1250" =>
-		return "windows-1250";
-	"cp1251" or "x-cp1251" =>
-		return "windows-1251";
-	"cp866" or "866" or "csibm866" =>
-		return "ibm866";
-	"koi" or "koi8" or "koi8_r" or "cskoi8r" =>
-		return "koi8-r";
-	"utf-16" or "unicodefffe" or "unicodefeff" or "ucs-2" =>
-		return "utf-16";	# the byte-order mark or a guess decides the order
+	"gb18030" =>	return "gb2312";
+	"iso-8859-8-i" or "windows-1255" =>	return "iso-8859-8";
+	"windows-1254" =>	return "iso-8859-9";
+	"windows-1253" =>	return "iso-8859-7";
+	"koi8-u" =>	return "koi8-r";
 	}
 	return cs;
 }
@@ -895,7 +1040,9 @@ metacs(tag: string): string
 			break;
 		}
 	v = canoncs(v);
-	if(len v > 6 && v[0:6] == "utf-16")
+	if(v == "x-user-defined")
+		return "windows-1252";
+	if(len v >= 6 && v[0:6] == "utf-16")
 		v = "utf-8";	# a document that can be read as ASCII is not UTF-16
 	return v;
 }
@@ -951,13 +1098,28 @@ decode(data: array of byte, cs: string): string
 	}
 	if(cs == "utf-16" || cs == "utf-16be" || cs == "utf-16le")
 		return utf16(data, cs);
+	if(cs == "replacement") {	# (what may hide a script from who looks: Encoding 14.1)
+		if(len data == 0)
+			return "";
+		return "\ufffd";
+	}
+	if(cs == "x-user-defined") {
+		s := "";
+		for(i := 0; i < len data; i++) {
+			c := int data[i];
+			if(c >= 16r80)
+				c += 16rF700;
+			s[len s] = c;
+		}
+		return s;
+	}
 	if(convcs == nil) {
 		m := load Convcs Convcs->PATH;
 		if(m == nil || m->init(nil) != nil)
 			return string data;
 		convcs = m;	# (ready: a page's frames and sheets are read at once)
 	}
-	(btos, err) := convcs->getbtos(cs);
+	(btos, err) := convcs->getbtos(convof(cs));
 	if(err != nil && cs == "windows-1252")
 		(btos, err) = convcs->getbtos("iso-8859-1");
 	if(err != nil)
@@ -1014,7 +1176,7 @@ encode(s, cs: string): array of byte
 {
 	if(sys == nil)
 		init();
-	t := enctable(canoncs(cs));
+	t := enctable(convof(canoncs(cs)));
 	if(t == nil)
 		return array of byte s;
 	r := "";
@@ -1287,7 +1449,10 @@ lexraw(p: ref P, refs: int): ref Tok
 	n := len s;
 	en := p.endname;
 	i := p.i;
-	for(e := i; e < n; e++) {
+	e := i;
+	if(p.state == Sscript)
+		e = scriptend(s, i);
+	for(; e < n; e++) {
 		if(s[e] != '<' || e+1 >= n || s[e+1] != '/' || e+2+len en > n)
 			continue;
 		if(lower(s[e+2:e+2+len en]) != en)
@@ -1322,6 +1487,47 @@ lexraw(p: ref P, refs: int): ref Tok
 	}
 	p.i = e;
 	return chartok(nulls(text, 16rFFFD));
+}
+
+# where the script's text from i ends, at its </script or the end of s
+# (13.2.5.15 to 31): after <!-- a <script has a </script of its own, till -->
+scriptend(s: string, i: int): int
+{
+	n := len s;
+	(esc, twice, dashes) := (0, 0, 0);
+	while(i < n) {
+		c := s[i];
+		if(c == '-') {
+			dashes++;
+			i++;
+			continue;
+		}
+		if(c == '>' && dashes >= 2)
+			(esc, twice) = (0, 0);
+		dashes = 0;
+		if(c != '<') {
+			i++;
+			continue;
+		}
+		if(!esc && hasat(s, i, "<!--")) {
+			(esc, dashes) = (1, 2);
+			i += 4;
+			continue;
+		}
+		j := i + 1;
+		if(close := j < n && s[j] == '/')
+			j++;
+		if(j + 6 > n || lower(s[j:j+6]) != "script" || j + 6 < n && !isspace(s[j+6]) && s[j+6] != '/' && s[j+6] != '>') {
+			i++;
+			continue;
+		}
+		if(close && !twice)
+			return i;
+		if(esc && j + 6 < n)
+			twice = !close;
+		i = j + 6;
+	}
+	return n;
 }
 
 nulls(s: string, r: int): string
@@ -1363,7 +1569,7 @@ lextag(p: ref P): ref Tok
 		return comment(p, j+2);
 	if(j+7 <= n && lower(s[j:j+7]) == "doctype")
 		return doctype(p, j+7);
-	if(j+7 <= n && s[j:j+7] == "[CDATA[" && p.sp > 0 && p.d.nodes[cur(p)].ns != HTML) {
+	if(j+7 <= n && s[j:j+7] == "[CDATA[" && p.sp > 0 && p.d.nodes[adjusted(p)].ns != HTML) {
 		e := index(s, "]]>", j+7);
 		if(e < 0)
 			e = n;
@@ -1433,7 +1639,13 @@ comment(p: ref P, j: int): ref Tok
 		for(;;) {
 			e = index(s, "--", e);
 			if(e < 0) {
+				# (what would have begun its end is not in it: 13.2.5.50 to 52)
 				e = end = n;
+				if(e - j >= 3 && s[e-3:e] == "--!")
+					e -= 3;
+				else
+					for(k := 0; k < 2 && e > j && s[e-1] == '-'; k++)
+						e--;
 				break;
 			}
 			if(e+2 < n && s[e+2] == '>') {
@@ -1771,6 +1983,14 @@ cur(p: ref P): int
 	return p.stack[p.sp-1];
 }
 
+# the adjusted current node: the context, where nothing in it is open
+adjusted(p: ref P): int
+{
+	if(p.sp == 1 && p.ctx != 0)
+		return p.ctx;
+	return cur(p);
+}
+
 curtag(p: ref P): int
 {
 	if(p.sp == 0)
@@ -1815,23 +2035,26 @@ insertat(p: ref P, i, n: int)
 	p.stack[i] = n;
 }
 
-# a template open, but for the one innerHTML's markup is parsed in as its
-# context (dom.js's fragparsed), which is not on the stack (13.4);
-# a form in a table asks this, one in a body the other, as browsers have it
-intemplates(p: ref P): int
-{
-	for(i := 0; i < p.sp; i++)
-		if(htag(p, p.stack[i]) == Ttemplate && !p.d.hasattr(p.stack[i], "\u0001context"))
-			return 1;
-	return 0;
-}
-
 stackhas(p: ref P, tag: int): int
 {
 	for(i := 0; i < p.sp; i++)
 		if(htag(p, p.stack[i]) == tag)
 			return 1;
 	return 0;
+}
+
+# the same, or the context is one: for forms in a body, as browsers have it
+intemplates(p: ref P): int
+{
+	return stackhas(p, Ttemplate) || p.ctx != 0 && htag(p, p.ctx) == Ttemplate;
+}
+
+# where a comment outside the html element goes: the document, or a fragment's end
+outermost(p: ref P): int
+{
+	if(p.ctx != 0)
+		return p.stack[0];
+	return 1;
 }
 
 boundary(p: ref P, n, kind: int): int
@@ -2147,7 +2370,7 @@ insertelem(p: ref P, t: ref Tok): int
 informof(p: ref P, n: int)
 {
 	d := p.d;
-	if(d.hasattr(n, "form") && d.nodes[n].tag != Timg || stackhas(p, Ttemplate))
+	if(d.hasattr(n, "form") && d.nodes[n].tag != Timg || intemplates(p))
 		return;
 	for(a := d.nodes[n].parent; a != 0; a = d.nodes[a].parent)
 		if(a == p.form)
@@ -2378,6 +2601,12 @@ adoption(p: ref P, t: ref Tok): int
 	return 1;
 }
 
+adopted(p: ref P, t: ref Tok)
+{
+	if(!adoption(p, t))
+		anyotherend(p, t);
+}
+
 anyotherend(p: ref P, t: ref Tok)
 {
 	for(k := p.sp-1; k >= 0; k--) {
@@ -2399,7 +2628,10 @@ resetmode(p: ref P)
 {
 	for(k := p.sp-1; k >= 0; k--) {
 		last := k == 0;
-		case htag(p, p.stack[k]) {
+		n := p.stack[k];
+		if(last && p.ctx != 0)
+			n = p.ctx;
+		case htag(p, n) {
 		Ttd or Tth =>
 			if(!last) {
 				p.mode = Mincell;
@@ -2479,7 +2711,7 @@ useforeign(p: ref P, t: ref Tok): int
 {
 	if(p.sp == 0 || t.kind == Keof)
 		return 0;
-	n := cur(p);
+	n := adjusted(p);
 	nd := p.d.nodes[n];
 	if(nd.ns == HTML)
 		return 0;
@@ -2604,7 +2836,7 @@ initial(p: ref P, t: ref Tok)
 			return;
 		t = chartok(rest);
 	Kcomment =>
-		insertcomment(p, t.data, 1);
+		insertcomment(p, t.data, outermost(p));
 		return;
 	Kdoctype =>
 		n := p.d.create(Doctype, t.name, HTML);
@@ -2681,7 +2913,7 @@ beforehtml(p: ref P, t: ref Tok)
 	Kdoctype =>
 		return;
 	Kcomment =>
-		insertcomment(p, t.data, 1);
+		insertcomment(p, t.data, outermost(p));
 		return;
 	Kchars =>
 		(nil, rest) := wssplit(t.data);
@@ -2909,6 +3141,7 @@ afterhead(p: ref P, t: ref Tok)
 		}
 	}
 	insertelem(p, synth("body"));
+	p.framesetok = 1;	# (as browsers have it, whatever a <template> before it held)
 	reprocess(p, t, Minbody);
 }
 
@@ -2979,7 +3212,7 @@ bodystart(p: ref P, t: ref Tok)
 		p.skiplf = 1;
 		p.framesetok = 0;
 	Tform =>
-		tmpl := stackhas(p, Ttemplate);
+		tmpl := intemplates(p);
 		if(p.form != 0 && !tmpl)
 			return;
 		closepinbutton(p);
@@ -3032,7 +3265,7 @@ bodystart(p: ref P, t: ref Tok)
 		for(k := p.nafe-1; k >= 0 && p.afe[k].node != 0; k--)
 			if(htag(p, p.afe[k].node) == Ta) {
 				n := p.afe[k].node;
-				adoption(p, ref Tok(Kend, "a", Ta, nil, 0, nil, nil, 0, 0, 0));
+				adopted(p, ref Tok(Kend, "a", Ta, nil, 0, nil, nil, 0, 0, 0));
 				if((i := afeindex(p, n)) >= 0)
 					removeafe(p, i);
 				if((i = onstack(p, n)) >= 0)
@@ -3048,7 +3281,7 @@ bodystart(p: ref P, t: ref Tok)
 	Tnobr =>
 		reconstruct(p);
 		if(inscope(p, Tnobr, Sdefault)) {
-			adoption(p, ref Tok(Kend, "nobr", Tnobr, nil, 0, nil, nil, 0, 0, 0));
+			adopted(p, ref Tok(Kend, "nobr", Tnobr, nil, 0, nil, nil, 0, 0, 0));
 			reconstruct(p);
 		}
 		pushafe(p, insertelem(p, t), t);
@@ -3069,6 +3302,8 @@ bodystart(p: ref P, t: ref Tok)
 		pop(p);
 		p.framesetok = 0;
 	Tinput =>
+		if(p.ctx != 0 && htag(p, p.ctx) == Tselect)
+			return;
 		if(inscope(p, Tselect, Sdefault))
 			popto(p, Tselect);
 		reconstruct(p);
@@ -3118,6 +3353,8 @@ bodystart(p: ref P, t: ref Tok)
 	Tselect =>
 		# (a select holds what markup says: there is no "in select"
 		# mode any more)
+		if(p.ctx != 0 && htag(p, p.ctx) == Tselect)
+			return;
 		if(inscope(p, Tselect, Sdefault)) {
 			popto(p, Tselect);
 			return;
@@ -3187,7 +3424,7 @@ bodyend(p: ref P, t: ref Tok)
 		genimplied(p, Tnone);
 		popto(p, t.tag);
 	Tform =>
-		if(!stackhas(p, Ttemplate)) {
+		if(!intemplates(p)) {
 			n := p.form;
 			p.form = 0;
 			if(n == 0 || !nodeinscope(p, n, Sdefault))
@@ -3324,9 +3561,11 @@ intable(p: ref P, t: ref Tok)
 				return;
 			}
 		Tform =>
-			if(intemplates(p) || p.form != 0)
+			if(p.form != 0)
 				return;
-			p.form = insertelem(p, t);
+			f := insertelem(p, t);
+			if(!stackhas(p, Ttemplate))
+				p.form = f;
 			pop(p);
 			return;
 		}
@@ -3685,7 +3924,7 @@ inframeset(p: ref P, t: ref Tok)
 	Kend =>
 		if(t.tag == Tframeset && curtag(p) != Thtml) {
 			pop(p);
-			if(curtag(p) != Tframeset)
+			if(p.ctx == 0 && curtag(p) != Tframeset)
 				p.mode = Mafterframeset;
 		}
 	}
@@ -3716,7 +3955,7 @@ afterafterbody(p: ref P, t: ref Tok)
 {
 	case t.kind {
 	Kcomment =>
-		insertcomment(p, t.data, 1);
+		insertcomment(p, t.data, outermost(p));
 		return;
 	Kdoctype =>
 		inbody(p, t);
@@ -3744,7 +3983,7 @@ afterafterframeset(p: ref P, t: ref Tok)
 {
 	case t.kind {
 	Kcomment =>
-		insertcomment(p, t.data, 1);
+		insertcomment(p, t.data, outermost(p));
 	Kdoctype =>
 		inbody(p, t);
 	Keof =>
@@ -3770,6 +4009,19 @@ breakout := array[] of {
 	"small", "span", "strong", "strike", "sub", "sup", "table", "tt", "u", "ul", "var",
 };
 
+# t is HTML's, wherever it is met (13.2.6.5)
+outofforeign(p: ref P, t: ref Tok)
+{
+	while(p.sp > 1) {
+		n := cur(p);
+		nd := p.d.nodes[n];
+		if(nd.ns == HTML || mathtextip(nd) || htmlip(p, n))
+			break;
+		pop(p);
+	}
+	rules(p, t, p.mode);
+}
+
 foreign(p: ref P, t: ref Tok)
 {
 	case t.kind {
@@ -3790,18 +4042,15 @@ foreign(p: ref P, t: ref Tok)
 		if(t.name == "font" && (hasattrof(t, "color") || hasattrof(t, "face") || hasattrof(t, "size")))
 			brk = 1;
 		if(brk) {
-			while(p.sp > 1) {
-				n := cur(p);
-				nd := p.d.nodes[n];
-				if(nd.ns == HTML || mathtextip(nd) || htmlip(p, n))
-					break;
-				pop(p);
-			}
-			rules(p, t, p.mode);
+			outofforeign(p, t);
 			return;
 		}
-		insertforeign(p, t, p.d.nodes[cur(p)].ns);
+		insertforeign(p, t, p.d.nodes[adjusted(p)].ns);
 	Kend =>
+		if(t.tag == Tp || t.tag == Tbr) {
+			outofforeign(p, t);
+			return;
+		}
 		n := cur(p);
 		if(t.name == "script" && p.d.nodes[n].ns == SVG && p.d.nodes[n].name == "script") {
 			pop(p);

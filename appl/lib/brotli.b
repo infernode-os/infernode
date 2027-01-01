@@ -452,7 +452,11 @@ decompress0(data: array of byte, size, lim: int): (array of byte, string)
 	} exception e {
 	"brotli:*" =>
 		return (nil, e);
-	"out of memory*" or "array bounds*" =>
+	"out of memory*" =>
+		# (a heap in pieces has no block of the ceiling's size: the
+		# data may be as it should)
+		return (nil, "brotli: output too large for the memory there is");
+	"array bounds*" =>
 		return (nil, Bad);
 	}
 }

@@ -131,21 +131,28 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	# the parts: the files named, or standard input
 	l: list of ref Part;
-	if(stream && files != nil){
-		sys->fprint(stderr, "page: -s reads standard input, not files\n");
-		raise "fail:usage";
-	}
+	if(stream && len files > 1)
+		arg->usage();
 	docc = chan of array of byte;
 	if(stream){
 		# a document a line holding only a form feed ends: the first
 		# shown now, each after it in its place as it comes
 		in := sys->fildes(0);
+		name := "stdin";
+		if(files != nil){
+			name = hd files;
+			in = sys->open(name, Sys->OREAD);
+			if(in == nil){
+				sys->fprint(stderr, "page: %s: %r\n", name);
+				raise "fail:open";
+			}
+		}
 		(data, more) := readdoc(in);
 		if(data == nil){
-			sys->fprint(stderr, "page: nothing on standard input\n");
+			sys->fprint(stderr, "page: nothing on %s\n", name);
 			raise "fail:empty";
 		}
-		l = ref Part("stdin", data, docreg->kind(nil, data), nil, 0) :: nil;
+		l = ref Part(name, data, docreg->kind(nil, data), nil, 0) :: nil;
 		if(more)
 			spawn streamer(in, docc);
 	}else if(files == nil){

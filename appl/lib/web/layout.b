@@ -330,6 +330,11 @@ forgetdoc(d: ref Doc)
 		(ancs, ancdefs, ancfols, ancmine, stuckv) = (nil, nil, nil, nil, nil);
 		ancicb = nil;
 	}
+	ol: list of ref Pagelast;
+	for(kl := others; kl != nil; kl = tl kl)
+		if((hd kl).root.doc != d)
+			ol = hd kl :: ol;
+	others = ol;
 	lp: list of ref Lastpos;
 	for(pl := lastpos; pl != nil; pl = tl pl)
 		if((hd pl).doc != d)
@@ -884,6 +889,8 @@ foreignlay(root: ref Box, w, h: int)
 	(olast, ovw, ovh, olaid) := (lastroot, lastvw, lastvh, lastlaid);
 	(ostuck, ostuckf, ostucka) := (stuck, stuckf, stucka);
 	(oscr, oset, osnaps, ocolgs, ogrid) := (scrolledl, scrollset, snaps, colgs, gridrecs);
+	(oanc, oothers) := (ref Pagelast(nil, 0, 0, nil, nil, nil, stuckv, ancs, ancdefs, ancfols, ancfixed, ancscroll, ancwhere), others);
+	others = nil;
 	lastroot = nil;
 	scrolledl = nil;
 	scrollset = nil;
@@ -897,6 +904,9 @@ foreignlay(root: ref Box, w, h: int)
 	}
 	(lastroot, lastvw, lastvh, lastlaid) = (olast, ovw, ovh, olaid);
 	(stuck, stuckf, stucka) = (ostuck, ostuckf, ostucka);
+	(stuckv, ancs, ancdefs, ancfols, ancfixed) = (oanc.stuckv, oanc.ancs, oanc.ancdefs, oanc.ancfols, oanc.ancfixed);
+	(ancscroll, ancwhere) = (oanc.ancscroll, oanc.ancwhere);
+	others = oothers;
 	(scrolledl, scrollset, snaps, colgs, gridrecs) = (oscr, oset, osnaps, ocolgs, ogrid);
 }
 
@@ -6408,6 +6418,8 @@ lay(root: ref Box, width, height: int)
 		tsegs = nil;
 		tsegdoc = curdoc;
 	}
+	if(curdoc != nil && (lastroot == nil || lastroot.doc != curdoc))
+		pageback(nil, curdoc);
 	if(lastroot != nil && lastroot.doc == curdoc)
 		inflow();	# (kept boxes back in the flow; another document's left as they are)
 	unscroll(curdoc);
@@ -9599,6 +9611,53 @@ stuck: list of ref Stuck;
 lastroot: ref Box;	# the tree last laid out, and its viewport
 lastvw, lastvh: int;
 
+# What is above of the tree last laid out, and what its anchors place,
+# kept of each other page that has any: a frame's, and the page it is in.
+# There was one alone, so that a frame scrolled had its sticky boxes, and
+# the list of a select in it, where they were before, once the page round
+# it had been laid out.
+Pagelast: adt {
+	root: ref Box;
+	vw, vh: int;
+	stuck: list of ref Stuck;
+	stuckf: list of (ref Frag, int, int);
+	stucka: list of (ref Box, int, int);
+	stuckv: list of (ref Box, int, int);
+	ancs: list of ref Anc;
+	ancdefs: list of (ref Box, ref Box, ref Box);
+	ancfols: list of (ref Box, int);
+	ancfixed: int;
+	ancscroll: Point;
+	ancwhere: list of (int, int, int);
+};
+others: list of ref Pagelast;
+
+# the tree last laid out is root again, or document d's (root nil), if
+# there is anything kept of it; what there is of the one that was, kept
+pageback(root: ref Box, d: ref Doc)
+{
+	got: ref Pagelast;
+	keep: list of ref Pagelast;
+	for(l := others; l != nil; l = tl l) {
+		o := hd l;
+		if(o.root == root || root == nil && o.root.doc == d)
+			got = o;
+		else if(lastroot == nil || o.root.doc != lastroot.doc)
+			keep = o :: keep;
+	}
+	if(root != nil && got == nil)
+		return;
+	if(lastroot != nil && (stuck != nil || stuckf != nil || stucka != nil || ancs != nil))
+		keep = ref Pagelast(lastroot, lastvw, lastvh, stuck, stuckf, stucka, stuckv, ancs, ancdefs, ancfols, ancfixed, ancscroll, ancwhere) :: keep;
+	others = keep;
+	if(got == nil)
+		got = ref Pagelast(nil, 0, 0, nil, nil, nil, nil, nil, nil, nil, 0, Point(0, 0), nil);
+	(lastroot, lastvw, lastvh) = (got.root, got.vw, got.vh);
+	(stuck, stuckf, stucka, stuckv) = (got.stuck, got.stuckf, got.stucka, got.stuckv);
+	(ancs, ancdefs, ancfols, ancfixed) = (got.ancs, got.ancdefs, got.ancfols, got.ancfixed);
+	(ancscroll, ancwhere) = (got.ancscroll, got.ancwhere);
+}
+
 stickone(s: ref Stuck, sx, sy: int)
 {
 	if(s.inner)
@@ -10776,7 +10835,7 @@ layblock1(l: ref L, b: ref Box, cbw, cbh: int, fc: ref Fctx, ox, oy: int): (Marg
 	else if((rh := ratioh(b, b.w)) >= 0 && b.st.minheight.kind == Style->Lauto)
 		ch = rh - vextra(b);	# from its width through its ratio: definite (Sizing 4 §5.3)
 	else if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && (b.parent.kind == Kblock || b.parent.kind == Kcell))
-		ch = cbh;	# the percentage height calculation quirk: through auto-height blocks to the nearest definite one, but not a cell's child; an anonymous block is passed through (CSS 2.2 §9.2.1.1)
+		ch = quirkpassed(b, cbh);	# the percentage height calculation quirk: through auto-height blocks to the nearest definite one, but not a cell's child; an anonymous block is passed through (CSS 2.2 §9.2.1.1)
 	bfc := isbfc(b) || b == l.root || fc == nil;	# the root holds the initial formatting context
 	if(bfc) {
 		fc = ref Fctx(nil, nil, nil, -16r3fffffff, Rect((0, 0), (0, 0)), nil, nil);
@@ -26212,18 +26271,18 @@ slotwidth(sizes: string): int
 				"cover" =>	fit = 2;
 				}
 			if(fit) {
-				sh = sizelen(part[len part - 1]);
-				if(sh < 0.0 || sizelen(two) < 0.0)
+				hok, twok: int;
+				(hok, sh) = style->sourcesize(part[len part - 1], layenv);
+				(twok, nil) = style->sourcesize(two, layenv);
+				if(!hok || !twok)
 					continue;
 				part = trimtoks(part[0:len part - 1]);
 				cond = trimtoks(before[0:len before - 1]);
 			}
 		}
-		if(len cond > 0 && !style->mediamatch(cond, layenv))
+		(ok, v) := style->sourcesize(part[len part - 1], layenv);
+		if(!ok || len cond > 0 && !style->mediacond(cond, layenv))
 			continue;
-		v := sizelen(part[len part - 1]);
-		if(v < 0.0)
-			return SRCSETW;
 		slotpx = v;
 		slotfit = fit;
 		slothpx = sh;
@@ -26234,6 +26293,7 @@ slotwidth(sizes: string): int
 			w = 1;
 		return w;
 	}
+	slotpx = real layenv.width;
 	return SRCSETW;
 }
 
@@ -26246,168 +26306,6 @@ trimtoks(t: array of ref Css->Tok): array of ref Css->Tok
 	while(b > a && t[b-1].kind == Css->Kws)
 		b--;
 	return t[a:b];
-}
-
-# a sizes length in device pixels, or -1 for one not understood
-sizelen(t: ref Css->Tok): real
-{
-	case t.kind {
-	Css->Knumber =>
-		if(t.n == 0.0)
-			return 0.0;
-	Css->Kdimension =>
-		(ok, v) := unitlen(t.n, t.s);
-		if(ok && v >= 0.0)
-			return v;
-	Css->Kfunction =>
-		args := splitcomma(t.kids);
-		case t.s {
-		"calc" =>
-			if(len args == 1)
-				return sizecalc(args[0]);
-		"min" or "max" =>
-			r := -1.0;
-			for(k := 0; k < len args; k++) {
-				v := sizecalc(args[k]);
-				if(v < 0.0)
-					return -1.0;
-				if(r < 0.0 || t.s == "min" && v < r || t.s == "max" && v > r)
-					r = v;
-			}
-			return r;
-		"clamp" =>
-			if(len args == 3) {
-				lo := sizecalc(args[0]);
-				v := sizecalc(args[1]);
-				hi := sizecalc(args[2]);
-				if(lo < 0.0 || v < 0.0 || hi < 0.0)
-					return -1.0;
-				if(v > hi)
-					v = hi;
-				if(v < lo)
-					v = lo;
-				return v;
-			}
-		}
-	}
-	return -1.0;
-}
-
-splitcomma(t: array of ref Css->Tok): array of array of ref Css->Tok
-{
-	l: list of array of ref Css->Tok;
-	n := 0;
-	st := 0;
-	for(i := 0; i <= len t; i++)
-		if(i == len t || t[i].kind == Css->Kcomma) {
-			l = trimtoks(t[st:i]) :: l;
-			n++;
-			st = i + 1;
-		}
-	a := array[n] of array of ref Css->Tok;
-	for(; l != nil; l = tl l)
-		a[--n] = hd l;
-	return a;
-}
-
-# n of a unit, in device pixels: (understood, length)
-unitlen(n: real, u: string): (int, real)
-{
-	dpr := layenv.dpr;
-	if(dpr <= 0.0)
-		dpr = 1.0;
-	case u {
-	"px" =>	return (1, n * dpr);
-	"em" or "rem" =>	return (1, n * 16.0 * dpr);
-	"vw" =>	return (1, n * real layenv.width / 100.0);
-	"vh" =>	return (1, n * real layenv.height / 100.0);
-	"vmin" =>
-		m := layenv.width;
-		if(layenv.height < m)
-			m = layenv.height;
-		return (1, n * real m / 100.0);
-	"vmax" =>
-		m := layenv.width;
-		if(layenv.height > m)
-			m = layenv.height;
-		return (1, n * real m / 100.0);
-	}
-	return (0, 0.0);
-}
-
-# a calc() sum of products: lengths, numbers, + - * / and parentheses;
-# -1 for anything else (a percentage has no basis here)
-sizecalc(t: array of ref Css->Tok): real
-{
-	(v, i, ok) := sizesum(t, 0);
-	if(!ok || i != len t || v < 0.0)
-		return -1.0;
-	return v;
-}
-
-sizesum(t: array of ref Css->Tok, i: int): (real, int, int)
-{
-	(v, j, ok) := sizeprod(t, i);
-	while(ok) {
-		while(j < len t && t[j].kind == Css->Kws)
-			j++;
-		if(j >= len t || t[j].kind != Css->Kdelim || t[j].s != "+" && t[j].s != "-")
-			break;
-		op := t[j].s;
-		w: real;
-		(w, j, ok) = sizeprod(t, j + 1);
-		if(op == "+")
-			v += w;
-		else
-			v -= w;
-	}
-	return (v, j, ok);
-}
-
-sizeprod(t: array of ref Css->Tok, i: int): (real, int, int)
-{
-	(v, j, ok) := sizeterm(t, i);
-	while(ok) {
-		while(j < len t && t[j].kind == Css->Kws)
-			j++;
-		if(j >= len t || t[j].kind != Css->Kdelim || t[j].s != "*" && t[j].s != "/")
-			break;
-		op := t[j].s;
-		w: real;
-		(w, j, ok) = sizeterm(t, j + 1);
-		if(op == "*")
-			v *= w;
-		else if(w != 0.0)
-			v /= w;
-		else
-			ok = 0;
-	}
-	return (v, j, ok);
-}
-
-sizeterm(t: array of ref Css->Tok, i: int): (real, int, int)
-{
-	while(i < len t && t[i].kind == Css->Kws)
-		i++;
-	if(i >= len t)
-		return (0.0, i, 0);
-	x := t[i];
-	case x.kind {
-	Css->Knumber =>
-		return (x.n, i + 1, 1);
-	Css->Kblock =>
-		if(x.s == "(") {
-			(v, j, ok) := sizesum(x.kids, 0);
-			return (v, i + 1, ok && j == len x.kids);
-		}
-	Css->Kdimension =>
-		(ok, v) := unitlen(x.n, x.s);
-		return (v, i + 1, ok);
-	Css->Kfunction =>
-		v := sizelen(x);
-		return (v, i + 1, v >= 0.0);
-	}
-	return (0.0, i, 0);
 }
 
 isblank(c: int): int
@@ -27646,7 +27544,7 @@ definiteh(b: ref Box): int
 		return max(0, stretchbh - vextra(b));	# stretched to a definite line or area (row-explicit-placement-008-ref)
 	st := b.st;
 	if(quirkpass(b) || b.node == 0 && b.kind == Kblock && b.parent != nil && (b.parent.kind == Kblock || b.parent.kind == Kcell))
-		return pcth;	# the percentage height calculation quirk: through auto-height blocks (not a cell's child); an anonymous block is passed through, as layblock1 has it (intrinsic-size-with-anonymous-block)
+		return quirkpassed(b, pcth);	# the percentage height calculation quirk: through auto-height blocks (not a cell's child); an anonymous block is passed through, as layblock1 has it (intrinsic-size-with-anonymous-block)
 	if(st.height.kind == Style->Lauto && st.aspect > 0.0 && b.kind != Kreplaced &&
 	   st.width.kind == Style->Lpx && st.width.pct == 0.0) {
 		# from a definite width through its aspect ratio (Sizing 4 §5.3)
@@ -31019,7 +30917,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				if(sw == k.w - 1 || sw == k.w + 1)
 					k.w = sw;
 			}
-			fr := ref Frag(Fatomic, ir(px), 0, k.w, k.h, 0, k, nil, nil, 0, 0, nil, it.level, 0, 0, px - real ir(px), ln.wstart - real ir(ln.wstart), 0.0, 0);
+			fr := ref Frag(Fatomic, ir(px), 0, k.w, k.h, 0, k, nil, nil, 0, 0, nil, it.level, 0, 0, px - real ir(px), ln.wstart - real ir(ln.wstart), 0.0, 0, 0);
 			if(combined(k) != "") {
 				fr.face = face(k.st);
 				fr.deco = it.deco;
@@ -31101,7 +30999,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				mlev := it.level;
 				if(!ln.content && mlev > ln.para)
 					mlev = ln.para;	# a neutral at the line's start: the paragraph's direction (UAX #9 N1, sos; text-indent-with-absolute-pos-child)
-				mark := ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, nil, mlev, 0, 0, 0.0, 0.0, 0.0, 0);
+				mark := ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, nil, mlev, 0, 0, 0.0, 0.0, 0.0, 0, 0);
 				ln.frags = mark :: ln.frags;
 				a := ref Abs(it.box, cbof(l, it.box), b, x0 + ir(ln.x), f.y, mark, b.st.dirrtl, nil, icbof(it.box), 0, 0, -2, nil);
 				ln.below = a :: ln.below;
@@ -31126,7 +31024,7 @@ layitems(l: ref L, b: ref Box, items: list of ref Item, cw, ch: int, fc: ref Fct
 				ln.below = a :: ln.below;
 				pend(l, a);
 				if(ln.open != nil)	# (in an inline box: it holds the box's first fragment here, takeopens)
-					ln.frags = ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, nil, it.level, 0, 0, 0.0, 0.0, 0.0, 0) :: ln.frags;
+					ln.frags = ref Frag(Ftext, ir(ln.x), 0, 0, 0, 0, it.box, "", face(it.box.st), 0, 0, nil, it.level, 0, 0, 0.0, 0.0, 0.0, 0, 0) :: ln.frags;
 			}
 		Ibreak =>
 			ln.content = 1;
@@ -32176,7 +32074,7 @@ ellipsize(b: ref Box, ln: ref Line, right, force: int)
 	}
 	end += shift;
 	(ey, base) := ellipsisy(b, ln, fc);
-	ef := ref Frag(Ftext, end, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, nil, 0, 0, 0, 0.0, 0.0, fc.width(e), 0);
+	ef := ref Frag(Ftext, end, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, nil, 0, 0, 0, 0.0, 0.0, fc.width(e), 0, 0);
 	if(force)
 		ef.first = 2;	# line-clamp's block ellipsis: not of ::first-line
 	if(lastf != nil) {
@@ -32404,7 +32302,7 @@ ellipsizertl(b: ref Box, ln: ref Line, left, force: int)
 	else if(start == 16r7fffffff)
 		start = lim;
 	(ey, base) := ellipsisy(b, ln, fc);
-	ef := ref Frag(Ftext, start - ew, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, nil, 0, 0, 0, 0.0, 0.0, real ew, 0);
+	ef := ref Frag(Ftext, start - ew, ey, ew, ir(fc.ascent + fc.descent), base, b, e, fc, 0, 0, nil, 0, 0, 0, 0.0, 0.0, real ew, 0, 0);
 	if(unr && gstart < 1e9) {
 		# against the glyphs it keeps, unrounded
 		g := gstart - fc.width(e);
@@ -32678,6 +32576,7 @@ hyphenate(ln: ref Ln)
 			continue;	# (an out-of-flow box's mark: hyphens-out-of-flow-002)
 		if(f.kind == Ftext && f.text == "\u00AD" && f.face != nil) {
 			f.text = hyphenchar(f);
+			f.hy = 1;
 			f.fw = f.face.width(f.text);
 			f.w = ir(f.fw);
 			ln.x += f.fw;
@@ -33341,7 +33240,7 @@ textfrag(ln: ref Ln, it: ref Item): ref Frag
 {
 	runstart(ln);
 	return ref Frag(Ftext, ir(ln.x), 0, ir(it.w), 0, 0, it.box, it.text, it.face, 0, 0, it.deco, it.level, ir(it.tls), it.hang,
-		ln.x - real ir(ln.x), ln.wstart - real ir(ln.wstart), it.w, 0);
+		ln.x - real ir(ln.x), ln.wstart - real ir(ln.wstart), it.w, 0, 0);
 }
 
 # the line's run begins with what is placed first on it: from the
@@ -33507,7 +33406,7 @@ span(ln: ref Ln, b: ref Box, last: int): ref Frag
 	ln.open = nil;
 	for(; r != nil; r = tl r)
 		ln.open = hd r :: ln.open;
-	return ref Frag(Fspan, ir(x), 0, ir(ln.x) - ir(x), 0, 0, b, nil, nil, first, last, nil, level, 0, 0, 0.0, 0.0, 0.0, 0);	# ends where the next content starts
+	return ref Frag(Fspan, ir(x), 0, ir(ln.x) - ir(x), 0, 0, b, nil, nil, first, last, nil, level, 0, 0, 0.0, 0.0, 0.0, 0, 0);	# ends where the next content starts
 }
 
 # the families after a web family f its unicode-range leaves the
@@ -33818,8 +33717,8 @@ finish(l: ref L, b: ref Box, ln: ref Ln, y, x0, first, forced: int): ref Line
 		}
 		if(quirky && f.kind == Fspan && !vedged(f.box) && !texted(direct, f.box))
 			continue;
-		if(quirky && f.kind == Ftext && blanks(f.text))
-			continue;	# collapsed white space is no text to the quirk
+		if(quirky && f.kind == Ftext && f.w <= 0 && blanks(f.text))
+			continue;	# collapsed white space is no text to the quirk (a space kept between two images is)
 		if(a - shift > above)
 			above = a - shift;
 		if(d + shift > below)
@@ -35788,12 +35687,12 @@ blanks(t: string): int
 }
 
 # whether text on the line is directly in box k, not in a box within it
-# (white space alone, the quirk's collapsed white space, is not text)
+# (what is no width, the quirk's collapsed white space, is not text)
 directtext(frags: array of ref Frag, k: ref Box): int
 {
 	for(i := 0; i < len frags; i++) {
 		f := frags[i];
-		if(f.kind == Ftext && f.w > 0 && f.box != nil && f.box.parent == k && !blanks(f.text))
+		if(f.kind == Ftext && f.w > 0 && f.box != nil && f.box.parent == k)
 			return 1;
 	}
 	return 0;
@@ -35807,7 +35706,7 @@ directtexts(frags: array of ref Frag): array of list of ref Box
 	t := array[len frags + 1] of list of ref Box;
 	for(i := 0; i < len frags; i++) {
 		f := frags[i];
-		if(f.kind != Ftext || f.w <= 0 || f.box == nil || f.box.parent == nil || blanks(f.text))
+		if(f.kind != Ftext || f.w <= 0 || f.box == nil || f.box.parent == nil)
 			continue;
 		k := f.box.parent;
 		h := (k.node & 16r7fffffff) % len t;
@@ -35825,10 +35724,11 @@ texted(t: array of list of ref Box, k: ref Box): int
 	return 0;
 }
 
-# whether an inline box has a border, padding or margin above or below
+# whether an inline box has a border or padding before or after what is
+# in it: the line is then as high as it says (quirks/line-height-calculation)
 vedged(k: ref Box): int
 {
-	return k.bt != 0 || k.pt != 0 || k.mt != 0 || k.bb != 0 || k.pb != 0 || k.mb != 0;
+	return k.bl != 0 || k.pl != 0 || k.br != 0 || k.pr != 0;
 }
 
 # A fragment's ascent and descent around its baseline, half-leading
@@ -36775,8 +36675,30 @@ quirkbot := 0;
 # inside it, but not a cell's, a flex item's or a grid item's child
 quirkpass(b: ref Box): int
 {
-	return curdoc != nil && curdoc.quirks == 1 && b.kind == Kblock && b.st.height.kind == Style->Lauto &&
+	return curdoc != nil && curdoc.quirks == 1 && b.kind == Kblock && b.st.height.kind == Style->Lauto && !isabs(b) &&
 		!(b.parent != nil && (b.parent.kind == Kcell || b.parent.kind == Kflex || b.parent.kind == Kgrid));
+}
+
+# the body element, as DOM has it: the first of the document element's
+# children that is one of HTML's, whatever the document element is
+quirkbody(): int
+{
+	for(n := curdoc.nodes[curdoc.root()].first; n != 0; n = curdoc.nodes[n].next)
+		if((nd := curdoc.nodes[n]).kind == Dom->Element && nd.tag == Dom->Tbody && nd.ns == Dom->HTML)
+			return n;
+	return 0;
+}
+
+# what of h, its containing block's, that is: all, but for the html
+# element and its body, which fill what they are in less their margins,
+# borders and padding (3.6, 3.7)
+quirkpassed(b: ref Box, h: int): int
+{
+	if(h < 0 || curdoc == nil || curdoc.quirks != 1)
+		return h;
+	if(b.pse == 0 && b.node > 0 && (b.node == curdoc.root() || b.node == quirkbody()))
+		return max(0, h - b.mt - b.mb - vextra(b));
+	return h;
 }
 
 # quirks mode: an HTML table takes no decoration from outside it (Quirks
@@ -36828,6 +36750,8 @@ setdoc(root: ref Box)
 {
 	if(root != nil && root.doc != nil)
 		curdoc = root.doc;
+	if(root != nil && root != lastroot && laying == 0)
+		pageback(root, root.doc);
 }
 
 hasimage(st: ref St): int
@@ -37027,6 +36951,8 @@ paint(root: ref Box, dst: ref Image, origin: Point, clip: Rect)
 		curdoc = root.doc;
 	viewport = clip;
 	scrolled = clip.min.sub(origin);
+	if(root != lastroot && laying == 0)
+		pageback(root, root.doc);
 	if(root == lastroot) {
 		reanchor(scrolled.x, scrolled.y);
 		anchframe();
@@ -48478,7 +48404,7 @@ selfind(root: ref Box, d: ref Doc, l: array of (int, int, int))
 			s.b = nonblank(t, b);
 			s.past = b >= 0 && b < len t && counts(t[b]);
 			s.e = nonblank(t, e);
-			s.gap = e > b && e > 0 && e <= len t && t[e-1] <= ' ';
+			s.gap = e > b && e > 0 && e <= len t && (t[e-1] <= ' ' || t[e-1] == 16rAD);
 		}
 		else
 			(s.b, s.e) = (b, e);	# (an input's: so much of its value)
@@ -48516,7 +48442,8 @@ selboxes(b: ref Box, ox, oy: int)
 				continue;
 			t := f.text;
 			k := s.seen;
-			s.seen += nonblank(t, len t);
+			if(!f.hy)
+				s.seen += nonblank(t, len t);
 			if(selecting && f.box.st.usersel == 2)
 				continue;	# (user-select: none)
 			fb := 0;
@@ -48527,7 +48454,7 @@ selboxes(b: ref Box, ox, oy: int)
 				(fb, fe) = (len t, 0);
 				(m, in) := (k, 0);
 				for(q := 0; q < len t; q++) {
-					if(counts(t[q])) {
+					if(!f.hy && counts(t[q])) {
 						in = m >= s.b && m < s.e;
 						m++;
 					} else if(q == 0 || !clusterext(t[q]))

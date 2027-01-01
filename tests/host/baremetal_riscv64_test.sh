@@ -349,7 +349,7 @@ session() {
     local img="$1" secs="$2"
     shift 2
     python3 - "$QEMU" "$img" "$secs" "$QEMUARGS" "${BIOS:-default}" "$@" <<'PYEOF'
-import json, os, select, socket, subprocess, sys, time
+import json, os, re, select, socket, subprocess, sys, time
 qemu, img, secs, extra, bios = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
 cmds = sys.argv[6:]
 args = [qemu] + extra.split() + ["-bios", bios, "-kernel", img, "-display", "none", "-serial", "stdio", "-monitor", "none"]
@@ -366,6 +366,17 @@ p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr
 out = b""
 deadline = time.time() + secs
 prompted = False
+# The shell's prompt is "; " at the start of a line, after osinit has said
+# it starts the shell; a driver's message may follow it on the same line.
+# A read that ends in "; " is not one: the firmware's line ("OpenSBI
+# 10007; TIME") cut there had the commands typed before there was a shell,
+# and QEMU killed a prompt early, before the last had answered. After a
+# command whose output has no newline (cat /dev/sysname) the prompt is not
+# at the start of a line: "; " counts there once nothing has followed it
+# for a second.
+def prompts():
+    i = out.find(b"init: starting the shell")
+    return 0 if i < 0 else len(re.findall(rb"[\r\n]; ", out[i:]))
 while time.time() < deadline:
     r, _, _ = select.select([p.stdout], [], [], 0.2)
     if r:
@@ -373,14 +384,16 @@ while time.time() < deadline:
         if not b:
             break
         out += b
-    if not prompted and cmds and b"\n; " in out[-4096:] or (not prompted and cmds and out.endswith(b"; ")):
+    if not prompted and cmds and prompts() > 0:
         prompted = True
         for c in cmds:
             time.sleep(0.5)
+            seen = prompts()
             p.stdin.write((c + "\n").encode())
             p.stdin.flush()
             t = time.time() + 180
             mark = len(out)
+            last = time.time()
             while time.time() < t:
                 r, _, _ = select.select([p.stdout], [], [], 0.2)
                 if r:
@@ -388,7 +401,8 @@ while time.time() < deadline:
                     if not b:
                         break
                     out += b
-                if out[mark:].rstrip().endswith(b";"):
+                    last = time.time()
+                if prompts() > seen or (out[mark:].endswith(b"; ") and time.time() - last > 1):
                     break
         deadline = min(deadline, time.time() + 3)
 if qmp:

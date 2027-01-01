@@ -616,7 +616,7 @@ Write-Host "  Generating runtime headers..."
 $interpSrc = @(
     "alt.c", "conv.c", "dec.c", "draw.c", "gc.c", "geom.c",
     "heap.c", "heapaudit.c", "ipint.c", "link.c", "load.c", "math.c",
-    "raise.c", "readmod.c", "runt.c", "sign.c", "stack.c", "tk.c",
+    "raise.c", "readmod.c", "relink.c", "runt.c", "sign.c", "stack.c", "tk.c",
     "validstk.c", "xec.c", "das-amd64.c", "comp-amd64.c", "keyring.c", "string.c",
     "i420.c", "tensor.c", "bayer.c"
 )

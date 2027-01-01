@@ -44,6 +44,6 @@ part missing | grep -q 'failed: .*550 no such file'; check $? "a file that is no
 part cut | grep -q 'failed: .*426'; check $? "a transfer cut off is an error" "$(part cut)"
 ! grep -q DIALLED "$D/log" && ! part other | grep -q 'another machine'
 check $? "no machine but the server is dialled" "$(part other)"
-grep -q '^<end>$' "$D/out"; check $? "webget goes on" "$(tail -5 "$D/out")"
+grep -q '^<end>$' "$D/out"; check $? "webget goes on" "$(tail -5 "$D/out"; tail -5 "$D/svc/webget.log")"
 [ $rc = 0 ] && echo "PASS: webget_ftp_test"
 exit $rc

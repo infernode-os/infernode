@@ -37,6 +37,12 @@ if {! mount -A '#scharon/fs' $P} {
 	fail 'no headless Charon posted at #scharon/fs'
 	raise 'fail:tests failed'
 }
+# it is posted before it has the page
+for i in 1 2 3 4 5 6 7 8 9 10 {
+	if {! grep -s '^done|^error' $P/status} {
+		sleep 1
+	}
+}
 t=`{cat $P/title}
 if {~ $t Search} {
 	pass 'the page, read through its files'

@@ -315,6 +315,18 @@ writes the section, and sets
 .B HASSIGS
 in the header's flags, when every link and import has a digest.
 .PP
+.B Mod.vars
+and
+.B Mod.funcs
+are the module's variables
+.RI ( Var :
+name, offset and size in the module's data, and a digest of
+.B VDIGLEN
+bytes of its type) and its functions
+.RI ( Func :
+name and first instruction), or nil if the file does not say
+.RB ( HASVARS ).
+.PP
 The
 .B Inst
 adt represents a single Dis instruction in the instruction stream.

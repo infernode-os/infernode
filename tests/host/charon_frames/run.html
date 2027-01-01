@@ -98,6 +98,100 @@ addEventListener('error', (e) => errors.push(e.message));
 	eq(window.reached, 0, '... and its scripts, a data: page\'s, a sandboxed one\'s and one\'s sent there do not run');
 	f = await frame({src: '/runsup'});
 	eq(window.reached, 1, 'the page\'s own site\'s does');
+
+	// the first script of a frame with nothing in it, and whose window
+	// hears of a promise nobody took
+	f = await frame({});
+	w = f.contentWindow;
+	const put = (t) => { const s = document.createElement('script'); s.textContent = t; f.contentDocument.body.appendChild(s); };
+	const up = [];
+	addEventListener('unhandledrejection', (e) => { up.push(e.reason); e.preventDefault(); });
+	put('var seen = []; addEventListener("unhandledrejection", (e) => { seen.push(e.reason); e.preventDefault(); }); Promise.reject(1); (async () => { await 0; throw 2; })()');
+	await wait(100);
+	eq(String(w.seen), '1,2', 'a script put in an empty frame runs, and its promises are its window\'s');
+	put('(async () => { await new Promise((r) => { parent.go = r; }); throw 3; })()');
+	f.remove();
+	window.go();
+	await wait(100);
+	eq(up.length, 0, '... and nobody\'s once it has gone');
+
+	// what one window keeps the others hear of, and not itself
+	f = await frame({src: '/runs'});
+	w = f.contentWindow;
+	const heard = [];
+	addEventListener('storage', (e) => heard.push('page ' + e.key + ' ' + e.oldValue + ' ' + e.newValue + ' ' + (e.storageArea === localStorage)));
+	w.addEventListener('storage', (e) => heard.push('frame ' + e.key + ' ' + e.newValue));
+	localStorage.removeItem('k');
+	localStorage.setItem('k', '1');
+	await wait(100);
+	eq(heard.join(), 'frame k 1', 'a frame is told of what the page stores');
+	put('localStorage.setItem("k", "2")');
+	await wait(100);
+	eq(heard[1], 'page k 1 2 true', '... and the page of what it does');
+
+	// a listener of a window that has gone is told of nothing
+	let told = 0;
+	w.addEventListener('said', () => told++);
+	w.dispatchEvent(new Event('said'));
+	f.remove();
+	w.dispatchEvent(new Event('said'));
+	eq(told, 1, 'a frame\'s window hears no more once it has gone');
+
+	// a page sent on and on asks for the last alone, and one being asked
+	// whether it may be left goes nowhere else
+	const asked = async () => +await (await fetch('/asked')).text();
+	f = await frame({src: '/runs'});
+	const n0 = await asked();
+	const last = loaded(f);
+	for (let i = 0; i < 2000; i++)
+		f.contentWindow.location = '/ask?' + i;
+	await last;
+	eq(f.contentWindow.location.search, '?1999', 'a frame sent to 2000 places is at the last');
+	eq(await asked() - n0, 1, '... which alone was asked for');
+	f = await frame({srcdoc: '<script>addEventListener("beforeunload", () => { parent.left = (parent.left || 0) + 1; location = "/ask?no"; })<\/script>'});
+	const gone = loaded(f);
+	f.contentWindow.location = '/ask?yes';
+	await gone;
+	eq(window.left + f.contentWindow.location.search, '1?yes', 'a beforeunload listener sends it nowhere');
+
+	// a frame's modules are its own: their names, and each once for each window
+	f = await frame({srcdoc: '<script type=module>import {url} from "/mod/a.js"; self.got = url; const n = 3; self.names = typeof got + typeof n; throw new Error("m");<\/script><script>addEventListener("error", (e) => self.fault = e.message)<\/script>'});
+	await wait(300);
+	w = f.contentWindow;
+	eq([w.saw, w.own, w.bs, w.names, new URL(w.got).pathname].join(), 'bundefinedtrue,5,1,stringnumber,/mod/a.js', 'a frame\'s module runs with its window\'s names');
+	eq(typeof saw + typeof own + typeof bs, 'undefinedundefinedundefined', '... and not the page\'s');
+	eq(w.fault, 'Uncaught Error: m', '... and what it throws is told there');
+	const b = await import('/mod/b.js');
+	eq(b.b + bs + w.bs, 'b11', '... and the page has its own of the same module');
+	await w.eval('import("/mod/b.js?2")');
+	eq(w.Function('return typeof bs + own')() + new w.Function('return this.own').call(w), 'number55', 'its Function is of its names, whoever calls it');
+	eq(w.bs + ',' + bs, '2,1', 'an import() of the frame\'s is its window\'s');
+	delete globalThis.bs;
+
+	// import() in what a script makes of a string is by that script's address
+	const sc = document.createElement('script');
+	sc.src = '/mod/says.js';
+	document.head.append(sc);
+	await wait(500);
+	eq([typeof evald, typeof timed, typeof made].join(), 'string,string,string', 'import() in eval, a timer\'s string and Function is by their script\'s address');
+
+	// where the server has no page (204) what is shown stays, and nothing is told
+	f = await frame({src: '/runs'});
+	w = f.contentWindow;
+	let loads = 0;
+	f.addEventListener('load', () => loads++);
+	w.n = 41;
+	w.location = '/nothing';
+	await wait(700);
+	eq([w.location.pathname, w.counted(), loads].join(), '/runs,42,0', 'a frame sent where there is no page keeps its own, and its scripts');
+	f = document.createElement('iframe');
+	f.src = '/nothing';
+	box.append(f);
+	await wait(500);
+	eq(f.contentWindow.location.href + f.contentDocument.readyState, 'about:blankcomplete', '... and a new one its blank one');
+	const l0 = history.length;
+	eq(f.contentWindow.open('about:blank#x', '_self') === f.contentWindow && f.contentWindow.location.hash, '#x', 'a frame\'s open() of itself goes to a place in it');
+	eq(history.length, l0, '... which is no step of the history');
 })().catch((e) => ok(false, 'the tests ended', e + '\n' + e.stack)).finally(() => {
 	lines.push('END');
 	out.textContent = lines.join('\n');

@@ -8,7 +8,7 @@
 # Scale and turning show in an image's size.  Covers paging (n, p, Home,
 # End, go to, space), the wheel, a drag, the button-2 and button-3
 # menus, fit, zoom, turning, two files read as one, standard input,
-# quitting, Markdown and HTML shown, and a PDF's links followed (to a
+# quitting, a stream of documents, Markdown and HTML shown, and a PDF's links followed (to a
 # page, and to a URI through the plumber).
 #
 set -e
@@ -47,7 +47,7 @@ size() {
 width() { size "$1" | cut -d' ' -f1; }
 height() { size "$1" | cut -d' ' -f2; }
 
-for n in 1 n p end home g2 fw fp zin zout r rl l wheel drag space menu pages two-n3 two-p two-end stdin stream md html link-1 link-2 link-dest link-named link-uri; do
+for n in 1 n p end home g2 fw fp zin zout r rl l wheel drag space menu pages two-n3 two-p two-end stdin stream streamfile md html link-1 link-2 link-dest link-named link-uri; do
 	[ -s "$(img $n)" ] || bad "no image written at step $n"
 done
 [ $failed = 0 ] || { sed -n '/^R /!p' "$LOG" | head -20; exit 1; }
@@ -113,6 +113,8 @@ for t in md html stream; do
 		bad "$t: $(size $t)"
 	fi
 done
+
+shows streamfile stream "a stream named, not on standard input"
 
 if grep -q '^R quit *$' "$LOG"; then ok "q: the window is gone"; else bad "q: windows left: $(grep '^R quit' "$LOG")"; fi
 grep -q '^R done' "$LOG" || bad "the driver did not finish"

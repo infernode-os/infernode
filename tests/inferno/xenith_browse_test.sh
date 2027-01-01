@@ -343,7 +343,9 @@ vt=()
 mkdir -p /tmp/xenith_browse_vp
 if {! ~ $#v 0 && mount -A `{cat $XENITH/$v/web} /tmp/xenith_browse_vp} {
 	echo scripts on > /tmp/xenith_browse_vp/ctl
-	for i in 1 2 3 4 5 {
+	# (the first page with scripts starts the engine: some 4 s
+	# interpreted, as this is run, on a machine with nothing else to do)
+	for i in `{seq 1 25} {
 		vt=`{cat /tmp/xenith_browse_vp/title}
 		if {! ~ ${index 1 $vt} vh} {
 			sleep 1

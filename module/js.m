@@ -195,6 +195,10 @@ Js: module
 		# "blank": given such a page in the place of the one it has.
 		# "done": all of them let go, n nothing.
 		frame:	ref fn(id, n: int, op, arg: string): (int, ref Dom->Doc, string);
+		# markup as the content of an element of that name and
+		# namespace, under the document's html element (html.m's
+		# parsefragment, and its flags)
+		fragment:	ref fn(id: int, markup, name: string, ns, flags: int, enc: string): ref Dom->Doc;
 	};
 
 	Shared: adt {
@@ -208,6 +212,7 @@ Js: module
 		# none: such a realm ends at its next allocation.
 		lowmem:	int;
 		memfree:	big;	# the bytes left of it when last looked at; 0 before
+		starts:	chan of int;	# one in it for each worker's realm that is starting, and no more than it holds
 	};
 
 	# The code of scripts the session's pages ran, kept for its later
@@ -280,6 +285,18 @@ Js: module
 			x, y:	int;	# page coordinates
 			dx, dy:	int;
 			reply:	chan of int;
+		Touch =>		# a finger: how it is (0 down, 1 moved, 2 lifted, 3 taken away, 4: the click it made is done), and which
+			node:	int;
+			x, y:	int;	# page coordinates
+			how:	int;
+			id:	int;
+			reply:	chan of int;	# what to do: 1 click there, 4 scroll across by it, 8 down
+		Button =>		# another button of the mouse (1 the middle one, 2 the right) went down (how 1) or came up (0); reply as Click, of the menu it is to show
+			node:	int;
+			x, y:	int;	# page coordinates
+			how:	int;
+			button:	int;
+			reply:	chan of int;
 		Input =>		# a form control's value was changed by the user (the document has the new value)
 			node:	int;
 			reply:	chan of int;
@@ -307,6 +324,9 @@ Js: module
 			data:	string;
 		Frame =>		# the frame that is element node has loaded, or failed to
 			node:	int;
+		Framed =>	# e, of node nodes of the page that the frame that is element node shows (its scripts run here)
+			node:	int;
+			e:	ref Event;
 		Quit =>
 		}
 	};

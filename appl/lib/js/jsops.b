@@ -124,6 +124,7 @@ Code: adt {
 	modid:	int;	# a module's code: its module, else 0
 	evalctx:	int;	# eval code: what its caller allowed (Jsparse->Enewtarget...)
 	evalprivs:	list of string;	# and the private names around it
+	refer:	string;	# what import() in it is of, if that is not file: code made of a string's, its maker's
 	marked:	int;	# the collection that last marked it
 	# the compiled tier (jsjit.b)
 	jitn:	int;	# calls and loop iterations, toward compiling it

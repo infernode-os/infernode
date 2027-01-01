@@ -608,6 +608,7 @@ rmcall(void)
 		unextend(f);
 	else
 		freeptrs(f, f->t);
+	R.PC = lr;
 	p = currun();
 	if(p->kill != nil){
 		/*
@@ -2348,7 +2349,12 @@ macmcal(void)
 	mem(Stw, O(REG, dt), RREG, RA0);
 	conaddr((uvlong)rmcall, RTA);
 	CALLR(RTA);
-	mem(Ldw, O(REG, st), RREG, RLINK);
+	/*
+	 * back by the frame's lr, which rmcall left in R.PC: what the link
+	 * register was, but when the module was replaced while the built-in
+	 * waited (relink.c)
+	 */
+	mem(Ldw, O(REG, PC), RREG, RLINK);
 	mem(Ldw, O(REG, FP), RREG, RFP);
 	mem(Ldw, O(REG, MP), RREG, RMP);
 	RET();

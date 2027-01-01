@@ -7,6 +7,9 @@
 # What is granted cannot be changed, though the shell and the commands
 # would: cp over it, rm and chmod are refused, the file as it was.  Nor
 # does a grant inside a directory of /dis show the directory.
+# Then a line of several: a pipeline's commands are run and each must be
+# granted, eight pipelines at once each give their answer, and one that runs
+# past its time leaves no process.
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -57,6 +60,24 @@ try chmod 777 $V
 echo '@@ directory'
 echo bindpath /dis/ip/ping.dis ro > /mnt/toolctl/ctl
 try ls /dis
+for c in awk sort uniq sed cat { echo bindpath /dis/\$c.dis ro > /mnt/toolctl/ctl }
+fn call { /dis/tests/tool9call.dis exec \$* }
+echo '@@ pipeline'
+call 'awk ''/^[a-z]/ {print "x" \$1}'' /lib/veltro/limits | sort | uniq | sed 1q'
+echo '@@ apostrophe'
+call 'awk "BEGIN {print 34, \\"it''s\\"}" | cat'
+echo '@@ ungranted'
+call 'cat /lib/veltro/limits | wc -l'
+echo '@@ sequence'
+call 'cat /dev/null; sed 1q /lib/veltro/limits'
+echo '@@ at once'
+for i in 1 2 3 4 5 6 7 8 { call 'cat /lib/veltro/limits | sort | sort | sed -n ''/^hops/p''' & }
+sleep 4
+echo '@@ time'
+call '-t 2 sleep 60 | sleep 61 | sleep 62'
+sleep 1
+echo '@@ left'
+ps | grep 'Sleep'
 echo '@@ end'
 echo DRIVER_DONE
 EOF
@@ -81,6 +102,14 @@ n=$(section change | grep -c 'file system read only') || true
 [ "$n" = 3 ] && ok "and each attempt was refused" || bad "and each attempt was refused ($n of 3)"
 section directory | grep -q sleep.dis && ok "the commands granted are listed" || bad "the commands granted are listed"
 section directory | grep -q '/dis/ip' && bad "a grant inside a directory of /dis does not show it" || ok "a grant inside a directory of /dis does not show it"
+section pipeline | grep -q '^xagents$' && ok "a pipeline of four commands, with \$ and \" in quotes" || bad "a pipeline of four commands, with \$ and \" in quotes"
+section apostrophe | grep -q "^34 it's$" && ok "an apostrophe inside a \"...\" string" || bad "an apostrophe inside a \"...\" string"
+section ungranted | grep -q "wc.*does not exist" && ok "a command not granted is not there in a pipeline either" || bad "a command not granted is not there in a pipeline either"
+section sequence | grep -q '^# The limits' && ok "commands with ; between them" || bad "commands with ; between them"
+n=$(section 'at once' | grep -c '^hops [0-9]') || true
+[ "$n" = 8 ] && ! section 'at once' | grep -q 'still running' && ok "eight pipelines at once" || bad "eight pipelines at once ($n answered)"
+section time | grep -q 'process tree terminated' && ok "a pipeline past its time is ended" || bad "a pipeline past its time is ended"
+section left | grep -q . && bad "with every command of it" || ok "with every command of it"
 if [ "$FAILED" -ne 0 ]; then
 	cat "$WORK/log"
 	echo "exec_command_test: $FAILED failed"

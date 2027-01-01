@@ -38,8 +38,10 @@ Mod: adt {
 	parents:	list of int;
 	whole:	int;
 	wired:	int;	# its imports, and its imports', point where they should; or the pass that is doing it, less than 0
+	top:	int;	# the environment of the second global it is of (jsglobal.b), or -1
 };
 npass := 0;
+modtop := -1;	# of the module being parsed (Mod.top)
 
 mods: array of ref Mod;
 nmod := 0;
@@ -66,6 +68,7 @@ markmods()
 			continue;
 		markgen(m.g);
 		marko(m.env);
+		marko(m.top);
 		markv(m.err);
 		marko(m.ns);
 		marko(m.meta);
@@ -178,7 +181,7 @@ parsemodule(url, src: string, inline: int): ref Mod
 	nscripts++;
 	scriptchars += len src;
 	# its code, if the session has kept it (jspagecode.b)
-	keeps := pgkeeps(src);
+	keeps := modtop < 0 && pgkeeps(src);
 	kc: ref Code;
 	kents: array of string;
 	prog: ref Node;
@@ -204,7 +207,7 @@ parsemodule(url, src: string, inline: int): ref Mod
 		mods = a;
 	}
 	id := nmod++;
-	m = ref Mod(id, url, nil, nil, -1, Mstatus_new, undef, 0, nil, nil, nil, nil, nil, nil, -1, -1, -1, 0, inline, 0, 0, -1, 0, 0, nil, -1, 0);
+	m = ref Mod(id, url, nil, nil, -1, Mstatus_new, undef, 0, nil, nil, nil, nil, nil, nil, -1, -1, -1, 0, inline, 0, 0, -1, 0, 0, nil, -1, 0, modtop);
 	mods[id] = m;
 	if(kc != nil) {
 		m.code = kc;
@@ -213,7 +216,9 @@ parsemodule(url, src: string, inline: int): ref Mod
 	} else
 	pick p := prog {
 	Program =>
+		framedin = modtop >= 0;
 		m.code = compilemodule(p, src, id);
+		framedin = 0;
 		tcompile += sys->millisec() - mt1;
 		setfile(m.code, url);
 		setmodid(m.code, id);
@@ -499,6 +504,8 @@ instantiate(m: ref Mod)
 		growvs(need);
 	for(i := 0; i < c.nregs; i++)
 		vs[nb+i] = undef;
+	if(m.top >= 0)
+		vs[nb+Renv] = objv(m.top);
 	sp = nb + c.nregs;
 	pushframe(Frame(c, nb, 0, -1, 0, g, 1));
 	run();
@@ -945,9 +952,7 @@ dynimport(spec, opts: V): V
 	pr := newpromise(ipromisector);
 	sp0 := sp;
 	push(objv(pr));
-	referrer := code.file;
-	if(code.modid > 0)
-		referrer = mods[code.modid].url;
+	referrer := refersto(code);
 	{
 		s := tostring(spec);
 		kind := "";

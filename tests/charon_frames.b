@@ -168,8 +168,11 @@ init(nil: ref Draw->Context, args: list of string)
 	cookies(base, other);
 	many(base);
 	scripts(base);
+	heard(base);
 	reach(base, other);
+	own(base, other);
 	run(base, other);
+	guard(base, other);
 	sys->print("DONE\n");
 }
 
@@ -249,7 +252,7 @@ refused(base, other: string)
 		("/xfo?deny", 0, 0), ("/xfo?sameorigin", 1, 0), ("/xfo?SAMEORIGIN,sameorigin", 1, 0),
 		("/xfo?sameorigin,deny", 0, 0), ("/xfo?nonsense", 1, 1),
 		("/csp?'none'", 0, 0), ("/csp?'self'", 1, 0), ("/csp?*", 1, 1), ("/csp?http:", 1, 1),
-		("/csp?https:", 0, 0), ("/csp?" + base, 1, 1), ("/both", 1, 1),
+		("/csp?https:", 0, 0), ("/csp?" + base, 1, 1), ("/csp?" + base + "/x", 0, 0), ("/both", 1, 1),
 	};
 	for(i := 0; i < len paths; i++) {
 		(p, own, their) := paths[i];
@@ -345,20 +348,89 @@ many(base: string)
 
 scripts(base: string)
 {
+	scripts1(base, "same", "script ran", "a frame's own scripts run, of the page's origin");
+	scripts1(base, "off", "script did not run", "... and with framescripts off do not");
+}
+
+# what a person does in a frame, and what its scripts are told of it
+heard(base: string)
+{
 	s := Session.new(W, H);
+	s.configure("scripts on");
+	s.open(base + "/hears");
+	settled(s);
+	sys->sleep(500);
+	fl := frames(s);
+	if(len fl != 1) {
+		ok(0, "one frame");
+		s.close();
+		return;
+	}
+	f := fl[0];
+	(nil, r) := s.boxof(f.node);
+	(x, y) := mid(f.s, byid(f.s, "stay"));
+	s.hover(r.min.x + x, r.min.y + y);
+	s.press(r.min.x + x, r.min.y + y);
+	clickin(s, f, "stay");
+	s.press(-1, -1);
+	settled(s);
+	eq(line1(f), "-mousedown:stay click:stay", "a press and a click in a frame are told to its scripts, one of which has the link not followed");
+	(x, y) = mid(f.s, byid(f.s, "t"));
+	s.press(r.min.x + x, r.min.y + y);
+	clickin(s, f, "t");
+	s.press(-1, -1);
+	if(!s.key('q', 0))
+		f.s.set(byid(f.s, "t"), "q");
+	settled(s);
+	sys->sleep(200);
+	eq(line1(f), "-mousedown:stay click:stay mousedown:t click:t input:q", "... and what is typed there");
+	clickin(s, f, "s");
+	settled(s);
+	sys->sleep(200);
+	eq(line1(f), "-mousedown:stay click:stay mousedown:t click:t input:q mousedown:s click:s submit:q", "... and a form sent, which one keeps back");
+	clickin(s, f, "go");
+	settled(s);
+	sys->sleep(500);
+	settled(s);
+	eq(text(f.s), "one\nnext", "a link nothing keeps back is followed, in the frame");
+	s.close();
+	s.configure("scripts off");
+}
+
+line1(f: ref Browser->Frame): string
+{
+	(nil, l) := sys->tokenize(text(f.s), "\n");
+	if(l == nil)
+		return "";
+	t := hd l;
+	while(len t > 0 && t[len t - 1] == ' ')
+		t = t[0:len t - 1];
+	return t;
+}
+
+scripts1(base, setting, said, what: string)
+{
+	s := Session.new(W, H);
+	s.configure("framescripts " + setting);
 	s.configure("scripts on");
 	s.open(base + "/scripted");
 	settled(s);
 	sys->sleep(1500);
 	settled(s);
+	# (its scripts begin when the engine has: seconds, on a slow machine)
 	fl := frames(s);
+	for(i := 0; i < 200 && (len fl != 2 || text(fl[0].s) != "two" || !contains(text(fl[1].s), "script")); i++) {
+		sys->sleep(100);
+		fl = frames(s);
+	}
 	ok(len fl == 2, sys->sprint("a script took one frame out and put one in (%d)", len fl));
 	if(len fl == 2) {
 		eq(text(fl[0].s), "two", "a frame whose src a script changed is sent there");
-		eq(text(fl[1].s), "script did not run", "a frame's own scripts do not run");
+		eq(text(fl[1].s), said, what);
 	}
 	s.close();
 	s.configure("scripts off");
+	s.configure("framescripts same");
 }
 
 # what a page's scripts have of its frames: reach.html says it line by line
@@ -367,12 +439,117 @@ reach(base, other: string)
 	reported(base + "/reach?" + other, 1);
 }
 
+# and what a frame's document has of its own, the page's scripts asking
+own(base, other: string)
+{
+	reported(base + "/own?" + other, 0);
+}
+
 # and of the scripts in them, run in the page's engine: run.html
 run(base, other: string)
 {
-	Session.new(W, H).configure("framescripts same");
 	reported(base + "/run?" + other, 0);
-	Session.new(W, H).configure("framescripts off");
+}
+
+# whose may not (guard.html), and what those that run are held to
+guard(base, other: string)
+{
+	reported(base + "/guard?" + other, 0);
+
+	# the page's policy holds for a frame made of its words
+	eq(said(base + "/strictpage?", 0), "no frame's script ran", "a page's policy is that of a srcdoc, a blob:, a javascript: and a written frame too");
+	eq(said(base + "/strictpage?'strict-dynamic'", 0), "no frame's script ran", "... and one that lets scripts put scripts in");
+	eq(said(base + "/strictpage?'unsafe-inline'", 0), "no frame's script ran", "... or that has 'unsafe-inline' for what knows no nonce");
+	eq(after(base + "/boxed?"), "waiting", "a page whose policy is a sandbox runs none");
+	eq(after(base + "/boxed?allow-scripts"), "waiting", "... nor one of no origin");
+	eq(said(base + "/boxed?allow-scripts allow-same-origin", 0), "both ran", "... and one that lets both does");
+
+	# who may frame an error page is its own to say
+	s0 := visit(base + "/frame?" + base + "/xfo404");
+	ok(!contains(text(frames(s0)[0].s), "framed"), "X-Frame-Options of a 404 is kept to");
+	s0.close();
+
+	# what the user is asked about before it is sent
+	eq(said(base + "/gated", 1), "sent", "a frame's script in a gated session tries to post");
+	s := visit(base + "/posts");
+	eq(text(s), "none", "... and nothing is posted: by fetch, by XHR, by a beacon or by a form");
+	s.close();
+	eq(said(base + "/gated", 0), "sent", "the same with no gate");
+	s = visit(base + "/posts");
+	ok(contains(text(s), "/post?fetch a") && contains(text(s), "/post form=1"), "... is posted (or the test before shows nothing): " + text(s));
+	s.close();
+
+	# a page with no script of its own has its frame's run
+	s = Session.new(W, H);
+	s.configure("scripts on");
+	s.open(base + "/alone");
+	fl := frames(s);
+	for(i := 0; i < 40 && (len fl != 1 || text(fl[0].s) != "ran"); i++) {
+		sys->sleep(250);
+		fl = frames(s);
+	}
+	ok(i < 40, sys->sprint("a page with no script of its own has its frame's run (%d frames)", len fl));
+	s.close();
+	s.configure("scripts off");
+
+	# scripts off is off for its frames
+	s = visit(base + "/ends");
+	ok(contains(text(s), "waiting"), "with scripts off neither the page's nor its frame's run");
+	s.close();
+
+	# one that never ends is stopped as the page's own would be, and the
+	# session goes on
+	s = Session.new(W, H);
+	s.configure("scripts on");
+	s.open(base + "/ends");
+	t := sys->millisec();
+	while(!contains(text(s), "went on") && sys->millisec() - t < 60000)
+		sys->sleep(250);
+	s.open(base + "/one");
+	settled(s);
+	eq(text(s), "one\nnext", "after a frame's script that never ends the session shows the next page");
+	s.close();
+	s.configure("scripts off");
+}
+
+# what a page says two seconds on
+after(url: string): string
+{
+	s := Session.new(W, H);
+	s.configure("scripts on");
+	s.open(url);
+	settled(s);
+	sys->sleep(2000);
+	t := text(s);
+	s.close();
+	s.configure("scripts off");
+	return t;
+}
+
+# the first line of a page once it is not what it was at first
+said(url: string, gated: int): string
+{
+	s := Session.new(W, H);
+	s.configure("scripts on");
+	if(gated)
+		s.gateon();
+	s.open(url);
+	(t, was) := ("", "waiting");
+	for(i := 0; i < 60 && ((t = text(s)) == "" || len t >= len was && t[0:len was] == was); i++)
+		sys->sleep(250);
+	for(i = 0; i < len t && t[i] != '\n'; i++)
+		;
+	s.close();
+	s.configure("scripts off");
+	return t[0:i];
+}
+
+contains(s, w: string): int
+{
+	for(i := 0; i + len w <= len s; i++)
+		if(s[i:i + len w] == w)
+			return 1;
+	return 0;
 }
 
 # a page that says what it found line by line

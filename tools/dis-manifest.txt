@@ -518,6 +518,7 @@ dis/lib/js/jsjit.dis
 dis/lib/js/jsjitt.dis
 dis/lib/js/jslex.dis
 dis/lib/js/jsparse.dis
+dis/lib/js/jspq.dis
 dis/lib/js/jsre.dis
 dis/lib/json.dis
 dis/lib/kbdecode.dis
@@ -809,6 +810,7 @@ dis/raw2iaf.dis
 dis/rawdbfs.dis
 dis/rcmd.dis
 dis/read.dis
+dis/relink.dis
 dis/rm.dis
 dis/rng.dis
 dis/rngdump.dis
@@ -987,6 +989,7 @@ dis/tests/ethrpc_node_test.dis
 dis/tests/example_test.dis
 dis/tests/exception_test.dis
 dis/tests/exec_fd_probe.dis
+dis/tests/exec_ro_write_probe.dis
 dis/tests/export_hostile_test.dis
 dis/tests/export_limits.dis
 dis/tests/export_readonly_test.dis
@@ -1100,6 +1103,7 @@ dis/tests/js/jspage.dis
 dis/tests/js/jsrun.dis
 dis/tests/js/t262.dis
 dis/tests/js_engine_test.dis
+dis/tests/jspq_test.dis
 dis/tests/json_test.dis
 dis/tests/kbddrainer_test.dis
 dis/tests/kbdecode_test.dis
@@ -1229,6 +1233,7 @@ dis/tests/osk_fuzz.dis
 dis/tests/outlinefont_test.dis
 dis/tests/owner_none.dis
 dis/tests/parread_test.dis
+dis/tests/readahead_test.dis
 dis/tests/parseprobe.dis
 dis/tests/passwd_test.dis
 dis/tests/pathmanage_test.dis
@@ -1260,6 +1265,9 @@ dis/tests/publicnet_test.dis
 dis/tests/random_fail_test.dis
 dis/tests/rcpu_tree_test.dis
 dis/tests/readfault.dis
+dis/tests/relinkdrive.dis
+dis/tests/relinkfuzz.dis
+dis/tests/relinkfuzzdep.dis
 dis/tests/readjpg_test.dis
 dis/tests/readwebp_test.dis
 dis/tests/realconv_test.dis

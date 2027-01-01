@@ -122,3 +122,5 @@ content-security-policy
 eventsource
 urlpattern
 html/the-xhtml-syntax
+css/geometry
+scheduler

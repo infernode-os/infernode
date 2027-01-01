@@ -255,7 +255,13 @@ CPUOUT: con "/tmp/sysmon-test-cpu";
 progstat(pid, tenths: int, state: string)
 {
 	mkdir(PROGDIR + "/" + string pid);
-	fd := sys->create(PROGDIR + "/" + string pid + "/status", Sys->OWRITE, 8r666);
+	path := PROGDIR + "/" + string pid + "/status";
+	# The line is as long each time: written over the last, the file is
+	# never empty.  Made again, it was, and the service that read it then
+	# had the process gone, and come with all its time at the next poll.
+	fd := sys->open(path, Sys->OWRITE);
+	if(fd == nil)
+		fd = sys->create(path, Sys->OWRITE, 8r666);
 	sys->fprint(fd, "%8d %8d %10s %4d:%2.2d.%d %10s %5dK %s", pid, pid, "inferno",
 		tenths/600, tenths/10%60, tenths%10, state, 10, "Mod");
 }

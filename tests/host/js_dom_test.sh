@@ -84,7 +84,7 @@ case "$title/$title2" in
 		case "$title" in
 		"PASS "*)
 			echo "PASS: ui.html, $title"
-			for page in svg.html values.html page.html apis.html; do
+			for page in svg.html values.html page.html apis.html batch.html trees.html; do
 				out=$(SDL_VIDEODRIVER=dummy with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -pimage=512m -g800x600 -r"$ROOT" /dis/sh.dis -c \
 					"/dis/tests/js/jspage.dis -w 15000 file:///tests/js/pages/$page; echo halt > '#c/sysctl'" 2>&1)
 				title=$(echo "$out" | sed -n 's/^title: //p' | sed -n 1p)

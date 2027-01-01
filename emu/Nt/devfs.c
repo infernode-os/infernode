@@ -214,6 +214,7 @@ static	int		fsomode(int);
 static	int		fsdirset(char*, int, WIN32_FIND_DATA*, char*, Chan*, int isdir);
 static 	int		fsdirsize(WIN32_FIND_DATA*, char*, Chan*);
 static	void		fssettime(char*, ulong, ulong);
+static	void		fssetlength(char*, uvlong);
 static	long		unixtime(FILETIME);
 static	FILETIME	wintime(ulong);
 static	void		secinit(void);
@@ -930,6 +931,8 @@ fsstat(Chan *c, uchar *buf, int n)
 	return fsdirset(buf, n, &data, path, c, 0);
 }
 
+static int fsmoveover(wchar_t*, wchar_t*);
+
 int
 fswstat(Chan *c, uchar *buf, int n)
 {
@@ -945,8 +948,9 @@ fswstat(Chan *c, uchar *buf, int n)
 	char *last, sdrock[SD_ROCK], path[NTPATH], newpath[NTPATH], strs[4*256];
 	wchar_t wspath[NTWPATH], wsnewpath[NTWPATH];
 	wchar_t *wpath;
-	int nmatch;
+	int nmatch, over;
 
+	over = 0;
 	/*
 	 * convM2D copies the stat's four strings into strs, each with its
 	 * NUL, and is given no length for it: a stat of n bytes has at
@@ -1094,8 +1098,13 @@ fswstat(Chan *c, uchar *buf, int n)
 		 */
 		fspath(ph, 0, newpath, FS(c)->spec);
 		fswidecopy(wsnewpath, newpath, NTWPATH);
-		if(GetFileAttributes(wsnewpath) != 0xffffffff && !winfileclash(newpath))
-			error("file already exists");
+		attr = GetFileAttributes(wsnewpath);
+		if((DWORD)attr != 0xffffffff && !winfileclash(newpath)){
+			/* a file goes over a file, as on the other hosts */
+			if((attr|data.dwFileAttributes) & FILE_ATTRIBUTE_DIRECTORY)
+				error("file already exists");
+			over = 1;
+		}
 		if(fsisroot(c))
 			error(Eperm);
 		if(FS(c)->checksec){
@@ -1110,6 +1119,19 @@ fswstat(Chan *c, uchar *buf, int n)
 	if(dir.atime != ~0 && unixtime(data.ftLastAccessTime) != dir.atime
 	|| dir.mtime != ~0 && unixtime(data.ftLastWriteTime) != dir.mtime)
 		fssettime(path, dir.atime, dir.mtime);
+
+	/*
+	 * the length, as devfs-posix.c has it: it was agreed to and not
+	 * done, so a program that cut a file was told it had
+	 */
+	if(dir.length != ~(uvlong)0
+	&& dir.length != (((uvlong)data.nFileSizeHigh<<32) | ((uvlong)data.nFileSizeLow & 0xFFFFFFFF))){
+		if(fsisroot(c) || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+			error(Eperm);
+		if(FS(c)->checksec)
+			seccheck(path, WMODE, FS(c)->srv);
+		fssetlength(path, dir.length);
+	}
 
 	attr = data.dwFileAttributes;
 	if(dir.mode & 0222)
@@ -1161,7 +1183,9 @@ fswstat(Chan *c, uchar *buf, int n)
 				CloseHandle(h);	/* woe betide it if ORCLOSE */
 			FS(c)->fd = INVALID_HANDLE_VALUE;
 		}
-		if(!MoveFile(wspath, wsnewpath)) {
+		if(over && !fsmoveover(wspath, wsnewpath))
+			error("file already exists");
+		if(!over && !MoveFile(wspath, wsnewpath)) {
 			oserror();
 		} else if(!file_share_delete && c->flag & COPEN) {
 			int	aflag;
@@ -1213,6 +1237,10 @@ enum
 	DispDelete = 0x1,
 	DispPosix = 0x2,
 	DispNoRdonly = 0x10,
+	FileRenameInfoEx_ = 22,
+	RenReplace = 0x1,
+	RenPosix = 0x2,
+	RenNoRdonly = 0x40,
 };
 
 /* ".inferno-removed-<pid>-<seq>", in hex: 35 characters and a NUL at most */
@@ -1238,10 +1266,49 @@ delname(wchar_t *w, DWORD pid, LONG seq)
 	*w = 0;
 }
 
+static BOOL (WINAPI *setinfo)(HANDLE, int, LPVOID, DWORD);
+
+/*
+ * Put a file in another's place at once, its name never without one,
+ * where whoever has the other open keeps it: dist(8) replaces what
+ * programs run from so.  Only a volume that renames the POSIX way
+ * does it (NTFS, from Windows 10 1709); 0 where it does not, and
+ * nothing is changed.  MoveFileEx's replacing is refused while the
+ * other is open.
+ */
+static int
+fsmoveover(wchar_t *from, wchar_t *to)
+{
+	HANDLE h;
+	Renameinfo *ri;
+	int ok, len;
+
+	if(setinfo == nil)
+		setinfo = (void*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetFileInformationByHandle");
+	if(setinfo == nil)
+		return 0;
+	h = CreateFileW(from, DELETE, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, nil,
+		OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nil);
+	if(h == INVALID_HANDLE_VALUE)
+		return 0;
+	ok = 0;
+	len = wcslen(to)+1;
+	ri = malloc(sizeof(Renameinfo) + len*sizeof(WCHAR));
+	if(ri != nil){
+		memset(ri, 0, sizeof(Renameinfo));
+		ri->flags = RenReplace|RenPosix|RenNoRdonly;
+		memmove(ri->name, to, len*sizeof(WCHAR));
+		ri->len = (len-1)*sizeof(WCHAR);
+		ok = setinfo(h, FileRenameInfoEx_, ri, sizeof(Renameinfo) + ri->len);
+		free(ri);
+	}
+	CloseHandle(h);
+	return ok;
+}
+
 static int
 fsdelnow(wchar_t *wspath, int isdir)
 {
-	static BOOL (WINAPI *setinfo)(HANDLE, int, LPVOID, DWORD);
 	static LONG seq;
 	HANDLE h;
 	Dispex dx;
@@ -1877,6 +1944,37 @@ fssettime(char *path, ulong at, ulong mt)
 		SetLastError(e);
 		oserror();
 	}
+	CloseHandle(h);
+}
+
+/*
+ * the length of the file at path, by a handle of its own: the one a
+ * program has open may be to read only, and keeps its offset
+ */
+static void
+fssetlength(char *path, uvlong length)
+{
+	HANDLE h;
+	DWORD e;
+	wchar_t *wpath;
+
+	if(length >> 63)
+		error(Ebadarg);
+	wpath = fswiden(path);
+	h = CreateFile(wpath, GENERIC_WRITE,
+		FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, 0,
+		OPEN_EXISTING, 0, 0);
+	free(wpath);
+	if(h == INVALID_HANDLE_VALUE)
+		oserror();
+	if(waserror()){
+		CloseHandle(h);
+		nexterror();
+	}
+	fslseek(h, length);
+	if(!SetEndOfFile(h))
+		oserror();
+	poperror();
 	CloseHandle(h);
 }
 

@@ -97,15 +97,12 @@ FAIL html/canvas/offscreen/layers/2d.layer.clip-outside.ctx-filter.w.html	canvas
 FAIL html/canvas/offscreen/layers/2d.layer.clip-outside.layer-filter.tentative.w.html	canvas layers (beginLayer), which neither Charon nor Chromium has: it passed blank, no worker being run to draw on it; run, it throws and says so on the page, and Chromium fails it the same way
 FAIL html/canvas/offscreen/layers/2d.layer.resize-canvas-in-filter.w.html	canvas layers (beginLayer), which neither Charon nor Chromium has: it passed blank, no worker being run to draw on it; run, it throws and says so on the page, and Chromium fails it the same way
 FAIL svg/struct/reftests/currentScale-change-repaint.html	svg.currentScale now scales what the svg shows, as Chromium does, and Chromium fails it the same way; it passed while setting it did nothing
-FAIL html/semantics/scripting-1/the-script-element/script-type-and-language-js-svg.svg	(script-checked, 173 subtests) the page names its tests by document.contentType, which now says image/svg+xml, as Chromium's does: the names it had under text/html are gone and others are there
-FAIL html/semantics/embedded-content/the-object-element/usemap-casing.html	(script-checked, 8 subtests) an object's useMap is now there, so the page no longer makes the tests it named "usemap of undefined"
 FAIL html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html	(script-checked) showModal() of a dialog in a document with no window should throw; a dialog of such a document now belongs to it, where it was taken for the page's, and showModal does not ask
 FAIL html/semantics/interactive-elements/the-dialog-element/dialog-active-document.html	(script-checked) as dialog-showModal
 FAIL html/semantics/popovers/popover-light-dismiss.html	(script-checked, 1 subtest) a click in a popover opened by a script; it passed as the popover was never shown to the click
 FAIL css/css-conditional/container-queries/container-units-animation.html	(script-checked, 1 or 2 subtests by their timing) an animation's cqw keyframe read half way, after its container is another size, by a clock that runs on
 FAIL css/motion/offset-rotate-004.html	3 pixels of an edge, 4 levels of 255 at most: an offset-path: path() is now kept as its text with CSSOM's six digits, and the reference turns the box by a transform of all of them
 FAIL css/css-animations/text-decoration-inset-auto.html	(script-checked) 34 renamed: the page put NaN in its names, having read no value
-FAIL css/cssom-view/scrollWidthHeight-negative-margin-002.html	(script-checked) 116 renamed: the page names each by its style's text, which says flex-flow now where it said flex-direction and flex-wrap; as many pass as before
 FAIL css/css-color/parsing/color-valid-color-layers-function.html	(script-checked) 160: color-layers(), which Chromium has not either; any function was taken for a colour
 FAIL css/css-viewport/zoom/explicit-inherit/all-length-properties.html	(script-checked) 8 for values those properties do not take (background-position: 10px as content, a transform as border-image-source): a value no longer kept is no longer listed
 FAIL css/css-text/animations/hyphenate-limit-chars-interpolation.html	(script-checked) 10: Chromium passes 18 of the 96; the values are integers now and go in steps
@@ -113,10 +110,8 @@ FAIL css/css-values/calc-mix-serialize.tentative.html	(script-checked) 10: calc-
 FAIL css/css-borders/tentative/parsing/border-clip-valid.html	(script-checked) border-clip, which Chromium has not either; any value of a name known was taken
 FAIL css/css-borders/border-width-hairline.html	(script-checked) hairline, which Chromium has not either
 FAIL css/mediaqueries/at-custom-media-parsing.html	(script-checked) 6: @custom-media, which Chromium has not either
-FAIL css/css-page/page-rule-declarations-004.html	(script-checked) 6 gone: tests of the rules a sheet kept, by name; the sheet no longer keeps the invalid ones
 FAIL css/css-ui/tentative/webkit-user-modify-01.html	(script-checked) user-modify as a prefixed property; Chromium fails it
 FAIL css/css-ui/tentative/webkit-user-modify-02.html	(script-checked) as -01
-FAIL svg/painting/parsing/image-rendering-valid.svg	(script-checked) optimizeSpeed and optimizeQuality; Chromium fails them
 FAIL svg/painting/parsing/stroke-linejoin-valid.svg	(script-checked) arcs and miter-clip; Chromium fails them
 FAIL css/css-multicol/parsing/column-span-valid.html	(script-checked) column-span: auto; Chromium fails it
 FAIL css/cssom/serialize-values.html	(script-checked) outline-color: invert; Chromium fails it
@@ -125,25 +120,13 @@ FAIL css/css-borders/tentative/parsing/box-shadow-color-valid.html	(script-check
 FAIL css/css-borders/tentative/parsing/box-shadow-blur-valid.html	(script-checked) box-shadow's longhands, which Chromium has not either; any value of a name known was taken
 FAIL css/css-borders/tentative/parsing/box-shadow-spread-valid.html	(script-checked) box-shadow's longhands, which Chromium has not either; any value of a name known was taken
 FAIL css/css-borders/tentative/parsing/box-shadow-position-valid.html	(script-checked) box-shadow's longhands, which Chromium has not either; any value of a name known was taken
-FAIL web-animations/animation-model/animation-types/accumulation-per-property-001.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
 FAIL web-animations/animation-model/animation-types/accumulation-per-property-002.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
-FAIL web-animations/animation-model/animation-types/addition-per-property-001.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
-FAIL web-animations/animation-model/animation-types/addition-per-property-002.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
-FAIL web-animations/animation-model/animation-types/interpolation-per-property-001.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
-FAIL web-animations/animation-model/animation-types/interpolation-per-property-002.html	(script-checked) 2 to 5 named "has test function": the page skips a property the browser does not support, and says so of one it knows no test for
-FAIL css/css-animations/KeyframeEffect-getKeyframes-non-css-animation.html	(script-checked) 1: getKeyframes() of an effect moved from a CSS animation brings styles up to date, which begins a transition; it passed as none began
 FAIL css/css-transforms/animation/transform-interpolation-verify-reftests.html	(script-checked) 2: skewX(0deg) rotate(0deg) to skewY(0deg) rotate(360deg): the lists' rotations are matched one to one, and this wants the matrices mixed
-FAIL css/css-masking/animations/clip-path-interpolation-xywh-rect.html	(script-checked) 2: calc(100% - 100% - 10px) keeps its 0% as declared and loses it at a transition's end; the same length
 FAIL css/motion/animation/offset-path-interpolation-006.html	(script-checked) 2: as clip-path-interpolation-xywh-rect
-FAIL css/css-values/random-serialize.tentative.html	(script-checked) 2: a dashed name with an escaped { in random() is written back without the escape
 FAIL css/selectors/is-where-error-recovery.html	(script-checked) 1: an :is() given back with the selectors that are none left out; Chromium keeps them
-FAIL css/css-grid/grid-definition/grid-support-named-grid-lines-001.html	(script-checked) 1: a line name of a number, [5]
-FAIL css/css-grid/grid-definition/grid-inline-support-named-grid-lines-001.html	(script-checked) 1: as grid-support-named-grid-lines-001
 FAIL html/rendering/widgets/shadow-dom.html	(script-checked) 1: what is in an <audio> computes a style, where in Chromium it is outside the flat tree
 FAIL html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy.html	(script-checked) frames: a lazy one below the view is loaded with the page
 FAIL html/semantics/embedded-content/the-iframe-element/cross-site/iframe-loading-lazy-nested-cross-site.sub.html	(script-checked) frames: as iframe-loading-lazy
-FAIL html/semantics/scripting-1/the-template-element/template-for/template-for-style.html	(script-checked) <template for>, partial updates, which Charon has not; it passed as an unused template's style sheet was taken for the page's
-FAIL html/semantics/scripting-1/the-template-element/template-for/template-for-style-in-head.html	(script-checked) <template for>, partial updates, which Charon has not; it passed as an unused template's style sheet was taken for the page's
 FAIL css/css-anchor-position/anchor-getComputedStyle-002.html	(script-checked, 1) anchor() read in a containing block cut into columns; the used value is now given, of the uncut block
 FAIL css/css-backgrounds/animations/background-color-interpolation.html	(script-checked, 1) an alpha of 0.875 is written 0.87, Chromium 0.88
 FAIL css/css-color-adjust/parsing/print-color-adjust.html	(script-checked, 2) Chromium fails it the same way
@@ -156,7 +139,6 @@ FAIL css/css-pseudo/first-line-animate.html	(script-checked, 1) Chromium fails i
 FAIL css/css-scroll-snap/parsing/scroll-snap-stop-before.html	(script-checked, 1) Chromium fails it the same way
 FAIL css/css-scroll-snap/snap-events/scrollsnapchange/scrollsnapchange-on-user-root-scroll.tentative.html	(script-checked, 1) the subtest is not reached: one before it waits for an event that does not come; unexamined
 FAIL css/css-scroll-snap/snap-events/scrollsnapchange/scrollsnapchange-on-user-scroll.tentative.html	(script-checked, 1) as scrollsnapchange-on-user-root-scroll
-FAIL css/css-tables/fixed-layout-2.html	(script-checked, 1) Chromium fails it the same way
 FAIL css/css-transforms/animation/transform-interpolation-004.html	(script-checked, 1) past its ends a mix with a 3D translation is written as matrix3d()
 FAIL css/css-transforms/transform-with-sign-function.html	(script-checked, 1) rotate: with calculations for its three axis numbers is not taken
 FAIL css/css-typed-om/the-stylepropertymap/properties/anchor-scope.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
@@ -172,18 +154,14 @@ FAIL css/css-typed-om/the-stylepropertymap/properties/text-combine-upright.html	
 FAIL css/css-typed-om/the-stylepropertymap/properties/text-decoration-skip.html	(script-checked, 3) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
 FAIL css/css-typed-om/the-stylepropertymap/properties/text-overflow.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
 FAIL css/css-typed-om/the-stylepropertymap/properties/transition.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
-FAIL css/css-typed-om/the-stylepropertymap/properties/vertical-align.html	(script-checked, 2) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
 FAIL css/css-typed-om/the-stylepropertymap/properties/word-wrap.html	(script-checked, 1) a value of no kind the property has was given back as a CSSStyleValue, or a property Charon has not was known by name; Chromium passes no more of the page
 FAIL css/css-values/animations/calc-interpolation.html	(script-checked, 1) an animation past its end goes past the largest length
 FAIL css/css-values/attr-all-types.html	(script-checked, 1) attr() of type <custom-ident> whose attribute says initial should take the fallback
 FAIL css/css-values/calc-size/animation/calc-size-height-interpolation.html	(script-checked, 1) calc-size() on auto to a percentage does not mix: Charon begins at the percentage
-FAIL css/css-values/random-in-animations.tentative.html	(script-checked, 1) random() in a registered property's keyframe, past its beginning
 FAIL css/css-viewport/animations/zoom-interpolation.html	(script-checked, 1) zoom from normal, past its beginning: nothing below 0 is normal, and Charon says 0
 FAIL css/cssom/adoptedstylesheets-observablearray.html	(script-checked, 1) a property's getter made no function while its descriptor is read: the engine asks before, not after
-FAIL html/dom/render-blocking/remove-attr-unblocks-rendering.optional.html	(script-checked, 2) whether the page is held from drawing is asked by timing, and none is held by defer or module scripts of itself; one or two of its subtests pass or fail by the run, alone too
 FAIL html/rendering/replaced-elements/images/img-sizes-auto.html	(script-checked, 1) sizes=auto with contain-intrinsic-size said important
 FAIL html/semantics/embedded-content/the-img-element/srcset/select-an-image-source-cached.optional.html	(script-checked, 1) a picture had already is not kept to when a srcset gives its address again
-FAIL svg/animations/spaces-at-end-of-path-data.html	(script-checked, 1) an animation of d whose values end in an empty entry
 FAIL svg/text/parsing/shape-inside-valid.svg	(script-checked, 6) shape-inside, which Chromium has not either (none of its results has the page); any value of a name known was taken
 FAIL svg/text/parsing/shape-subtract-valid.svg	(script-checked, 6) as shape-inside-valid
 FAIL html/semantics/document-metadata/the-link-element/link-load-error-events.html	(script-checked, 3) its https sheets: the test server has no https, and a link's load event was sent whether or not its sheet came
@@ -199,7 +177,6 @@ FAIL css/css-text/text-spacing-trim/text-spacing-trim-trim-all-001.html?class=ha
 FAIL css/css-text/text-spacing-trim/text-spacing-trim-trim-all-001.html?class=chws,vrl	trim-all, which Chromium does not have right either: passed while neither it nor its reference was trimmed
 FAIL css/css-viewport/zoom/explicit-inherit/all-length-properties.html	(script-checked, 2) a gradient taken from a parent of another zoom keeps the lengths it was drawn with, now that a gradient computes as lengths and not as it was written
 FAIL css/css-fonts/cjk-kerning.html	(script-checked, 1) seven of its nine pass, as in Chromium: kana are kerned by default now, as font-kerning: normal has them
-FAIL html/semantics/scripting-1/the-script-element/module/modulepreload-cross-origin-referrerpolicy.sub.html	(script-checked, 1) its https module: the test server has no https, and a link's load event was sent whether or not its module came
 FAIL css/css-grid/subgrid/subgrid-baseline-009.html	(script-checked, 1) baselines shared across a subgrid and its parent, not done: one item of twelve was where it should be by chance
 FAIL css/css-values/random-computed.tentative.html	(script-checked, 1) random() by way of one attr() in another's value is named by the attribute and not the property; Chromium fails ten of the page's
 FAIL css/css-conditional/container-queries/percentage-padding-orthogonal.html	(script-checked, 1) a padding that is a percentage of a height a container query changes: two layouts that each ask for the other, and which it ends on is by how many it is laid out in
@@ -223,28 +200,45 @@ FAIL css/css-fonts/standard-font-family-12.html	a quoted generic name is a font 
 FAIL css/css-fonts/standard-font-family-19.html	a quoted generic name is a font of that name, not the generic (css-fonts-4 2.1.3): there is none, so the text is in the default font as in the notref; it passed while quotes were ignored; Chromium fails it too
 FAIL html/semantics/interestfor/interestfor-delay-start.tentative.html?layout=nested&method=hover	(script-checked, 1) interestfor given another target within its delay: which of the three layouts pass goes by when the timer comes (plain failed and nested passed in the run before, the other way about in this)
 FAIL css/css-masking/parsing/clip-path-valid.html	(script-checked, 4) ellipse() of one radius: css-shapes wants both or neither, as shape-outside's own tests ask; Chromium fails the same 4
-FAIL html/semantics/embedded-content/the-img-element/sizes/sizes-2d.tentative.html	(script-checked, 6) checks by other names, which pass: each is named by an element's markup, whose attributes are now written with &lt; and &gt;, as Chromium writes them
 FAIL html/semantics/embedded-content/the-img-element/current-pixel-density/basic.html	(script-checked, 3) checks by other names, which pass: named by markup, with &lt; and &gt; in attributes, as Chromium writes them
-FAIL html/rendering/non-replaced-elements/tables/form-in-tables-xhtml.xhtml	(script-checked, 5) checks by other names, which pass: an XHTML element's tagName is as it was written, in lower case, and the checks are named by it
-FAIL html/syntax/speculative-parsing/generated/document-write/meta-csp-img-src-none.tentative.sub.html	(script-checked, 1) passed only because the test server ran no .py handler and so never said what was fetched; it does now. The parser reads a page to its end before its scripts run, so <plaintext> written by one does not make text of what follows it, which is fetched
 FAIL html/syntax/speculative-parsing/generated/document-write/meta-viewport-link-stylesheet-media.tentative.sub.html	(script-checked, 1) passed only because the test server ran no .py handler and so never said what was fetched; it does now. The parser reads a page to its end before its scripts run, so <plaintext> written by one does not make text of what follows it, which is fetched
 FAIL html/syntax/speculative-parsing/generated/page-load/img-src-loading-lazy.tentative.html	(script-checked, 1) passed only because the test server ran no .py handler and so never said what was fetched; it does now. The parser reads a page to its end before its scripts run, so <plaintext> written by one does not make text of what follows it, which is fetched
-FAIL html/syntax/speculative-parsing/generated/page-load/meta-csp-img-src-none.tentative.html	(script-checked, 1) passed only because the test server ran no .py handler and so never said what was fetched; it does now. The parser reads a page to its end before its scripts run, so <plaintext> written by one does not make text of what follows it, which is fetched
 CRASH html/semantics/scripting-1/the-script-element/script-text-modifications.html	(script-checked, no subtest lost: its one failed before) the test server now holds its style sheet back until the page asks for it, as the test means; the page asks from a timer, and here no timer runs while a sheet holds up the scripts
 CRASH html/semantics/scripting-1/the-script-element/script-text-modifications-csp.html	(script-checked, no subtest lost: its one failed before) the test server now holds its style sheet back until the page asks for it, as the test means; the page asks from a timer, and here no timer runs while a sheet holds up the scripts
 FAIL html/semantics/embedded-content/the-img-element/sizes/sizes-auto-2d.tentative.html	(script-checked, 3) checks by other names, which pass: each is named by an element's markup, whose style attribute, set by .style = ..., is written with its last semicolon now, as Chromium writes it
-FAIL html/webappapis/system-state-and-capabilities/the-navigator-object/protocol.https.html	(script-checked, 2) checks by other names, which pass: the test server's port is in them
 FAIL css/css-sizing/responsive-iframe/responsive-iframe-allow-origins.html	(script-checked, 2: container=subdomain) allow-origins=http://*.host, of a host that is an address on the test server, which has no subdomains; passed while allow-origins was not read
 FAIL css/cssom-view/scrollIntoView-iframes.html	(script-checked, 1) passed while a frame's window was null; it asks what the frame's own scripts do, which are not run (docs/CHARON-FRAMES.md, framescripts off); it passes with them on
 FAIL html/browsers/browsing-the-web/navigating-across-documents/javascript-url-security-check-failure.sub.html	(script-checked, 1) the frame sets its document.domain by a script of its own, which is not run (docs/CHARON-FRAMES.md, framescripts off), so it is of the page's own origin still
-FAIL performance-timeline/navigation-id-detached-frame.tentative.html	(script-checked, 1) passed while a frame's window was null; it asks what the frame's own scripts do, which are not run (docs/CHARON-FRAMES.md, framescripts off); it passes with them on
 FAIL pointerevents/pointerevent_pointercapture_in_frame.html	(script-checked, 2: ?mouse and ?pen) passed while a frame's window was null; the frame hands its events on by a script of its own, which is not run (docs/CHARON-FRAMES.md, framescripts off)
 FAIL editing/run/inserttext.html	(script-checked, 2) text typed at the end of a link is no part of it, and a blank typed after a no-break space keeps them apart by turns, as editing/other's newer tests ask and Chromium does; these two ask for the older way
-FAIL editing/whitespaces/chrome-compat/delete-to-join-blocks.tentative.html	(script-checked, 1) a line of three no-break spaces joined to an empty one: they are left as they were, where the check wants the middle one a blank
-FAIL editing/whitespaces/chrome-compat/forwarddelete-to-join-blocks.tentative.html	(script-checked, 1) as delete-to-join-blocks
 NORESULT webidl/ecmascript-binding/window-named-properties-object.html	(script-checked, 1) puts a setter at 1 on the frame's Object.prototype, which a frame has in common with the page (one realm: docs/CHARON-FRAMES.md), and with it breaks the test harness's own fetch
 FAIL css/cssom-view/scroll-behavior-smooth-navigation.html	(script-checked, 1) a race lost: a fragment a script goes to is scrolled to by the browser once the task is over, and hashchange, a task of its own, now comes before it; to be done as the script asks
 FAIL uievents/keyboard/modifier-keys-combinations.html	(script-checked, 1; one run in three passes) the next check begins at the last one's keydown, while testdriver's keys still go up one by one: a browser's driver has one send_keys after another
-FAIL html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.drawImage.w.html	26 workers at once, a realm of some 36 MB each, no longer fit the heap the runs are given (1 GB): what a worker's start makes has grown with the platform's interfaces; to be made less
-FAIL html/canvas/offscreen/compositing/2d.composite.grid.no_filter.no_shadow.pattern.w.html	as 2d.composite.grid.no_filter.no_shadow.drawImage.w
-FAIL html/canvas/offscreen/compositing/2d.composite.grid.no_filter.shadow.pattern.w.html	as 2d.composite.grid.no_filter.no_shadow.drawImage.w
+FAIL editing/run/inserthtml.html	(script-checked, 25) a paragraph put into a paragraph's text is joined with it, as Chromium does, which fails these too; the page passes 1532, Chromium 1504
+FAIL editing/run/bold.html	(script-checked, 6) a selection ending in what may not be edited is styled up to it, as Chromium does, which fails these too
+FAIL editing/run/fontname.html	(script-checked, 3) as bold
+FAIL editing/run/multitest.html	(script-checked, 6) what is typed after a style was asked for and a letter deleted has the style without the <font size> these want; Chromium fails these too
+FAIL editing/run/inserttext.html	(script-checked, 1 more) text typed in an editable span of a block that is not, after its line break, goes before the block; Chromium fails it too
+FAIL editing/run/insertparagraph.html	(script-checked, 2) Enter at the end of a link in bold after a no-break space: the new paragraph keeps the bold, as four other checks of the page ask
+FAIL input-events/input-events-get-target-ranges-deleting-in-list-items.tentative.html	(script-checked, 44) a whole item or list selected: Chromium fails these too
+FAIL input-events/input-events-get-target-ranges-backspace.tentative.html	(script-checked, 6) cells selected, and an uneditable <b>: Chromium fails these too
+FAIL input-events/input-events-get-target-ranges-forwarddelete.tentative.html	(script-checked, 6) as input-events-get-target-ranges-backspace
+FAIL html/interaction/focus/the-autofocus-attribute/skip-not-fully-active.html	(script-checked, 1) passed while a frame's scripts did not run; the frame's takes the frame out before the page's next script, which reads it, as nothing puts the two in the order a browser's parser does
+FAIL content-security-policy/navigation/to-javascript-parent-initiated-child-csp.html	(script-checked, 3) a frame with a policy of its own runs no script here, a javascript: address among them (docs/CHARON-FRAMES.md)
+FAIL content-security-policy/sandbox/sandbox-empty.sub.html	(script-checked, 1) a frame whose policy is a sandbox runs no script here; passed as none ran in any
+NORESULT trusted-types/trusted-types-sandbox-allow-scripts.html	(script-checked, 3) its own policy is a sandbox without allow-same-origin: such a page runs no script here, where a browser gives it an origin of nobody's (docs/CHARON-FRAMES.md)
+NORESULT html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/csp-sandbox-no.https.html	(script-checked) as trusted-types-sandbox-allow-scripts
+NORESULT html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/csp-sandbox-yes.https.html	(script-checked) as trusted-types-sandbox-allow-scripts
+FAIL content-security-policy/gen	(script-checked, 24: worker-import and sharedworker-import, blocked, cross-origin keep-origin and no-redirect, in 12 pages) passed as a worker whose import failed never told of it; the import is not held to the page's policy; Chromium fails four checks of each page too
+FAIL html/syntax/parsing/adoption-agency-reparenting.html	(script-checked, 2) passed while a frame's scripts did not run: they run once its markup is all read, and this one changes the tree as it is read
+FAIL html/syntax/speculative-parsing/generated/page-load/base-nonexistent.tentative.html	(script-checked, 1) as adoption-agency-reparenting: the frame's script writes <plaintext> before the rest, which has been read by then
+FAIL domparsing/stream-html-parser-blocking-script.html	(script-checked, 1) markup streamed into a frame does not wait for a script of a server's as the page's does, so the script after it has run before the frame is taken out
+FAIL css/css-scroll-snap/snap-after-relayout/layout-follows-focused-targeted-block.html	(script-checked, 1) :target in a frame's document is not matched
+FAIL css/selectors/attribute-selectors/attribute-case/syntax.html	(script-checked, 164) as attribute-case/semantics
+FAIL editing/other/delete-without-unwrapping-first-line-of-child-block.html	(script-checked, 1) a check by another name: the text it was given is in it
+FAIL pointerevents/pointerevent_after_target_appended.html?touch	(script-checked, 3 of 8) passed while no finger reached a page; it wants a finger's events to go to what is under it after the tree changes, where the finger's target has them by implicit capture (Pointer Events 4.1.3.4), as here; Chromium passes 3 of the 8
+FAIL pointerevents/pointerevent_element_haspointercapture.html?touch	(script-checked, 1) passed while no finger reached a page; at its last tap it wants the target not to have the pointer, which it has by implicit capture (Pointer Events 4.1.3.4); Chromium passes it, why not looked into
+FAIL html/dom/usvstring-reflection.https.html	(script-checked, 1) document.open with three arguments is its window's open(), whose answer here is null (no window is opened for a page), where the document it was given back passed before
+FAIL css/css-viewport/zoom/iframe-zoom-nested.html	a frame in a frame, which drew nothing in either picture, is drawn now; its reference sizes what is in the inner frame by that frame's own script, and scripts do not run there (docs/CHARON-FRAMES.md)
+FAIL streams/queuing-strategies-size-function-navigation.window.html	(script-checked, 3) it wants what a frame's window has of the platform to be made by that window's own Function; it passed while a frame had the page's Function, where one has its own now, whose code sees the frame's names, and the rest is still the page's
+FAIL html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html	(script-checked, 1) outdated, as it says itself: it wants no load event at once from a frame that says nothing of what it shows, and HTML has one (7.4.2.5), which such a frame put in as the page comes is given now too

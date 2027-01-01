@@ -57,7 +57,7 @@ Command: module
 	init:	fn(nil: ref Draw->Context, args: list of string);
 };
 
-framescripts := "off";
+framescripts := "same";
 
 init(nil: ref Draw->Context, args: list of string)
 {
@@ -395,6 +395,12 @@ hand(s: ref Session, url: string, n: int): int
 			s.clickat(x, y);
 		"key" =>	# (x: the key, y: how)
 			s.key(int hd tl tl hd todo, int hd tl tl tl hd todo);
+		"button" =>	# (how, and which)
+			if(len f == 2)
+				s.button(int hd f, int hd tl f, x, y);
+		"touch" =>	# (how, and which finger)
+			if(len f == 2)
+				s.touch(int hd f, int hd tl f, x, y);
 		"wheel" =>
 			if(len f == 2 && !s.wheel(x, y, int hd f, int hd tl f))
 				s.scrollto(s.scrollx + int hd f, viewy(s, s.height) + int hd tl f);

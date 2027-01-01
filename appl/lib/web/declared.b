@@ -1034,17 +1034,63 @@ declare(p, value: string): (int, string, list of (string, string))
 			return (1, t, each(q, ""));
 		return (1, t, (p, t) :: nil);
 	}
-	lock <-= 1;
+	take();
 	{
 		ofprop = q.name;
 		r := declare1(q, v);
-		<-lock;
+		letgo();
 		return r;
 	} exception {
 	"*" =>
-		<-lock;
+		letgo();
 		raise;
 	}
+}
+
+# one at a time.  A process killed in it (a page's script, as its page
+# goes) keeps the lock: nothing takes this long, so it is taken from it
+take()
+{
+	for(n := 0;; n++) {
+		alt {
+		lock <-= 1 =>
+			return;
+		* =>
+			;
+		}
+		if(n >= 3000) {
+			letgo();
+			n = 0;
+		}
+		sys->sleep(1);
+	}
+}
+
+letgo()
+{
+	alt {
+	<-lock =>
+		;
+	* =>
+		;
+	}
+}
+
+valid(p: string, v: array of ref Tok): int
+{
+	q := find(props, p);
+	if(q == nil)
+		return 1;
+	v = css->rekey(q.name, nows(v), 0);
+	if(len v == 0 || bad(v))
+		return 0;
+	for(i := 0; i < len v; i++)
+		if(v[i].kind == Ksemicolon || v[i].kind == Kdelim && v[i].s == "!")
+			return 0;
+	if(len v == 1 && v[0].kind == Kident && iswide(v[0].s) || hasvar(v))
+		return 1;
+	ofprop = q.name;
+	return declare1(q, v).t0;
 }
 
 # a gap rule shorthand (Gaps 1 §3.4) that is a list, repeats in it
@@ -3391,6 +3437,8 @@ xtext(x: ref X, top: int): string
 		for(i := 0; i < len x.k; i++) {
 			if(i > 0)
 				s += ", ";
+			if(x.s == "sign" && x.k[i].op == Xnum && x.k[i].n == 0.0 && math->copysign(1.0, x.k[i].n) < 0.0)
+				s += "-";	# (which it tells from 0)
 			s += xtext(x.k[i], 1);
 		}
 		return s + ")";
@@ -4950,7 +4998,8 @@ rotate(v: array of ref Tok, i: int): list of ref M
 {
 	a: string;
 	n := array[3] of real;
-	(c, ax) := (0, "");
+	(c, ax, said) := (0, "", "");	# (said: the axis's numbers, where one is calculated)
+	calcs := 0;
 	for(j := i; j < len v; j++) {
 		if((s := numeric(v[j], ANG, nil)) != nil) {
 			if(a != nil || c > 0 && c < 3)
@@ -4960,6 +5009,13 @@ rotate(v: array of ref Tok, i: int): list of ref M
 			if(ax != "" || c == 3)
 				return nil;
 			n[c++] = v[j].n;
+			said += num(v[j].n) + " ";
+		} else if((s = numeric(v[j], NUM, nil)) != nil) {
+			if(ax != "" || c == 3)
+				return nil;
+			c++;
+			calcs = 1;
+			said += s + " ";
 		} else if((s = kwin(v[j], list of {"x", "y", "z"})) != nil) {
 			if(ax != "" || c > 0)
 				return nil;
@@ -4969,6 +5025,8 @@ rotate(v: array of ref Tok, i: int): list of ref M
 	}
 	if(a == nil || c > 0 && c < 3)
 		return nil;
+	if(calcs)
+		return one(j, said + a);
 	if(c == 3) {
 		(x, y, z) := (n[0], n[1], n[2]);
 		if(y == 0.0 && z == 0.0 && x > 0.0)
@@ -5138,6 +5196,8 @@ pathtext(s: string): string
 				if(i < n && s[i] == '.') {
 					i++;
 					d++;
+					if(i >= n || s[i] < '0' || s[i] > '9')
+						return nil;	# (number-error-trailing-decimal)
 					while(i < n && s[i] >= '0' && s[i] <= '9')
 						i++;
 				}

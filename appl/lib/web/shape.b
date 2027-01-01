@@ -465,7 +465,8 @@ Rd.num(r: self ref Rd): real
 	if(i + 1 < n && s[i] == '.' && s[i+1] >= '0' && s[i+1] <= '9') {
 		for(i++; i < n && s[i] >= '0' && s[i] <= '9'; i++)
 			digits++;
-	}
+	} else if(i < n && s[i] == '.')
+		digits = 0;	# "23." is an error
 	if(digits == 0) {
 		r.ok = 0;
 		return 0.0;

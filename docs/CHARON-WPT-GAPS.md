@@ -2,18 +2,18 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29499 of 30885. Of the 1386 it fails, 689 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29505 of 30885. Of the 1380 it fails, 684 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 140 | 112 |
-| Not looked into yet (Chromium passes) | 176 | 176 |
-| Features Charon lacks | 391 | 276 |
-| Needs the user's decision (data, fonts) | 13 | 13 |
+| Not looked into yet (Chromium passes) | 175 | 175 |
+| Features Charon lacks | 388 | 273 |
+| Needs the user's decision (data, fonts) | 12 | 12 |
 | Needs more of the test harness | 44 | 11 |
 | Sub-pixel placement (held) | 79 | 78 |
 | Cannot pass with the tests beside them | 25 | 23 |
-| Failing in Chromium too | 518 | 0 |
+| Failing in Chromium too | 517 | 0 |
 
 ## Bugs, known
 
@@ -218,7 +218,7 @@ Charon passes 29499 of 30885. Of the 1386 it fails, 689 pass in Chrome or Edge (
 
 ## Not looked into yet (Chromium passes)
 
-- Not looked into yet (176)
+- Not looked into yet (175)
   - **C** `content-security-policy/generic/image-document-ignores-csp-for-loading-main-image.tentative.html`
   - **C** `content-security-policy/img-src/shared-stylesheet-image-cache-bypass-strict-first.html`
   - **C** `content-security-policy/img-src/shared-stylesheet-image-set-cache-bypass-strict-first.html`
@@ -355,7 +355,6 @@ Charon passes 29499 of 30885. Of the 1386 it fails, 689 pass in Chrome or Edge (
   - **C** `html/semantics/menu/tentative/menu-elements-pseudo-ordering.html`
   - **C** `html/semantics/menu/tentative/menu-from-button-default-style.html`
   - **C** `html/semantics/menu/tentative/menuitem-anchor-positioning.html`
-  - **C** `html/syntax/parsing/crashtests/reconstruct-active-formatting-elements-001.html`
   - **C** `intersection-observer/cross-origin-tall-iframe-rendering.sub.html`
   - **C** `mathml/presentation-markup/operators/mo-lspace-rspace-2.html`
   - **C** `mathml/relations/html5-tree/href-click-001.html`
@@ -469,9 +468,7 @@ Charon passes 29499 of 30885. Of the 1386 it fails, 689 pass in Chrome or Edge (
   - **C** `svg/embedded/image-embedding-nested-data-url-from-canvas-post-window-load.html`
   - **C** `svg/embedded/image-embedding-nested-data-url-from-canvas-window-load.html`
   - **C** `svg/embedded/image-embedding-nested-data-url-from-canvas.html`
-- A frame's document reached from script (contentDocument) (3)
-  - **C** `css/css-images/object-fit-dyn-aspect-ratio-001.html`
-  - **C** `css/css-images/object-fit-dyn-aspect-ratio-002.html`
+- A frame's document reached from script (contentDocument) (1)
   - **C** `css/css-masking/mask-image/mask-image-cors-001.sub.html`
 - A language's digraphs as one first letter (Dutch ij; Chromium has none) (2)
   - `css/css-pseudo/first-letter-digraph-document-lang-dynamic.html`
@@ -538,9 +535,8 @@ Charon passes 29499 of 30885. Of the 1386 it fails, 689 pass in Chrome or Edge (
   - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=text-top`
 - An SVG serialised by script drawn as an image (1)
   - **C** `css/filter-effects/fecolormatrix-special-value.html`
-- Anchor names scoped to a shadow tree (2)
+- Anchor names scoped to a shadow tree (1)
   - **C** `css/css-anchor-position/position-anchor-002.html`
-  - **C** `css/css-anchor-position/position-try-tree-scoped-pseudo.html`
 - Animation events: a page's animations are drawn at one moment (1)
   - **C** `css/css-animations/animation-delay-011.html`
 - Animation of an SVG shape, SMIL, and the Web Animations API (2)
@@ -866,8 +862,7 @@ Charon passes 29499 of 30885. Of the 1386 it fails, 689 pass in Chrome or Edge (
   - **C** `css/css-fonts/font-variant-emoji-004.html`
   - **C** `css/css-fonts/font-variant-emoji-005.html`
   - **C** `css/css-fonts/font-variant-emoji-1.html`
-- A page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first (2)
-  - **C** `css/css-display/display-change-object-iframe.html`
+- A page's scripts reach no frame's document (contentWindow and contentDocument are null) and a frame's own scripts do not run: a same-origin realm for frames is a security boundary to design first (1)
   - **C** `css/css-values/vh-update-and-transition-in-subframe.html`
 - Fonts for Chinese and Japanese, which differ by language (2)
   - **C** `svg/text/reftests/lang-attribute.svg`
@@ -1105,7 +1100,7 @@ Charon passes 29499 of 30885. Of the 1386 it fails, 689 pass in Chrome or Edge (
 
 ## Failing in Chromium too
 
-- Fails in Chrome and Edge too; not looked into (518)
+- Fails in Chrome and Edge too; not looked into (517)
   - `css/CSS2/backgrounds/background-intrinsic-006.xht`
   - `css/CSS2/bidi-text/bidi-003.xht`
   - `css/CSS2/bidi-text/bidi-004.xht`
@@ -1127,7 +1122,6 @@ Charon passes 29499 of 30885. Of the 1386 it fails, 689 pass in Chrome or Edge (
   - `css/CSS2/floats/floats-wrap-bfc-with-margin-009.tentative.html`
   - `css/CSS2/fonts/font-family-rule-002a.xht`
   - `css/CSS2/fonts/font-size-121.xht`
-  - `css/CSS2/generated-content/content-counter-001.xht`
   - `css/CSS2/generated-content/content-counter-004.xht`
   - `css/CSS2/generated-content/quotes-036.xht`
   - `css/CSS2/margin-padding-clear/margin-bottom-applies-to-012.xht`

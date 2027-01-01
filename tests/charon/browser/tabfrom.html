@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>none</title></head>
+<body>
+<a id="link" href="#part">go</a>
+<button id="b1">one</button>
+<div id="part">the part</div>
+<button id="b2">two</button>
+<div id="host"><button id="in">within</button></div>
+<button id="b3">three</button>
+<script>
+const host = document.getElementById('host');
+host.attachShadow({mode: 'open'}).innerHTML = '<slot></slot>';
+document.addEventListener('focusin', (e) => {
+	document.title = e.target.id;
+	if (e.target.id === 'in')	// (gone as soon as it has the focus: Tab goes on from where it was)
+		setTimeout(() => { e.target.remove(); document.title = 'gone'; }, 0);
+});
+</script></body></html>

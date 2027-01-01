@@ -125,15 +125,27 @@ says(p: ref Policy, what: string): (int, list of string)
 
 url(d: ref Doc, what: string, n: int, u: string, sent: int): int
 {
+	return url1(d, what, n, u, u, sent);
+}
+
+led(d: ref Doc, what: string, n: int, u, final: string): int
+{
+	return url1(d, what, n, final, u, 1);
+}
+
+url1(d: ref Doc, what: string, n: int, u, asked: string, sent: int): int
+{
 	ok := 1;
 	for(l := d.policies; l != nil; l = tl l) {
 		p := hd l;
 		(some, src) := says(p, what);
 		if(!some || takes(src, u, p.own, sent))
 			continue;
+		if(u == "" && src != nil && !(tl src == nil && str->tolower(hd src) == "'none'"))
+			continue;	# (no address: kept out where every one is)
 		if((what == "style-src-elem" || what == "script-src-elem") && n > 0 && noncein(src, nonceof(d, n)))
 			continue;
-		tell(d, p, what, blockedurl(u), "", n);
+		tell(d, p, what, blockedurl(asked), "", n);
 		if(!p.report)
 			ok = 0;
 	}

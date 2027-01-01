@@ -39,6 +39,7 @@ Css: module
 		name:	string;		# lower case, except custom properties (--x)
 		val:	array of ref Tok;	# component values, whitespace trimmed
 		important:	int;
+		ok:	int;	# style(2)'s: 0 not looked at, 1 a value of the property, 2 none
 	};
 
 	# simple selector kinds

@@ -130,7 +130,7 @@ init(d: ref Draw->Display): string
 
 Session.new(width, height: int): ref Session
 {
-	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, nil, chan[1] of int, nil, 0, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0), 0, nil, nil, 0, "", 0, 0, nil, nil, 0, nil, nil, nil, nil, 0, nil, nil, nil, nil, nil);
+	return ref Session(nil, "", "", "", nil, nil, width, height, 0, 0, Point(0, 0), 0, nil, chan[1] of int, nil, 0, 0, 1, 0, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, (0, 0, 0), 0, nil, nil, 0, "", 0, 0, nil, nil, 0, nil, nil, nil, nil, 0, nil, nil, nil, nil, nil, 0);
 }
 
 # The session's lock.  A page's realm takes it for each task, and a
@@ -619,7 +619,10 @@ navto(s: ref Session, url, method, ctype: string, body: array of byte, hist: int
 		if(moved && s.manual)
 			at = s.at;
 		if(at.y < 0)
-			at = Point(0, target1(s, s.pg, frag));
+			if(!s.placed)
+				at = Point(0, target1(s, s.pg, frag));
+		if(at.y < 0)
+			at = Point(s.scrollx, s.scroll);	# (a fragment that is nowhere)
 		s.at = at;
 		(s.scrollx, s.scroll) = (at.x, at.y);
 		if(!filling)
@@ -5219,32 +5222,6 @@ unfrag(u: string): string
 	return u;
 }
 
-pctdecode(s: string): string
-{
-	b := array of byte s;
-	o := array[len b] of byte;
-	n := 0;
-	for(i := 0; i < len b; i++) {
-		if(b[i] == byte '%' && i + 2 < len b && hex(int b[i+1]) >= 0 && hex(int b[i+2]) >= 0) {
-			o[n++] = byte (hex(int b[i+1])*16 + hex(int b[i+2]));
-			i += 2;
-		} else
-			o[n++] = b[i];
-	}
-	return string o[0:n];
-}
-
-hex(c: int): int
-{
-	if(c >= '0' && c <= '9')
-		return c - '0';
-	if(c >= 'a' && c <= 'f')
-		return c - 'a' + 10;
-	if(c >= 'A' && c <= 'F')
-		return c - 'A' + 10;
-	return -1;
-}
-
 rev(l: list of string): list of string
 {
 	r: list of string;
@@ -5406,6 +5383,7 @@ Req: adt {
 		method:	string;
 		ctype:	string;
 		body:	array of byte;
+		placed:	int;	# the view is where it says already
 	Scroll =>
 		x, y:	int;
 	History =>
@@ -6603,7 +6581,11 @@ realmhelper(r: ref Realm)
 			else if(rq.method == "POST")
 				e = navigate(s, rq.url, "POST", rq.ctype, rq.body, hist);
 			else
-				e = navigate(s, rq.url, "GET", nil, nil, hist);
+				{
+					s.placed = rq.placed;
+					e = navigate(s, rq.url, "GET", nil, nil, hist);
+					s.placed = 0;
+				}
 			if(e != nil)
 				toconsole(r.pg, "navigation to " + rq.url + " refused: " + e);
 		History =>
@@ -7368,7 +7350,10 @@ himage(id, n: int): (int, int, int)
 		return (0, 0, 0);
 	if((tag := r.pg.doc.nodes[n].tag) == Dom->Tobject || tag == Dom->Tembed) {
 		laidout(r);	# (what sends for it)
-		return (r.pg.objstate(n), 0, 0);
+		st := r.pg.objstate(n);
+		if(st == 3 && ((f := frameof(r.s, n)) == nil || f.src != framesrc(r.pg.doc, n)))
+			spawn syncframes(r.s);	# (a document: the frame that is to show it)
+		return (st, 0, 0);
 	}
 	if(r.pg.root != nil && r.pg.doc.gen == r.laidout && r.pg.doc.nodes[n].tag != Dom->Tvideo)
 		for(l := r.pg.boxes(n); l != nil; l = tl l) {
@@ -9342,6 +9327,8 @@ used(r: ref Realm, n: int, st: ref Style->St, prop: string, pse: int): string
 				i += 4;
 			return cssom->length(real sd[i]);
 		}
+		if((f := pctexact(r, b, st, prop)) >= 0.0)
+			return cssom->length(f);
 	}
 	case prop {
 	"margin-top" =>	return cssom->length(real b.mt);
@@ -9484,6 +9471,35 @@ usedmargin(l: Style->Len, m: int): int
 	if(absolute(l))
 		return int l.px;
 	return m;
+}
+
+# a padding or margin that is a percentage of an ordinary block's width, to the
+# 64th of a pixel: what it is laid out with is that to the pixel.  Less
+# than 0 where it is not to be told
+pctexact(r: ref Realm, b: ref Box, st: ref Style->St, prop: string): real
+{
+	v: int;
+	l: Style->Len;
+	case prop {
+	"padding-top" =>	(l, v) = (st.pt, b.pt);
+	"padding-right" =>	(l, v) = (st.pr, b.pr);
+	"padding-bottom" =>	(l, v) = (st.pb, b.pb);
+	"padding-left" =>	(l, v) = (st.pl, b.pl);
+	"margin-top" =>	(l, v) = (st.mt, b.mt);
+	"margin-right" =>	(l, v) = (st.mr, b.mr);
+	"margin-bottom" =>	(l, v) = (st.mb, b.mb);
+	"margin-left" =>	(l, v) = (st.ml, b.ml);
+	* =>	return -1.0;
+	}
+	if(st.position == Style->Pabsolute || st.position == Style->Pfixed || b.orth != nil || l.isauto())
+		return -1.0;
+	cb := above(r.pg.root, b);
+	if(cb == nil || cb.st == nil || cb.kind != Layout->Kblock || cb.orth != nil || cb.st.xposed || cb.st.wmode != Style->WMhtb)
+		return -1.0;
+	w := l.resolve(real (cb.w - cb.pl - cb.pr - cb.st.bl - cb.st.br));
+	if(w < 0.0 || w - real v >= 1.0 || w - real v <= -1.0)
+		return -1.0;
+	return real (int (w * 64.0 - 0.5)) / 64.0;	# (the conversion rounds)
 }
 
 # the box b is laid out in
@@ -10190,22 +10206,27 @@ hnavigate(id: int, url: string, replace: int, method, ctype: string, body: array
 	r := realmbyid(id);
 	if(r == nil)
 		return;
-	request(r, ref Req.Navigate(url, replace, method, ctype, body));
 	# to a fragment of the page: the view is there at once, for what the
 	# script asks next and for hashchange, which may come before the
-	# request is taken (s.at, the entry's left, is as it was until then)
+	# request is taken (s.at, the entry's left, is as it was until then).
+	# It is not looked for again as that is taken: the script may have
+	# gone elsewhere since
 	s := r.s;
-	if(r.pg != s.pg || !samedoc(s, url, method, Hnew))
-		return;
-	laidout(r);
-	y := target1(s, r.pg, fragment(url));	# (it takes the page itself, to lay it out)
-	if(y > (m := r.pg.pageheight() - s.height))
-		y = m;
-	if(y < 0)
-		y = 0;
-	(s.scrollx, s.scroll) = (0, y);
-	(r.pg.wx, r.pg.wy) = (0, y);
-	viewat(r.pg, 0, y);
+	here := r.pg == s.pg && samedoc(s, url, method, Hnew);
+	if(here) {
+		laidout(r);
+		y := target1(s, r.pg, fragment(url));	# (it takes the page itself, to lay it out)
+		if(y >= 0) {
+			if(y > (m := r.pg.pageheight() - s.height))
+				y = m;
+			if(y < 0)
+				y = 0;
+			(s.scrollx, s.scroll) = (0, y);
+			(r.pg.wx, r.pg.wy) = (0, y);
+			viewat(r.pg, 0, y);
+		}
+	}
+	request(r, ref Req.Navigate(url, replace, method, ctype, body, here));
 }
 
 # A host's name in a script's URL, as the DNS has it.  The tables are

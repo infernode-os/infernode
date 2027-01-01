@@ -136,6 +136,7 @@ Browser: module
 		nextbox:	string;	# and to what it is being sent to
 		runs:	ref Page->Pg;	# a frame's page whose scripts its page's run
 		fingers:	list of ref Finger;	# on it now
+		placed:	int;	# a script's move within the page: the view is there already
 	# what each process's command carries while it runs: pid, approval, the person's own act
 
 		new:	fn(width, height: int): ref Session;

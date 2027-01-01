@@ -35,6 +35,8 @@ include "web/counter.m";
 	cstyles: Counter;
 include "web/style.m";
 include "web/cssom.m";
+include "web/declared.m";
+	declmod: Declared;
 
 uasheet: ref Sheet;
 
@@ -69,6 +71,11 @@ init(): string
 	if(dom == nil || css == nil || math == nil || cstyles == nil)
 		return sys->sprint("cannot load modules: %r");
 	css->init();
+	declmod = load Declared Declared->PATH;
+	if(declmod == nil)
+		return sys->sprint("cannot load %s: %r", Declared->PATH);
+	if((de := declmod->init(load Style "$self", css)) != nil)
+		return de;
 	cstyles->init(css);
 	f := bufio->open(UACSS, Bufio->OREAD);
 	if(f == nil)
@@ -77,6 +84,7 @@ init(): string
 	while((l := f.gets('\n')) != nil)
 		s += l;
 	uasheet = css->parse(s);
+	trust(uasheet.rules);
 	initial = St.new();
 	return nil;
 }
@@ -875,6 +883,7 @@ paper(s: ref Styles, env: ref Env, root: ref St, name: string, pseudo: int, ua: 
 	n := 0;
 	ud := css->parsedecls(ua);
 	for(i := 0; i < len ud; i++) {
+		ud[i].ok = 1;
 		mds = ref Md(Tua, 0, i, ud[i], Noscope) :: mds;
 		n++;
 	}
@@ -2007,6 +2016,12 @@ csscope: string;
 usescope(f: ref Dom->Flat, scopes: list of (int, ref Index, array of list of (string, ref Shared)), n: int)
 {
 	csscope = "";
+	# (none has any: not looked for, tree after tree, for each element)
+	for(al := scopes; al != nil; al = tl al)
+		if((hd al).t1.counters != nil)
+			break;
+	if(al == nil)
+		return;
 	r := -n;	# (or a shadow root itself)
 	if(n > 0 && n < len f.scope)
 		r = f.scope[n];
@@ -2579,7 +2594,7 @@ animdecls(mds: array of ref Md, st: ref St, idx: ref Index, d: ref Doc, n: int, 
 			pn := hd props;
 			v := animvalue(a, frames, pn, p, before, mds, st);
 			if(v != nil)
-				out = ref Md(399, 0, order++, ref Decl(pn, v, 0), 0) :: out;
+				out = ref Md(399, 0, order++, ref Decl(pn, v, 0, 1), 0) :: out;
 		}
 	}
 	return out;
@@ -2678,7 +2693,7 @@ transdecls(mds: array of ref Md, st: ref St, d: ref Doc, n: int): list of ref Md
 		}
 		(nil, p, before) := animsample(a, elapsed);
 		if((v := interprop(t.prop, t.src, t.dst, easing(t.tf, p, before))) != nil)
-			out = ref Md(399, 0, order++, ref Decl(pn, v, 0), 0) :: out;
+			out = ref Md(399, 0, order++, ref Decl(pn, v, 0, 1), 0) :: out;
 	}
 	return out;
 }
@@ -2730,6 +2745,7 @@ Glides: adt {
 	n:	int;
 	l:	array of list of ref Glide;	# those of each element, by it
 	got:	list of ref Glide;	# what an element was last given by one round it
+	dirty:	list of string;	# custom properties that a transition took to or from what an attribute says: element and name
 };
 glides: ref Glides;	# this document's
 seendocs: list of (ref Doc, array of list of (string, string), array of list of ref Seenst, ref Glides);
@@ -2798,7 +2814,7 @@ settimed(d: ref Doc, prev: ref Computed, asked: list of (int, ref St))
 		}
 	seenanims = array[251] of list of (string, string);
 	seenafter = array[251] of list of ref Seenst;
-	glides = ref Glides(0, array[251] of list of ref Glide, nil);
+	glides = ref Glides(0, array[251] of list of ref Glide, nil, nil);
 	seendocs = (d, seenanims, seenafter, glides) :: seendocs;
 }
 
@@ -3100,7 +3116,7 @@ motioned(mds: array of ref Md, st: ref St, parent: ref St, ctx: ref Ctx, idx: re
 			for(; props != nil; props = tl props) {
 				v := movedvalue(a, frames, hd props, p, before, comp, acc, st);
 				if(v != nil)
-					acc = ref Md(399, 0, order++, ref Decl(hd props, v, 0), 0) :: acc;
+					acc = ref Md(399, 0, order++, ref Decl(hd props, attrkept(key, hd props, v), 0, 1), 0) :: acc;
 			}
 		}
 	}
@@ -3139,7 +3155,7 @@ motioned(mds: array of ref Md, st: ref St, parent: ref St, ctx: ref Ctx, idx: re
 			from = textof(parent, pn);	# (what it inherited, there)
 		v := mixed(pn, from, nthof(f, 2), real nthof(f, 3));
 		if(v != nil)
-			all = ref Md(398, 0, order++, ref Decl(pn, v, 0), 0) :: all;
+			all = ref Md(398, 0, order++, ref Decl(pn, attrkept(key, pn, v), 0, 1), 0) :: all;
 	}
 	movacc = all;
 	r := recascade(all);
@@ -3436,12 +3452,12 @@ tftext(st: ref St): string
 # word for a length says what it is
 settled(pn: string, v: array of ref Tok, acc: list of ref Md): array of ref Tok
 {
-	t := textof(recascade(ref Md(399, 0, 16r3fffffff, ref Decl(pn, v, 0), 0) :: acc), pn);
+	t := textof(recascade(ref Md(399, 0, 16r3fffffff, ref Decl(pn, v, 0, 1), 0) :: acc), pn);
 	if(t == "")
 		return v;
 	r := css->tokenize(t);
 	if((b := ident(r)) != nil && ident(v) != b && iswide(v) == nil &&
-	   t == textof(recascade(ref Md(399, 0, 16r3fffffff, ref Decl(pn, css->tokenize("initial"), 0), 0) :: acc), pn))
+	   t == textof(recascade(ref Md(399, 0, 16r3fffffff, ref Decl(pn, css->tokenize("initial"), 0, 1), 0) :: acc), pn))
 		return v;	# (a property the engine does nothing with has its initial value whatever is said)
 	return r;
 }
@@ -3479,6 +3495,8 @@ asmixed(pn: string, x, y: array of ref Tok): int
 	"background-size" or "background-position" or "background-position-x" or "background-position-y" =>
 		if(len splitcommas(x) != len splitcommas(y))
 			return 1;	# (as many as both repeated give, at the ends too)
+		if(pn != "background-size")
+			return css->tostring(x) != css->tostring(y);	# (keywords and edges as the sums they are)
 	}
 	if(css->tostring(x) == css->tostring(y))
 		return 0;
@@ -3790,7 +3808,9 @@ movedvalue(a: ref Anim, frames: list of (real, array of ref Decl), pn: string, p
 		if(v == nil)
 			continue;
 		case iswide(v) {
-		"revert" or "revert-layer" =>
+		"revert" =>	# (past the author's, attributes' widths too)
+			v = underneath(pn, ref Md(399, 0, 16r3fffffff, ref Decl(pn, v, 0, 1), 0) :: acc, st);
+		"revert-layer" =>
 			v = underneath(pn, acc, st);
 		}
 		ac := comp;
@@ -3807,7 +3827,7 @@ movedvalue(a: ref Anim, frames: list of (real, array of ref Decl), pn: string, p
 				(su, sv) := (css->tostring(trim(under)), css->tostring(trim(v)));
 				v = combined(pn, css->tokenize(kwcalc(su, sv)), css->tokenize(kwcalc(sv, su)), ac);
 			} else
-				v = combined(pn, under, v, ac);
+				v = taintedby(combined(pn, under, v, ac), under, v);
 		}
 		j := n;
 		while(j > 0 && offs[j-1] > o) {
@@ -3905,6 +3925,22 @@ summed(pn: string, v: array of ref Tok, added: int): array of ref Tok
 	return v;
 }
 
+# whether pn, a custom property, has in st what came of an attribute
+attrmade(st: ref St, pn: string): int
+{
+	return prefix(pn, "--") && st.vars != nil && tainted(st.vars.get(pn));
+}
+
+# v, what element key's custom property pn moves through, marked as an
+# attribute's where either end was made of one: a transition's ends are
+# kept as text, which says nothing of it (Values 5 7.7.1)
+attrkept(key, pn: string, v: array of ref Tok): array of ref Tok
+{
+	if(prefix(pn, "--") && glides != nil && strmember(key + " " + pn, glides.dirty))
+		return tainting(v);
+	return v;
+}
+
 # what pn is without this animation: the ones below it, or the cascade
 underneath(pn: string, acc: list of ref Md, st: ref St): array of ref Tok
 {
@@ -3916,7 +3952,10 @@ underneath(pn: string, acc: list of ref Md, st: ref St): array of ref Tok
 		t = textof(st, "font-stretch");
 	if(t == "" && movmds != nil)
 		return underlying(movmds, pn, st);	# (one kept nowhere)
-	return css->tokenize(t);
+	u := css->tokenize(t);
+	if(attrmade(st, pn))
+		return tainting(u);	# (of an attribute still: no address is made of it)
+	return u;
 }
 
 # v added to or accumulated on u
@@ -4172,6 +4211,8 @@ changes(mds: array of ref Md, after, st: ref St, d: ref Doc, n: int, pse: string
 			continue;
 		dst := textof(after, pn);
 		shown := textof(was, pn);
+		if(prefix(pn, "--") && glides != nil && (attrmade(was, pn) || attrmade(after, pn)) && !strmember(key + " " + pn, glides.dirty))
+			glides.dirty = key + " " + pn :: glides.dirty;
 		from := shown;
 		for(l = trs; l != nil; l = tl l)
 			if(hd hd l == pn)
@@ -4888,13 +4929,7 @@ keyframesof(a: ref Anim, idx: ref Index): list of (real, array of ref Decl)
 	trees := animtrees;
 	if(trees == nil)
 		trees = idx :: nil;
-	for(l := trees; l != nil; l = tl l)	# a ::part() rule's is an outer one's
-		for(el := (hd l).parts; el != nil; el = tl el)
-			for(k := 0; k < len (hd el).decls; k++)
-				if((hd el).decls[k] == a.decl) {
-					trees = l;
-					break;
-				}
+	trees = partstree(a.decl, trees);	# a ::part() rule's is an outer one's
 	for(; trees != nil; trees = tl trees)
 		for(kl := (hd trees).keyframes; kl != nil; kl = tl kl)
 			if((hd kl).t0 == a.name) {
@@ -8392,6 +8427,8 @@ stylefeature(v: array of ref Tok): int
 		}
 	if(have == nil)
 		return 0;
+	if(fontphase && inphase(want))
+		unsettled = 1;	# asked again once the element's font is known (its em was that of the one styled before it: if-conditionals 75)
 	if(pr != nil && pr.syntax != "*") {
 		(ok, want) = regvalue(pr, want);
 		if(!ok)
@@ -8443,6 +8480,8 @@ stylerange(v: array of ref Tok): int
 				return 0;
 			if(tainted(x))
 				asktaint = 1;
+			if(fontphase && inphase(x))
+				unsettled = 1;
 		}
 		(t, r) := typedvalue(x);
 		if(t == 0)
@@ -8597,7 +8636,7 @@ absurls(d: array of ref Decl, base: string): array of ref Decl
 			nd[0:] = d;
 			for(; i < len d; i++)
 				if(hasurl(d[i].val))
-					nd[i] = ref Decl(d[i].name, fixurls(d[i].val, base), d[i].important);
+					nd[i] = ref Decl(d[i].name, fixurls(d[i].val, base), d[i].important, d[i].ok);
 			return nd;
 		}
 	return d;
@@ -10611,6 +10650,10 @@ isrtl(d: ref Doc, n: int): int
 		DIRltr =>	return 0;
 		DIRrtl =>	return 1;
 		DIRauto =>	return autortl(d, e) > 0;
+		* =>
+			# a telephone number runs its own way (HTML 3.2.6.4)
+			if(e == n && d.nodes[e].tag == Dom->Tinput && d.nodes[e].ns == Dom->HTML && lower(d.attr(e, "type")) == "tel")
+				return 0;
 		}
 	return 0;
 }
@@ -11897,7 +11940,7 @@ dppxof(t: ref Tok): (int, real)
 				return (1, 1.0);
 			if(l.px < 0.0)
 				return (1, -1.0);
-			return (1, 0.0);
+			return (1, l.px);	# (0 as signed)
 		}
 		if(t.kind == Kfunction && t.s != "calc")
 			return (0, 0.0);
@@ -12038,6 +12081,8 @@ supportsdecl(v: array of ref Tok): int
 		return css->validvars(val);	# a var() anywhere in it makes any value valid at parse time, unless it is malformed itself (Variables 1; variable-supports-09, -13)
 	if(isrevrule(val))
 		val = unsettok();
+	if(!declmod->valid(nm, val))
+		return 0;
 	if(idle(nm, val))
 		return 1;
 	s := St.new();
@@ -13179,8 +13224,10 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 	# an element of dir=auto takes its direction from its text: a change
 	# in it restyles it, with the :dir() of what it holds
 	# (dir-selector-change-004)
+	looked := array[d.n] of {* => byte 0};
 	for(tl0 := touched; tl0 != nil; tl0 = tl tl0)
-		for(a := hd tl0; a != 0 && a < d.n && d.nodes[a].kind != Dom->Document; a = d.nodes[a].parent)
+		for(a := hd tl0; a != 0 && a < d.n && d.nodes[a].kind != Dom->Document && looked[a] == byte 0; a = d.nodes[a].parent) {
+			looked[a] = byte 1;
 			if(d.nodes[a].kind == Dom->Element && (ds := dirstate(d, a)) != DIRnone) {
 				if(ds == DIRauto) {
 					if(a == root)
@@ -13193,22 +13240,27 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 				}
 				break;	# (a dir set here decides what is under it)
 			}
+		}
 	if(s.idx.hashas) {
 		# a :has() a change could turn is on one of its ancestors or
 		# their earlier siblings: those that can be one's element are
 		# restyled too, with what follows them
+		# (one looked at has had those before it and above it looked at)
+		asked := array[d.n] of {* => byte 0};
 		for(l := touched; l != nil || lasts != nil; l = tl l) {
 			if(l == nil)
 				(l, lasts) = (lasts, nil);
-			for(a := hd l; a != 0; a = d.nodes[a].parent) {
+			for(a := hd l; a != 0 && asked[a] == byte 0; a = d.nodes[a].parent) {
 				if(d.nodes[a].kind == Dom->Document)
 					break;
-				for(b := a; b != 0; b = d.nodes[b].prev)
+				for(b := a; b != 0 && asked[b] == byte 0; b = d.nodes[b].prev) {
+					asked[b] = byte 1;
 					if(d.nodes[b].kind == Dom->Element && hasanchor(m, s.idx, b)) {
 						if(b == root || d.nodes[b].parent == 0 || d.nodes[d.nodes[b].parent].kind == Dom->Document)
 							return whole(d, s, env, ":has() at the root");
 						changes = d.nodes[b].parent :: changes;
 					}
+				}
 			}
 		}
 	}
@@ -13227,7 +13279,7 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 		scratch := ref Computed(grow(prev.st, d.n), array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St,
 			array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, array[d.n] of ref St, array[d.n] of ref St, array[d.n] of array of ref St, nil, nil);
 		ctx := ref Ctx(16.0*dpr, prev.st[root].fontsize, 19.2*dpr, env, 0, nil, 400, 0, 1.0, 0, prev.st[root]);
-		seen: list of int;
+		seen := array[d.n] of {* => byte 0};
 		starts: list of int;
 		for(l := d.changed; l != nil; l = tl l)
 			starts = parentel(d, hd l) :: starts;
@@ -13235,13 +13287,8 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 			if(d.nodes[hd pl].kind == Dom->Element)
 				starts = hd pl :: starts;
 		for(l = starts; l != nil; l = tl l)
-			for(a := hd l; a != 0 && a != root; a = parentel(d, a)) {
-				done := 0;
-				for(sl := seen; sl != nil && !done; sl = tl sl)
-					done = hd sl == a;
-				if(done)
-					break;	# (and its ancestors with it)
-				seen = a :: seen;
+			for(a := hd l; a != 0 && a != root && seen[a] == byte 0; a = parentel(d, a)) {	# (its ancestors were with it)
+				seen[a] = byte 1;
 				if(a >= len prev.st || prev.st[a] == nil)
 					continue;
 				if(styleagain(d, s, f, scopes, m, a, scratch, ctx, prev))
@@ -13252,7 +13299,11 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 		return restyleflat(d, s, env, prev, m, changes, root);
 	# the changed subtrees, less those inside another
 	roots, outs: list of int;
-	for(l := changes; l != nil; l = tl l) {
+	ischanged := array[d.n] of {* => byte 0};	# 1, and 2 once among the roots
+	for(l := changes; l != nil; l = tl l)
+		if(d.nodes[hd l].kind == Dom->Element)
+			ischanged[hd l] = byte 1;
+	for(l = changes; l != nil; l = tl l) {
 		r := hd l;
 		if(r == root || d.nodes[r].kind == Dom->Document)
 			return whole(d, s, env, "the root changed");
@@ -13264,14 +13315,14 @@ restyle(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed): ref Comput
 			continue;
 		}
 		inside := 0;
-		for(o := changes; o != nil && !inside; o = tl o)
-			if(hd o != r && d.nodes[hd o].kind == Dom->Element && isancestor(d, hd o, r))
-				inside = 1;
-		for(o = roots; o != nil && !inside; o = tl o)
-			if(hd o == r)
-				inside = 1;
-		if(!inside)
+		if(ischanged[r] == byte 2)
+			continue;	# (it is there already)
+		for(o := d.nodes[r].parent; o != 0 && !inside; o = d.nodes[o].parent)
+			inside = ischanged[o] != byte 0;
+		if(!inside) {
 			roots = r :: roots;
+			ischanged[r] = byte 2;
+		}
 	}
 	d.changed = nil;
 	d.kids = nil;
@@ -13492,17 +13543,20 @@ restyleflat(d: ref Doc, s: ref Styles, env: ref Env, prev: ref Computed, m: ref 
 	}
 	# less those inside another
 	tops: list of int;
+	isroot := array[d.n] of {* => byte 0};	# 1, and 2 once among the tops
+	for(l = roots; l != nil; l = tl l)
+		isroot[hd l] = byte 1;
 	for(l = roots; l != nil; l = tl l) {
 		r := hd l;
+		if(isroot[r] == byte 2)
+			continue;
 		inside := 0;
-		for(o := roots; o != nil && !inside; o = tl o)
-			if(hd o != r && flatancestor(f, hd o, r))
-				inside = 1;
-		for(o = tops; o != nil && !inside; o = tl o)
-			if(hd o == r)
-				inside = 1;
-		if(!inside)
+		for(o := f.parent[r]; o != 0 && !inside; o = f.parent[o])
+			inside = isroot[o] != byte 0;
+		if(!inside) {
 			tops = r :: tops;
+			isroot[r] = byte 2;
+		}
 	}
 	d.changed = nil;
 	d.kids = nil;
@@ -14130,6 +14184,7 @@ hosttier(t: int): int
 hostrules(m: ref M, f: ref Dom->Flat, scopes: list of (int, ref Index, array of list of (string, ref Shared)), n: int): list of ref Entry
 {
 	usescope(f, scopes, n);
+	trydecls = nil;
 	root := 0;
 	for(rl := f.roots; rl != nil; rl = tl rl)
 		if((hd rl).t0 == n)
@@ -14152,11 +14207,64 @@ hostrules(m: ref M, f: ref Dom->Flat, scopes: list of (int, ref Index, array of 
 			ne = ref *ne;
 			if(ne.tier >= Tauthor)
 				ne.tier = hosttier(ne.tier);
+			tryfrom(ne, idx);
 			l = ne :: l;
 		}
 	}
 	(m.host, m.sroot) = (h, r);
 	return l;
+}
+
+# the position-try-fallbacks that :host and ::slotted() rules give the
+# element, each with the rules of the tree it is from: whose
+# @position-try it names
+trydecls: list of (ref Decl, ref Index);
+tryfrom(e: ref Entry, idx: ref Index)
+{
+	for(k := 0; k < len e.decls; k++)
+		if(prefix(e.decls[k].name, "position-try"))
+			trydecls = (e.decls[k], idx) :: trydecls;
+}
+
+# @position-try nm as st's position-try-fallbacks means it: of the tree
+# its declaration is in, or the nearest around that (CSS Scoping 1 §3.5)
+tryrule(nm: string, mds: list of ref Md, nmd: int, idx: ref Index): (int, array of ref Decl)
+{
+	trees := animtrees;
+	if(trees == nil)
+		trees = idx :: nil;
+	by: ref Decl;
+	if(trydecls != nil || tl trees != nil) {
+		smd := sortmd(mds, nmd);
+		for(k := len smd - 1; k >= 0 && by == nil; k--)
+			if(smd[k].decl.name == "position-try-fallbacks" || smd[k].decl.name == "position-try")
+				by = smd[k].decl;
+	}
+	if(by != nil) {
+		for(tl0 := trydecls; tl0 != nil; tl0 = tl tl0)
+			if((hd tl0).t0 == by) {
+				trees = (hd tl0).t1 :: trees;
+				break;
+			}
+		if(tl0 == nil)
+			trees = partstree(by, trees);
+	}
+	for(; trees != nil; trees = tl trees)
+		for(l := (hd trees).tryrules; l != nil; l = tl l)
+			if((hd l).t0 == nm)
+				return (1, (hd l).t1);
+	return (0, nil);
+}
+
+# trees from the one whose ::part() rule has by, all of them if none has
+partstree(by: ref Decl, trees: list of ref Index): list of ref Index
+{
+	for(l := trees; l != nil; l = tl l)
+		for(el := (hd l).parts; el != nil; el = tl el)
+			for(k := 0; k < len (hd el).decls; k++)
+				if((hd el).decls[k] == by)
+					return l;
+	return trees;
 }
 
 # the ::slotted rules of the shadow tree whose host n is a light child of,
@@ -14200,6 +14308,7 @@ slottedrules1(m: ref M, f: ref Dom->Flat, scopes: list of (int, ref Index, array
 			ne = ref *ne;
 			if(ne.tier >= Tauthor)
 				ne.tier = hosttier(ne.tier);
+			tryfrom(ne, idx);
 			l = ne :: l;
 		}
 	}
@@ -14626,6 +14735,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 	for(; starts != nil; starts = tl starts) {
 		e := hd starts;
 		for(k := 0; k < len e.decls; k++) {
+			if(!sane(e.decls[k]))
+				continue;
 			md := ref Md(tierof(e.tier, e.decls[k].important, unlayered), e.sel.spec, e.order<<10 | (k & 1023), e.decls[k], proxof(e));
 			if(e.sel.pseudo != nil)
 				pse = (Startpse + e.sel.pseudo, md) :: pse;
@@ -14641,6 +14752,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			continue;
 		}
 		for(k := 0; k < len e.decls; k++) {
+			if(!sane(e.decls[k]))
+				continue;
 			md := ref Md(tierof(e.tier, e.decls[k].important, unlayered), e.sel.spec, e.order<<10 | (k & 1023), e.decls[k], proxof(e));
 			if(e.sel.pseudo != nil)
 				pse = (e.sel.pseudo, md) :: pse;
@@ -14663,6 +14776,8 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			t := unlayered + 1;
 			if(decls[k].important)
 				t = 500 + (unlayered - Tauthor) + 1;	# above every author !important
+			if(!sane(decls[k]))
+				continue;
 			mds = ref Md(t, Tstyleattr, k, decls[k], 0) :: mds;
 			nmd++;
 		}
@@ -14720,7 +14835,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 			e := hd late;
 			if(cqmatch(m, n, e.cq, pseudoin(d, n, e.sel.pseudo)))
 				for(k := 0; k < len e.decls; k++)
-					pse = (e.sel.pseudo, ref Md(tierof(e.tier, e.decls[k].important, unlayered), e.sel.spec, e.order<<10 | (k & 1023), e.decls[k], proxof(e))) :: pse;
+					if(sane(e.decls[k])) pse = (e.sel.pseudo, ref Md(tierof(e.tier, e.decls[k].important, unlayered), e.sel.spec, e.order<<10 | (k & 1023), e.decls[k], proxof(e))) :: pse;
 		}
 	}
 	# the box it is in: past display: contents ancestors, whose boxes
@@ -14789,9 +14904,11 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 				continue;
 			if(ishighlight(nm))
 				for(vk := 0; vk < len e.decls; vk++)
-					vpse = (nm, ref Md(tierof(e.tier, e.decls[vk].important, unlayered), e.sel.spec, e.order<<10 | (vk & 1023), e.decls[vk], proxof(e))) :: vpse;
+					if(sane(e.decls[vk])) vpse = (nm, ref Md(tierof(e.tier, e.decls[vk].important, unlayered), e.sel.spec, e.order<<10 | (vk & 1023), e.decls[vk], proxof(e))) :: vpse;
 			if(e.sel.pseudo == nil)
 				for(k := 0; k < len e.decls; k++) {
+					if(!sane(e.decls[k]))
+						continue;
 					vmds = ref Md(tierof(e.tier, e.decls[k].important, unlayered), e.sel.spec, e.order<<10 | (k & 1023), e.decls[k], proxof(e)) :: vmds;
 					nv++;
 				}
@@ -15704,7 +15821,7 @@ unruled(a: array of ref Md): array of ref Md
 			nms = (m.decl.name, nil) :: nil;
 		for(; nms != nil; nms = tl nms) {
 			nm := (hd nms).t0;
-			r = ref Md(m.tier, m.spec, m.order, ref Decl(nm, unruledval(a, i, nm), m.decl.important), m.prox) :: r;
+			r = ref Md(m.tier, m.spec, m.order, ref Decl(nm, unruledval(a, i, nm), m.decl.important, 1), m.prox) :: r;
 		}
 	}
 	b := array[len r] of ref Md;
@@ -16466,7 +16583,7 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 				dv = trim(dv[len dv-1].kids);	# (its fallback)
 			if(len dv > 1 && dv[len dv-1].kind == Kident && ((rw := lower(dv[len dv-1].s)) == "revert-layer" || rw == "revert")) {
 				was := mds[i];
-				mds[i] = ref Md(was.tier, was.spec, was.order, ref Decl(nm, dv[len dv-1:], 0), was.prox);
+				mds[i] = ref Md(was.tier, was.spec, was.order, ref Decl(nm, dv[len dv-1:], 0, 1), was.prox);
 				fb := revertedvar(mds, i);
 				mds[i] = was;
 				if(iswide(fb) == nil)
@@ -17469,8 +17586,34 @@ hasvar(v: array of ref Tok): int
 	return 0;
 }
 
+# whether d says a value of its property: if not it is dropped (Syntax 3
+# 9), and what it is over stays
+sane(d: ref Decl): int
+{
+	if(d.ok == 0)
+		d.ok = 2 - declmod->valid(d.name, d.val);
+	return d.ok == 1;
+}
+
+# the browser's own sheet has values that are no page's (-internal-center)
+trust(rs: array of ref Css->Rule)
+{
+	for(i := 0; i < len rs; i++)
+		pick r := rs[i] {
+		Style =>
+			for(j := 0; j < len r.decls; j++)
+				r.decls[j].ok = 1;
+		Media =>
+			trust(r.rules);
+		Supports =>
+			trust(r.rules);
+		}
+}
+
 applydecl(st: ref St, d: ref Decl, parent: ref St, ctx: ref Ctx)
 {
+	if(!sane(d))
+		return;
 	curdecl = d;
 	aliasrtl = st.dirrtl;
 	aliaswm = st.wmode;
@@ -20035,14 +20178,11 @@ trystyles(st: ref St, mds: list of ref Md, nmd: int, idx: ref Index, parent, bp:
 		for(i := 0; i < len x; i++) {
 			w := x[i].s;
 			if(prefix(w, "--")) {
-				for(tl0 := idx.tryrules; tl0 != nil; tl0 = tl tl0)
-					if((hd tl0).t0 == w)
-						break;
-				if(tl0 == nil) {
+				(there, dl) := tryrule(w, mds, nmd, idx);
+				if(!there) {
 					missing = 1;
 					break;
 				}
-				dl := (hd tl0).t1;
 				for(k := 0; k < len dl; k++)
 					if(!dl[k].important) {
 						st.trysig += ";" + dl[k].name + ":" + css->tostring(dl[k].val);
@@ -20057,7 +20197,7 @@ trystyles(st: ref St, mds: list of ref Md, nmd: int, idx: ref Index, parent, bp:
 		if(missing)
 			continue;
 		if(area) {
-			ml = ref Md(398, 0, 0, ref Decl("position-area", x, 0), 0) :: ml;
+			ml = ref Md(398, 0, 0, ref Decl("position-area", x, 0, 1), 0) :: ml;
 			nm++;
 		}
 		t := cascade(sortmd(ml, nm), parent, ctx);
@@ -27691,6 +27831,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		a := alignment(nows(v));
 		if(a < 0 || a == ALanchor && nm != "align-self" && nm != "justify-self")
 			return 0;
+		if(a == ALauto && nm != "align-self" && nm != "justify-self")
+			return 0;
 		if((a == ALleft || a == ALright) && nm[0] == 'a')
 			return 0;	# (only what is along the lines has a left and a right)
 		bit := 0;
@@ -30109,7 +30251,9 @@ hints(d: ref Doc, n: int): list of ref Decl
 	if(nd.attrs == nil && (nd.tag != Dom->Tbody || d.bodym == nil) && nd.tag != Dom->Ttd && nd.tag != Dom->Tth && nd.tag != Dom->Timg && !rowish(nd.tag))	# (an img's may be its <source>'s)
 		return nil;
 	s := "";
-	rules := tablerules(d, n);
+	rules := "";
+	if(nd.tag == Dom->Ttd || nd.tag == Dom->Tth || rowish(nd.tag))
+		rules = tablerules(d, n);
 	case nd.tag {
 	Dom->Tbody =>
 		s += colorhint(d, n, "bgcolor", "background-color");
@@ -30299,8 +30443,10 @@ hints(d: ref Doc, n: int): list of ref Decl
 		return nil;
 	decls := css->parsedecls(s);
 	r: list of ref Decl;
-	for(k := len decls - 1; k >= 0; k--)
+	for(k := len decls - 1; k >= 0; k--) {
+		decls[k].ok = 1;	# (the browser's own words, as its sheet's are: -webkit-left and the like)
 		r = decls[k] :: r;
+	}
 	return r;
 }
 

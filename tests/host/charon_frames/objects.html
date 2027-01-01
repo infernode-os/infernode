@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>what an object and an embed show that is a document: a frame</title>
+<pre id=out></pre>
+<div id=box></div>
+<script>
+// OTHER is another site's address (site.py puts it here)
+const lines = [];
+const ok = (is, what, got) => lines.push((is ? 'PASS: ' : 'FAIL: ') + what + (is || got === undefined ? '' : ': got ' + got));
+const eq = (a, b, what) => ok(a === b, what, a === b ? '' : String(a) + ', want ' + String(b));
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const loaded = (f) => new Promise((done) => {
+	for (const e of ['load', 'error'])
+		f.addEventListener(e, () => done(e), {once: true});
+	setTimeout(() => done('late'), 8000);
+});
+async function put(tag, set, more) {
+	const f = document.createElement(tag);
+	for (const k in set)
+		f.setAttribute(k, set[k]);
+	f.innerHTML = more || '';
+	const l = loaded(f);
+	box.append(f);
+	f.came = await l;
+	return f;
+}
+const told = [];
+addEventListener('securitypolicyviolation', (e) => told.push(e.effectiveDirective + ' ' + e.blockedURI));
+
+(async () => {
+	if (location.pathname === '/objectscsp') {	// (object-src 'self')
+		await put('object', {data: OTHER + '/one', width: 100, height: 50});
+		await put('object', {data: '/hop?' + OTHER + '/one', width: 100, height: 50});
+		const f = await put('object', {data: '/one', width: 100, height: 50});
+		ok(f.contentDocument && /one/.test(f.contentDocument.body.textContent), 'the page\'s own is shown');
+		await wait(200);
+		eq(told.sort().join(), ['object-src ' + OTHER + '/one', 'object-src ' + location.origin + '/hop?' + OTHER + '/one'].sort().join(),
+			'another site\'s are not, and the address told of is the one asked for, not where it led');
+		return;
+	}
+	let f = await put('object', {data: '/one', width: 120, height: 60});
+	eq(f.came, 'load', 'an object that shows a page loads');
+	eq(f.contentDocument && f.contentDocument.title, 't', '... its document the page\'s to read');
+	ok(f.contentWindow && f.contentWindow.parent === window && f.contentWindow.location.pathname === '/one', '... in a window of its own');
+	eq(f.offsetWidth + 'x' + f.offsetHeight, '120x60', '... at the size it is given');
+	const l = loaded(f);
+	f.data = '/two';
+	await l;
+	ok(f.contentDocument && /two/.test(f.contentDocument.body.textContent), 'sent to another by its data');
+	f.remove();
+	eq(f.contentDocument, null, 'taken out, it shows none');
+
+	f = await put('object', {data: OTHER + '/one', width: 120, height: 60});
+	eq(f.contentDocument, null, 'another site\'s is not the page\'s to read');
+	ok(f.contentWindow !== null, '... though its window is there');
+
+	f = await put('object', {data: '/drawn.svg'});
+	eq(f.offsetWidth + 'x' + f.offsetHeight, '80x40', 'a drawing\'s is as large as the drawing');
+	const svg = f.contentDocument && f.contentDocument.documentElement;
+	eq(svg && svg.localName, 'svg', '... and its document the page\'s');
+	if (svg) {
+		svg.setAttribute('width', 100);
+		eq(f.offsetWidth, 100, '... made larger as its root is');
+	}
+
+	f = await put('embed', {src: '/one', type: 'text/html', width: 90, height: 30});
+	eq(f.offsetWidth + 'x' + f.offsetHeight, '90x30', 'an embed of a page');
+	eq(typeof f.getSVGDocument, 'function', '... has getSVGDocument');
+
+	f = await put('object', {data: '/missing', width: 50, height: 20}, '<b>instead</b>');
+	await wait(200);
+	eq(f.came, 'error', 'an object that is not there says so');
+	ok(f.firstChild.offsetWidth > 0, '... and shows what it has instead');
+	eq(f.contentDocument, null, '... and no document');
+
+	f = await put('object', {data: '/one', width: 50, height: 20}, '<object data="/ask?within"></object>');
+	await wait(200);
+	eq(f.firstChild.contentDocument, null, 'one in an object that shows something shows nothing');
+	eq(await (await fetch('/asked')).text(), ASKED, '... and is not asked for');
+})().catch((e) => ok(false, 'the tests ended', e + '\n' + e.stack)).finally(() => {
+	lines.push('END');
+	out.textContent = lines.join('\n');
+});
+</script>

@@ -30,6 +30,9 @@ Csp: module
 	# whether what (a directive: "img-src") may be had from url, asked
 	# for by element n (0: none known); sent: it was a redirection's
 	url:	fn(d: ref Dom->Doc, what: string, n: int, url: string, sent: int): int;
+	# the same, of where the redirections of what was asked for at url
+	# led: a page is told of no more than what it asked for
+	led:	fn(d: ref Dom->Doc, what: string, n: int, url, final: string): int;
 	# whether text, inline in element n (or its attribute), counts
 	inline:	fn(d: ref Dom->Doc, what: string, n: int, text: string): int;
 };

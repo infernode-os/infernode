@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html><head><title>loading</title>
+<style>
+#a { cursor: pointer; cursor: grabby; content: "x"; content: foo bar;
+	grid-template-columns: 10px 20px; grid-template-columns: 10px / 20px;
+	counter-reset: a 1; counter-reset: 1 2; color-scheme: dark; color-scheme: 1 / 2;
+	background-image: none; background-image: repeat(2, 10px);
+	position: absolute; left: 3px; left: contain; aspect-ratio: 1/2; aspect-ratio: 2 3;
+	text-indent: 4px; text-indent: 1px 2px; align-items: center; align-items: auto;
+	color: rgb(1, 2, 3); color: rgb(1, 2); margin: 1px; margin: 1px 2px 3px 4px 5px;
+	z-index: 3; z-index: 1.5; text-align: left; text-align: middle }
+#b { width: calc(1px * (2)); width: max(1px, 3px); --x: 7px; height: 2px; height: var(--x) }
+#c::before { content: "y"; content: none none }
+</style></head><body>
+<!-- a declaration whose value is none of its property's is dropped, and
+     what it came after stays; js_dom_test.sh -->
+<p>a paragraph, for there to be something painted</p>
+<div id="a"></div><div id="b"></div><div id="c" style="cursor: move; cursor: a b"></div>
+<script>
+const $ = (id) => document.getElementById(id), results = [];
+let fails = 0;
+function check(what, got, want) {
+	const ok = JSON.stringify(got) === JSON.stringify(want);
+	results.push(ok);
+	if (!ok) {
+		fails++;
+		console.log('FAIL ' + what + ': ' + JSON.stringify(got) + ', not ' + JSON.stringify(want));
+	}
+}
+function finish() {
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+}
+const a = getComputedStyle($('a')), b = getComputedStyle($('b'));
+for (const [p, want] of [['cursor', 'pointer'], ['content', '"x"'], ['grid-template-columns', '10px 20px'], ['counter-reset', 'a 1'],
+	['color-scheme', 'dark'], ['background-image', 'none'], ['left', '3px'], ['aspect-ratio', '1 / 2'], ['text-indent', '4px'],
+	['align-items', 'center'], ['color', 'rgb(1, 2, 3)'], ['margin-top', '1px'], ['z-index', '3'], ['text-align', 'left']])
+	check(p, a.getPropertyValue(p), want);
+check('what is one counts', [b.width, b.height], ['3px', '7px']);
+check('in a style attribute', getComputedStyle($('c')).cursor, 'move');
+check('of a generated box', getComputedStyle($('c'), '::before').content, '"y"');
+finish();
+</script></body></html>

@@ -652,7 +652,7 @@ sharedecl(d: ref Decl): ref Decl
 	for(l := sh.decls[h]; l != nil; l = tl l)
 		if((hd l).t0 == k)
 			return (hd l).t1;
-	d = ref Decl(d.name, val, d.important);
+	d = ref Decl(d.name, val, d.important, d.ok);
 	sh.decls[h] = (k, d) :: sh.decls[h];
 	return d;
 }
@@ -1077,7 +1077,7 @@ declaration(v: array of ref Tok): ref Decl
 			if(isblock(val[k], "{") && !(len val == 1 && hasvarfn(val)))
 				return nil;	# a nested rule, as in a:hover {...}; a {} block that is the whole value is one, and with var() in it is invalid only at computed-value time (Syntax 3 §5.4.6; variable-reference-18)
 	}
-	if(!validvars(val) || !declvalue(val, 1))
+	if(!validvars(val) || !declvalue(val))
 		return nil;
 	imp := 0;
 	n := len val;
@@ -1098,7 +1098,7 @@ declaration(v: array of ref Tok): ref Decl
 		for(k := 0; k < len val; k++)
 			if(val[k].kind == Kdelim && val[k].s == "!")
 				return nil;
-	return sharedecl(ref Decl(nm, own(val), imp));
+	return sharedecl(ref Decl(nm, own(val), imp, 0));
 }
 
 # Is the blank-separated form of v an An+B (Syntax 3 §6.1)? Blanks
@@ -1150,19 +1150,18 @@ anbspaced(v: array of ref Tok): int
 }
 
 # Syntax 3's <declaration-value>: no bad string or bad url anywhere, no
-# ')', ']' or '}' left unmatched at the top (variable-declaration-59,
-# variable-reference-32)
-declvalue(v: array of ref Tok, top: int): int
+# ')', ']' or '}' left unmatched, in another's pair either
+# (variable-declaration-59, variable-reference-32, test_variable_legal_values)
+declvalue(v: array of ref Tok): int
 {
 	for(i := 0; i < len v; i++) {
 		case v[i].kind {
 		Kbadstring or Kbadurl =>
 			return 0;
 		Krparen or Krbracket or Krbrace =>
-			if(top)
-				return 0;
+			return 0;
 		}
-		if(v[i].kids != nil && !declvalue(v[i].kids, 0))
+		if(v[i].kids != nil && !declvalue(v[i].kids))
 			return 0;
 	}
 	return 1;

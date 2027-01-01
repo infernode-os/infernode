@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html><head><title>loading</title>
+<style>
+body { margin: 0; width: 600px; font: 16px/20px monospace }
+fieldset { margin: 0; padding: 5px; border: 2px solid; min-width: 0; width: 300px }
+legend { padding: 0; width: 40px; height: 20px }
+.b { width: 50px; height: 30px }
+.g { height: 32px; width: 24px; display: inline-grid; vertical-align: top }
+.g > div { height: 100%; aspect-ratio: 1/2 }
+#sub { display: grid; grid-template: 40px 40px / 50px 100px; gap: 10px; width: 300px; height: 150px; align-content: space-between }
+#sub > div { display: grid; grid: subgrid / subgrid; grid-area: 1 / 1 / 3 / 3 }
+</style></head><body>
+<!-- where boxes are, each answer Chromium's; js_dom_test.sh -->
+<p>a paragraph, for there to be something painted</p>
+<fieldset id="flex" style="display: flex; gap: 10px"><div class="b"></div><legend></legend><div class="b"></div></fieldset>
+<fieldset id="grid" style="display: grid; grid-template-columns: 1fr 2fr; height: 100px; align-items: end"><legend></legend><div style="height: 10px"></div><div style="height: 50%"></div></fieldset>
+<fieldset id="col" style="display: flex; flex-direction: column; justify-content: space-between; height: 100px"><legend></legend><div class="b"></div><div class="b"></div></fieldset>
+<fieldset id="table" style="display: table"><legend></legend><div class="b"></div></fieldset>
+<fieldset id="split"><span class="b"></span>X<legend></legend>Y</fieldset>
+<fieldset id="up" style="writing-mode: vertical-lr; width: 0; height: 0; min-width: revert; min-inline-size: min-content"><div style="width: 100px; height: 100px"></div></fieldset>
+<div class="g"><div id="r1" style="display: table"></div></div><div class="g"><div id="r2" style="display: flex; justify-self: stretch"></div></div>
+<div id="sub"><div><div id="s1" style="grid-area: 1 / 1"></div><div id="s2" style="grid-area: 2 / 2"></div></div></div>
+<div id="least" style="display: inline-grid; grid-template-columns: auto"><div style="min-width: 80px; max-width: 30px; height: 5px"></div></div>
+<select id="list" multiple size="3" style="display: flex; width: 100px; height: 60px; padding: 0; border: 0"><option>a<option>b</select>
+<math style="font-size: 20px"><mmultiscripts><mspace id="base" width="30px" height="15px"></mspace><mprescripts id="mark"></mprescripts><mspace width="20px" height="5px"></mspace><mspace width="20px" height="5px"></mspace></mmultiscripts></math>
+<svg width="100" height="50"><path id="path" d="M 10,10 L 50,50 L 23.,100"></path></svg>
+<table><tr><td id="left" align="left" valign="top">x</table>
+<div id="deep"></div>
+<div id="trees"></div>
+<video id="wide" width="400"></video><span dir="rtl"><input type="tel" id="tel"><input id="text"></span>
+<a name="named" id="a1" style="position: absolute; top: 2000px"></a><div id="named" style="position: absolute; top: 2500px"></div><div id="�" style="position: absolute; top: 3000px"></div><div style="position: absolute; top: 6000px; height: 1px; width: 1px"></div>
+<script>
+const $ = (id) => document.getElementById(id), results = [];
+let fails = 0;
+function check(what, got, want) {
+	const ok = JSON.stringify(got) === JSON.stringify(want);
+	results.push(ok);
+	if (!ok) {
+		fails++;
+		console.log('FAIL ' + what + ': ' + JSON.stringify(got) + ', not ' + JSON.stringify(want));
+	}
+}
+const box = (e, o) => { const r = e.getBoundingClientRect(), q = o.getBoundingClientRect(); return [r.x - q.x, r.y - q.y, r.width, r.height].map(Math.round); };
+const kids = (id) => [...$(id).children].map((e) => box(e, $(id)));
+addEventListener('load', () => {
+	check('a flex fieldset', [box($('flex'), $('flex')), ...kids('flex')], [[0, 0, 314, 62], [7, 25, 50, 30], [7, 0, 40, 20], [67, 25, 50, 30]]);
+	check('a grid one of a height', kids('grid'), [[7, 0, 40, 20], [7, 97, 100, 10], [107, 66, 200, 41]]);
+	check('its tracks', getComputedStyle($('grid')).gridTemplateColumns, '1fr 2fr');
+	check('a column', kids('col'), [[7, 0, 40, 20], [7, 25, 50, 30], [7, 77, 50, 30]]);
+	check('a table', [getComputedStyle($('table')).display, ...kids('table'), box($('table'), $('table'))], ['table', [7, 0, 40, 20], [7, 25, 50, 30], [0, 0, 314, 62]]);
+	check('text either side of the legend', box($('split'), $('split'))[3], 52);
+	check('a vertical one', box($('up'), $('up')), [0, 0, 14, 114]);
+	check('a height of no percentage, and a ratio', ['r1', 'r2'].map((i) => box($(i), $(i).parentNode)), [[0, 0, 24, 48], [0, 0, 24, 48]]);
+	check('a subgrid in tracks set apart', ['s1', 's2'].map((i) => box($(i), $('sub'))), [[0, 0, 50, 40], [60, 110, 100, 40]]);
+	check('a min-width over a max-width', box($('least'), $('least')), [0, 0, 80, 5]);
+	check('a list box', [box($('list'), $('list')), $('list').options[1].getBoundingClientRect().top > $('list').options[0].getBoundingClientRect().top], [[0, 0, 100, 60], true]);
+	check('the mark between scripts', box($('mark'), $('base'))[0], 0);
+	check('a path with an error', $('path').getPointAtLength(1e6).x, 50);
+	check('a presentational hint', getComputedStyle($('left')).textAlign.replace('-webkit-', ''), 'left');
+	// three thousand in one another, in good time
+	const t = performance.now();
+	$('deep').innerHTML = Array.from({length: 3000}, (x, k) => `<b id=k${k}>`).join('') + 'z';
+	check('deep', [$('deep').offsetHeight, performance.now() - t < 20000], [20, true]);
+	// a thousand shadow trees in one another
+	let d = document.createElement('div'), c = d;
+	for (let k = 0; k < 900; k++) {
+		const h = document.createElement('div');
+		c.append(h);
+		c = h.attachShadow({mode: 'open'});
+	}
+	const t1 = performance.now();
+	$('trees').append(d);
+	c.append('z');
+	check('trees', [$('trees').offsetHeight, performance.now() - t1 < 15000], [20, true]);
+	check('a video with nothing to show', $('wide').offsetHeight, 150);
+	check('a telephone number runs its own way', ['tel', 'text'].map((i) => $(i).matches(':dir(rtl)')), [false, true]);
+	check('a URL with modifiers', CSS.supports('background-image', 'url("a.png" cross-origin(anonymous))'), true);
+	// a fragment: there as the script goes on
+	const at = (h) => { location.hash = h; return [Math.round(scrollY), document.querySelector(':target') && document.querySelector(':target').id]; };
+	check('a fragment', [at('named'), at('a1'), at('nowhere'), at('%EF%BF'), at('top')], [[2500, 'named'], [2000, 'a1'], [2000, null], [3000, '\ufffd'], [0, null]]);
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+});
+</script></body></html>

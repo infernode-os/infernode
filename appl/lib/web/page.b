@@ -230,6 +230,7 @@ init(d: ref Display): string
 	style->setvch(fontvch);
 	if((err = layout->init(d)) != nil)
 		return err;
+	smilready();	# now: a page's script, whose name space has no /dis, cannot load it
 	layout->setmetrics(fontmetrics, fontnormal, fontic);
 	if(imageremap != nil)
 		imageremap->init(d);
@@ -495,6 +496,10 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	d.scripted = scripting && (fp == nil || want != nil && want.over != nil && (setting("framescripts") == "on" || setting("framescripts") == "same" && (url == hd want.over || mayread(hd want.over, url))));
 	if(fp != nil)
 		framegives(p, fp, fe);
+	if(want != nil && want.over != nil && (fp.doc.nodes[fe].tag == Dom->Tobject || fp.doc.nodes[fe].tag == Dom->Tembed))
+		for(k := d.nodes[1].first; k != 0; k = d.nodes[k].next)
+			if(d.nodes[k].ns == Dom->SVG && d.nodes[k].name == "svg")
+				d.setattr(k, "\u0000fills", "");	# as large as the <object>, which was sized by it (layout.b's replaced)
 	if(d.lang == nil && lang != nil) {
 		for(k := 0; k < len lang; k++)
 			if(lang[k] == ',') {
@@ -621,7 +626,7 @@ came(p: ref Pg, what: string, got: list of ref Got): list of ref Got
 		return got;
 	r: list of ref Got;
 	for(; got != nil; got = tl got)
-		if((hd got).final == nil || (hd got).final == (hd got).url || csp->url(p.doc, picturesrc(p.doc, what, (hd got).url), 0, (hd got).final, 1))
+		if((hd got).final == nil || (hd got).final == (hd got).url || csp->led(p.doc, picturesrc(p.doc, what, (hd got).url), 0, (hd got).url, (hd got).final))
 			r = hd got :: r;
 	return r;
 }
@@ -1977,7 +1982,7 @@ loadframes1(p: ref Pg, asrealm: int): int
 	resize := 0;
 	for(l := frameboxes(p, p.root, nil); l != nil; l = tl l) {
 		b := hd l;
-		if(p.live && p.doc.nodes[b.node].tag != Dom->Tobject) {
+		if(p.live && (p.doc.nodes[b.node].tag != Dom->Tobject || p.doc.hasattr(b.node, "\u0000framed"))) {
 			for(ll := p.stills; ll != nil && hd ll != b.node; ll = tl ll)
 				;
 			if(ll == nil)
@@ -2228,7 +2233,7 @@ framescroll(sub: ref Pg, url: string, h: int): int
 		return 0;
 	y := 0;
 	{
-		y = sub.target(f[1:]);
+		y = max(0, sub.target(f[1:]));
 	} exception {
 	"*" =>
 		;
@@ -2357,7 +2362,7 @@ isframe(p: ref Pg, b: ref Box): int
 		return 0;
 	if(nd.tag == Dom->Tiframe || nd.tag == Dom->Tframe)
 		return b.url != nil;
-	if(nd.tag == Dom->Tobject)
+	if(nd.tag == Dom->Tobject || nd.tag == Dom->Tembed)
 		for(l := p.objects; l != nil; l = tl l) {
 			(n, kind, u) := hd l;
 			if(n == b.node && kind != Layout->Oimage) {
@@ -2676,26 +2681,35 @@ Pg.target(p: self ref Pg, frag: string): int
 	d := p.doc;
 	n := 0;
 	for(frag = raw; n == 0; frag = dec) {
+		named := 0;	# (an id before any name)
 		for(i := 1; i < d.n && n == 0; i++) {
 			nd := d.nodes[i];
 			if(nd.kind != Dom->Element || !attached(d, i))
 				continue;
-			if(d.attr(i, "id") == frag || nd.tag == Dom->Ta && d.attr(i, "name") == frag)
+			if(d.attr(i, "id") == frag)
 				n = i;
+			else if(named == 0 && nd.tag == Dom->Ta && d.attr(i, "name") == frag)
+				named = i;
 		}
+		if(n == 0)
+			n = named;
 		if(frag == dec)
 			break;
 	}
-	if(n == 0)
-		return 0;
 	if(p.env.target != n) {
 		# both restyled: a change of target alone restyled nothing
 		# once the page had been laid out
 		if(p.env.target > 0 && p.env.target < d.n)
 			dom->statechanged(d, p.env.target);
 		p.env.target = n;
-		dom->statechanged(d, n);
+		if(n != 0)
+			dom->statechanged(d, n);
 		p.update();
+	}
+	if(n == 0) {
+		if(lower(dec) == "top")
+			return 0;
+		return -1;	# (nowhere: the view stays where it is)
 	}
 	for(l := p.boxes(n); l != nil; l = tl l) {
 		# (less its scroll-margin and the root's scroll-padding: the
@@ -4892,16 +4906,22 @@ findobjects(p: ref Pg)
 		an := "data";
 		if(nd.tag == Dom->Tembed)
 			an = "src";	# <embed src> shows an image as <object data> does (aspect-ratio/replaced-element-018)
-		if((data := d.attr(n, an)) == nil)
+		if((data := d.attr(n, an)) == nil) {
+			if(d.policies != nil && d.attr(n, "type") != nil)
+				csp->url(d, "object-src", n, "", 0);	# (a plugin of none: it is told of)
 			continue;
-		urls = (n, d.encquery(style->resolveurl(d.url, data))) :: urls;
+		}
+		u := d.encquery(style->resolveurl(d.url, data));
+		if(d.policies != nil && !csp->url(d, "object-src", n, u, 0))
+			continue;
+		urls = (n, u) :: urls;
 	}
 	if(urls == nil)
 		return;
 	ul: list of string;
 	for(l := urls; l != nil; l = tl l)
 		ul = (hd l).t1 :: ul;
-	got := came(p, "object-src", fetchall(p.url, let(p, "object-src", ul), nil));
+	got := came(p, "object-src", fetchall(p.url, ul, nil));
 	r: list of (int, int, string);
 	for(l = urls; l != nil; l = tl l) {
 		(n, u) := hd l;
@@ -4917,7 +4937,45 @@ findobjects(p: ref Pg)
 		else if(prefix(ct, "text/html") || prefix(ct, "application/xhtml") || prefix(ct, "text/plain"))
 			r = (n, Layout->Odoc, u) :: r;
 	}
-	p.objects = r;
+	# (one before those it holds: urls has the last first)
+	p.objects = nil;
+	for(; r != nil; r = tl r) {
+		(n, nil, nil) := hd r;
+		if(inother(p, n) != 1)
+			p.objects = hd r :: p.objects;
+	}
+}
+
+# whether n is of a box, as far as display says
+shownat(p: ref Pg, n: int): int
+{
+	c := p.computed;
+	for(; c != nil && n > 1 && n < len c.st; n = p.doc.nodes[n].parent)
+		if(c.st[n] != nil && c.st[n].display == Style->Dnone)
+			return 0;
+	return 1;
+}
+
+# whether an object or embed is in an <object> or a media element that
+# shows something of its own, and so shows nothing (HTML 4.8.6, 4.8.7);
+# 2, in an <object> not yet known for what it is
+inother(p: ref Pg, n: int): int
+{
+	d := p.doc;
+	for(a := d.nodes[n].parent; a > 1; a = d.nodes[a].parent) {
+		if(d.nodes[a].ns != Dom->HTML)
+			continue;
+		case d.nodes[a].tag {
+		Dom->Tvideo or Dom->Taudio =>
+			return 1;
+		Dom->Tobject =>
+			if(isobject(p, a) != 0)
+				return 1;
+			if(p.live && (u := objecturl(d, a)) != nil && ((pic := picof(p, u)) == nil || objkind(pic) != 0))
+				return 2;
+		}
+	}
+	return 0;
 }
 
 # what the object or embed n asks for: its data's address, or nil
@@ -4960,8 +5018,14 @@ newobjects(p: ref Pg): list of (int, string)
 	for(n := 2; c != nil && n < d.n && n < len c.st; n++) {
 		if((tag := d.nodes[n].tag) != Dom->Tobject && tag != Dom->Tembed || c.st[n] == nil || c.st[n].display == Style->Dnone)
 			continue;	# (one not shown loads nothing, HTML 4.8.7)
-		if((u := objecturl(d, n)) == nil || isobject(p, n) != 0)
+		if((u := objecturl(d, n)) == nil || isobject(p, n) != 0 || inother(p, n))
 			continue;
+		if(p.live && lower(unfrag(u)) == "about:blank") {	# (a document, had at once)
+			p.objects = (n, Layout->Odoc, u) :: p.objects;
+			d.gen++;
+			dom->restyle(d, n);
+			continue;
+		}
 		r = (n, u) :: r;
 	}
 	return r;
@@ -4976,6 +5040,17 @@ isobject(p: ref Pg, n: int): int
 	return 0;
 }
 
+# what an object shows of what has come for it, 0 for nothing
+objkind(pic: ref Pic): int
+{
+	ct := lower(pic.ctype);
+	if(pic.img != nil || pic.svg != nil)
+		return Layout->Oimage;
+	if(prefix(ct, "text/html") || prefix(ct, "application/xhtml") || prefix(ct, "text/plain"))
+		return Layout->Odoc;
+	return 0;
+}
+
 # those of them whose data has come, as what it is; whether there are any.  Under plk
 objectsgot(p: ref Pg): int
 {
@@ -4984,13 +5059,9 @@ objectsgot(p: ref Pg): int
 		(n, u) := hd l;
 		if((pic := picof(p, u)) == nil)
 			continue;
-		ct := lower(pic.ctype);
-		if(pic.img != nil || pic.svg != nil)
-			p.objects = (n, Layout->Oimage, u) :: p.objects;
-		else if(prefix(ct, "text/html") || prefix(ct, "application/xhtml") || prefix(ct, "text/plain"))
-			p.objects = (n, Layout->Odoc, u) :: p.objects;
-		else
+		if((kind := objkind(pic)) == 0)
 			continue;	# its contents, as it is
+		p.objects = (n, kind, u) :: p.objects;
 		some = 1;
 		p.doc.gen++;
 		dom->restyle(p.doc, n);
@@ -4998,12 +5069,53 @@ objectsgot(p: ref Pg): int
 	return some;
 }
 
+# The objects of a page whose frames are pages of their own that show a
+# document, an SVG's among them, are such frames: each is marked with its
+# address, for Browser and the page's scripts to know it by.
+objectframes(p: ref Pg)
+{
+	if(!p.live || (c := p.computed) == nil)
+		return;
+	objs: list of (int, int, string);
+	some := 0;
+	for(l := p.objects; l != nil; l = tl l) {
+		(n, kind, u) := hd l;
+		if(n >= len c.st) {
+			objs = hd l :: objs;
+			continue;
+		}
+		if(kind == Layout->Oimage && (pic := picof(p, u)) != nil && pic.svg != nil) {
+			kind = Layout->Osvg;
+			some = 1;
+		}
+		objs = (n, kind, u) :: objs;
+		if(!shownat(p, n))
+			continue;	# (one not shown loads nothing)
+		if((kind == Layout->Osvg || kind == Layout->Odoc) && p.doc.attr(n, "\u0000framed") != u && objecturl(p.doc, n) == u) {
+			gen := p.doc.gen;
+			p.doc.setattr(n, "\u0000framed", u);
+			p.doc.gen = gen;	# (it is nothing of how the page looks)
+		}
+	}
+	if(some)
+		p.objects = objs;
+}
+
 Pg.objstate(p: self ref Pg, n: int): int
 {
 	if((u := objecturl(p.doc, n)) == nil)
 		return 2;
+	if(!shownat(p, n))
+		return 4;
+	if((in := inother(p, n)) != 0)
+		return 4 * (in & 1);	# (none of it is asked for; not known)
+	objectframes(p);
 	case isobject(p, n) {
-	Layout->Odoc =>	return 3;
+	Layout->Odoc or Layout->Osvg =>	return 3;
+	Layout->Oimage =>
+		if(p.live && picof(p, u) == nil)
+			return 0;	# (an SVG is a document: not known yet)
+		return 1;
 	0 =>	;
 	* =>	return 1;
 	}
@@ -5013,6 +5125,7 @@ Pg.objstate(p: self ref Pg, n: int): int
 	plockp(p);
 	{
 		objectsgot(p);	# (its data had come already, for another)
+		objectframes(p);
 	} exception e {
 	"*" =>
 		pdone(p);
@@ -5020,7 +5133,7 @@ Pg.objstate(p: self ref Pg, n: int): int
 	}
 	pdone(p);
 	case isobject(p, n) {
-	Layout->Odoc =>	r = 3;
+	Layout->Odoc or Layout->Osvg =>	r = 3;
 	0 =>
 		if(pic.err != nil)
 			r = 2;
@@ -5085,6 +5198,8 @@ applypics(p: ref Pg, root: ref Box)
 		if(b.dens > 0.0)
 			k = b.dens;
 		if(isframe(p, b)) {
+			if(pic.svg != nil && p.doc.hasattr(b.node, "\u0000framed"))
+				svgdims(b, svgsays(p, b, pic));
 			b.text = nil;	# (it is as large as it was made: what its document measures is not the frame's)
 			continue;
 		}
@@ -5097,9 +5212,18 @@ applypics(p: ref Pg, root: ref Box)
 		}
 		b.text = nil;
 		if(pic.svg != nil) {
-			svgdims(b, pic.svg);
+			svgdims(b, svgsays(p, b, pic));
 		}
 	}
+}
+
+# the SVG a box is sized by: an object's as its root now is, where a
+# script has changed it (dom.js's svgrootsays)
+svgsays(p: ref Pg, b: ref Box, pic: ref Pic): array of byte
+{
+	if((s := p.doc.attr(b.node, "\u0000svg")) != nil)
+		return array of byte s;
+	return pic.svg;
 }
 
 # Each picture's pixels at the size it is shown, not the size it was
@@ -9334,7 +9458,7 @@ fetchimage(p: ref Pg, url: string): (array of byte, string, string, string)
 	if(!csp->url(d, what, 0, url, 0))
 		return (nil, nil, REFUSED, url);
 	(data, ctype, err, final) := fetchimage1(url);
-	if(final != nil && final != url && !csp->url(d, what, 0, final, 1))
+	if(final != nil && final != url && !csp->led(d, what, 0, url, final))
 		return (nil, nil, REFUSED, url);
 	return (data, ctype, err, final);
 }
@@ -10060,7 +10184,13 @@ pctdecode(s: string): string
 			n += len u;
 		}
 	}
-	return string b[0:n];
+	r := string b[0:n];
+	# a character cut short at the end is one that is none: Limbo leaves it out
+	for(i = n - 1; i >= 0 && n - i < 4 && (int b[i] & 16rC0) == 16r80; i--)
+		;
+	if(i >= 0 && (int b[i] >= 16rC0 && n - i < 2 || int b[i] >= 16rE0 && n - i < 3 || int b[i] >= 16rF0 && n - i < 4))
+		r += "\uFFFD";
+	return r;
 }
 
 hexv(c: int): int

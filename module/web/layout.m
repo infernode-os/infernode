@@ -31,6 +31,7 @@ Layout: module
 	# (0, Obroken, url) is a picture that cannot be shown: an <img> of
 	# it is its alt text, inline.
 	Oimage, Odoc, Osized, Obroken, Osvg: con 1+iota;
+	objectplace:	fn(b: ref Box): (int, int, int, int);	# where in its content box what b shows is, and its size (object-fit)
 	setobjects:	fn(objs: list of (int, int, string));
 	setenv:	fn(env: ref Style->Env);	# the viewport <picture>'s sources' media queries are matched against
 	# background and list-style images: what a style asks for, and the

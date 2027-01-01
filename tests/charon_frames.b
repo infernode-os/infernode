@@ -170,6 +170,7 @@ init(nil: ref Draw->Context, args: list of string)
 	scripts(base);
 	heard(base);
 	reach(base, other);
+	objects(base, other);
 	own(base, other);
 	run(base, other);
 	guard(base, other);
@@ -437,6 +438,13 @@ scripts1(base, setting, said, what: string)
 reach(base, other: string)
 {
 	reported(base + "/reach?" + other, 1);
+}
+
+# an object or an embed that shows a document is a frame: objects.html
+objects(base, other: string)
+{
+	reported(base + "/objects?" + other, 0);
+	reported(base + "/objectscsp?" + other, 0);
 }
 
 # and what a frame's document has of its own, the page's scripts asking

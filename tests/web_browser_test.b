@@ -1892,6 +1892,28 @@ testUiKeys(t: ref T)
 	scripts(t, "off");
 }
 
+# Tab goes on from the part of the page a link went to, and from where
+# what had the focus was, if that has gone, out of a slot too
+testTabFrom(t: ref T)
+{
+	scripts(t, "on");
+	t.assertseq(nav(t, "open " + DIR + "tabfrom.html"), "done " + DIR + "tabfrom.html", "load");
+	sys->sleep(300);
+	(ok, r) := sess.boxof(int uinode("link"));
+	t.assert(ok, "the link is laid out");
+	sess.clickat(r.min.x + 3, r.min.y + 5);
+	sys->sleep(300);
+	sess.key('\t', 0);
+	t.assertseq(chomp(rd("title")), "b2", "from what the link leads to");
+	sess.key('\t', 0);
+	for(i := 0; i < 40 && chomp(rd("title")) != "gone"; i++)
+		sys->sleep(50);
+	t.assertseq(chomp(rd("title")), "gone", "the next, which goes");
+	sess.key('\t', 0);
+	t.assertseq(chomp(rd("title")), "b3", "from where it was");
+	scripts(t, "off");
+}
+
 # Tab goes into a frame, through it and out, and keys to what has the
 # focus in it
 testFrameKeys(t: ref T)
@@ -2246,6 +2268,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("RelayoutWords", testRelayoutWords);
 	run("FilesMisused", testFilesMisused);
 	run("UiKeys", testUiKeys);
+	run("TabFrom", testTabFrom);
 	run("FrameKeys", testFrameKeys);
 
 	if(testing->summary(passed, failed, skipped) > 0)

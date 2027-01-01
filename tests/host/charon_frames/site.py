@@ -68,6 +68,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if path == '/reach':
             here = os.path.dirname(os.path.abspath(__file__))
             return self.reply(open(here + '/reach.html').read().replace('// OTHER is', 'const OTHER = %r;\n// OTHER is' % q))
+        if path in ('/objects', '/objectscsp'):
+            here = os.path.dirname(os.path.abspath(__file__))
+            return self.reply(open(here + '/objects.html').read().replace('// OTHER is', 'const OTHER = %r, ASKED = %r;\n// OTHER is' % (q, str(len(ASKED)))),
+                              *([('Content-Security-Policy', "object-src 'self'")] if path == '/objectscsp' else []))
+        if path == '/drawn.svg':
+            return self.reply('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#0f0"/></svg>', type='image/svg+xml')
         if path == '/own':
             here = os.path.dirname(os.path.abspath(__file__))
             return self.reply(open(here + '/own.html').read().replace('// OTHER is', 'const OTHER = %r;\n// OTHER is' % q))

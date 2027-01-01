@@ -59,9 +59,20 @@ overs(s: ref Session): list of string
 	return l;
 }
 
-isframeel(nd: ref Dom->Node): int
+# an <iframe>, a <frame>, or an <object> or <embed> whose data is a
+# document (page's objectframes says which)
+isframeel(d: ref Doc, n: int): int
 {
-	return nd.kind == Dom->Element && nd.ns == Dom->HTML && (nd.tag == Dom->Tiframe || nd.tag == Dom->Tframe);
+	nd := d.nodes[n];
+	if(nd.kind != Dom->Element || nd.ns != Dom->HTML)
+		return 0;
+	case nd.tag {
+	Dom->Tiframe or Dom->Tframe =>
+		return 1;
+	Dom->Tobject or Dom->Tembed =>
+		return d.hasattr(n, "\u0000framed");
+	}
+	return 0;
 }
 
 # the frames' boxes
@@ -69,7 +80,7 @@ fboxes(d: ref Doc, b: ref Box, acc: list of ref Box): list of ref Box
 {
 	if(b == nil)
 		return acc;
-	if(b.kind == Layout->Kreplaced && b.node > 0 && b.node < d.n && b.pse == 0 && isframeel(d.nodes[b.node]))
+	if(b.kind == Layout->Kreplaced && b.node > 0 && b.node < d.n && b.pse == 0 && isframeel(d, b.node))
 		acc = b :: acc;
 	for(l := layout->inner(b); l != nil; l = tl l)
 		acc = fboxes(d, hd l, acc);
@@ -79,7 +90,7 @@ fboxes(d: ref Doc, b: ref Box, acc: list of ref Box): list of ref Box
 hasframes(d: ref Doc): int
 {
 	for(i := 1; i < d.n; i++)
-		if((d.nodes[i].tag == Dom->Tiframe || d.nodes[i].tag == Dom->Tframe) && isframeel(d.nodes[i]))
+		if(isframeel(d, i))
 			return 1;
 	return 0;
 }
@@ -87,6 +98,8 @@ hasframes(d: ref Doc): int
 # what a frame's element says it shows: the same words, the same page
 framesrc(d: ref Doc, n: int): string
 {
+	if(d.nodes[n].tag == Dom->Tobject || d.nodes[n].tag == Dom->Tembed)
+		return d.attr(n, "\u0000framed");
 	if(d.hasattr(n, "srcdoc"))
 		return "\u0000" + d.attr(n, "srcdoc");
 	return trim(d.attr(n, "src"));
@@ -121,8 +134,9 @@ syncframes(s: ref Session)
 	closing, opening: list of ref Frame;
 	lock(s);
 	pg := s.pg;
-	if(pg != nil && !s.over && (s.frames != nil || hasframes(pg.doc))) {
+	if(pg != nil && !s.over && (s.frames != nil || pg.objects != nil || hasframes(pg.doc))) {
 		{
+			page->objectframes(pg);
 			(opening, closing) = wantframes(s, pg);
 		} exception e {
 		"*" =>
@@ -147,7 +161,7 @@ wantframes(s: ref Session, pg: ref Pg): (list of ref Frame, list of ref Frame)
 	boxes := fboxes(d, pg.root, nil);
 	for(l := s.frames; l != nil; l = tl l) {
 		f := hd l;
-		if(f.node >= d.n || !isframeel(d.nodes[f.node]) || !attachedto(d, f.node)) {
+		if(f.node >= d.n || !isframeel(d, f.node) || !attachedto(d, f.node)) {
 			closing = f :: closing;
 			n -= 1 + nframes(f.s);
 			continue;
@@ -169,8 +183,8 @@ wantframes(s: ref Session, pg: ref Pg): (list of ref Frame, list of ref Frame)
 		b := hd bl;
 		if(frameof(s, b.node) != nil)
 			continue;
-		w := b.w - b.bl - b.br - b.pl - b.pr;
-		h := b.h - b.bt - b.bb - b.pt - b.pb;
+		q := framerect(b);
+		(w, h) := (q.dx(), q.dy());
 		if(w <= 0 || h <= 0 || depth >= MAXDEPTH)
 			continue;
 		if(n >= MAXFRAMES) {
@@ -187,7 +201,7 @@ wantframes(s: ref Session, pg: ref Pg): (list of ref Frame, list of ref Frame)
 	pg.stills = stills;
 	if(d.scripted && realmof(s) != nil || standin(s) != nil && hasframes(d))
 		for(i := 1; i < d.n && n < MAXHIDDEN; i++)
-			if(d.nodes[i].kind == Dom->Element && isframeel(d.nodes[i]) && frameof(s, i) == nil && attachedto(d, i)) {
+			if(isframeel(d, i) && frameof(s, i) == nil && attachedto(d, i)) {
 				f := newframe(s, d, i, 0, 0);
 				if(lazyframe(pg, i, boxes))
 					f.lazy = 1;
@@ -599,7 +613,7 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 			if(!mayreach(p.parent, p))
 				return (0, nil, "a frame's frame");
 	}
-	if(n < 1 || n >= d.n || d.nodes[n].kind != Dom->Element || !isframeel(d.nodes[n]))
+	if(n < 1 || n >= d.n || !isframeel(d, n))
 		return (0, nil, "not a frame");
 	f := frameof(s, n);
 	case op {
@@ -800,6 +814,10 @@ awaitframes(s: ref Session, g: int)
 framerect(b: ref Box): Rect
 {
 	(x, y) := (absx(b) + b.bl + b.pl, absy(b) + b.bt + b.pt);
+	if(b.svg && (b.st.objectfit || b.st.viewbox != nil)) {	# (an <object>'s, as its picture would be)
+		(ox, oy, w, h) := layout->objectplace(b);
+		return ((x + ox, y + oy), (x + ox + w, y + oy + h));
+	}
 	return ((x, y), (x + b.w - b.bl - b.br - b.pl - b.pr, y + b.h - b.bt - b.bb - b.pt - b.pb));
 }
 

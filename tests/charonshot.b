@@ -442,6 +442,7 @@ fragscroll(p: ref Pg, url: string): int
 {
 	for(i := 0; i < len url; i++)
 		if(url[i] == '#')
-			return p.target(url[i+1:]);
+			if((y := p.target(url[i+1:])) > 0)
+				return y;
 	return 0;
 }

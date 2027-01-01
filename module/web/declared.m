@@ -23,6 +23,9 @@ Declared: module
 	# shorthand).  A value with a var() in it, of a shorthand, has
 	# longhands of no text.
 	declare:	fn(prop, value: string): (int, string, list of (string, string));
+	# whether v is a value of prop, or prop no property known: for a
+	# caller with an instance of this module to itself (it takes no lock)
+	valid:	fn(prop: string, v: array of ref Css->Tok): int;
 	# a shorthand's text from its longhands' (in longhands' order), nil
 	# if it cannot say them
 	assemble:	fn(prop: string, vals: array of string): string;

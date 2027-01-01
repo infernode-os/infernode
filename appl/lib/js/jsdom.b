@@ -1226,6 +1226,16 @@ hook(name: string, args: array of V): int
 			r += "\n" + profiled(25);
 		pageconsole(r);
 	}
+	asked();
+	if(pgd.gen != gen)
+		h.changed(h.id);
+	return r;
+}
+
+# what the scripts have asked of the host, asked
+asked()
+{
+	h := pgh;
 	for(l := rev(pgpending); l != nil; l = tl l)
 		pick p := hd l {
 		Navigate =>
@@ -1234,9 +1244,6 @@ hook(name: string, args: array of V): int
 			h.history(h.id, p.op, p.at, p.state, p.n);
 		}
 	pgpending = nil;
-	if(pgd.gen != gen)
-		h.changed(h.id);
-	return r;
 }
 
 rev(l: list of ref Pending): list of ref Pending
@@ -2810,6 +2817,8 @@ dn_navigate(nil: V, a, n: int, nil: V, nil: int): V
 		body = bodyarg(a, n, 4);
 	}
 	pgpending = ref Pending.Navigate(jsarg(a, n, 0), truthy(arg(a, n, 1)), method, ctype, body) :: pgpending;
+	if(truthy(arg(a, n, 5)))	# (a place in the page: the view is there as the script goes on)
+		asked();
 	return undef;
 }
 

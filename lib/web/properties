@@ -48,7 +48,7 @@
 <content-position> = center | start | end | flex-start | flex-end | flow-start | flow-end
 <self-position> = center | start | end | self-start | self-end | flex-start | flex-end | flow-start | flow-end
 <baseline-position> = [ first~ | last ]? baseline
-<self-align> = normal | <overflow-position> normal | stretch | <baseline-position> | anchor-center | <overflow-position>? <self-position>
+<self-align> = normal | <overflow-position> normal | stretch | <baseline-position> | <overflow-position>? [ anchor-center | <self-position> ]
 <item-align> = normal | <overflow-position> normal | stretch | <baseline-position> | <overflow-position>? <self-position>
 
 <image> = <url> | <gradient> | <image-set()> | <cross-fade()> | <image()> | <light-dark-image> | <paint> | element( <id-selector> )
@@ -496,9 +496,9 @@ text-box-trim | none | none | trim-start | trim-end | trim-both
 text-box-edge | i auto | auto | <text-edge>
 <text-edge> = <text-edge2>
 text-box := text-box-trim text-box-edge | text-box | normal | <'text-box-trim'> || <'text-box-edge'>
-text-orientation | i mixed | mixed | upright | sideways
-text-combine-upright | i none | none | all
-writing-mode | i horizontal-tb | horizontal-tb | vertical-rl | vertical-lr | sideways-rl | sideways-lr | lr>horizontal-tb | lr-tb>horizontal-tb | rl>horizontal-tb | tb>vertical-rl | tb-rl>vertical-rl
+text-orientation | i mixed | mixed | upright | sideways | sideways-right
+text-combine-upright | i none | none | all | horizontal>all
+writing-mode | i horizontal-tb | horizontal-tb | vertical-rl | vertical-lr | sideways-rl | sideways-lr | lr | lr-tb | rl | rl-tb | tb | tb-rl
 direction | i ltr | ltr | rtl
 unicode-bidi | normal | normal | embed | isolate | bidi-override | isolate-override | plaintext | -webkit-isolate>isolate
 vertical-align | baseline | <vertical-align>
@@ -509,7 +509,7 @@ baseline-source | auto | auto | first | last
 dominant-baseline | i auto | auto | text-bottom | alphabetic | ideographic | middle | central | mathematical | hanging | text-top
 initial-letter | normal | normal | <number[1]> [ <integer[1]> | drop | raise ]? | <number[1]> && [ drop | raise ]
 ruby-align | i space-around | start | center | space-between | space-around
-ruby-position | i over | over | under | inter-character
+ruby-position | i over | over | under | inter-character | before>over | after>under
 ruby-overhang | i auto | auto | none>spaces | spaces
 ruby-merge | i separate | separate | merge | auto
 quotes | i auto | none | auto | match-parent | [ <string> <string> ]+

@@ -1,0 +1,163 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>carets, streams and what an attribute says</title>
+<!-- Markup streamed in with scripts that stop it, an attribute's text
+     through animations and transitions, custom elements a frame's markup
+     makes, the caret by lines and paragraphs, shapes under a point, where
+     Charon once gave another answer.  Checked from inside, as batch.html
+     is; the answers are Chromium's (open it there). -->
+<style>
+@property --n { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --m { syntax: "<number>"; inherits: true; initial-value: 0; }
+@keyframes toattr { from { --n: 0 } to { --n: attr(data-v type(<number>)) } }
+.addr { background-image: if(style(--n >= 40): url(data:,x); else: none) }
+.addrm { background-image: if(style(--m >= 40): url(data:,x); else: none) }
+#going { --n: attr(data-v type(<number>)); transition: --n 1000s linear }
+#going.z { --n: 0 }
+#coming { --n: 0; transition: --n 1000s linear -500s }
+#coming.z { --n: attr(data-v type(<number>)) }
+#parent { --m: attr(data-v type(<number>)); transition: --m 1000s linear }
+#parent.z { --m: 0 }
+#plain { --n: 100; transition: --n 1000s linear }
+#plain.z { --n: 50 }
+#anim { animation: toattr 1000s linear -500s paused }
+#pct { width: 333px }
+#pct div { padding-left: 33.33% }
+#up { writing-mode: vertical-rl; width: 100px; height: 200px }
+[contenteditable] { font: 16px monospace; width: 300px }
+svg text { font-size: 10px }
+</style>
+</head><body>
+<div id=going class=addr data-v=100></div><div id=coming class=addr data-v=100></div><div id=plain class=addr></div>
+<div id=parent data-v=100><div id=child class=addrm></div></div><div id=anim class=addr data-v=100></div>
+<div id=pct><div></div></div><div id=into></div>
+<div id=text contenteditable>one two three<br>four five<br>six</div><div id=up contenteditable>abcde<br>fghij</div>
+<div id=ar>مرحبا عالم</div>
+<svg id=pic width=100 height=100 style="position: absolute; left: 0; top: 0; z-index: 5"><rect id=r1 width=50 height=50 /><rect id=r2 width=50 height=50 /></svg>
+<script>
+const results = [];
+let fails = 0;
+const $ = (id) => document.getElementById(id);
+function check(what, got, want) {
+	got = JSON.stringify(got), want = JSON.stringify(want);
+	const ok = got === want;
+	results.push(ok);
+	if (!ok)
+		(fails++, console.log('FAIL ' + what + ': ' + got + ', not ' + want));
+}
+async function test(what, f) {
+	try {
+		await f();
+	} catch (e) {
+		fails++;
+		results.push(false);
+		console.log('FAIL ' + what + ': ' + e + ' ' + (e && e.stack || ''));
+	}
+}
+const thrown = (f) => { try { f(); } catch (e) { return e.name; } return 'nothing'; };
+const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+const until = async (f) => { for (let k = 0; k < 200 && !f(); k++) await new Promise((r) => setTimeout(r, 25)); return f(); };
+(async () => {
+	await test('what an attribute says makes no address', async () => {
+		const bg = (id) => getComputedStyle($(id)).backgroundImage, n = (id, p) => +getComputedStyle($(id)).getPropertyValue(p);
+		const all = () => ['going', 'coming', 'child', 'anim'].map(bg);
+		const none = ['none', 'none', 'none', 'none'];
+		check('as it is', all(), none);
+		for (const id of ['going', 'coming', 'parent', 'plain'])
+			$(id).className += ' z';
+		check('as a transition begins', all(), none);
+		check('which is under way', [n('going', '--n') > 99, n('coming', '--n') > 49, n('child', '--m') > 99, n('anim', '--n') > 49], [true, true, true, true]);
+		await frame();
+		await frame();
+		check('and a frame later', all(), none);
+		check('a number of the page\'s own does', bg('plain'), 'url("data:,x")');
+	});
+	await test('markup streamed in', async () => {
+		if (!('streamHTMLUnsafe' in Element.prototype))
+			return;
+		const e = $('into'), w = e.streamHTMLUnsafe({runScripts: true}).getWriter();
+		window.ran = [];
+		await w.write("<script src='data:text/javascript,ran.push(1,document.getElementById(%22after%22)===null)'><" + "/script><p id=after>x</p><script>ran.push(2)<" + "/script>");
+		await w.close();
+		check('stops at a script that is fetched', window.ran, [1, true, 2]);
+		const v = e.streamHTMLUnsafe().getWriter();
+		await v.write('a<');
+		check('the start of a tag is not text yet', e.textContent.endsWith('<'), false);
+		await v.write('b>c</b>');
+		await v.close();
+		check('and then is a tag', e.querySelector('b') && e.querySelector('b').textContent, 'c');
+	});
+	await test('a custom element that a frame\'s markup makes', () => {
+		const f = document.createElement('iframe');
+		document.body.append(f);
+		const l = [], w = f.contentWindow, d = f.contentDocument;
+		w.customElements.define('x-told', class extends w.HTMLElement {
+			constructor() { super(); l.push('made'); }
+			connectedCallback() { l.push('in'); }
+			disconnectedCallback() { l.push('out'); }
+		});
+		d.body.innerHTML = '<x-told></x-told>';
+		d.body.innerHTML = '';
+		check('is told', l, ['made', 'in', 'out']);
+		check('a frame\'s window as text', [String(w), typeof w.hasOwnProperty, 'toString' in w], ['[object Window]', 'function', true]);
+		f.remove();
+	});
+	await test('inert takes the focus away', async () => {
+		const b = document.createElement('button');
+		document.body.append(b);
+		b.focus();
+		const had = document.activeElement === b;
+		b.inert = true;
+		await frame();
+		await frame();
+		check('as it is set', [had, document.activeElement === b], [true, false]);
+		b.remove();
+	});
+	await test('sizes', () => {
+		check('padding in percent, to 1/64 px', getComputedStyle(document.querySelector('#pct div')).paddingLeft, '110.984px');
+		const d = $('into');
+		d.style.rotate = 'calc(1) 0 1 90deg';
+		check('rotate with an axis that is calculated', [d.style.rotate, getComputedStyle(d).rotate], ['calc(1) 0 1 90deg', '1 0 1 90deg']);
+		d.style.rotate = '';
+	});
+	await test('shapes under a point', () => {
+		check('come before the picture they are in', document.elementsFromPoint(25, 25).slice(0, 3).map((e) => e.id), ['r2', 'r1', 'pic']);
+		$('pic').style.display = 'none';
+	});
+	await test('the caret', () => {
+		const s = getSelection(), e = $('text'), t = [...e.childNodes].filter((n) => n.nodeType === 3);
+		const go = (n, o, ...a) => { s.collapse(n, o); s.modify(...a); return [t.indexOf(s.focusNode), s.focusOffset]; };
+		e.focus();
+		check('a paragraph back: a line break ends one', go(t[1], 4, 'move', 'backward', 'paragraph'), [0, 4]);
+		check('and on', go(t[0], 4, 'move', 'forward', 'paragraph'), [1, 4]);
+		check('to its own ends', [go(t[1], 4, 'move', 'backward', 'paragraphboundary'), go(t[1], 4, 'move', 'forward', 'paragraphboundary')], [[1, 0], [1, 9]]);
+		const u = $('up');
+		u.focus();
+		s.collapse(u.lastChild, 2);
+		s.modify('move', 'backward', 'line');
+		check('a line back where lines run down', [s.focusNode === u.firstChild, s.focusOffset], [true, 2]);
+		u.blur();
+		s.collapse($('ar'));
+		s.modify('extend', 'right', 'lineboundary');
+		check('from an element, to its line\'s end', [s.focusNode === $('ar').firstChild, s.focusOffset], [true, 10]);
+		s.removeAllRanges();
+	});
+	await test('a form and a list gone through', () => {
+		const f = document.createElement('form');
+		f.innerHTML = '<input name=a><select name=b><option>1<option>2</select>';
+		check('by their fields and choices', [[...f].map((e) => e.name), [...f.elements.b].map((o) => o.text)], [['a', 'b'], ['1', '2']]);
+	});
+	await test('a custom property with a bracket out of place', () => {
+		const e = document.createElement('style');
+		e.textContent = '#into { --k: 1; --k: (]) } #into { --l: [{()}] }';
+		document.head.append(e);
+		check('is not taken', ['--k', '--l'].map((p) => getComputedStyle($('into')).getPropertyValue(p)), ['1', '[{()}]']);
+		e.remove();
+	});
+	await test('a link\'s query', () => {
+		const p = new DOMParser().parseFromString('<a href="http://a.test/?\u00e9">', 'text/html').querySelector('a');
+		check('UTF-8 in a document of a script\'s', p.search, '?%C3%A9');
+	});
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+})();
+</script></body></html>

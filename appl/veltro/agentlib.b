@@ -1868,7 +1868,12 @@ mcpdiscover(mountpaths: list of string): (list of (string, string), list of (str
 		if(found > 0)
 			mounts = (prefix, mount) :: mounts;
 	}
-	return (mounts, tools);
+	# In the order given: mcptooldefs spends its budget on the first
+	# mounts first, and the caller's first lost their tools first.
+	inorder: list of (string, string);
+	for(; mounts != nil; mounts = tl mounts)
+		inorder = hd mounts :: inorder;
+	return (inorder, tools);
 }
 
 # Build the combined tool-defs JSON array for the discovered mounts. Mirrors

@@ -218,7 +218,8 @@ syncfs()
 	staged := 0;
 	for(i := 0; i < fs.narena; i++){
 		a := fs.arenas[i];
-		if(a.nlog >= Mincompress && a.nlog >= big 2*a.lastlogsz){
+		if(a.nlog >= Mincompress && a.nlog >= big 2*a.lastlogsz
+		&& a.size - a.used > big compressblks(a)*big Blksz + a.reserve/big 4){
 			compress[i] = 1;
 			if(tailstage(a))
 				staged = 1;
@@ -368,6 +369,15 @@ clearfile(am: ref Amsg)
 	m: list of Msg;
 	nm := 0;
 	for(off := am.off; off < am.end; off += big Blksz){
+		# what this has replaced is free after a commit
+		if(nm == 0 && !roomfree()){
+			syncfs();
+			if(!roomfree()){
+				sys->fprint(sys->fildes(2), "gefs: too full to free all of a file: %bd bytes lost\n", am.end-off);
+				break;
+			}
+			fs.snap.dirty = 1;
+		}
 		k := array[Offksz] of byte;
 		p8(k, 0, Kdat);
 		p64(k, 1, am.qpath);
@@ -422,6 +432,11 @@ setconf(op: int, snap, key, val: string)
 		sys->fprint(sys->fildes(2), "gefs: no key %s\n", key);
 	fs.snap.dirty = 1;
 	syncfs();
+	# from now, not from the next mount
+	if(key == "retain")
+		for(ml := fs.mounts; ml != nil; ml = tl ml)
+			if((hd ml).cron != nil && (snap == nil || (hd ml).name == snap))
+				loadautos(hd ml);
 }
 
 runamsg(a: ref Amsg)
@@ -955,6 +970,8 @@ fswstat(m: ref Tmsg.Wstat): ref Amsg
 	de := f.dent;
 	if(de.gone)
 		error(Ephase);
+	if(!roomfree())
+		error(Efull);
 	if((de.d.qtype & Sys->QTAUTH) || (de.d.qpath & Qmagic) != big 0)
 		error(Emode);
 	d := m.stat;
@@ -1143,6 +1160,8 @@ fscreate(m: ref Tmsg.Create)
 		error(Ecdir);
 	if(fsaccess(f, de.d.mode, de.d.uid, de.d.gid, DMWRITE) == -1)
 		error(Eperm);
+	if(!fs.rdonly && !roomwrite())
+		error(Efull);
 	duid := de.d.uid;
 	dgid := de.d.gid;
 	dmode := de.d.mode;
@@ -1219,6 +1238,9 @@ fsremove(m: ref Tmsg.Remove): ref Amsg
 	f := getfid(m.fid);
 	if(f == nil)
 		error(Enofid);
+	# before anything else, as a commit changes the root
+	if(!fs.rdonly && !roomfree())
+		syncfs();
 	t := f.mnt.root;
 	# the fid goes whatever happens
 	f.dent.refs++;
@@ -1227,6 +1249,8 @@ fsremove(m: ref Tmsg.Remove): ref Amsg
 	{
 		if(fs.rdonly)
 			error(Erdonly);
+		if(!roomfree())
+			error(Efull);
 		if(!f.permit && (f.dent.d.qpath & Qmagic) != big 0)
 			error(Eperm);
 		if(f.dent.gone)
@@ -1293,6 +1317,8 @@ fsopen(m: ref Tmsg.Open): ref Amsg
 	if(f.mode != -1)
 		error(Einuse);
 	if((m.mode & Sys->OTRUNC) && !(f.dent.d.mode & Sys->DMAPPEND)){
+		if(!fs.rdonly && !roomfree())
+			error(Efull);
 		ao = ref Amsg;
 		f.dent.trunc++;
 		f.dent.refs++;
@@ -1553,6 +1579,8 @@ fswrite(m: ref Tmsg.Write)
 		error(Einuse);
 	if(f.dent.gone)
 		error(Ephase);
+	if(!roomwrite())
+		error(Efull);
 	w := 0;
 	p := 0;
 	o := m.offset;
@@ -1956,13 +1984,18 @@ cronsync(name: string, c: ref Cron, now: big)
 		return;
 	if(c.cnt > 0 && c.lbl[c.i] != nil)
 		snapmsg(c.lbl[c.i], nil);
-	lbl := sys->sprint("%s@%s.%s", name, c.tag, fmttm(int now));
+	# none of a full disk, where it would hold what is removed to make
+	# room; the old ones still go
+	lbl: string;
+	if(roomwrite())
+		lbl = sys->sprint("%s@%s.%s", name, c.tag, fmttm(int now));
 	c.lbl[c.i] = lbl;
 	if(c.cnt > 0)
 		c.i = (c.i+1) % c.cnt;
 	else
 		c.i = 0;
-	snapmsg(name, lbl);
+	if(lbl != nil)
+		snapmsg(name, lbl);
 	c.last = now;
 }
 
@@ -2042,7 +2075,15 @@ request(t: ref Tmsg)
 	"gefs:*" =>
 		reply(ref Rmsg.Error(t.tag, errmsg(e)));
 	}
-	quiesce();
+	{
+		quiesce();
+	} exception e {
+	"gefs:*" =>
+		# what was freed is half given back
+		fs.rdonly = 1;
+		sys->fprint(sys->fildes(2), "gefs: read only from here: %s\n", errmsg(e));
+		return;
+	}
 	{
 		runamsg(a);
 		runpending();

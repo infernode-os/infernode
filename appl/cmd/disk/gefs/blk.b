@@ -430,9 +430,9 @@ logappend(a: ref Arena, off, ln: big, op: int)
 	# the chain.
 	#
 	if(lb.logsz >= Logspc - Logslop){
-		o := blkalloc_lk(a, 0);
+		o := blkalloc_lk(a, 0, big 0);
 		if(o == big -1)
-			error(Efull);
+			broke(Efull);
 		p64(lb.data, lb.logsz, o|big LogAlloc1);
 		lb.logsz += 8;
 		lb.logp = Bptr(o, big -1, big -1);
@@ -657,20 +657,26 @@ flushlog(a: ref Arena)
 	tailwrite(a);
 }
 
-compresslog(a: ref Arena)
+# the blocks compresslog takes: room for the free ranges, and for the
+# blocks that hold them
+compressblks(a: ref Arena): int
 {
-	flushlog(a);
-	# room for the ranges, and for the blocks that hold them
 	sz := 0;
 	nr := 0;
 	for(r := rmin(a.free); r != nil; r = rafter(a.free, r.off)){
 		sz += 16;
 		nr++;
 	}
-	nblks := (sz+Logspc)/(Logspc - Logslop) + 16*nr/(Logspc-Logslop) + 1;
+	return (sz+Logspc)/(Logspc - Logslop) + 16*nr/(Logspc-Logslop) + 1;
+}
+
+compresslog(a: ref Arena)
+{
+	flushlog(a);
+	nblks := compressblks(a);
 	blks := array[nblks] of big;
 	for(i := 0; i < nblks; i++){
-		blks[i] = blkalloc_lk(a, 1);
+		blks[i] = blkalloc_lk(a, 1, big 0);
 		if(blks[i] == big -1)
 			error(Efull);
 	}
@@ -678,7 +684,7 @@ compresslog(a: ref Arena)
 	nlog := 0;
 	i = 0;
 	b := mklogblk(a, blks[i++]);
-	for(r = rmin(a.free); r != nil; r = rafter(a.free, r.off)){
+	for(r := rmin(a.free); r != nil; r = rafter(a.free, r.off)){
 		if(b.logsz >= Logspc - Logslop){
 			b.logp = Bptr(blks[i], big -1, big -1);
 			finalize(b);
@@ -710,17 +716,56 @@ logbarrier(a: ref Arena, gen: big)
 	logappend(a, gen<<8, big 0, LogSync);
 }
 
-blkalloc_lk(a: ref Arena, seq: int): big
+#
+# A full disk. Nothing may fail half way for want of a block: not a
+# commit, which would leave the file system read only, nor a remove,
+# which is how there comes to be room again. So what needs blocks is
+# refused before it has changed anything, while there is enough for what
+# must not fail; 9front's reserve, in each arena, is shared out so:
+#	writes, creates	none of it, and there must be Opblks besides
+#	removes, truncates, wstats, snapshots	half of it
+#	commits, and work begun	all but a quarter of each arena's
+#	an arena's log	that quarter: it can use no other arena
+#
+Opblks: con 64;		# more than one request takes
+
+spare(): big
+{
+	n := big 0;
+	for(i := 0; i < fs.narena; i++){
+		a := fs.arenas[i];
+		n += a.size - a.used - a.reserve;
+	}
+	return n;
+}
+
+# is there room for a request that takes blocks?
+roomwrite(): int
+{
+	if(usereserve)
+		return roomfree();
+	return spare() >= big (Opblks*Blksz);
+}
+
+# and for one that gives them back?
+roomfree(): int
+{
+	n := big 0;
+	for(i := 0; i < fs.narena; i++)
+		n += fs.arenas[i].reserve;
+	return spare() >= -(n/big 2);
+}
+
+# a block, leaving keep bytes free in the arena
+blkalloc_lk(a: ref Arena, seq: int, keep: big): big
 {
 	r: ref Arange;
 	if(seq)
 		r = rmin(a.free);
 	else
 		r = rmax(a.free);
-	if(!usereserve && a.size - a.used <= a.reserve)
+	if(r == nil || a.size - a.used <= keep)
 		return big -1;
-	if(r == nil)
-		broke(Estuffed);
 	b: big;
 	if(seq){
 		b = r.off;
@@ -753,7 +798,7 @@ blkalloc(ty, hint, seq: int): big
 		if(tries == 2*fs.narena)
 			error(Efull);
 		a := pickarena(ty, hint, tries);
-		b := blkalloc_lk(a, seq);
+		b := blkalloc_lk(a, seq, a.reserve/big 4);
 		if(b == big -1)
 			continue;
 		logappend(a, b, big Blksz, LogAlloc);

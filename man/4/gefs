@@ -194,10 +194,20 @@ a count left out keeps them all, and 0 takes none;
 .B default
 restores the default,
 .BR "60@m 24@h @d" .
+It is so at once, and automatic snapshots over the new count are deleted.
 .TP
 .BI usereserve " n"
 let writes use the reserve kept at the end of each arena (1) or not (0).
 .PD
+.PP
+A full file system refuses what would take more room,
+with the error
+.LR "file system full" ,
+while files can still be removed:
+a part of each arena is kept back for that, and for commits.
+What a snapshot holds is not given back until the snapshot is deleted,
+and the automatic ones hold what was there when they were made;
+none is made while there is no room.
 .PP
 The automatic snapshots are named
 .IB tree @ unit . date\fR,

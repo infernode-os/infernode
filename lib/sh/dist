@@ -159,6 +159,10 @@ fn put {
 		if {! cmp -s names oldnames} {say release $3: its tree is not the list signed with it; raise fail:list}
 		cp $theirs new
 	}
+	# what it is, for a release refused before anything of it is changed
+	drop waslist; wasok=no
+	if {has $1/list} {cp $1/list waslist}
+	if {has $1/ok} {wasok=yes}
 	drop $1/list $1/ok $1/try1 $1/try2 $1/try3
 	# a directory of an earlier release's that this has not is left: programs have
 	# it over their own until the next start, which looks at the list
@@ -194,6 +198,7 @@ fn put {
 		for f in $changed {
 			if {! cp $2/$f $c/$f.new} {
 				for f in $changed {drop $c/$f.new}
+				untouched $c
 				say release $3: not installed
 				raise fail:copy
 			}
@@ -203,15 +208,17 @@ fn put {
 		for f in $changed {sha1sum -2 384 $c/$f.new} | sed -e 's/\.new$//' -e 's,	'^$c^'/,	,' | sort > got
 		if {! cmp -s want got} {
 			for f in $changed {drop $c/$f.new}
+			untouched $c
 			say release $3: its files are not those of the list signed with it
 			raise fail:list
 		}
-		if {strictly $c} {
+		if {! ~ $3 shipped && strictly $c} {
 			for f in $changed {if {~ $f *.dis} {echo $c/$f.new}} > mods
 			if {ftest -s mods} {
 				sk=$distsigners; if {~ $#sk 0} {sk=`{ls $c/signers}}
 				if {! signed $sk} {
 					for f in $changed {drop $c/$f.new}
+					untouched $c
 					say release $3: a module of it is not signed: `{echo $u | sed 's/\.new$//'}
 					raise fail:unsigned
 				}
@@ -230,6 +237,7 @@ fn put {
 	for f in $gone {if {ftest -f $c/$f} {rm $c/$f}}	# not one that is a directory now
 	echo $3 > $c/release
 	echo $4 > $c/date
+	drop waslist
 	signers $c $2
 	cp new $c/list
 	# no list on what is not it: that would be said to run, and be as it should
@@ -259,6 +267,14 @@ fn signed {
 	if {ftest -s mods} {u=`{{auth/dissign -n $kf `{cat mods} || echo unreadable} | sed 1q}}
 	drop mods
 	~ $#u 0
+}
+# Copy $1 is as it was, and can still be started from: put had taken its list
+fn untouched {
+	if {has waslist && cmp -s old waslist} {
+		cp waslist $1/list
+		if {~ $wasok yes} {> $1/ok}
+	}
+	drop waslist
 }
 # A machine that is held to signatures takes no release that would end that
 fn strictly {	# running
@@ -322,7 +338,7 @@ fn try {
 	}
 }
 fn start {
-	drop new old names oldnames newdirs olddirs want got now patch	# room, on a full disk
+	drop waslist new old names oldnames newdirs olddirs want got now patch	# room, on a full disk
 	drop left	# nothing runs yet
 	if {has was} {rm -r was}
 	unchecked=no

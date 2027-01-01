@@ -10,7 +10,7 @@
 #
 . "$(dirname "$0")/common.sh"
 [ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
-D=$ROOT/tmp/diststrict; I=/tmp/diststrict; port=17360; bad=0; pids=
+D=$ROOT/tmp/diststrict; I=/tmp/diststrict; port=${PORT:-17360}; bad=0; pids=
 parts=$(sed -n 's/^\([a-z]*\)$/\1/p' "$ROOT/lib/dist/parts")
 trap 'kill -9 $pids 2>/dev/null' EXIT
 trap 'exit 1' TERM INT HUP

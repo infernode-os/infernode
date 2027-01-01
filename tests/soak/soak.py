@@ -1420,6 +1420,38 @@ class Run:
         out = self.sh('cat /dev/memtags', limit=90)
         open(os.path.join(self.dir, 'memtags', '%s.txt' % tag), 'w').write(out)
 
+    def tickwatch(self, ticks):
+        """a board loop that has stopped: its ticks not grown for three times
+        the longest gap it has had between passes, and at least 30 min (3 h
+        before it has been seen between two passes). It
+        is one failure when it stops (and another each time it stops again
+        after moving). On 2027-01-01 the Zero's fs loop died at 01:14 when
+        a diagnostic filled /tmp (its tick's write could not open the file,
+        which ends an Inferno shell loop) and stayed dead ten hours: its
+        thirteen "bad fs" lines were counted, its silence after them was
+        not."""
+        t = time.time()
+        w = self.__dict__.setdefault('tickw', {})
+        for name, v in ticks.items():
+            if self.state.get(name) not in ('run', None):
+                continue
+            last = w.get(name)
+            if last is None or v != last['v']:
+                if last is not None and v > last['v']:
+                    last['gap'] = max(last['gap'], t - last['t'])
+                    if last['stopped']:
+                        self.log('load %s moves again (%d passes) after %.0f min' % (name, v, (t - last['t']) / 60))
+                w[name] = {'v': v, 't': t, 'gap': last['gap'] if last else 0, 'stopped': False}
+                continue
+            # a load not yet seen between two passes (sd-write passes once an hour) is given 3 h
+            limit = max(1800, 3 * last['gap']) if last['gap'] else 3 * 3600
+            if not last['stopped'] and t - last['t'] >= limit:
+                last['stopped'] = True
+                text = 'load %s has not ticked for %.0f min (stuck at %d; its longest gap before was %.0f min)' % (
+                    name, (t - last['t']) / 60, v, last['gap'] / 60)
+                self.log(text)
+                self.fail(name, text)
+
     def fail(self, name, text):
         # every failure is counted; the first 50 of each load are kept whole
         self.failcount[name] = self.failcount.get(name, 0) + 1
@@ -1638,6 +1670,7 @@ class Run:
                     outage = None
                 if first is None:
                     first = pools
+                self.tickwatch(ticks)
                 if size and size != self.kernel[0]:
                     alarm = 'the running kernel changed size (%s, was %s): a reboot fell back' % (size, self.kernel[0])
                 elif not running:

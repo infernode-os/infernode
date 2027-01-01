@@ -13,7 +13,7 @@ set -e
 set -u
 
 [ -x "$EMU" ] || { echo "SKIP: emulator not found at $EMU"; exit 77; }
-for f in wm/samengine wm/samrx tests/samprobe; do
+for f in lib/sam/samengine lib/sam/samrx tests/samprobe; do
 	[ -f "$ROOT/dis/$f.dis" ] || { echo "SKIP: dis/$f.dis not built"; exit 77; }
 done
 

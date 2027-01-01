@@ -8,6 +8,7 @@ DIRS=\
 	js\
 	git\
 	ida\
+	sam\
 	spki\
 	w3c\
 	web\

@@ -583,6 +583,10 @@ dis/lib/registries.dis
 dis/lib/rfc3339.dis
 dis/lib/rfc822.dis
 dis/lib/rfcomm.dis
+dis/lib/sam/samengine.dis
+dis/lib/sam/samrx.dis
+dis/lib/sam/samstub.dis
+dis/lib/sam/samtk.dis
 dis/lib/scene.dis
 dis/lib/scoretable.dis
 dis/lib/sdp.dis
@@ -1585,10 +1589,6 @@ dis/wm/presrender.dis
 dis/wm/road.dis
 dis/wm/rt.dis
 dis/wm/sam.dis
-dis/wm/samengine.dis
-dis/wm/samrx.dis
-dis/wm/samstub.dis
-dis/wm/samtk.dis
 dis/wm/scene.dis
 dis/wm/settings.dis
 dis/wm/sh.dis

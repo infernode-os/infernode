@@ -1272,6 +1272,38 @@ ipforme(Fs *f, uchar *addr)
 }
 
 /*
+ *  The interface for a packet to an address of this machine's own, which
+ *  ifc has: the loopback one.  Sent through ifc, the packet went out on
+ *  the wire, where nobody answers for the address but us (and we do not
+ *  hear ourselves), and a connection to it was never made.  With no
+ *  loopback interface that has an address, ifc as before.
+ *
+ *  Nothing is locked: an Ipifc is never freed, and the caller looks at
+ *  its medium again with its lock held.
+ */
+Ipifc*
+selfifc(Fs *f, Ipifc *ifc)
+{
+	Conv **cp, **e;
+	Ipifc *lo;
+	Medium *m;
+
+	m = ifc->m;
+	if(m != nil && m->loop)
+		return ifc;
+	e = &f->ipifc->conv[f->ipifc->nc];
+	for(cp = f->ipifc->conv; cp < e; cp++){
+		if(*cp == nil)
+			continue;
+		lo = (Ipifc*)(*cp)->ptcl;
+		m = lo->m;
+		if(m != nil && m->loop && lo->lifc != nil)
+			return lo;
+	}
+	return ifc;
+}
+
+/*
  *  find the ifc on same net as the remote system, otherwise nil.
  *  called with routelock held.
  *

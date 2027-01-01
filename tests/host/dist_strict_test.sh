@@ -82,6 +82,13 @@ stop; touch "$D/st/unsigned"; boot; ok "turned off by the owner, it says so as i
 ok "  and in the status" gives '^strict off off$' status
 ok "  and a program signed by nobody runs" gives ' ran' try $I/other/unsigned.dis
 stop; rm "$D/st/unsigned"; boot; ok "turned on again" gives '^strict on on$' status
+# by hand, with no keys said: they are those of the copies here
+rm -f "$D/st/bad"
+do_ run /lib/sh/distboot install $I/rel1 1; ok "one put there by hand with no signed module is refused" until_ 60 said m '^dist: release 1: a module of it is not signed'
+do_ run /lib/sh/distboot install $I/rel3 3; ok "a signed one put there by hand installs" installed 3
+stop; boot; ok "it restarts on that one" said m '^up mark release3'
+ok "strict mode is on in it" gives '^strict on on$' status
+ok "  and a program signed by nobody is refused" gives 'refused' try $I/other/unsigned.dis
 stop
 [ $bad = 0 ] && rm -rf "$D"
 exit $bad

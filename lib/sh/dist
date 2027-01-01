@@ -160,7 +160,7 @@ fn put {
 		cp $theirs new
 	}
 	# what it is, for a release refused before anything of it is changed
-	drop waslist; wasok=no
+	drop waslist; wasok=no; looked=no
 	if {has $1/list} {cp $1/list waslist}
 	if {has $1/ok} {wasok=yes}
 	drop $1/list $1/ok $1/try1 $1/try2 $1/try3
@@ -212,17 +212,14 @@ fn put {
 			say release $3: its files are not those of the list signed with it
 			raise fail:list
 		}
-		if {! ~ $3 shipped && strictly $c} {
-			for f in $changed {if {~ $f *.dis} {echo $c/$f.new}} > mods
-			if {ftest -s mods} {
-				sk=$distsigners; if {~ $#sk 0} {sk=`{ls $c/signers}}
-				if {! signed $sk} {
-					for f in $changed {drop $c/$f.new}
-					untouched $c
-					say release $3: a module of it is not signed: `{echo $u | sed 's/\.new$//'}
-					raise fail:unsigned
-				}
-			}
+		# looked at here, with all in its place but not moved: it takes seconds, and a
+		# copy cut short after the first move is one that cannot be started from
+		heldby $c $2 $3 .new
+		if {! ~ $3 shipped && strictly $c && ! has $c/signers.new} {
+			for f in $changed {drop $c/$f.new}
+			untouched $c
+			say release $3: a module of it is not signed: `{echo $u | sed 's/\.new$//'}
+			raise fail:unsigned
 		}
 		if {~ $was was} {
 			# the modules it replaces, for the programs that have them (relink(1)):
@@ -231,32 +228,40 @@ fn put {
 			for f in $changed {if {~ $f *.dis && ftest -f $c/$f} {cp $c/$f was/$f}}
 		}
 		for f in $changed {mv $c/$f.new $c/$f}
+		looked=yes
 	} {
 		for f in $changed {if {! cp $2/$f $c/$f} {full $c; say release $3: not installed; raise fail:copy}}
 	}
 	for f in $gone {if {ftest -f $c/$f} {rm $c/$f}}	# not one that is a directory now
+	if {~ $looked no} {heldby $c $2 $3 ''}
 	echo $3 > $c/release
 	echo $4 > $c/date
 	drop waslist
-	signers $c $2
+	if {has $c/signers} {rm -r $c/signers}
+	if {has $c/signers.new} {mv $c/signers.new $c/signers}
 	cp new $c/list
 	# no list on what is not it: that would be said to run, and be as it should
 	if {good $1} {status ''} {drop $1/list $1/release; status bad}
 }
-# The public keys that copy $1's modules are signed with (sign(3)), kept with it: the
-# machine's may be others by the time it starts from it.  They are those of the copy it was
-# made from, or the ones distwatch trusted the release by ($distsigners).  None, if a
+# The public keys that copy $1's modules, as they will be, are signed with (sign(3)), put in
+# its signers.new and kept with it: the machine's may be others by the time it starts from it.
+# They are those of the copy it is made from, or the ones distwatch trusted the release by
+# ($distsigners), or, for one installed by hand, those of the copies here.  None, if a
 # module is not signed by one of them: it is not held to signatures then (distboot).
-fn signers {	# copy tree
-	from_=$2	# a `{} has arguments of its own
-	if {has $1/signers} {rm -r $1/signers}
-	k=$distsigners
-	if {~ $2 a b} {k=(); if {has $2/signers} {k=`{ls $from_/signers}}}
+fn heldby {	# copy tree release suffix (of the files that have not been moved into it yet)
+	from_=$2; suffix=$4
+	if {has $1/signers.new} {rm -r $1/signers.new}
+	u=(); k=$distsigners
+	if {~ $3 shipped} {k=()} {~ $2 a b} {
+		k=(); if {has $2/signers} {k=`{ls $from_/signers}}
+	} {~ $#k 0} {
+		for o_ in `{other $1} $1 {if {has $o_/signers} {k=`{ls $o_/signers}}}
+	}
 	if {! ~ $#k 0} {
-		filesof $1 | sed -n 's,^\./(.*\.dis)$,'^$1^'/\1,p' > mods
+		{comm -23 new old | names | sed 's/$/'^$suffix^'/'; comm -12 new old | names} | sed -n 's,^\./(.*\.dis(\.new)?)$,'^$1^'/\1,p' > mods
 		if {signed $k} {
-			mkdir $1/signers
-			cp $k $1/signers
+			mkdir $1/signers.new
+			cp $k $1/signers.new
 		}
 	}
 }
@@ -338,7 +343,7 @@ fn try {
 	}
 }
 fn start {
-	drop waslist new old names oldnames newdirs olddirs want got now patch	# room, on a full disk
+	drop mods waslist new old names oldnames newdirs olddirs want got now patch	# room, on a full disk
 	drop left	# nothing runs yet
 	if {has was} {rm -r was}
 	unchecked=no

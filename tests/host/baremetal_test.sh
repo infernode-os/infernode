@@ -6457,10 +6457,16 @@ try:
     # Prog, whatever its name space.  Typed a character at a time, CR
     # for Enter, as shell_session does.  Then lucibridge's log, which is
     # all there is to say why it is not among them (start.sh sends its
-    # errors there and nowhere else).
-    for c in "ps; cat /tmp/lucibridge.log\r":
-        p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
-    time.sleep(8)
+    # errors there and nowhere else).  The bridge is the last to be up,
+    # and on a slow host is not yet when the desktop is: look again until
+    # its log says so.
+    end = time.time() + 90
+    while True:
+        for c in "ps; cat /tmp/lucibridge.log\r":
+            p.stdin.write(c.encode()); p.stdin.flush(); time.sleep(0.2)
+        time.sleep(8)
+        if b"lucibridge: agent session at" in buf or time.time() > end:
+            break
     s.close()
 finally:
     p.kill(); p.communicate()

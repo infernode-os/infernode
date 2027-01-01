@@ -9,7 +9,9 @@
 #  - with the sink mounted and the store up, the chain has the spawn
 #    and what the child was granted (spawn, subcaps), the child's own
 #    restriction (a second nsrestrict) and its own trajectory
-#    (substart, subtask, subllm, subdone);
+#    (substart, subtask, subllm, subdone); and the manifest of every
+#    restriction in the chain, the child's too, is kept after the call and
+#    has the hash and size its record says;
 #  - with no sink the tool call is refused, and with the sink back and
 #    the store gone the spawn is refused: in neither is a model session
 #    opened;
@@ -61,6 +63,33 @@ if f meta.recorded | grep -qx required && f r.recorded | grep -q 'answer of text
 	pass "required and recordable: the spawn, the child's grants, its restriction and its trajectory are in the chain"
 else
 	fail "recorded: meta '$(f meta.recorded)'; result: $(f r.recorded | head -2); chain events: $(f chain.recorded | sed 's/^[^ ]* [^ ]* \([a-z]* [a-z]*\).*/\1/' | tr '\n' ',')"
+fi
+
+# The child's manifest was written in a directory that goes with the call.
+if kept=$(python3 - "$ROOT/$T" <<'PY'
+import hashlib, pathlib, sys
+top = pathlib.Path(sys.argv[1])
+n = 0
+for line in (top / "chain.recorded").read_text().splitlines():
+    words = line.split(" ")
+    if words[2:4] != ["veltro", "nsrestrict"]:
+        continue
+    t = dict(w.split("=", 1) for w in words[5:] if "=" in w)
+    path = top / ".veltro-ns/audit" / t["manifest"]
+    if not path.is_file():
+        sys.exit("%s is in the chain and was not kept" % t["manifest"])
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != t["sha256"] or str(len(data)) != t["size"]:
+        sys.exit("%s is not what the chain says" % t["manifest"])
+    n += 1
+if not n:
+    sys.exit("no nsrestrict record")
+print(n)
+PY
+); then
+	pass "the manifests of all $kept restrictions in the chain are kept, as their records say"
+else
+	fail "a restriction's manifest was not kept"
 fi
 
 if f err.nosink | grep -q 'namespace restriction failed' && grep -q 'required audit sink unavailable' "$LOG" &&

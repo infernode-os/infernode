@@ -116,7 +116,7 @@ fi
 blocked='^error: requests to internal/private network addresses are not allowed$'
 want WEBFETCH 5 "webfetch refuses the loopback" "$blocked"
 want BROWSE 1 "browse refuses it in the same words" "$blocked"
-if grep -q 'REQ GET /page host=fetch.test ua=Veltro/1.0 (Infernode)' "$d/log"; then
+if grep -q "REQ GET /page host=fetch.test:$port ua=Veltro/1.0 (Infernode)" "$d/log"; then
 	pass "browse fetches a public page (and has no Xenith to show it in: $(call BROWSE 2 | cut -c1-40))"
 else
 	fail "browse /redir: $(call BROWSE 2)"

@@ -16,6 +16,7 @@
 #    says which are behind; writes nothing when nothing is new; leaves
 #    a good copy alone when its directory is full or away; refuses a
 #    directory that holds another store's copy;
+#  - a home with no lib directory is given one (a new one has none);
 #  - a store with blocks that are not sealed is not copied unless asked;
 #  - snapd seals under the class named, fails rather than store
 #    anything in clear when the class cannot be used, and says "not
@@ -72,7 +73,7 @@ one() {
 	c=$1
 	D=$ROOT/tmp/offsite$c
 	rm -rf "$D"
-	mkdir -p "$D/src/sub" "$D/store" "$D/z" "$D/text" "$D/vault" "$D/usb" "$D/away" "$D/other" "$D/plainok" "$D/pieces" "$D/home/lib" "$D/home7/lib" "$D/usr/inferno/snapshots"
+	mkdir -p "$D/src/sub" "$D/store" "$D/z" "$D/text" "$D/vault" "$D/usb" "$D/away" "$D/other" "$D/plainok" "$D/pieces" "$D/home" "$D/home7" "$D/usr/inferno/snapshots"
 	echo "a sentence nobody else should read" > "$D/src/secret"
 	head -c 300000 /dev/urandom > "$D/src/big"
 	echo x > "$D/src/sub/unlikelyfilename"

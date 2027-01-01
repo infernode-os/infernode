@@ -237,6 +237,8 @@ if {~ $verb list} {
 		(k d p r) = $r
 		if {~ $k $kind && ~ $d $dir} {fail $kind $dir is listed already}
 	}
+	# a new home has no lib
+	mkdir -p $home/lib
 	echo $kind $dir $plain >> $tab
 } {~ $verb rm} {
 	if {! ~ $#args 2} {usage}

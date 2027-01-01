@@ -84,10 +84,11 @@ fail(s: string)
 
 pubkey(f: string): ref Keyring->PK
 {
-	b := readall(f);
 	pk: ref Keyring->PK;
-	if(b != nil)
-		pk = kr->strtopk(string b);
+	b := array[8192] of byte;	# not by its length: auditfs(4)'s has none
+	fd := sys->open(f, Sys->OREAD);
+	if(fd != nil && (n := sys->readn(fd, b, len b)) > 0)
+		pk = kr->strtopk(string b[0:n]);
 	if(pk == nil)
 		fail(f + ": not a public key");
 	return pk;

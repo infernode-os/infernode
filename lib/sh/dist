@@ -240,9 +240,10 @@ fn put {
 # made from, or the ones distwatch trusted the release by ($distsigners).  None, if a
 # module is not signed by one of them: it is not held to signatures then (distboot).
 fn signers {	# copy tree
+	from_=$2	# a `{} has arguments of its own
 	if {has $1/signers} {rm -r $1/signers}
 	k=$distsigners
-	if {~ $2 a b} {k=(); if {has $2/signers} {k=`{ls $2/signers}}}
+	if {~ $2 a b} {k=(); if {has $2/signers} {k=`{ls $from_/signers}}}
 	if {! ~ $#k 0} {
 		filesof $1 | sed -n 's,^\./(.*\.dis)$,'^$1^'/\1,p' > mods
 		if {signed $k} {

@@ -421,6 +421,7 @@ void	tcprxmit(Conv*, int);
 void	tcpsettimer(Tcpctl*);
 void	tcpsynackrtt(Conv*);
 void	tcpsetscale(Conv*, Tcpctl*, ushort, ushort);
+int	seq_within(u32int, u32int, u32int);
 
 static void limborexmit(Proto*);
 static void limbo(Conv*, uchar*, uchar*, Tcp*, int);
@@ -489,7 +490,7 @@ tcpstate(Conv *c, char *state, int n)
 	s = (Tcpctl*)(c->ptcl);
 
 	return snprint(state, n,
-		"%s qin %d qout %d srtt %d mdev %d cwin %lud swin %lud>>%d rwin %lud>>%d timer.start %d timer.count %d rerecv %d katimer.start %d katimer.count %d\n",
+		"%s qin %d qout %d srtt %d mdev %d cwin %ud swin %ud>>%d rwin %ud>>%d timer.start %d timer.count %d rerecv %d katimer.start %d katimer.count %d\n",
 		tcpstates[s->state],
 		c->rq ? qlen(c->rq) : 0,
 		c->wq ? qlen(c->wq) : 0,
@@ -1798,6 +1799,20 @@ limborst(Conv *s, Tcp *segp, uchar *src, uchar *dst, uchar version)
 }
 
 /*
+ *  Is a segment from the other end of a call in limbo one that answers our
+ *  SYN-ACK?  It acknowledges it, and it is in the window the SYN-ACK gave.
+ *  It need not be the first after the SYN: when many call at once the ACK
+ *  and the first data can be lost, and what comes is the data after them.
+ *  That was answered with a reset (RFC 793 has one only for a wrong ACK),
+ *  and a call the client thought was made was broken off.
+ */
+static int
+limboseg(u32int seq, u32int ack, u32int irs, u32int iss)
+{
+	return ack == iss+1 && seq_within(seq, irs+1, irs+QMAX);
+}
+
+/*
  *  come here when we finally get an ACK to our SYN-ACK.
  *  lookup call in limbo.  if found, create a new conversation
  *
@@ -1837,7 +1852,7 @@ tcpincoming(Conv *s, Tcp *segp, uchar *src, uchar *dst, uchar version)
 			continue;
 
 		/* we're assuming no data with the initial SYN */
-		if(segp->seq != lp->irs+1 || segp->ack != lp->iss+1){
+		if(!limboseg(segp->seq, segp->ack, lp->irs, lp->iss)){
 			netlog(s->p->f, Logtcp, "tcpincoming s %lux/%lux a %lux %lux",
 				segp->seq, lp->irs+1, segp->ack, lp->iss+1);
 			lp = nil;
@@ -1874,6 +1889,13 @@ tcpincoming(Conv *s, Tcp *segp, uchar *src, uchar *dst, uchar version)
 
 	tcb->iss = lp->iss;
 	tcb->rttseq = tcb->iss;
+	/*
+	 *  The window we were last told of was told by the SYN.  Left at the
+	 *  listener's 0, every later one looked older than it when irs was in
+	 *  the upper half of the sequence space: one caller in two was sent
+	 *  data with its window closed, and never more at once than its first.
+	 */
+	tcb->snd.wl1 = tcb->irs;
 	tcb->snd.wl2 = tcb->iss;
 	tcb->snd.una = tcb->iss+1;
 	tcb->snd.sackhigh = tcb->snd.una;	/* in this sequence space: 0 is half of them "after" una */

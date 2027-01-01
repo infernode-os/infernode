@@ -5,7 +5,7 @@ exec - Run command in Inferno shell (rc-style, not POSIX)
 Only the shell and the commands this task was granted are here: a command
 is a capability, granted by name (the path /dis/sleep.dis is sleep, with
 which to wait: exec 'sleep 25'). Without a grant, only the shell's own
-builtins run (echo, cd, load, ...); ls, cat and the rest do not exist.
+builtins run (run, whatis, ...); echo, ls, cat and the rest do not exist.
 The files are those granted, to read or to write (a write to one granted to
 be read is refused).  A service granted to be read (/mnt/...) is not here:
 use read.  To count or search a large file, or another machine's, run awk or
@@ -15,8 +15,11 @@ For files use read/write/edit/list/find/grep; for Limbo, the limbo tool
 
 One line a call: one command, one pipeline (a | b | c), or commands with ;
 between them, but not | and ; in the same line.  Each command must be
-granted.  Refused, and then nothing is run: & && ||, a second line, a pipe
-inside {}, and the substitutions `{cmd} ${cmd} <{cmd}.
+granted.  > file, >> file, < file and >[2=1] work with each, where the file
+may be written or read.  {} with one redirection holds one command: for
+several write a > f; b >> f.
+Refused, and then nothing is run: & && ||, a second line, a pipe inside {},
+and the substitutions `{cmd} ${cmd} <{cmd}.
 
 What is in quotes is literal, in "..." too: no $ is expanded there.  A ' in
 a '...' string is written twice: 'it''s'.  $var, not ${var}.  There is no

@@ -38,17 +38,11 @@ TARG=\
 	page.dis\
 	wm.dis\
 	sam.dis\
-	samtk.dis\
-	samstub.dis\
-	samengine.dis\
-	samrx.dis\
 
 MODULES=\
-	samterm.m\
-	samtk.m\
-	samstub.m\
-	samengine.m\
-	samrx.m\
+	$ROOT/appl/lib/sam/samterm.m\
+	$ROOT/appl/lib/sam/samtk.m\
+	$ROOT/appl/lib/sam/samstub.m\
 
 SYSMODULES=\
 	arg.m\
@@ -129,5 +123,9 @@ SYSMODULES=\
 DISBIN=$ROOT/dis/wm
 
 <$ROOT/mkfiles/mkdis
+
+# sam.b's interfaces are beside its modules
+LIMBOFLAGS=$LIMBOFLAGS -I$ROOT/appl/lib/sam
+
 <$ROOT/mkfiles/mksubdirs
 

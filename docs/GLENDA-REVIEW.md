@@ -53,7 +53,7 @@ Three rules hold across the whole system:
 | 3 | Matrix's process list selection | black on 448844 | as #2 | `appl/matrix/proc-list.b:95`, the same |
 | 4 | Context menus drawn by `appl/lib/menu.b` | black on 448844 | EAFFEA on 448844 | menu.b draws `menutext` on the highlight. `appl/lib/menuhit.b` gets this right already: it swaps to white when text and highlight are both dark |
 | 5 | Tk text selection (entries, text widgets) | FFFFEA on 005DBB | black on EEEE9E | colrs.c: `selectbackground` is `accent`, `selectforeground` is `bg` |
-| 6 | wm/sam's main-file selection | black on 005DBB (3.3:1) | black on EEEE9E | `appl/wm/samtk.b:108` uses `accent` as sam's HIGH |
+| 6 | wm/sam's main-file selection | black on 005DBB (3.3:1) | black on EEEE9E | `appl/lib/sam/samtk.b:108` uses `accent` as sam's HIGH |
 | 7 | Window frames (wm/wm, Tk `relief solid`) | 8888CC | 55AAAA / 9EEEEE | the theme file: `windowborder 8888CC`. On wm/wm's 777777 desktop, 8888CC is 1.4:1: the frames all but vanish |
 | 8 | Lucifer's "Activity" header, presentation `[type]` labels | 99994C on FFFFEA (3.0:1) | Plan 9 never sets text in 99994C: it is acme's body *border* | the theme file: `label 99994C` |
 

@@ -3148,6 +3148,7 @@ updch: chan of (int, string, string);	# which panel it was for, what was run, wh
 updgen := 0;		# this panel: an answer for an earlier one is not shown
 updbusy := 0;		# enrol is at work
 updstrictbusy := 0;	# strict mode is being changed
+updstrictsaid := "";	# and what became of that
 updsaid := "";		# what became of the last thing asked for
 
 # the state directory, as the login profile names it (on a host, from its device)
@@ -3234,9 +3235,13 @@ updstrictpanel(off: int)
 	lbl("updsnow", "...");
 	if(off){
 		btn("updson", "Turn on strict mode", "updstricton");
+		lbl("updsres", updfold(updstrictsaid));
+		updstrictsaid = "";
 		return;
 	}
-	lbl("updswhy", updfold("Only programs signed by InferNode's publisher run. With it off, any program can, one you were tricked into getting too. To turn it off, give your password."));
+	lbl("updswhy", updfold("With it off, any program can run, even one you were tricked into getting."));
+	lbl("updsres", updfold(updstrictsaid));	# here: below the button it can be out of sight
+	updstrictsaid = "";
 	secentry("updspass", "password");
 	if(twofaslot != nil && twofaslot->is2fa(getuser2fa()))
 		secentry("updspin", "YubiKey PIN (blank if it has none), then touch the key");
@@ -3248,12 +3253,12 @@ updstrict(on: int, pass, pin: string)
 	if(updstrictbusy)
 		return;
 	if(!on && pass == ""){
-		setpanellbl("updres1", "Your password is needed to turn it off.");
+		setpanellbl("updsres", "Your password is needed to turn it off.");
 		return;
 	}
 	updstrictbusy = 1;
 	if(!on){
-		setpanellbl("updres1", "Checking...");
+		setpanellbl("updsres", "Checking...");
 		tk->cmd(top, ".content.updspass delete 0 end");
 		tk->cmd(top, ".content.updspin delete 0 end");
 	}
@@ -3436,11 +3441,11 @@ updresult(gen: int, what, said: string)
 	if(what == "stricton" || what == "strictoff"){
 		updstrictbusy = 0;
 		if(!ok)
-			updsaid = "Nothing was changed: " + strip(said);
+			updstrictsaid = "Nothing was changed: " + strip(said);
 		else if(what == "stricton")
-			updsaid = "Strict mode will be on the next time InferNode starts.";
+			updstrictsaid = "Strict mode will be on the next time InferNode starts.";
 		else
-			updsaid = "Strict mode will be off the next time InferNode starts. Until then it is as it was.";
+			updstrictsaid = "Strict mode will be off the next time InferNode starts. Until then it is as it was.";
 		if(category == CatUpdates)
 			buildpanel(CatUpdates);
 		return;

@@ -560,6 +560,58 @@ serve2kept(c: Sys->Connection, done: chan of int)
 	}
 }
 
+# A server may close a kept connection sooner than webclient does.  A
+# GET that finds it closed is sent again; a POST may not be, and failed
+# ("write failed", or an empty response) though the server was up.  It
+# goes on a connection of its own, and is sent once.
+testPostAfterServerClosed(t: ref T)
+{
+	methods := array[] of {"GET", "POST", "PUT"};
+	for(i := 0; i < len methods; i++) {
+		m := methods[i];
+		b: array of byte;
+		if(m != "GET")
+			b = array of byte "x=1";
+		(c, url) := announce(t);
+		closed := chan[2] of int;
+		spawn servebrief(c, 2, closed);
+		for(j := 0; j < 2; j++) {
+			(r, err) := webclient->request(m, url, nil, b);
+			t.assert(r != nil && err == nil && string r.body == "KEPT", sys->sprint("%s %d: %s", m, j + 1, err));
+			if(r == nil) {
+				sys->fprint(c.cfd, "hangup");	# the server waits for the second
+				return;
+			}
+			<-closed;
+			sys->sleep(50);	# its FIN to this end
+		}
+	}
+}
+
+# n connections, each answered once as one to be kept, and then closed
+servebrief(c: Sys->Connection, n: int, closed: chan of int)
+{
+	for(i := 0; i < n; i++) {
+		(ok, nc) := sys->listen(c);
+		if(ok < 0)
+			return;
+		fd := sys->open(nc.dir + "/data", Sys->ORDWR);
+		buf := array[4096] of byte;
+		req := "";
+		while(!hasend(req)) {
+			k := sys->read(fd, buf, len buf);
+			if(k <= 0)
+				break;
+			req += string buf[0:k];
+		}
+		say(fd, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nKEPT");
+		sys->sleep(100);
+		fd = nil;
+		nc.cfd = nil;
+		closed <-= 1;
+	}
+}
+
 # What is not a response is refused as what it is.
 testNotAResponse(t: ref T)
 {
@@ -648,6 +700,7 @@ init(nil: ref Draw->Context, args: list of string)
 	run("CutShort", testCutShort);
 	run("BrotliCeiling", testBrotliCeiling);
 	run("IdleReaped", testIdleReaped);
+	run("PostAfterServerClosed", testPostAfterServerClosed);
 	run("NotAResponse", testNotAResponse);
 	run("NegativeLength", testNegativeLength);
 

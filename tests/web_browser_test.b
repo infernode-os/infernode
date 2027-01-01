@@ -1898,10 +1898,15 @@ testFrameKeys(t: ref T)
 {
 	scripts(t, "on");
 	t.assertseq(nav(t, "open " + DIR + "framekeys.html"), "done " + DIR + "framekeys.html", "load");
-	sys->sleep(500);
+	# the page's onload makes the frame's fields and says so in the title:
+	# keys sent before it go elsewhere (half a second was not enough for it
+	# on a slow machine)
+	for(i := 0; i < 1000 && chomp(rd("title")) != "one||||a"; i++)
+		sys->sleep(20);
+	t.assertseq(chomp(rd("title")), "one||||a", "the page is ready");
 	for(k := "\tx\t\ty"; k != nil; k = k[1:])
 		sess.key(k[0], 0);
-	for(i := 0; i < 50 && chomp(rd("title")) != "one|x|j|y|b" && chomp(rd("title")) != "one|x||y|b"; i++)
+	for(i = 0; i < 500 && chomp(rd("title")) != "one|x|j|y|b" && chomp(rd("title")) != "one|x||y|b"; i++)
 		sys->sleep(20);
 	t.assert(contains(rd("title"), "one|x|") && contains(rd("title"), "|y|b"), "typed in the frame's field and the one after it: " + rd("title"));
 	scripts(t, "off");

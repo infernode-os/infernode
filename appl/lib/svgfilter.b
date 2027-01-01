@@ -1075,6 +1075,12 @@ setsat(c: array of real, s: real): array of real
 # itself, runs kept in a queue of what may yet be the answer
 morphology(s: array of byte, w, h, rx, ry, dilate: int): array of byte
 {
+	# one colour all over is as it was, but that an erosion sees what is
+	# transparent past the edges: in a long chain most are
+	for(i := 4; i < len s && s[i] == s[i-4]; i++)
+		;
+	if(i >= len s && (dilate || len s < 4 || s[0] == byte 0))
+		return s;
 	d := s;
 	if(rx > 0)
 		d = extremes(d, w, h, 4, 4*w, rx, dilate);

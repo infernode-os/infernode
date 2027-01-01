@@ -12,7 +12,10 @@
 # in the body and by xhr.abort(), a stream cancelled and a page left each
 # close the connection, as the server sees; an EventSource has each event
 # as it is sent, asks again with the last event's id when the connection
-# ends, and close() closes it.  Skipped without python3.
+# ends, and close() closes it.  And a style sheet a script links or imports,
+# in the document or in a shadow tree, that the server keeps back: the
+# script asks for a style and goes on, and what it is for has its style when
+# its load is told of.  Skipped without python3.
 
 . "$(dirname "$0")/common.sh"
 cd "$ROOT"
@@ -126,6 +129,31 @@ const T = {
 		s.close();
 		return early + ',' + l.join() + ',' + s.readyState + ',' + await gone('j');
 	},
+	async sheets() {	// a sheet that has not come holds no script, and styles what it is for once it has
+		const l = [], tree = () => {
+			const h = document.createElement('div');
+			document.body.append(h);
+			return h.attachShadow({mode: 'open'});
+		};
+		for (const [id, root, how] of [['k', document.body, 'link'], ['l', tree(), 'link'], ['m', tree(), 'import'], ['n', document.body, 'import']]) {
+			const b = document.createElement('b'), e = document.createElement(how === 'link' ? 'link' : 'style');
+			b.className = id;
+			if (how === 'link')
+				(e.rel = 'stylesheet', e.href = '/sheet?' + id);
+			else
+				e.textContent = '@import "/sheet?' + id + '";';
+			const colour = () => getComputedStyle(b).color === 'rgb(4, 5, 6)';
+			const told = new Promise((ok) => e.onload = () => ok(colour()));
+			const from = performance.now();
+			root.append(b, e);
+			const early = colour();
+			await wait(100);
+			const held = performance.now() - from > 2500;
+			await go(id);
+			l.push((held ? 'held' : 'on') + (early ? '!' : '') + (await told ? '+styled' : '+not'));
+		}
+		return l.join();
+	},
 };
 onload = async () => {
 	for (const k in T)
@@ -134,6 +162,12 @@ onload = async () => {
 };
 </script>"""
 LEAVE = """<!doctype html><title>left</title><script>fetch('/parts?z'); new EventSource('/events?y'); setTimeout(() => location.href = '/between', 800);</script>"""
+LATE = """<!doctype html><title>late</title><div id=host>x</div><script>	// (the page has no other sheet, and nothing waits for this one)
+host.attachShadow({mode: 'open'}).innerHTML = '<style>@import "/sheet?q";</style><b class=q>y</b>';
+setTimeout(() => { fetch('/go?q'); let n = 0; const t = setInterval(() => {
+	const c = getComputedStyle(host.shadowRoot.querySelector('b')).color;
+	if (c === 'rgb(4, 5, 6)' || ++n > 50) { clearInterval(t); document.title = 'late ' + c; }
+}, 100); }, 100);</script>"""
 sems, gones, lastid = {}, {}, {}
 lock = threading.Lock()
 def sem(i):
@@ -169,8 +203,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
         p, i = u.path, u.query
-        if p in ('/page', '/leave', '/left'):
-            b = {'/page': PAGE, '/leave': LEAVE}.get(p, '<title>%s %s</title>' % (gones.get('z'), gones.get('y'))).encode()
+        if p in ('/page', '/leave', '/left', '/late'):
+            b = {'/page': PAGE, '/leave': LEAVE, '/late': LATE}.get(p, '<title>%s %s</title>' % (gones.get('z'), gones.get('y'))).encode()
             if p == '/left':
                 for _ in range(100):
                     if gones.get('z') and gones.get('y'): break
@@ -186,6 +220,14 @@ class H(http.server.BaseHTTPRequestHandler):
             if p == '/go': sem(i).release()
             b = b'yes' if gones.get(i) else b'no'
             self.head('text/plain', len(b))
+            self.wfile.write(b)
+        elif p == '/sheet':
+            for _ in range(60):  # until the page says, or 3 s (a page that is held cannot)
+                if sem(i).acquire(timeout=0.05):
+                    sem(i).release()  # (each who asks for it)
+                    break
+            b = b'b.%s { color: rgb(4, 5, 6) }' % i.encode()
+            self.head('text/css', len(b))
             self.wfile.write(b)
         elif p == '/never':
             self.wait(i)
@@ -243,6 +285,7 @@ ndb/cs
 webfs
 /dis/tests/js/jspage.dis -k -w 60000 http://127.0.0.1:$port/page
 /dis/tests/js/jspage.dis -k -w 15000 http://127.0.0.1:$port/leave
+/dis/tests/js/jspage.dis -k -w 8000 http://127.0.0.1:$port/late
 SH
 fail=0
 for c in 1 0; do
@@ -266,7 +309,9 @@ for c in 1 0; do
 	check 1 "xhr=1:,2:,3:a,3:a€b,4:a€b,load" "an XMLHttpRequest is told as it comes"
 	check 1 "abort=AbortError,closed,AbortError,closed,0,closed,closed" "what is given up is hung up on"
 	check 1 "events=3,open,first/line#1,odd:x,error0,open,again after 1#1,2,closed" "an EventSource"
+	check 1 "sheets=on+styled,on+styled,on+styled,on+styled" "a style sheet that has not come holds no script, a shadow tree's too, and styles when it has"
 	check 2 "True True" "a page left hangs up"
+	check 3 "late rgb(4, 5, 6)" "a shadow tree's sheet, the only one of its page, styles when it comes"
 	[ $fail = 0 ] || { echo "$out" | tail -40; exit 1; }
 	[ $c = 0 ] && break
 	kill $srv

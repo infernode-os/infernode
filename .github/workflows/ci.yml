@@ -2152,12 +2152,14 @@ jobs:
             # once, half the time interpreted.  At 3300 it was cut off
             # again on 2026-12-12 in its last 20 modules, nothing hung: the
             # same modules took 3084 s on one runner and 7% more on another
-            # (bt_ns 310 s and 412 s).  The backstop bounds a hang.  100
-            # minutes: the suite takes 52 to 56 of them, and the first run
+            # (bt_ns 310 s and 412 s).  The backstop bounds a hang.  120
+            # minutes: the suite takes 59 to 69 of them, and the first run
             # with no cache builds Homebrew's formulae from source, 37
-            # (.github/actions/brew-install).
-            backstop: 4200
-            timeout: 100
+            # (.github/actions/brew-install).  At 4200 it was cut off on
+            # 2027-01-02 with 67 tests to go, nothing hung: every test took
+            # longer, 36% in all, and runs that finish take 3513 to 4123 s.
+            backstop: 5700
+            timeout: 120
     env:
       ROOT: ${{ github.workspace }}
       OBJTYPE: ${{ matrix.arch }}

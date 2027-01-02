@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# snapd_test.sh — snapd(8) records a snapshot only when venti has it.
+# snapshot_test.sh — snapshot(8) records a snapshot only when venti has it.
 #
 # Venti is reached through a relay that hangs up at the request to put
 # what was written on the disk: the snapshot has failed, and is neither
@@ -20,15 +20,16 @@ cd "$ROOT"
 
 [ -x "$EMU" ] || { echo "SKIP: emulator not found at $EMU"; exit 77; }
 command -v python3 >/dev/null || { echo "SKIP: no python3"; exit 77; }
-for f in snapd vacput ventisrv; do
+for f in vacput ventisrv; do
 	[ -f "dis/$f.dis" ] || { echo "SKIP: dis/$f.dis not built"; exit 77; }
 done
 
-D=$(mktemp -d "$ROOT/.snapd.XXXXXX")
+D=$(mktemp -d "$ROOT/.snapshot.XXXXXX")
 P=
 trap '[ -z "$P" ] || kill $P 2>/dev/null; rm -rf "$D"' EXIT
 mkdir -p "$D/usr/inferno" "$D/tree"
 echo a > "$D/tree/a"
+mkdir "$D/busy"; echo kept > "$D/busy/kept"; ln -s /nonexistent/file "$D/busy/gone"
 : > "$D/data"; : > "$D/index"
 
 cat > "$D/relay.py" <<'PY'
@@ -79,19 +80,36 @@ s=/usr/inferno/snapshots
 bind \$d/usr /usr
 ventisrv -d \$d/data -i \$d/index -r 'tcp!127.0.0.1!$R' -w \$w 67108864 8192 >[2] \$d/srv.err &
 sleep 1
-ventistore=\$d
-if {snapd -1 -a \$w -p \$d/tree} {echo well ok} {echo well failed}
+ventistore=\$d; ventimax=67108864
+fn snap {snapventi=\$1; sh /lib/sh/snapshot now \$2}
+if {snap \$w \$d/tree} {echo well ok} {echo well failed}
 echo well status \`{cat \$s/status}
-if {snapd -1 -a \$w -m 100 -p \$d/tree} {echo full ok} {echo full failed}
+ventimax=100
+if {snap \$w \$d/tree} {echo full ok} {echo full failed}
 echo full status \`{cat \$s/status}
-if {snapd -1 -a \$c -p \$d/tree} {echo cut ok} {echo cut failed}
+ventimax=67108864
+if {snap \$c \$d/tree} {echo cut ok} {echo cut failed}
 echo cut status \`{cat \$s/status}
 echo vacput printed \`{vacput -a \$c \$d/tree}
-if {snapd -1 -a \$w -p \$d/none} {echo none ok} {echo none failed}
+if {snap \$w \$d/none} {echo none ok} {echo none failed}
 echo none status \`{cat \$s/status}
 themefs
-if {snapd -1 -a \$w -p /lib/lucifer/theme} {echo theme ok} {echo theme failed}
+if {snap \$w /lib/lucifer/theme} {echo theme ok} {echo theme failed}
 echo log \`{wc -l < \$s/log}
+if {snap \$w \$d/busy} {echo busy ok} {echo busy failed}
+echo busy skipped \`{grep 'listed but not there' \$s/said}
+mkdir -p /tmp/vac
+mount {vacfs -a \$w \`{grep '^vac:' \$s/said}} /tmp/vac
+echo busy kept \`{cat /tmp/vac/busy/kept}
+snapventi=\$w
+{sh /lib/sh/snapshot daily \$d/tree} &
+sleep 3
+echo daily had one \`{wc -l < \$s/log}
+rm \$s/log
+{sh /lib/sh/snapshot daily \$d/tree} &
+sleep 3
+echo daily made one \`{wc -l < \$s/log}
+ls -l \$s
 echo halt > '#c/sysctl'
 X
 SDL_VIDEODRIVER=dummy with_timeout 60 "$EMU" -c1 -g64x64 -r"$ROOT" /dis/sh.dis "$T/run.sh" </dev/null >"$D/log" 2>&1 || true
@@ -112,5 +130,8 @@ check "and has no score" '^vacput printed *$'
 check "a tree not read is named" '^none failed$' '^none status snapshot failed: opening .*/none'
 check "the theme's files archived, not its event file, a read of which waits" '^theme ok$'
 check "the log has the three kept" '^log 3$'
+check "a file listed but not there (a link to nothing, or removed meanwhile) left out, and the rest kept" '^busy ok$' '^busy skipped .*/busy/gone: ' '^busy kept kept$'
+check "daily: none where the day has one, one where it has not" '^daily had one 4$' '^daily made one 1$'
+check "what it writes is the owner's alone" '^--rw-------.*/log$' '^--rw-------.*/status$' '^--rw-------.*/said$'
 [ $rc -eq 0 ] || cat "$D/log"
 exit $rc

@@ -134,8 +134,9 @@ subdirectories over the corresponding paths in the Inferno namespace.
   tmp/                       # Session temp files
 ```
 
-The audit chain, its venti content store, and snapshots all live under
-`/usr/inferno` and are therefore durable with no special-casing. See
+The audit chain, its venti content store, and the log of snapshots live
+under `/usr/inferno` and are therefore durable with no special-casing;
+the snapshots' own store is `venti/`, beside `usr/`. See
 `docs/PERSISTENCE.md` for the design and its historical grounding.
 
 ### How It Works

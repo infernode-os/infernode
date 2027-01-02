@@ -88,7 +88,7 @@ def tree(before, after, oldroot, newroot):
         if f == STORE + "/factotum":
             continue                    # had() reads it
         if f.startswith("usr/inferno/snapshots/") and f != "usr/inferno/snapshots/on":
-            continue                    # snapd's scratch and status
+            continue                    # snapshot(8)'s log and status
         if f.startswith("tmp/"):
             continue
         if f == "usr/inferno/audit/log":

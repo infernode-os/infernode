@@ -336,8 +336,24 @@ All notable changes to InferNode are documented in this file.
   `rimport` lend another machine, and what each restriction is for. Its
   tested findings about InferNode's own `cpu` are #1356.
 
+### Changed
+
+- **`snapd` is now a script, `lib/sh/snapshot` (snapshot(8)).** What it did
+  was `vacput(1)`, a line in a log and a loop with a sleep. `snapd -1` is
+  `sh /lib/sh/snapshot now`. Settings, the log, the store and the marker
+  that turns it on are as they were. There is one snapshot a day, where
+  each start of an emulator made one; and the audit log's record of it
+  begins `snapshot archive`, not `snapd snapshot`.
+- The snapshots' and the audit log's venti stores are set up by one
+  function of the login profile. Each is still on without the other.
+
 ### Fixed
 
+- **A snapshot of a tree in use no longer fails for a file that goes.**
+  `vacput` stopped at a file removed after it had read the directory, or
+  at a host's symbolic link to nothing, which stopped every snapshot of
+  `/usr`. Such a file is left out and named; one
+  that is there and cannot be read is still an error.
 - **A Pi's Wi-Fi interface is not held for good by a frame its radio
   would not take.** After a failed write the driver waited, without limit
   and with the interface locked, for the radio's count to reach nothing;

@@ -810,6 +810,7 @@ SYSMODULES=\
 	dialog.m\
 	tkclient.m\
 	web/csp.m\
+	relink.m\
 
 DISBIN=$ROOT/dis/tests
 

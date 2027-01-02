@@ -1099,7 +1099,7 @@ jobs:
           # shard 4 past its 40
           - shard: 5
             tests: >-
-              hotpatch_test venti_roundtrip_test snapd_test ventisrv_clients_test vacfs_gone_test dist_parts_test distwatch_test relink_test enrol_test sha1sum_test charon_live_test
+              hotpatch_test venti_roundtrip_test venti_copy_test snapd_test ventisrv_clients_test vacfs_gone_test dist_parts_test distwatch_test relink_test enrol_test sha1sum_test charon_live_test
           # a machine's copies of the system, booted again and again under
           # both modes: over 20 minutes by itself
           - shard: 6

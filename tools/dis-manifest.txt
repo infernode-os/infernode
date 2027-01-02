@@ -1547,6 +1547,7 @@ dis/veltro/veltro.dis
 dis/veltro/veltrosrv.dis
 dis/veltro/wallet9p.dis
 dis/veltro/wiki9p.dis
+dis/venti/copy.dis
 dis/ventisrv.dis
 dis/vid9p.dis
 dis/vidcodec.dis

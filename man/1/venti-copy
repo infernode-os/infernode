@@ -1,0 +1,72 @@
+.TH VENTI-COPY 1
+.SH NAME
+venti/copy \- copy a tree of blocks from one venti server to another
+.SH SYNOPSIS
+.B venti/copy
+[
+.B -fimv
+] [
+.B -t
+.I type
+]
+.I srchost
+.I dsthost
+.I score
+.SH DESCRIPTION
+.I Copy
+copies every block that can be reached from
+.I score
+from the venti server at
+.I srchost
+to the one at
+.IR dsthost .
+.I Score
+is most often that of an archive, as
+.IR vacput (1)
+prints it, with or without its
+.BR vac: .
+What is copied has the score it had.
+A block is written after all those it leads to, so a copy that was cut short
+can be started again.
+.TP
+.B -f
+A block that
+.I dsthost
+has already is taken to have all it leads to there as well, and neither is
+looked at further.
+Only what is new is copied.
+Not for a server that has lost blocks, or one that was copied to with
+.BR -i .
+.TP
+.B -i
+A block that cannot be read is said, and the rest is copied.
+.TP
+.B -m
+Remember what has been copied, and copy it once.
+.TP
+.BI -t " type"
+The type of the block
+.I score
+is of; each is tried if it is not given.
+.TP
+.B -v
+Print each block written, and at the end how many were and how many skipped.
+.PP
+One block is asked for or written at a time, so a server far away is slow for each.
+With
+.B -f
+most of what is asked is whether
+.I dsthost
+has a block:
+.I copy
+is best run near that one.
+.SH SOURCE
+.B /appl/cmd/venti/copy.b
+.SH SEE ALSO
+.IR vacget (1),
+.IR venti (2),
+.IR ventisrv (8)
+.SH BUGS
+Plan 9's
+.BR -r ,
+which puts other scores in place of blocks that cannot be read, is not here.

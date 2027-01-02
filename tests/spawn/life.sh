@@ -9,9 +9,10 @@
 load std
 
 path=(/dis/veltro /dis/cmd /dis .)
-mkdir -p /tmp/usr/inferno/keep /tmp/llm
+mkdir -p /tmp/usr/inferno/keep /tmp/llm /tmp/mnt/llm
 echo secret > /tmp/usr/inferno/keep/secret
 bind -c /tmp/usr /usr
+bind -c /tmp/mnt /mnt	# of its own: the tree's may lack /mnt/llm, or hold what another test left
 /dis/tests/spawnfake.dis llm /tmp/llm /tmp/llm.log &
 sleep 1
 bind /tmp/llm /mnt/llm

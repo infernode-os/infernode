@@ -3,7 +3,7 @@
 # from, how small a peer may make our segments, and which reset closes
 # a connection.
 #
-# isnkey, tcpisn, peermss and rstexact are extracted from the source
+# isnkey, tcpisn, peermss, rstexact and limbook are extracted from the source
 # and run. Initial sequence numbers (RFC 6528): the key is what the
 # hardware generator gives, taken in whatever pieces it gives them and
 # never waited for, and made up when there is none; the number is a
@@ -12,7 +12,10 @@
 # pair of ends used again is ahead of where it was, and another key
 # gives other numbers. A peer's MSS option is taken down to Minmss and
 # no further, and never above ours. Only a reset at exactly the next
-# sequence number expected is one. By the order of the source: no
+# sequence number expected is one. A segment brings a call out of
+# limbo if it acknowledges our SYN-ACK exactly, at any sequence number
+# in the window the SYN-ACK offered: a segment that overtakes the
+# handshake's ACK is not reset. By the order of the source: no
 # sequence number is drawn from nrand; a reset elsewhere in the window
 # is answered and the connection kept; a header longer than its packet
 # frees the packet; the resequence queue's limit is not printed for
@@ -44,8 +47,9 @@ awk '/^static struct \{$/,/^\} isn;/' "$SRCFILE" > "$BUILD/fns.inc"
 { echo 'static u32int'; awk '/^tcpisn\(/,/^}/' "$SRCFILE"; } >> "$BUILD/fns.inc"
 { echo 'static int'; awk '/^peermss\(/,/^}/' "$SRCFILE"; } >> "$BUILD/fns.inc"
 { echo 'static int'; awk '/^rstexact\(/,/^}/' "$SRCFILE"; } >> "$BUILD/fns.inc"
+{ echo 'static int'; awk '/^limbook\(/,/^}/' "$SRCFILE"; } >> "$BUILD/fns.inc"
 MINMSS=$(sed -n 's/^[ \t]*Minmss[ \t]*=[ \t]*\([0-9]*\),.*/\1/p' "$SRCFILE" | head -1)
-for fn in isnkey tcpisn peermss rstexact; do
+for fn in isnkey tcpisn peermss rstexact limbook; do
 	if ! grep -q "^$fn(" "$BUILD/fns.inc"; then
 		fail "tcp.c has no $fn to run"
 		echo "Passed: $PASSED  Failed: $FAILED"
@@ -226,6 +230,17 @@ main(void)
 	check(rstexact(1000, 1000) == 1, "a reset at the next sequence number expected is one");
 	check(rstexact(1001, 1000) == 0 && rstexact(999, 1000) == 0 && rstexact(1000 + 65535, 1000) == 0, "a reset anywhere else is not");
 	check(rstexact(0, 0xffffffffU) == 0 && rstexact(0xffffffffU, 0xffffffffU) == 1, "at the end of the sequence space too");
+
+	/* which segment brings a call out of limbo: irs 5000, iss 9000 */
+	check(limbook(5001, 9001, 5000, 9000) == 1, "the handshake's ACK brings a call out of limbo");
+	check(limbook(5001 + 2920, 9001, 5000, 9000) == 1 && limbook(5001 + 65534, 9001, 5000, 9000) == 1,
+		"so does a data segment that overtook it, anywhere in the window the SYN-ACK offered (the Zero 2 W reset the second to fifth)");
+	check(limbook(5001 + 65535, 9001, 5000, 9000) == 0 && limbook(5000, 9001, 5000, 9000) == 0 && limbook(4000, 9001, 5000, 9000) == 0,
+		"one past the window, or before the first byte, does not");
+	check(limbook(5001, 9000, 5000, 9000) == 0 && limbook(5001, 9002, 5000, 9000) == 0 && limbook(5001, 1, 5000, 9000) == 0,
+		"nor does one that does not acknowledge our SYN-ACK exactly");
+	check(limbook(0xfffffff0U + 1 + 100, 0xfffffff0U + 1, 0xfffffff0U, 0xfffffff0U) == 1 && limbook(0xfffffff0U, 0xfffffff0U + 1, 0xfffffff0U, 0xfffffff0U) == 0,
+		"across the end of the sequence space too");
 	return bad != 0;
 }
 EOT
@@ -238,7 +253,7 @@ if echo 'int main(void){return 0;}' > "$BUILD/san.c" &&
 fi
 if "$CC" -std=gnu99 -Wall -Wno-unused-function -g $SAN -I"$BUILD" -o "$BUILD/test" "$BUILD/test.c" 2> "$BUILD/cc.err"; then
 	if "$BUILD/test" > "$BUILD/run.out" 2>&1; then
-		pass "sequence numbers are a keyed hash of the connection's ends plus a clock; a peer's MSS has a floor; a reset is exact${SAN:+ (ASan, UBSan)}"
+		pass "sequence numbers are a keyed hash of the connection's ends plus a clock; a peer's MSS has a floor; a reset is exact; an overtaking segment leaves limbo${SAN:+ (ASan, UBSan)}"
 	else
 		fail "tcp: $(head -8 "$BUILD/run.out" | tr '\n' ' ' | cut -c1-600)"
 	fi
@@ -253,6 +268,14 @@ if grep -q 'tcb->iss = tcpisn(s->laddr, s->lport, s->raddr, s->rport)' "$SRCFILE
 	pass "both the connecting and the listening side take their first sequence number from tcpisn"
 else
 	fail "an initial sequence number is still drawn from nrand"
+fi
+
+# A call leaves limbo only through limbook.
+if awk '/^tcpincoming\(/,/^}/' "$SRCFILE" | grep -q 'if(!limbook(segp->seq, segp->ack, lp->irs, lp->iss)){' &&
+   ! awk '/^tcpincoming\(/,/^}/' "$SRCFILE" | grep -q 'segp->seq != lp->irs+1'; then
+	pass "tcpincoming takes a call out of limbo by limbook, not by the first byte's sequence number alone"
+else
+	fail "tcpincoming resets a segment that overtook the handshake's ACK"
 fi
 
 # The peer's MSS is taken only through peermss.

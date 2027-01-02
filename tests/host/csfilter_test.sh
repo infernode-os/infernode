@@ -17,7 +17,9 @@
 # space beside the filter's (the shell that ran it) still translates the
 # second port.  Without -p a pattern of * refuses the loopback, and the
 # site is sent nothing.  csquery: another port, an address given for an
-# allowed name asked again, attribute queries.
+# allowed name asked again, attribute queries.  In cs's own name space
+# (no forkns) cs goes on behind the filter; a webfs mounted before the
+# filter, which it does not confine, is warned of.
 #
 . "$(dirname "$0")/common.sh"
 
@@ -97,6 +99,24 @@ touch $T/two.done
 INFERNO
 runemu two.sh 60
 
+# With no forkns: cs and the filter in one name space.  cs looked for
+# its own file at /net/cs every five seconds, found the filter's, took
+# it for a cs started in its place and ended.  A cs started again still
+# ends the one before.  And a webfs mounted before the filter.
+cat > "$W/three.sh" <<INFERNO
+load std
+ndb/cs -f $T/ndb
+ndb/cs -f $T/ndb
+webfs
+ndb/csfilter -p testsite >[2] $T/err3
+ndb/csquery tcp!testsite!80 > $T/q.early >[2=1]
+sleep 12
+ndb/csquery tcp!testsite!80 > $T/q.late >[2=1]
+ps > $T/ps3
+touch $T/three.done
+INFERNO
+runemu three.sh 60
+
 fails=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; fails=$((fails+1)); }
@@ -133,6 +153,19 @@ grep -q "127.0.0.1!$P2" "$W/q.outside" && pass "the name space beside the filter
 if grep -q "/second" "$W/log"; then fail "without -p the loopback was reached"; else pass "without -p the loopback is refused"; fi
 grep -q "private or reserved address 127.0.0.1" "$W/err2" && pass "without -p: refused as a private address" || fail "err2: $(cat "$W/err2" 2>/dev/null)"
 grep -q CSF- "$W/text2" && fail "without -p a page was shown: $(cat "$W/text2")" || pass "without -p no page"
+
+[ -e "$W/three.done" ] || fail "the third session did not finish in 60 s"
+grep -q '127.0.0.1!80' "$W/q.early" && grep -q '127.0.0.1!80' "$W/q.late" &&
+	pass "in cs's own name space: an allowed host translated, and still twelve seconds later" ||
+	fail "no forkns: $(cat "$W/q.early") / $(cat "$W/q.late")"
+# by process group: one for each cs
+n=$(awk '$NF ~ /^Cs(\[|$)/ { print $2 }' "$W/ps3" | sort -u | wc -l)
+[ "$n" -eq 1 ] && pass "and the cs started first has ended, the second has not" ||
+	fail "cs processes: $(cat "$W/ps3")"
+grep -q "csfilter: warning: the webfs at /mnt/web was started before this filter" "$W/err3" &&
+	pass "a webfs mounted before the filter is warned of" || fail "err3: $(cat "$W/err3")"
+grep -q warning "$W/err" "$W/err2" && fail "a warning with no webfs mounted: $(cat "$W/err" "$W/err2")" ||
+	pass "no warning where there is none"
 
 if [ $fails -eq 0 ]; then echo "csfilter_test: all passed"; exit 0; fi
 echo "csfilter_test: $fails failed"

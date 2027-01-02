@@ -208,7 +208,12 @@ ipoput6(Fs *f, Block *bp, int gating, int ttl, int tos, Conv *c)
 	}
 
 	ifc = r->ifc;
-	if(r->type & (Rifc|Runi))
+	if(r->type & Runi){
+		gate = eh->dst;
+		ifc = selfifc(f, ifc);
+	}
+	else
+	if(r->type & Rifc)
 		gate = eh->dst;
 	else
 	if(r->type & (Rbcast|Rmulti)) {

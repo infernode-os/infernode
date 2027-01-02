@@ -27,6 +27,10 @@ pass() { echo -e "${GREEN}PASS${NC}: $1"; PASSED=$((PASSED+1)); }
 fail() { echo -e "${RED}FAIL${NC}: $1"; FAILED=$((FAILED+1)); }
 
 [[ -x "$EMU" ]] || { echo "ERROR: emu not found at $EMU" >&2; exit 1; }
+
+# The stand-in control files are made here, not in the source tree
+scratchroot || exit 1
+trap 'rm -rf "$SCRATCHDIR"' EXIT
 [[ -f "$ROOT/dis/nsaudit.dis" ]] || { echo "SKIP: nsaudit.dis not found"; exit 77; }
 [[ -f "$ROOT/dis/veltro/tools9p.dis" ]] || { echo "SKIP: tools9p.dis not found"; exit 77; }
 [[ -f "$ROOT/dis/tests/veltro_security_test.dis" ]] || { echo "SKIP: veltro_security_test.dis not found"; exit 77; }
@@ -130,7 +134,7 @@ emu_c() {
     local name="$1" tout="$2" cmd="$3"
     local log="/tmp/.nspath-policy-${name}.log"
     timeout "$tout" "$EMU" -r"$ROOT" "$SH" -c \
-        "path=(/dis/veltro /dis/cmd /dis .); $cmd" \
+        "$SCRATCHNS; path=(/dis/veltro /dis/cmd /dis .); $cmd" \
         </dev/null >"$log" 2>&1
     local rc=$?
     OUTPUT="$(cat "$log")"

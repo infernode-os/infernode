@@ -3051,13 +3051,9 @@ exportenv(e: array of Envy)
 			continue;
 		stob(nam, sys->sprint("/env/%s", libc0->ab2s(e[i].name)));
 		if(sy != nil && !hasvalue){	#  Remove from environment 
-			#  we could remove it from the symbol table
-			# 				 * too, but we're in the child copy, and it
-			# 				 * would still remain in the parent's table.
-			# 				 
+			# (its value is the symbol table's, and mk's: no copy, as a
+			# forked child had in C. Emptied here, ${A:x%=y%} then found nil)
 			sys->remove(libc0->ab2s(nam));
-			delword(e[i].values);
-			e[i].values = nil;	#  memory leak 
 			continue;
 		}
 		f = sys->create(libc0->ab2s(nam), Sys->OWRITE, 8r666);

@@ -52,6 +52,18 @@ with_timeout() {
 
 . "$ROOT/tests/host/freeport.sh"
 
+# A scratch tree for a test that makes stand-ins for services (files in
+# /mnt, /n, /phone, /llm).  The emulator's root is the source tree, so
+# made there they stay, and a later test takes them for the services.
+# scratchroot makes it, and sets SCRATCHNS to the sh commands that put
+# it in place for one emu: its /mnt and /n instead of the tree's, and
+# the rest before the root.  The caller removes $SCRATCHDIR at its end.
+scratchroot() {
+    SCRATCHDIR="$ROOT/tmp/scratchroot.$$"
+    mkdir -p "$SCRATCHDIR/mnt" "$SCRATCHDIR/n" "$SCRATCHDIR/root/llm" "$SCRATCHDIR/root/phone" || return 1
+    SCRATCHNS="bind -c /tmp/scratchroot.$$/mnt /mnt; bind -c /tmp/scratchroot.$$/n /n; bind -bc /tmp/scratchroot.$$/root /"
+}
+
 emu_timeout_ok() {
     case "$1" in
         0|124|137) return 0 ;;

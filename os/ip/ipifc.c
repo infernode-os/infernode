@@ -1272,6 +1272,38 @@ ipforme(Fs *f, uchar *addr)
 }
 
 /*
+ *  The interface for a packet to an address of this machine's own, which
+ *  ifc has: the loopback one.  Sent through ifc, the packet went out on
+ *  the wire, where nobody answers for the address but us (and we do not
+ *  hear ourselves), and a connection to it was never made.  With no
+ *  loopback interface that has an address, ifc as before.
+ *
+ *  Nothing is locked: an Ipifc is never freed, and the caller looks at
+ *  its medium again with its lock held.
+ */
+Ipifc*
+selfifc(Fs *f, Ipifc *ifc)
+{
+	Conv **cp, **e;
+	Ipifc *lo;
+	Medium *m;
+
+	m = ifc->m;
+	if(m != nil && m->loop)
+		return ifc;
+	e = &f->ipifc->conv[f->ipifc->nc];
+	for(cp = f->ipifc->conv; cp < e; cp++){
+		if(*cp == nil)
+			continue;
+		lo = (Ipifc*)(*cp)->ptcl;
+		m = lo->m;
+		if(m != nil && m->loop && lo->lifc != nil)
+			return lo;
+	}
+	return ifc;
+}
+
+/*
  *  find the ifc on same net as the remote system, otherwise nil.
  *  called with routelock held.
  *
@@ -1337,8 +1369,10 @@ enum {
 	unknownv6,
 	multicastv6,
 	unspecifiedv6,
+	loopbackv6,
 	linklocalv6,
 	sitelocalv6,
+	uniquelocalv6,
 	globalv6,
 };
 
@@ -1353,6 +1387,14 @@ v6addrtype(uchar *addr)
 		return multicastv6;
 	if(issitelocal(addr))
 		return sitelocalv6;
+	/*
+	 * Each was unknown, so never a source: a call to ::1, or on a
+	 * network of fd00::/8, went out from :: and was never answered.
+	 */
+	if(isuniquelocal(addr))
+		return uniquelocalv6;
+	if(ipcmp(addr, v6loopback) == 0)
+		return loopbackv6;
 	return unknownv6;
 }
 
@@ -1376,7 +1418,8 @@ findprimaryipv6(Fs *f, uchar *local)
 	ipmove(local, v6Unspecified);
 	atype = unspecifiedv6;
 
-	/* find "best" (global > sitelocal > link local > unspecified)
+	/* find "best" (global > unique local > sitelocal > link local >
+	 * loopback > unspecified)
 	 * local address; address must be current */
 
 	e = &f->ipifc->conv[f->ipifc->nc];

@@ -184,6 +184,22 @@ testDiscoverSkipsMissing(t: ref T)
 	t.assert(!haspair(mounts, "nope", "/tmp/mcptest/nope"), "missing mount skipped");
 }
 
+# The mounts come back in the order given (they came back in reverse),
+# so that when the tools do not all fit it is the first listed's that do.
+testDiscoverOrder(t: ref T)
+{
+	got := "";
+	(mounts, nil) := agentlib->mcpdiscover(OSM :: TERRA :: SCHEMA :: nil);
+	for(l := mounts; l != nil; l = tl l)
+		got += " " + (hd l).t0;
+	t.assertseq(got, " osm terramcp schema", "in the order given");
+
+	whole := len array of byte agentlib->mcptooldefs(mounts, 64, 60000);
+	defs := agentlib->mcptooldefs(mounts, 64, whole / 2);
+	t.assert(contains(defs, "\"osm_"), "half the room: the first listed's tools are there");
+	t.assert(!contains(defs, "\"schema_"), "and the last listed's are not");
+}
+
 # mcptooldefs builds a combined "<prefix>_<tool>" defs array and strips $schema.
 testTooldefs(t: ref T)
 {
@@ -301,6 +317,7 @@ init(nil: ref Draw->Context, args: list of string)
 	setupmounts();
 
 	run("Discover", testDiscover);
+	run("DiscoverOrder", testDiscoverOrder);
 	run("DiscoverSkipsMissing", testDiscoverSkipsMissing);
 	run("Tooldefs", testTooldefs);
 	run("TooldefsCap", testTooldefsCap);

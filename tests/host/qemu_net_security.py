@@ -500,6 +500,79 @@ def tcp_window_scale_regression(h):
     raise RuntimeError("peer window scale was not applied to the send window")
 
 
+def tcp_payload(frame):
+    ihl = (frame[14] & 15) * 4
+    off = 14 + ihl
+    total = struct.unpack("!H", frame[16:18])[0]
+    return frame[off + (frame[off + 12] >> 4) * 4:14 + total]
+
+
+def tcp_first_segment_lost_regression(h):
+    # A call whose ACK and first data were lost, as when many call at once:
+    # what comes next acknowledges our SYN-ACK and is further on.  It was
+    # answered with a reset (#1238).  Then, on the same connection, a closed
+    # window: the client's first number is in the upper half of the sequence
+    # space, where every window it told of after its first was taken for an
+    # old one, and data was sent into a window of 0.
+    sport, dport = 40600, 8706
+    h.command("listen -A 'tcp!*!8706' {cat} &")
+    time.sleep(1)
+    irs = 0x90000000
+    h.send(eth(ipv4(tcp(b"", sport, dport, irs, 0, 0x02), 6, 0x6300)))
+
+    def replies(seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            frame = h.recv(end)
+            if frame is None:
+                return
+            t = parse_tcp(frame, sport)
+            if t is not None:
+                if t[3] & 0x04:
+                    raise RuntimeError("TCP connection was reset")
+                yield t, tcp_payload(frame)
+
+    for t, _ in replies(4):
+        if t[3] & 0x12 == 0x12:
+            snd = t[1] + 1
+            break
+    else:
+        raise RuntimeError("TCP listener did not answer SYN")
+    h.send(eth(ipv4(tcp(b"world", sport, dport, irs + 6, snd, 0x18), 6, 0x6301)))
+    for t, _ in replies(4):
+        if t[3] & 0x12 == 0x10 and t[2] == irs + 1:
+            break
+    else:
+        raise RuntimeError("a first segment past a lost one was not answered with an ACK")
+
+    def collect(seconds, want):
+        nonlocal snd
+        got = b""
+        for t, data in replies(seconds):
+            if data and t[1] == snd:
+                got += data
+                snd += len(data)
+            if len(got) >= want:
+                break
+        return got
+
+    h.send(eth(ipv4(tcp(b"hello", sport, dport, irs + 1, snd, 0x18), 6, 0x6302)))
+    if collect(6, 10) != b"helloworld":
+        raise RuntimeError("a connection whose first segment was lost did not go on")
+    print("TCP-FIRST-LOST-PASS", flush=True)
+
+    line = b"0123456789abcdefghij"
+    h.send(eth(ipv4(tcp(line, sport, dport, irs + 11, snd, 0x18, window=0), 6, 0x6303)))
+    for t, data in replies(4):
+        # a byte at a time is how a closed window is asked about
+        if len(data) > 1:
+            raise RuntimeError("%d bytes sent into a closed window" % len(data))
+    h.send(eth(ipv4(tcp(b"", sport, dport, irs + 11 + len(line), snd, 0x10), 6, 0x6304)))
+    if collect(10, len(line)) != line:
+        raise RuntimeError("the data did not come once the window was open")
+    print("TCP-CLOSED-WINDOW-PASS", flush=True)
+
+
 def malformed_transport_regression(h):
     # 9front 7838d689: transport lengths smaller than their headers used to
     # reach trimblock with a negative/underflowed size.  A listening UDP
@@ -589,6 +662,7 @@ def main():
                            ("transport", malformed_transport_regression),
                            ("devip", negative_devip_attach_regression),
                            ("tcp-scale", tcp_window_scale_regression),
+                           ("tcp-first", tcp_first_segment_lost_regression),
                            ("tcp-limbo", tcp_limbo_regression),
                            ("tcp", tcp_regression)):
             try:

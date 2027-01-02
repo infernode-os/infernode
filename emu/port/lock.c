@@ -2,6 +2,11 @@
 #include	"fns.h"
 #include	"error.h"
 
+enum
+{
+	Maxlocksleep = 10,	/* ms, between looks at a lock that stays held */
+};
+
 /*
  * Track per-kproc held-lock count (up may be nil on non-kproc threads
  * such as the SDL mainloop — skip those).  disfault() uses it to
@@ -33,16 +38,22 @@ lock(Lock *l)
 		}
 		osyield();
 	}
+	/*
+	 * Held for longer than that: by a thread the host has put aside,
+	 * or one in a system call of its own (Wakeup and swiproc post a
+	 * semaphore with the lock).  Most are let go within microseconds,
+	 * so the first sleeps are short: they began at 10 ms and grew by
+	 * 10 to a second, and a few in a row were most of what a tool
+	 * call took.
+	 */
 	for(i=1;; i++){
 		if(_tas(&l->val) == 0){
 			locktaken();
 			return;
 		}
-		osmillisleep(i*10);
-		if(i > 100){
-			osyield();
-			i = 1;
-		}
+		osmillisleep(i);
+		if(i >= Maxlocksleep)
+			i = Maxlocksleep-1;
 	}
 }
 

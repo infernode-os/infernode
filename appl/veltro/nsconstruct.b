@@ -2383,6 +2383,7 @@ privilegedcontrolpath(path: string, tools: list of string): int
 		"/mnt/toolctl",
 		"/mnt/toolctl/ctl",
 		"/mnt/factotum",
+		"/mnt/csfilter",	# the sites its browser may reach (csfilter(8))
 		"/mnt/ui/ctl",
 		"/mnt/msg/ctl",
 		"/mnt/msg/pending",
@@ -3056,6 +3057,7 @@ verifyns(expected: list of string): string
 		"/tool/view",
 		"/mnt/toolctl",
 		"/mnt/toolctl/ctl",
+		"/mnt/csfilter",
 		"/mnt/msg/ctl",
 		"/mnt/msg/pending",
 		"/mnt/msg/approve",

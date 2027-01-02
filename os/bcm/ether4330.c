@@ -208,6 +208,7 @@ enum
 	 * Bounds, in polls of the step given, for waits that have none
 	 * in the original.
 	 */
+	Wfpolls		= 1000,		/* x10us = 10 ms: a halted write frame to drain; its waiter holds the interface */
 	Sbpolls		= 100000,	/* x10us = 1 s: a core to reset or a clock to come; Linux bounds the PMU at a second and says ALP alone may take 15 ms */
 	Ocrtries	= 5,		/* x100ms: the OCR ready bit */
 	Nocard		= 2,		/* consecutive silent CMD5s = no radio */
@@ -1736,7 +1737,7 @@ txstart(Ether *edev)
 	Ctlr *ctl;
 	Sdpcm *p;
 	Block *b;
-	int len, off;
+	int i, len, off;
 
 	ctl = edev->ctlr;
 	if(!canqlock(&ctl->tlock))
@@ -1783,10 +1784,16 @@ txstart(Ether *edev)
 			 * channel rather than one packet.
 			 */
 			cfgw(Framectl, Wfhalt);
-			while(cfgr(Wfrmcnt+1) > 0)
-				;
-			while(cfgr(Wfrmcnt) > 0)
-				;
+			/*
+			 * Bounded: this is the writer's own process, under
+			 * its interface's lock (ipoput4's canrlock), and a
+			 * count that never reached nothing held the radio's
+			 * interface for good (#1120).
+			 */
+			for(i = 0; i < Wfpolls && cfgr(Wfrmcnt+1) > 0; i++)
+				microdelay(10);
+			for(i = 0; i < Wfpolls && cfgr(Wfrmcnt) > 0; i++)
+				microdelay(10);
 			qunlock(&ctl->pktlock);
 			edev->nif.oerrs++;
 			freeb(b);

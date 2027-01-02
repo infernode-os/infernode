@@ -12,6 +12,7 @@ implement Relinkfuzz;
 # -x leaves things out, to find which a failure needs: w calls that wait,
 # k kills, f requests with functions left out, r what must be refused,
 # l calls that end by setting a variable or passing a handle on,
+# 1 all but one program that has it, and
 # m the moving of calls into the new code (no functions listed at all),
 # o modules the workers load for themselves, c the workers, and a the
 # replacing itself (what is then wrong is not relink's).
@@ -62,6 +63,8 @@ Ver: adt {
 	kind:	string;	# v or r
 	why:	string;
 	ans:	list of string;
+	level:	int;	# one with fewer fields in an adt is not after one with more
+	fns:	int;	# those that are references to functions, a bit each
 };
 
 NOMEM: con "out of memory";
@@ -74,6 +77,8 @@ verbose := 0;
 hist := array[1] of int;	# the versions there have been
 nhist := 0;
 nhook := 0;
+ngrow := 0;	# what there was made longer, and
+nagain := 0;	# again, as there were more
 out := "";	# -x
 dir, cur, dep: string;
 vers: array of ref Ver;
@@ -111,6 +116,8 @@ has(s, t: string): int
 # want of memory, where that is to be expected
 excused(e: string): int
 {
+	if(e == "busy: again")
+		return 1;
 	if(lowmem && (has(e, NOMEM) || has(e, "no memory") || has(e, "heap"))){
 		nomem++;
 		return 1;
@@ -260,9 +267,15 @@ broken(r: string): string
 starts(r: string): int
 {
 	for(l := lines(r); l != nil; l = tl l)
-		if(len hd l > 2 && (hd l)[:2] == "n ")
+		if(len hd l > 2 && ((hd l)[:2] == "n " || (hd l)[:2] == "h "))
 			return 1;
 	return 0;
+}
+
+# and what there is to be made longer
+grows(r: string): int
+{
+	return has(r, "\nh ");
 }
 
 # how many have the old one's data: as relink(1) asks
@@ -299,9 +312,22 @@ aname(path: string, n: int): string
 # nil, or why not
 ask(r: string): string
 {
-	b := array of byte r;
 	e := "";
 	# the module's new variables set, for each of the programs: as relink(1) does
+	tries := 0;
+	do{
+		e = ask1(r);
+	}while(e == "again" && ++tries < 1000);
+	nagain += tries;
+	if(e == "again")
+		return "busy: again";	# those that make them never stopped
+	return e;
+}
+
+ask1(r: string): string
+{
+	b := array of byte r;
+	e := "";
 	hooks: list of Relinked;
 	if(starts(r)){
 		nhook++;
@@ -309,6 +335,20 @@ ask(r: string): string
 			h := load Relinked aname(cur, ++ncopy);	# a module of its own
 			if(h == nil)
 				return sys->sprint("%r");
+			if(hooks == nil && grows(r)){
+				for(k := 0; r[k] != ' '; k++)
+					;
+				for(j := k; r[j] != '\n'; j++)
+					;
+				g := array of byte (aname(cur, ncopy) + r[k:j] + " longer" + r[j:]);
+				while(sys->write(ctl, g, len g) != len g){
+					e = sys->sprint("%r");
+					if(e != "busy")
+						return e;
+					sys->sleep(rnd(3));
+				}
+				ngrow++;
+			}
 			h->relinked();
 			hooks = h :: hooks;
 		}
@@ -583,14 +623,14 @@ full(m: Relinkfz, v: int): int
 {
 	for(i := 0; i < nv; i++)
 		for(j := 0; j < nv; j++)
-			if(i != j)
+			if(i != j && vers[i].level <= vers[j].level)
 				request(i, j);
 	was := m->state();
 	pool := -1;
 	taken := 0;
 	for(k := 0; k < 400; k++){
 		w := rnd(nv);
-		if(w == v || (q := request(v, w)) == nil || has(q, "relink:"))
+		if(w == v || vers[w].level < vers[v].level || (q := request(v, w)) == nil || has(q, "relink:"))
 			continue;
 		if(install(w) < 0)
 			return v;
@@ -663,7 +703,13 @@ run()
 		return;
 	}
 	m := fresh();
-	m2 := fresh();
+	# a reference to a function, in what there was, is of one program's
+	# variables, and is refused when several have it: there is one
+	m2 := m;
+	if(has(out, "1"))
+		out += "o";
+	else
+		m2 = fresh();
 	if(m == nil || m2 == nil){
 		fail(sys->sprint("cannot load %s: %r", cur));
 		return;
@@ -714,7 +760,7 @@ run()
 			s := state(m);
 			s2 := state(m2);
 			nw := rnd(nv);
-			if(nw == v)
+			if(nw == v || vers[nw].level < vers[v].level)
 				continue;
 			refuse := 0;
 			what := "";
@@ -746,7 +792,7 @@ run()
 				continue;
 			if(refuse && has(r, "relink:")){
 				# refused by relink(1) itself, from the files
-				if(!has(r, what))
+				if(!has(r, what) && !(vers[v].level > 0 && has(r, ": G.e")))
 					fail(sys->sprint("v%d to v%d: %q, not said: %s", v, nw, what, r));
 				nref++;
 				continue;
@@ -805,6 +851,7 @@ run()
 		fail(sys->sprint("%d did not end", n));
 		n = 1;
 	}
+	sys->print("longer: %d, again %d\n", ngrow, nagain);
 	sys->print("relinkfuzz: %d replaced, %d refused, %d with a start, %d busy, %d calls, %d waits, %d killed, %d for want of memory, %d failures\n",
 		nrel, nref, nhook, nbusy, calls, waits, kills, nomem, fails);
 	if(nrel == 0 && !has(out, "a"))
@@ -854,7 +901,12 @@ init(nil: ref Draw->Context, args: list of string)
 	i: int;
 	for(l := lines(readfile(dir + "/plan")); l != nil; l = tl l){
 		(nil, f) := sys->tokenize(hd l, " ");
-		x := ref Ver(hd f, nil, tl tl f);
+		if(hd f == "g"){
+			vers[int hd tl f].level = int hd tl tl f;
+			vers[int hd tl f].fns = int hd tl tl tl f;
+			continue;
+		}
+		x := ref Ver(hd f, nil, tl tl f, 0, 0);
 		if(x.kind == "r"){
 			x.why = hd x.ans;
 			for(i = 0; i < len x.why; i++)
@@ -873,6 +925,9 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->print("relinkfuzz: no plan in %s\n", dir);
 		raise "fail:plan";
 	}
+	for(i = 0; i < len vers; i++)
+		if(vers[i].fns && !has(out, "1"))
+			out += "1";
 	reqs = array[len vers] of {* => array[len vers] of string};
 	ctl = sys->open("/dev/relink", Sys->ORDWR);
 	if(ctl == nil){

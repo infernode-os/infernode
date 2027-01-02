@@ -207,6 +207,7 @@ rootset(Prog *root)
 	Stkext *sx;
 	Modlink *ml;
 	uchar *fp, *sp, *ex, *mp;
+	int i;
 
 	mutator = gccolor % 3;
 	marker = (gccolor-1)%3;
@@ -267,6 +268,12 @@ rootset(Prog *root)
 	for(m = modules; m != nil; m = m->link) {
 		if(m->origmp != H) {
 			h = D2H(m->origmp);
+			Setmark(h);
+		}
+		for(i = 0; i < m->nmade; i++) {
+			h = D2H(m->made[i].from);
+			Setmark(h);
+			h = D2H(m->made[i].to);
 			Setmark(h);
 		}
 	}

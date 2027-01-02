@@ -531,6 +531,8 @@ struct Relinking
 	int	nturn;
 	int	trying;		/* all but the doing of it */
 	int	ntried;		/* of those, had by what was tried */
+	int	nprog;		/* how many there are of the old one's data */
+	Module*	md;		/* whose relinked was given what there is made longer, or nil */
 	uchar*	live;		/* of each word of the old data, whether a running version has anything there */
 	struct Grow*	grow;	/* handles to be made longer; then what there is a ref to */
 	int	ngrow;
@@ -799,6 +801,7 @@ extern	void		tkmodinit(void);
 extern	void		unextend(Frame*);
 extern	void		unframe(void);
 extern	void		unload(Module*);
+extern	void		dropmade(Module*);
 extern	int		verifysigner(uchar*, int, uchar*, ulong);
 extern	void		xec(Prog*);
 extern	void		xecalt(int);

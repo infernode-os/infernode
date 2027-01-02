@@ -144,6 +144,22 @@ NEST = [
 	("vdepa", "ref Hold", "vdepa = ref Hold(1, load Relinkdep dep);", "vdepa.n = k;", 'string vdepa.n+","+string vdepa.d->df(1)'),
 ]
 
+# What an adt gets, one after another, in later versions: type, and what it
+# is, by id, both in one made by then and in one there was, which the new
+# version's relinked sets.  A type of each size, and what leads to others.
+EXTRA = [
+	("int", "a.id*7+%d", "%s == a.id*7+%d"),
+	("byte", "byte (a.id+%d)", "%s == byte (a.id+%d)"),
+	("big", "big a.id*big 1000000007+big %d", "%s == big a.id*big 1000000007+big %d"),
+	("real", "real a.id+0.5+real %d", "%s == real a.id+0.5+real %d"),
+	("string", "\"x\"+string (a.id+%d)", "%s == \"x\"+string (a.id+%d)"),
+	("chan of int", "chan[%d+1] of int", "len (array[1] of {%s}) == 1 && chok(%s, %d)"),
+	("list of int", "a.id+%d :: nil", "hd %s == a.id+%d"),
+	("array of int", "array[2] of {* => a.id+%d}", "%s[1] == a.id+%d"),
+	("ref fn(): int", "gref(%d)", "%s() == vlate+0*%d"),
+	("cyclic ref G", "gself(a, %d)", "%s.id == a.id+0*%d"),
+]
+
 HEAD = """implement Relinkfz%s;
 
 # tools/relinkfuzz/gen.py, seed %d, version %s
@@ -216,11 +232,16 @@ class Family:
 		self.vars = [v for v in VARS if v[0] in ("vint", "vchan", "vpeek") or r.random() < 0.8]
 		if nest:
 			self.vars += NEST
+		# what is of an adt that has more fields by and by: its own random numbers
+		g = self.g = random.Random("grow %d" % seed)
+		self.grow = g.random() < 0.6
+		self.extra = [g.choice(EXTRA) for i in range(6)]
+		self.wg = [g.choice(WAITG) if g.random() < 0.3 and not waits else None for i in range(NF)]
 		if hold == "":
 			self.vars = [v for v in self.vars if v[0] != "vdfn"]
 			self.waits = ["recv" if w == "local" else w for w in self.waits]
 
-	def version(self, name, special=None):
+	def version(self, name, special=None, level=0):
 		r = self.r
 		tags = [t if r.random() < 0.5 else r.randrange(4) for t in self.base]
 		if name == "0":
@@ -246,6 +267,10 @@ class Family:
 			decls.append("zextra: int;\n")
 		for i in range(r.randrange(5)):
 			decls.append("pad%d: con %s;\n" % (i, r.choice(["7", '"pad"'])))
+		if self.grow:
+			decls += ["vg: ref G;\n", "vgs: array of ref G;\n", "vgl: list of ref G;\n", "vgc: chan of ref G;\n", "vgt: (int, ref G);\n", "vgh: ref Gh;\n"]
+			if level > 0:
+				decls.append("oldG: array of ref G;\n")
 		r.shuffle(decls)
 
 		fns = dict(FIXED)
@@ -292,10 +317,12 @@ class Family:
 		use += "\tzextra = 1;\n" if special == "new" else ""
 		use += "\trelinked();\n" if zh else ""
 		use += "\tzgone := zhget;\n\tzgone();\n" if special == "gone" else ""	# lated alone is gone
+		if self.grow:
+			self.grown(fns, level)
 		fns["init"] = "init(dep: string): string\n{\n\tsys = load Sys Sys->PATH;\n\tgdep = load Relinkdep dep;\n\tif(gdep == nil)\n\t\treturn sys->sprint(\"%r\");\n\tnever = chan of int;\n\tvlate = 0;\n\tvcell = ref Hold(0, nil);\n" + \
-			"".join("\t%s\n" % v[2] for v in vs) + use + "\treturn nil;\n}\n"
-		fns["step"] = "step(k: int)\n{\n" + "".join("\t%s\n" % v[3] for v in vs) + "\tif(vpeek == -1)\n\t\tgot = nread%s%s;\n%s}\n" % (" + all(1)" if full else "", " + zextra" if special == "new" else "", "\tif(zd == 0)\n\t\tzd = 5;\n\tzd++;\n" if zd else "")
-		fns["state"] = "state(): string\n{\n\ts := \"\";\n" + "".join("\ts += \" %s=\" + %s;\n" % (v[0], v[4]) for v in vs) + "\treturn s;\n}\n"
+			"".join("\t%s\n" % v[2] for v in vs) + ("\tginit();\n" if self.grow else "") + use + "\treturn nil;\n}\n"
+		fns["step"] = "step(k: int)\n{\n" + "".join("\t%s\n" % v[3] for v in vs) + ("\tgstep(k);\n" if self.grow else "") + "\tif(vpeek == -1)\n\t\tgot = nread%s%s;\n%s}\n" % (" + all(1)" if full else "", " + zextra" if special == "new" else "", "\tif(zd == 0)\n\t\tzd = 5;\n\tzd++;\n" if zd else "")
+		fns["state"] = "state(): string\n{\n\ts := \"\";\n" + "".join("\ts += \" %s=\" + %s;\n" % (v[0], v[4]) for v in vs) + ("\ts += gstate();\n" if self.grow else "") + "\treturn s;\n}\n"
 		fns["work"] = "work(i, x: int, w: ref Rfwait): string\n{\n\tcase i {\n" + "".join("\t%d =>\n\t\treturn f%d(x, w);\n" % (i, i) for i in range(NF)) + "\t}\n\treturn \"bad call\";\n}\n"
 
 		# what the version says the module it loads has: all it calls, and of the rest some
@@ -310,21 +337,79 @@ class Family:
 		src = HEAD % (", Relinked" if zh else "", self.seed, name, "\tzz:\tfn(): int;\n" if zz else "", dep)
 		if special == "gone":
 			src = src.replace("\tlated:\tfn(): int;\n", "")
+		if self.grow:
+			src = src.replace("implement Relinkfz;", "implement Relinkfz, Relinked;") if level > 0 else src
+			src += "G: adt { id: int; s: string; n: int; next: cyclic ref G; w: int; b: byte; %s};\nGh: adt { g: ref G; a: array of ref G; };\n" % "".join("e%d: %s; " % (i, e[0]) for i, e in enumerate(self.extra[:level]))
 		src += "\n" + "".join(decls) + "\n" + "\n".join(fns[f] for f in order)
 		return src, answers
+
+
+def _grown(self, fns, level):
+	x = self.extra[:level]
+	sets = "".join("\ta.e%d = %s;\n" % (i, e[1] % i) for i, e in enumerate(x))
+	oks = ""
+	for i, e in enumerate(x):
+		f = "a.e%d" % i
+		c = e[2]
+		oks += "\tif(!(%s))\n\t\treturn \"bad e%d of \" + string a.id;\n" % (c % ((f,)*c.count("%s") + (i,)), i)
+	fns["gnew"] = "gnew(id: int, next: ref G): ref G\n{\n\ta := ref G;\n\ta.id = id;\n\ta.s = \"g\" + string id;\n\ta.n = id*3;\n\ta.b = byte (id+1);\n\ta.next = next;\n\tgset(a);\n\treturn a;\n}\n"
+	fns["gset"] = "gset(a: ref G)\n{\n%s}\n" % (sets or "\ta.w = 0;\n")
+	fns["gok"] = "gok(a: ref G): string\n{\n\tif(a.s != \"g\" + string a.id || a.b != byte (a.id+1))\n\t\treturn \"bad g\" + string a.id;\n%s\treturn nil;\n}\n" % oks
+	t = [e[0] for e in x]
+	if "chan of int" in t:
+		fns["chok"] = "chok(c: chan of int, i: int): int\n{\n\tc <-= i;\n\treturn <-c == i;\n}\n"
+	if "ref fn(): int" in t:
+		fns["gref"] = "gref(nil: int): ref fn(): int\n{\n\treturn zhget;\n}\n"
+	if "cyclic ref G" in t:
+		fns["gself"] = "gself(a: ref G, nil: int): ref G\n{\n\treturn a;\n}\n"
+	fns["ginit"] = "ginit()\n{\n\tvgs = array[5] of ref G;\n\tvgc = chan[1] of ref G;\n\tfor(i := 0; i < 5; i++){\n\t\tvg = gnew(i, vg);\n\t\tvgs[i] = vg;\n\t\tvgl = vg :: vgl;\n\t}\n\tvgt = (3, vgs[3]);\n\tvgh = ref Gh(vgs[2], vgs[1:4]);\n\tvgc <-= vgs[1];\n}\n"
+	# of those that stay, each is changed; the chain is cut and begun again
+	fns["gstep"] = "gstep(k: int)\n{\n\tg := gnew(k, vg);\n\tif(k%5 == 0)\n\t\tg.next = nil;\n\tvg = g;\n\tvgs[k%5] = g;\n\tvgl = g :: nil;\n\tvgt = (k, g.next);\n\tvgh.g = vgs[(k+1)%5];\n\tg = <-vgc;\n\tg.n += k;\n\tvgc <-= vgs[(k+2)%5];\n}\n"
+	fns["gstate"] = "gstate(): string\n{\n\ts := \"\";\n\tk := 0;\n\tfor(a := vg; a != nil && k++ < 20; a = a.next){\n\t\tif((e := gok(a)) != nil)\n\t\t\treturn e;\n\t\ts += sys->sprint(\" %d.%d\", a.id, a.n);\n\t}\n\tfor(i := 0; i < 5; i++){\n\t\tif((e := gok(vgs[i])) != nil)\n\t\t\treturn e;\n\t\ts += sys->sprint(\" %d.%d\", vgs[i].id, vgs[i].n);\n\t}\n\tg := <-vgc;\n\tvgc <-= g;\n\t(nil, h) := vgt;\n\tif(h != nil && h != vg.next && h != vgs[3] && vg.next != nil)\n\t\treturn \"bad: not the same\";\n\tif(vgh.g != vgs[2] && gok(vgh.g) != nil || gok(hd vgl) != nil || gok(vgh.a[2]) != nil)\n\t\treturn \"bad: held elsewhere\";\n\treturn s + \" \" + string g.id + \" \" + string (hd vgl).id;\n}\n"
+	if level > 0:
+		hook = "\tsys = load Sys Sys->PATH;\n\tfor(i := 0; i < len oldG; i++)\n\t\tgset(oldG[i]);\n"
+		if "relinked" in fns:
+			fns["relinked"] = fns["relinked"][:-2] + hook + "}\n"
+		else:
+			fns["relinked"] = "relinked()\n{\n" + hook + "}\n"
+	# what waits has some of its own
+	for i in range(NF):
+		if self.wg[i] is None:
+			continue
+		f = "f%d" % i
+		old = "\tif(w != nil && w.at == %d){\n" % i
+		a = fns[f].index(old)
+		b = fns[f].index("\n\t}\n", a) + 1
+		fns[f] = fns[f][:a] + old + self.wg[i] + fns[f][b:]
+
+
+Family.grown = _grown
+
+# a place in one that is received into, or given for a result; one that is made after the wait, as its version makes them
+WAITG = [
+	"\t\tg := gnew(x, nil);\n\t\tg.w = <-w.c;\n\t\tif(g.w != 5 && g.w != 0 || gok(g) != nil)\n\t\t\treturn \"bad g waited\";\n",
+	"\t\tg := gnew(x, nil);\n\t\tg.w = gdep->block(w.c);\n\t\tif(gok(g) != nil)\n\t\t\treturn \"bad g result\";\n",
+	"\t\tg := gnew(x, nil);\n\t\talt {\n\t\tg.w = <-w.c =>\n\t\t\t;\n\t\tg.w = <-never =>\n\t\t\treturn \"bad never\";\n\t\t}\n\t\tif(gok(g) != nil)\n\t\t\treturn \"bad g alt\";\n",
+	"\t\tl := gnew(1, nil) :: gnew(2, nil) :: nil;\n\t\tn = <-w.c;\n\t\tif(gok(hd l) != nil || gok(hd tl l) != nil)\n\t\t\treturn \"bad g list\";\n",
+	"\t\tn = <-w.c;\n\t\tg := ref G;\n\t\tg.id = x;\n\t\tg.s = \"g\" + string x;\n\t\tg.b = byte (x+1);\n\t\tgset(g);\n\t\tif(gok(g) != nil)\n\t\t\treturn \"bad g made\";\n",
+]
 
 
 def write(seed, d, nv=5, nest=True, waits=None, kinds=None):
 	f = Family(seed, nest, waits, kinds and [globals()["k_" + k] for k in kinds], "/tmp/relinkfuzz/%s/dep.dis" % os.path.basename(d))
 	plan = []
+	levels = sorted(f.g.randrange(7) for i in range(nv)) if f.grow else [0]*nv
+	levels[0] = 0
 	for i in range(nv):
-		src, ans = f.version(str(i))
+		src, ans = f.version(str(i), level=levels[i])
 		plan.append("v %d %s" % (i, " ".join(ans)))
 		put(d, i, src)
 	for i, (sp, why) in enumerate([("new", "zextra is a new variable"), ("type", "zt is of another type"), ("gone", "lated, in use, is gone")]):
-		src, ans = f.version(sp, sp)
+		src, ans = f.version(sp, sp, level=levels[-1] if sp != "new" else 0)
 		plan.append("r %d %s" % (nv+i, why.replace(" ", "_") + " " + " ".join(ans)))
 		put(d, nv+i, src)
+	# (a reference to a function is of one program's variables: with one, the driver has one program)
+	plan += ["g %d %d %d" % (i, l, sum(e[0].startswith("ref fn") and 1<<j for j, e in enumerate(f.extra[:l]))) for i, l in enumerate(levels)]
 	with open(os.path.join(d, "plan"), "w") as p:
 		p.write("\n".join(plan) + "\n")
 	return nv+3

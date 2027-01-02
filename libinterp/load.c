@@ -1094,6 +1094,19 @@ freemod(Module *m)
 	free(m);
 }
 
+/* what its relinked was given, used or not to be */
+void
+dropmade(Module *m)
+{
+	while(m->nmade > 0){
+		m->nmade--;
+		destroy(m->made[m->nmade].from);
+		destroy(m->made[m->nmade].to);
+	}
+	free(m->made);
+	m->made = nil;
+}
+
 void
 unload(Module *m)
 {
@@ -1115,13 +1128,7 @@ unload(Module *m)
 	}
 
 	destroy(m->origmp);
-	while(m->nmade > 0){
-		m->nmade--;
-		destroy(m->made[m->nmade].from);
-		destroy(m->made[m->nmade].to);
-	}
-	free(m->made);
-	m->made = nil;
+	dropmade(m);
 
 	destroylinks(m);
 

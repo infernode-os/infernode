@@ -93,7 +93,7 @@ Pair: adt {
 Req: adt {
 	text:	string;
 	start:	string;		# why relinked is to be called, or nil
-	longer:	string;		# the types of what there is that is to be longer, or nil
+	longer:	int;		# what there is of some adt is to be longer
 };
 
 mkmv(m: ref Dis->Mod): ref Mv
@@ -275,10 +275,10 @@ sametype(p: ref Pair, f, g: ref Dis->Func): int
 # are is for the new one's relinked to say: it finds them in the array
 # oldX, for an adt X, with what is a number or a string as it was.
 #
-shapes(p: ref Pair): (string, string)
+shapes(p: ref Pair): (string, int)
 {
 	r := "";
-	longer: string;
+	longer := 0;
 	for(i := 0; i < len p.next; i++){
 		if(p.next[i] < 0)
 			continue;
@@ -295,7 +295,8 @@ shapes(p: ref Pair): (string, string)
 				raise "relink:" + a.name + " had nothing in it";
 			f := a.fields[len a.fields-1];
 			end = f.off+f.size;
-			longer += sys->sprint("y %d %d %d\nh %d %d 0\n", a.desc, b.desc, end, a.desc, p.old[i]);
+			r += sys->sprint("h %d %d 0\n", a.desc, p.old[i]);
+			longer = 1;
 		}
 		r += sys->sprint("y %d %d %d\n", a.desc, b.desc, end);
 	}
@@ -1205,7 +1206,7 @@ request(path, old: string): ref Req
 		r += fresh;
 	}
 	(sh, longer) := shapes(pr);
-	if(longer != nil){
+	if(longer){
 		if(start == nil)
 			start = "what there is, longer,";
 		for(i = 0; i < len n.links; i++)
@@ -1213,7 +1214,6 @@ request(path, old: string): ref Req
 				break;
 		if(i == len n.links)
 			raise "relink:it has oldX for an adt X, and no relinked";
-		r += "h 0 0 0\n";
 	}
 	return ref Req(r + sh + code(pr) + imports(pr) + addrs(mo), start, longer);
 }
@@ -1270,6 +1270,16 @@ why(p: ref Pair, v, w: ref Dis->Var): string
 	return "";
 }
 
+# the request that what there is be made longer for the copy of that name: of the same list
+longer(r, name: string): string
+{
+	for(i := 0; r[i] != ' '; i++)
+		;
+	for(j := i; r[j] != '\n'; j++)
+		;
+	return name + r[i:j] + " longer" + r[j:];
+}
+
 ncopy := 0;
 
 # the nth other name of a file: n's bits as / and /. before it
@@ -1316,8 +1326,8 @@ replace(ctl: ref Sys->FD, path, old: string): (int, string)
 					if(m == nil)
 						raise sys->sprint("relink:%r");
 					# what there is is once: the first is given it
-					if(r.longer != nil && made == nil){
-						(e, nil) = ask(ctl, sys->sprint("%s %s %s %s longer\n%s", aname(path, ncopy), hash(old), hash(path), old, r.longer));
+					if(r.longer && made == nil){
+						(e, nil) = ask(ctl, longer(r.text, aname(path, ncopy)));
 						if(e != "")
 							return (0, sys->sprint("%s: not replaced: %s\n", path, e));
 					}

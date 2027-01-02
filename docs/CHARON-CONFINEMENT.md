@@ -168,6 +168,9 @@ Not closed. Each is a decision, or work that is not in this change.
       pctl forkns; ndb/csfilter example.org '*.example.org'
       /lib/charon/confine wm/charon -h https://example.org/
 
+  (`csfilter -s`, mounted, has a `ctl` that changes the hosts while the
+  browser runs, out of the browser's reach.)
+
   The Veltro `launch` and `charon` tools refuse a URL whose host, as
   written, is this machine or a private network (publicnet.m's
   `hostblocked`, as the fetch tools); that covers what the agent

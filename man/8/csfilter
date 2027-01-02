@@ -8,6 +8,17 @@ csfilter \- a connection server that translates only the names it is given
 ]
 .I pattern
 \&...
+.PP
+.B mount {ndb/csfilter -s
+[
+.B -p
+]
+[
+.I pattern
+\&...
+]
+.B }
+.I dir
 .SH DESCRIPTION
 .I Csfilter
 serves
@@ -59,6 +70,63 @@ Each refusal is one line on standard error:
 Queries of the attribute form
 .RB ( ! \fIattr\fP = \fIvalue\fP)
 are refused.  Only IPv4 addresses are given.
+.SS Patterns changed while it runs
+With
+.B -s
+.I csfilter
+binds nothing, and serves a directory of two files on its standard
+input, for
+.IR mount (1).
+It starts with the patterns given, or with none, and then allows
+nothing.
+.TP
+.B cs
+The connection server, as above.  It is bound over
+.B /net/cs
+in the name space to be confined.
+.TP
+.B ctl
+Read, the patterns, one a line.
+It takes lines of
+.BI "allow " pattern
+and
+.BI "remove " pattern\f1.
+The lines of a write are all done or, if one is refused
+(it is no pattern, or one to be removed is not there), none is.
+A write of more than 4096 bytes is refused.
+.PP
+.B Ctl
+is for who confines, and is not to be reached from the name space
+confined: that is given
+.B cs
+by a
+.I bind
+and the directory is unmounted from it, as in the second example.
+The connection is a pipe's, with no name in
+.BR #s .
+An agent's tools are not granted
+.BR /mnt/csfilter .
+.PP
+A pattern removed is refused from the next query, and so are the
+addresses given for the names it allowed, unless another pattern allows
+them still.
+It does not end a connection already made, and
+.IR webfs (4)
+keeps an idle connection for a while and uses it again without asking:
+to cut a site off at once, end the
+.I webfs
+too.
+.PP
+Each change is a record in the audit log, if there is one (source
+.BR csfilter ,
+event
+.BR grant :
+.BR op ,
+.B pattern
+and
+.BR by ),
+written before the change is in force.  Where the installation requires
+auditing, a change that cannot be recorded is refused.
 .SH EXAMPLE
 An agent's browser that may reach one site and the site its pictures
 come from, and nothing on the local network:
@@ -68,6 +136,21 @@ pctl forkns
 ndb/csfilter example.org '*.example.org' cdn.example.net!443
 webfs
 wm/charon -h https://example.org/
+.EE
+.PP
+The same, with its sites changed while it runs:
+.IP
+.EX
+mount {ndb/csfilter -s example.org} /mnt/csfilter
+@{
+	pctl forkns
+	bind /mnt/csfilter/cs /net/cs
+	unmount /mnt/csfilter
+	webfs
+	wm/charon -h https://example.org/ &
+}
+echo 'allow *.example.net!443' > /mnt/csfilter/ctl
+echo 'remove example.org' > /mnt/csfilter/ctl
 .EE
 .PP
 .IR Webfs (4)
@@ -95,7 +178,9 @@ starts its own.
 .I Csfilter
 warns on standard error when it finds a
 .I webfs
-already mounted there; it does not look for other servers.
+already mounted there (not with
+.BR -s ,
+which cannot tell where its file will be bound); it does not look for other servers.
 .SH SOURCE
 .B /appl/cmd/ndb/csfilter.b
 .SH SEE ALSO

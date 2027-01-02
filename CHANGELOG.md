@@ -275,6 +275,12 @@ All notable changes to InferNode are documented in this file.
 
 ### Added
 
+- **The sites an agent's browser may reach can be changed while it runs.**
+  `csfilter -s`, mounted, serves the filtered connection server beside a
+  `ctl` that takes `allow` and `remove`; the browser's name space is given
+  the first and has no name for the second. A site removed is refused by
+  its name and by the address it had, and each change is an audit record
+  (csfilter(8), #1810).
 - **The CLI gateways keep conversations, so the prompt cache serves them.**
   claude-gate replayed each conversation into a new CLI session as one
   block of text, so the history was written to Anthropic's prompt cache
@@ -332,6 +338,10 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **A Pi's Wi-Fi interface is not held for good by a frame its radio
+  would not take.** After a failed write the driver waited, without limit
+  and with the interface locked, for the radio's count to reach nothing;
+  it now gives up after a few tens of milliseconds (#1120, in part).
 - **On the native kernel, a USB Ethernet adapter sometimes got no address
   at boot.** The shell kept a copy of whatever file a driver had open at
   the moment it started: the adapter's control endpoint, so that its

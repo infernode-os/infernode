@@ -703,8 +703,9 @@ unset(n: ref Mv, new: list of ref Dis->Var): string
 		return nil;
 	next := array[ni] of list of int;
 	prev := array[ni] of list of int;
+	p: int;
 	for(f := 0; f < nf; f++)
-		for(p := n.mod.funcs[f].pc; p < n.ends[f]; p++){
+		for(p = n.mod.funcs[f].pc; p < n.ends[f]; p++){
 			next[p] = after(n, p);
 			for(l := next[p]; l != nil; l = tl l)
 				if(hd l >= 0 && hd l < ni)
@@ -717,7 +718,7 @@ unset(n: ref Mv, new: list of ref Dis->Var): string
 	for(more := 1; more;){
 		more = 0;
 		for(f = 0; f < nf; f++)
-			for(p := n.mod.funcs[f].pc; p < n.ends[f]; p++){
+			for(p = n.mod.funcs[f].pc; p < n.ends[f]; p++){
 				c := n.mod.inst[p];
 				if((c.op != ICALL && c.op != ISPAWN) || (g := fnat1(n, c.dst)) < 0 || !once[g])
 					continue;
@@ -733,7 +734,7 @@ unset(n: ref Mv, new: list of ref Dis->Var): string
 		used := 0;
 		for(f = 0; f < nf; f++){
 			first := 1;
-			for(p := n.mod.funcs[f].pc; p < n.ends[f]; p++){
+			for(p = n.mod.funcs[f].pc; p < n.ends[f]; p++){
 				(rd, wr) := uses(n, p, v);
 				if(!rd && !wr)
 					continue;
@@ -981,6 +982,8 @@ request(path, old: string): ref Req
 	return ref Req(r + code(mo, mn) + imports(mo, mn) + addrs(mo), start);
 }
 
+ncopy := 0;
+
 # the nth other name of a file: n's bits as / and /. before it
 aname(path: string, n: int): string
 {
@@ -1017,8 +1020,9 @@ replace(ctl: ref Sys->FD, path, old: string): (int, string)
 		if(r.start != nil){
 			# one for each that runs: what it sets is that one's alone
 			for(; ndata > 0; ndata--){
-				# a name nothing has it by: a module of its own
-				m := load Relinked aname(path, ndata);
+				# a name nothing has it by, nor had: a module of its own,
+				# not one left by a request refused
+				m := load Relinked aname(path, ++ncopy);
 				if(m == nil)
 					raise sys->sprint("relink:%r");
 				{

@@ -277,6 +277,8 @@ ndata(r: string): int
 ctl: ref FD;
 nbusy := 0;
 
+ncopy := 0;
+
 # as relink(1)'s
 aname(path: string, n: int): string
 {
@@ -299,7 +301,7 @@ ask(r: string): string
 	if(starts(r)){
 		nhook++;
 		for(i := ndata(r)+2; i > 0; i--){	# and for any loaded since
-			h := load Relinked aname(cur, i);	# a module of its own
+			h := load Relinked aname(cur, ++ncopy);	# a module of its own
 			if(h == nil)
 				return sys->sprint("%r");
 			h->relinked();

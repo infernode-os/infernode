@@ -1823,7 +1823,11 @@ turn(Heap *h, void *a)
 	Setmark(D2H(t->to));
 }
 
-/* the handles of m by its list x */
+/*
+ * The handles of m by its list x, on the data w->mp: one that relinked was
+ * called in before, for a request refused, may be there yet, garbage, and
+ * be of the same Module.
+ */
 static void
 handles(Heap *h, void *a)
 {
@@ -1834,7 +1838,7 @@ handles(Heap *h, void *a)
 	if(h->t != &Tmodlink)
 		return;
 	ml = H2D(Modlink*, h);
-	if(ml->m != w->m || ml->by != w->by)
+	if(ml->m != w->m || ml->MP != w->mp || ml->by != w->by)
 		return;
 	if(w->doit)
 		w->k->turn[w->k->nturn+w->n].from = ml;
@@ -1857,6 +1861,7 @@ turned(Relinking *k, Module *m, uchar *mp, int x)
 	memset(&w, 0, sizeof w);
 	w.k = k;
 	w.m = m;
+	w.mp = mp;
 	w.by = m->lid[x];
 	eachheap(handles, &w);
 	if(w.n == 0)
@@ -2028,7 +2033,7 @@ adopt(Heap *h, void *a)
 	ml = H2D(Modlink*, h);
 	v = w->k->old+w->n;
 	m = v->start->m;
-	if(ml->m != m || ml == v->start)
+	if(ml->m != m || ml->MP != v->start->MP || ml == v->start)
 		return;
 	nm = w->k->nm;	/* of the same file: its functions are in the same order */
 	for(j = 0; j < ml->nlinks; j++){

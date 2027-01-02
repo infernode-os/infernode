@@ -982,7 +982,7 @@ lookmod(char *s)
 
 	/* one replaced is only for the calls left in it (relink) */
 	for(m = modules; m != nil; m = m->link)
-		if(m->newer == nil && strcmp(s, m->path) == 0) {
+		if(m->newer == nil && !m->taken && strcmp(s, m->path) == 0) {
 			m->ref++;
 			return m;
 		}

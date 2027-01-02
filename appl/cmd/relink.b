@@ -99,6 +99,9 @@ Noted: adt {
 	nadts:	array of ref Dis->Adt;
 };
 noted: list of ref Noted;
+allnoted := 1;	# and there are no more to come
+soon := 0;	# one was refused only as there may be
+ctlfd: ref Sys->FD;
 
 Req: adt {
 	text:	string;
@@ -237,6 +240,10 @@ said(p: ref Pair, i: int): int
 #
 makers(a, b: ref Dis->Adt): string
 {
+	if(!allnoted){
+		soon = 1;
+		return "those there are are made by another module";
+	}
 	n := 0;
 	for(l := noted; l != nil; l = tl l){
 		m := hd l;
@@ -252,6 +259,8 @@ makers(a, b: ref Dis->Adt): string
 		}
 		if(!has(m.adts, a) || !has(m.nadts, b))
 			continue;
+		if(!m.done && ctlfd != nil)	# there may be none of it
+			m.done = loaded(ctlfd, m.path, m.old).t1 == 0;
 		if(!m.done)
 			return "those there are are made by " + m.path + ", which has to be replaced first";
 		n++;
@@ -1399,20 +1408,12 @@ replace1(ctl: ref Sys->FD, path, old: string): (int, string)
 {
 	{
 		# most of what a release changes nothing here has loaded
-		(e, said) := ask(ctl, sys->sprint("%s %s %s %s loaded\n", path, hash(old), hash(path), old));
-		if(e != "")
+		(e, n, ndata) := loaded(ctl, path, old);
+		if(e != nil)
 			return (0, sys->sprint("%s: not replaced: %s\n", path, e));
-		(n, f) := sys->tokenize(said, " ;\n");
-		if(n != 9)
-			return (0, path + ": not replaced: no answer\n");
-		nmod := hd tl tl f;
-		f = tl tl tl tl f;
-		ndata := int hd f;
-		if(nmod == "0"){
-			if(hd tl tl tl tl f == "0")
-				return (2, path + ": not loaded\n");
-			return (0, path + ": not replaced: what is loaded is of an older version\n");
-		}
+		if(n == 0)
+			return (2, path + ": not loaded\n");
+		said: string;
 		r := request(path, old);
 		# one of what is to be longer may be made while relinked says what is in those there were
 		for(try := 0; try < 50; try++){
@@ -1455,6 +1456,22 @@ replace1(ctl: ref Sys->FD, path, old: string): (int, string)
 	}
 }
 
+# how many have the old one, or another that is not the new (an error if only such), and how many data of its
+loaded(ctl: ref Sys->FD, path, old: string): (string, int, int)
+{
+	(e, said) := ask(ctl, sys->sprint("%s %s %s %s loaded\n", path, hash(old), hash(path), old));
+	if(e != "")
+		return (e, -1, 0);
+	(n, f) := sys->tokenize(said, " ;\n");
+	if(n != 9)
+		return ("no answer", -1, 0);
+	nmod := int hd tl tl f;
+	f = tl tl tl tl f;
+	if(nmod == 0 && hd tl tl tl tl f != "0")
+		return ("what is loaded is of an older version", -1, 0);
+	return (nil, nmod, int hd f);
+}
+
 ask(ctl: ref Sys->FD, r: string): (string, string)
 {
 	b := array of byte r;
@@ -1487,6 +1504,7 @@ ask(ctl: ref Sys->FD, r: string): (string, string)
 # the file: a line written to it is done when the write is answered
 serve(ctl: ref Sys->FD, file: string)
 {
+	ctlfd = ctl;
 	for(i := len file; i > 0 && file[i-1] != '/'; i--)
 		;
 	dir := ".";
@@ -1564,11 +1582,12 @@ init(nil: ref Draw->Context, args: list of string)
 			raise "fail:open";
 		}
 	}
+	ctlfd = ctl;
 	in := bufio->fopen(sys->fildes(0), Bufio->OREAD);
 	bad := 0;
 	again: list of (string, string);
 	done := 0;
-	all: list of (string, string);
+	allnoted = 0;
 	while((l := in.gets('\n')) != nil){
 		(nf, f) := sys->tokenize(l, " \t\n");
 		if(nf == 0)
@@ -1578,14 +1597,8 @@ init(nil: ref Draw->Context, args: list of string)
 			bad = 1;
 			continue;
 		}
-		note(hd f, hd tl f);
-		all = (hd f, hd tl f) :: all;
-	}
-	todo: list of (string, string);
-	for(; all != nil; all = tl all)
-		todo = hd all :: todo;
-	for(; todo != nil; todo = tl todo){
-		(path, old) := hd todo;
+		(path, old) := (hd f, hd tl f);
+		note(path, old);
 		if(dry){
 			{
 				sys->print("%s", request(path, old).text);
@@ -1599,10 +1612,13 @@ init(nil: ref Draw->Context, args: list of string)
 		(ok, said) := replace(ctl, path, old);
 		sys->print("%s", said);
 		if(ok == 0)
-			again = hd todo :: again;
+			again = (path, old) :: again;
 		else if(ok == 1)
 			done = 1;
 	}
+	allnoted = 1;
+	if(soon)
+		done = 1;
 	# one may call what only the new one of another has: those refused are
 	# tried again for as long as another is replaced
 	while(done && again != nil){

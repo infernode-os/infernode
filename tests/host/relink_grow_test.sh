@@ -142,7 +142,7 @@ init(nil: ref Draw->Context, args: list of string)
 	is("before", g->show(), "2,s2,0,255 1,s1,0,255 0,s0,0,255 ");
 
 	says("one that says nothing of the new fields is refused", put("silent", "v1"), "Session.flag is new, and nothing says what it is in those there are");
-	says("one with the fields in another order is refused", put("order", "v1"), "is of another type: Session");
+	says("one with the fields in another order is refused", put("order", "v1"), "Session.first is where id was: a new one goes at the end");
 	spawn make(g, mc, mr);
 	sys->sleep(100);
 	says("one is refused while a call is to make one as they were", put("v2", "v1"), "a call it is in makes what is longer");

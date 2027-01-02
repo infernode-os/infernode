@@ -87,6 +87,7 @@ Pair: adt {
 	o, n:	ref Mv;
 	next:	array of int;		# for each of the old's: the new's that is the same, or as it and longer; -1 none
 	grown:	array of int;		# whether that is longer
+	old:	array of int;		# and where the new has oldX, for those there are; 0 it has not
 };
 
 Req: adt {
@@ -180,7 +181,7 @@ setown(v: ref Mv, a: ref Dis->Adt, name: string)
 #
 mkpair(o, n: ref Mv): ref Pair
 {
-	p := ref Pair(o, n, array[len o.mod.adts] of {* => -1}, array[len o.mod.adts] of {* => 0});
+	p := ref Pair(o, n, array[len o.mod.adts] of {* => -1}, array[len o.mod.adts] of {* => 0}, array[len o.mod.adts] of {* => 0});
 	for(i := 0; i < len p.next; i++){
 		# two of a name are told apart by their order
 		k := 0;
@@ -191,13 +192,17 @@ mkpair(o, n: ref Mv): ref Pair
 			if(n.mod.adts[j].name == o.mod.adts[i].name && k-- == 0){
 				p.next[i] = j;
 				p.grown[i] = len n.mod.adts[j].fields > len o.mod.adts[i].fields;
+				for(k = 0; k < len n.mod.vars; k++)
+					if(isoldof(n, n.mod.vars[k]) && n.mod.vars[k].adts[0] == 2*j)
+						p.old[i] = n.mod.vars[k].off;
 				break;
 			}
 	}
 	for(more := 1; more;){
 		more = 0;
 		for(i = 0; i < len p.next; i++)
-			if(p.next[i] >= 0 && !sameadt(p, i)){
+			# (one nothing is said of is another: a call may hold one, but no variable)
+			if(p.next[i] >= 0 && (p.grown[i] && p.old[i] == 0 || !sameadt(p, i))){
 				p.next[i] = -1;
 				more = 1;
 			}
@@ -286,19 +291,11 @@ shapes(p: ref Pair): (string, string)
 			continue;
 		end := 0;
 		if(p.grown[i]){
-			at := 0;
-			for(k := 0; k < len p.n.mod.vars; k++){
-				v := p.n.mod.vars[k];
-				if(isoldof(p.n, v) && v.adts[0] == 2*p.next[i])
-					at = v.off;
-			}
-			if(at == 0)
-				raise "relink:" + b.name + "." + b.fields[len a.fields].name + " is new, and nothing says what it is in those there are";
 			if(len a.fields == 0)
 				raise "relink:" + a.name + " had nothing in it";
 			f := a.fields[len a.fields-1];
 			end = f.off+f.size;
-			longer += sys->sprint("y %d %d %d\nh %d %d 0\n", a.desc, b.desc, end, a.desc, at);
+			longer += sys->sprint("y %d %d %d\nh %d %d 0\n", a.desc, b.desc, end, a.desc, p.old[i]);
 		}
 		r += sys->sprint("y %d %d %d\n", a.desc, b.desc, end);
 	}
@@ -1221,6 +1218,47 @@ request(path, old: string): ref Req
 	return ref Req(r + sh + code(pr) + imports(pr) + addrs(mo), start, longer);
 }
 
+# what of the adt i is not the same, or of one that leads to
+unlike(p: ref Pair, i, within: int, seen: list of int): string
+{
+	a := p.o.mod.adts[i];
+	b: ref Dis->Adt;
+	for(j := 0; j < len p.n.mod.adts && b == nil; j++)
+		if(p.n.mod.adts[j].name == a.name)
+			b = p.n.mod.adts[j];
+	if(b == nil)
+		return a.name + " is gone";
+	for(j = 0; j < len a.fields; j++){
+		f := a.fields[j];
+		if(j >= len b.fields)
+			return a.name + "." + f.name + " is gone";
+		g := b.fields[j];
+		if(f.name != g.name || f.off != g.off)
+			return a.name + "." + g.name + " is where " + f.name + " was: a new one goes at the end";
+		if(f.typ != g.typ)
+			return a.name + "." + f.name + " is of another type";
+	}
+	if(len a.tags != len b.tags || len a.tags > 0 && len b.fields > len a.fields)
+		return a.name + " is another pick";
+	if(len b.fields > len a.fields){
+		s := a.name + "." + b.fields[len a.fields].name + " is new, and ";
+		if(within)
+			return s + "one is within something, not by a ref to it";
+		if(a.desc < 0)
+			return s + "those there are are made by another module";
+		if(p.old[i] == 0)
+			return s + "nothing says what it is in those there are (old" + a.name + ", relink(1))";
+	}
+	seen = i :: seen;
+	for(j = 0; j < len a.fields; j++)
+		for(k := 0; k < len a.fields[j].adts; k++){
+			n := a.fields[j].adts[k]>>1;
+			if(!isin(n, seen) && (p.next[n] < 0 || (a.fields[j].adts[k]&1) && p.grown[n]))
+				return unlike(p, n, a.fields[j].adts[k]&1, seen);
+		}
+	return a.name;
+}
+
 # what it is that is not the same, if it is an adt it leads to
 why(p: ref Pair, v, w: ref Dis->Var): string
 {
@@ -1228,7 +1266,7 @@ why(p: ref Pair, v, w: ref Dis->Var): string
 		return "";
 	for(i := 0; i < len v.adts; i++)
 		if(p.next[v.adts[i]>>1] < 0 || (v.adts[i]&1) && p.grown[v.adts[i]>>1])
-			return ": " + p.o.mod.adts[v.adts[i]>>1].name;
+			return ": " + unlike(p, v.adts[i]>>1, v.adts[i]&1, nil);
 	return "";
 }
 

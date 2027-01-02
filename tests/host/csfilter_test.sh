@@ -138,6 +138,7 @@ ndb/csquery -x /mnt/csfilter tcp!localhost!$P1 > $T/c.x
 unmount /mnt/csfilter
 sleep 1
 ps > $T/ps4
+mkdir -p /mnt/audit
 mount {auditfs} /mnt/audit
 mount {ndb/csfilter -s -p localhost!$P1 testsite!$P1 >[2] $T/err4} /mnt/csfilter
 ctl=/mnt/csfilter/ctl

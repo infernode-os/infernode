@@ -10,6 +10,7 @@ typedef struct Keyring_SK Keyring_SK;
 typedef struct Keyring_Certificate Keyring_Certificate;
 typedef struct Keyring_DigestState Keyring_DigestState;
 typedef struct Keyring_AESstate Keyring_AESstate;
+typedef struct Keyring_AESXTSstate Keyring_AESXTSstate;
 typedef struct Keyring_AESGCMstate Keyring_AESGCMstate;
 typedef struct Keyring_ChaChastate Keyring_ChaChastate;
 typedef struct Keyring_ECpoint Keyring_ECpoint;
@@ -128,6 +129,12 @@ struct Keyring_AESstate
 };
 #define Keyring_AESstate_size 8
 #define Keyring_AESstate_map {0}
+struct Keyring_AESXTSstate
+{
+	WORD	x;
+};
+#define Keyring_AESXTSstate_size 8
+#define Keyring_AESXTSstate_map {0}
 struct Keyring_AESGCMstate
 {
 	WORD	x;
@@ -775,6 +782,28 @@ struct F_Keyring_aessetup
 	uchar	temps[24];
 	Array*	key;
 	Array*	ivec;
+};
+void Keyring_aesxts(void*);
+typedef struct F_Keyring_aesxts F_Keyring_aesxts;
+struct F_Keyring_aesxts
+{
+	WORD	regs[NREG-1];
+	WORD	noret;
+	uchar	temps[24];
+	Keyring_AESXTSstate*	state;
+	LONG	unit;
+	Array*	buf;
+	WORD	n;
+	WORD	direction;
+};
+void Keyring_aesxtssetup(void*);
+typedef struct F_Keyring_aesxtssetup F_Keyring_aesxtssetup;
+struct F_Keyring_aesxtssetup
+{
+	WORD	regs[NREG-1];
+	Keyring_AESXTSstate**	ret;
+	uchar	temps[24];
+	Array*	key;
 };
 void IPint_and(void*);
 typedef struct F_IPint_and F_IPint_and;
@@ -1943,6 +1972,7 @@ struct F_IPint_xor
 #define Keyring_Encrypt 0
 #define Keyring_Decrypt 1
 #define Keyring_AESbsize 16
+#define Keyring_AESXTSkeylen 64
 #define Keyring_Keccak256dlen 32
 #define Keyring_MLKEM768_PKLEN 1184
 #define Keyring_MLKEM768_SKLEN 2400

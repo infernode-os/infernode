@@ -21,3 +21,5 @@ derive(cred: string, salt: array of byte, pin: string): (array of byte, string)
 	kr->sha256(salt, len salt, d, kr->sha256(c, len c, nil, nil));
 	return (d, nil);
 }
+enrollin(nil, pin: string): (string, string) { return enroll(pin); }
+derivein(nil, cred: string, salt: array of byte, pin: string): (array of byte, string) { return derive(cred, salt, pin); }

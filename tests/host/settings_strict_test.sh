@@ -41,7 +41,7 @@ fn settle {w=(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 
 > /tmp/last'
 say='fn got {if {ftest -e /tmp/st/unsigned} {echo off} {echo on}}
 fn is {settle $*; cp /tmp/secd /tmp/secd.$1; shot $1; echo R $1 `{got}}
-fn again {click 80 302; click 80 324; sleep 2}
+fn again {click 80 324; click 80 346; sleep 2}
 fn off {click 248 353; sleep 6}
 fn off2 {click 248 397; sleep 6}
 fn pass {click 364 321; type $1}
@@ -76,7 +76,7 @@ M
 dsay='fn got {if {grep -s '\''^zoe '\'' /tmp/st/developers >[2] /dev/null} {echo on} {echo off}}
 fn is {settle $*; cp /tmp/secd /tmp/secd.$1; shot $1; echo R $1 `{got}}
 fn type {echo -n $1 > /dev/keyboard; sleep 2}
-fn again {click 80 324; click 80 346; sleep 2}
+fn again {click 80 346; click 80 368; sleep 2}
 fn look {click 364 99; type $1; click 218 131; sleep 2}'
 cat > "$T/dev/steps.sh" <<M
 $late

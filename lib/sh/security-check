@@ -227,6 +227,51 @@ if {~ $profile agent} {
 	}
 }
 
+# Encryption at rest (SC-28).  A hosted machine's files are its host's
+# files: whether they are encrypted is the host's disk encryption, which
+# /lib/sh/hostcrypt asks the host about; on a board it says whether
+# the disk /usr is on is an encrypted volume (diskcrypt(4)).
+if {~ $root ''} {
+	hc=`{sh /lib/sh/hostcrypt >[2] /dev/null}
+	if {~ $#hc 0} {hc=(unknown no answer)}
+	if {~ $#emuhost 0} {
+		if {~ ${hd $hc} on} {
+			pass DISK-HOST 'this machine''s files are on an encrypted volume: '^$"hc
+		} {~ ${hd $hc} off} {
+			warn DISK-HOST 'this machine''s files are in clear ('^$"hc^'): whoever takes it reads them (docs/DISK-ENCRYPTION.md)'
+		} {
+			warn DISK-HOST 'cannot tell what this machine''s files are on'
+		}
+	} {~ ${hd $hc} on} {
+		pass DISK-HOST 'the host says its disk is encrypted: '^$"hc
+	} {~ ${hd $hc} none} {
+		pass DISK-HOST 'no host: this machine''s disks are its own to encrypt (diskcrypt(4))'
+	} {~ ${hd $hc} off} {
+		warn DISK-HOST 'the host says its disk is not encrypted ('^$"hc^'): whoever takes it reads this machine''s files'
+	} {
+		warn DISK-HOST 'cannot tell whether the host''s disk is encrypted: '^$"hc
+	}
+}
+
+# Snapshots: sealed, and the ring that opens them copied elsewhere and
+# the copy current (offsite(8)).  Lose the ring and every sealed
+# snapshot is lost with it.
+if {ftest -e $root^/usr/inferno/snapshots/on} {
+	if {! ftest -s $root^/usr/inferno/snapshots/class} {
+		warn SNAPSHOTS 'snapshots are stored in clear: whoever has the store, or a copy of it, reads them (Settings, Snapshots)'
+	} {
+		pass SNAPSHOTS 'snapshots are sealed under class '^`{cat $root^/usr/inferno/snapshots/class}
+		rc=`{sh /lib/sh/offsite >[2] /dev/null | grep '^ring '}
+		if {~ $#rc 0} {
+			warn SNAPSHOTS-KEYS 'the ring of keys that opens the snapshots has no copy elsewhere: lose this disk and they are lost (offsite(8))'
+		} {sh /lib/sh/offsite >[2] /dev/null | grep '^ring .* current ' > /dev/null} {
+			pass SNAPSHOTS-KEYS 'a copy of the ring of keys kept elsewhere is current'
+		} {
+			warn SNAPSHOTS-KEYS 'no copy of the ring of keys kept elsewhere is current: run offsite sync with one attached (offsite(8))'
+		}
+	}
+}
+
 # Auditing is recommended for servers and agents. It is not yet mandatory for
 # general desktop installations.
 if {ftest -e $root^/mnt/audit/ctl} {

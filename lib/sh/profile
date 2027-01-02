@@ -370,6 +370,10 @@ if {ftest -f /usr/inferno/audit/on} {
 # The store lives OUTSIDE /usr (a snapshot must not contain its
 # own store): ~/.infernode/venti, on the canonical venti port.
 # After the audit log is mounted, which has a record of each.
+# The ring of keys that snapshots are sealed under (ventikeys(8)) is
+# outside /usr too: a snapshot that held it would keep keys past their
+# time.  They are sealed once Settings has named a class.
+if {! ~ $#ghome 0} {if {~ $#ventikeys 0} {ventikeys=$infhome/ventikeys}}
 if {! ~ $#ghome 0} {if {ftest -f /usr/inferno/snapshots/on} {
 	snapventi=tcp!127.0.0.1!17034
 	ventistore=$infhome/venti
@@ -378,6 +382,17 @@ if {! ~ $#ghome 0} {if {ftest -f /usr/inferno/snapshots/on} {
 		localventi $ventistore $snapventi $ventimax
 		sh /lib/sh/snapshot daily
 	} >[2] /dev/null &
+	# Each hour: have this machine forget the keys of periods that
+	# have ended, and bring the copies kept elsewhere up to date
+	# (offsite(8)).  Destroying a key is left to a person.
+	{
+		sleep 300
+		while {~ 1 1} {
+			if {ftest -f $ventikeys} {ventikeys expire > /dev/null >[2] /dev/null}
+			sh /lib/sh/offsite sync > /dev/null >[2] /dev/null
+			sleep 3600
+		}
+	} > /dev/null >[2] /dev/null &
 }}
 
 # ── Secstored (persistent encrypted key storage) ──────────

@@ -284,7 +284,10 @@ syncblk(b: ref Blk)
 {
 	bassert(b, (b.flag & Bfinal) != 0, "syncblk: not finalized");
 	bassert(b, b.bp.addr >= big 0, "syncblk: no address");
-	if(sys->pwrite(fs.fd, b.buf, Blksz, b.bp.addr) != Blksz)
+	if(vol != nil){
+		if(vol.write(b.buf, Blksz, b.bp.addr) != Blksz)
+			broke(sys->sprint("%bux %s: %r", b.bp.addr, Eio));
+	}else if(sys->pwrite(fs.fd, b.buf, Blksz, b.bp.addr) != Blksz)
 		broke(sys->sprint("%bux %s: %r", b.bp.addr, Eio));
 	if(wjfd != nil){
 		r := array[9+Blksz] of byte;
@@ -303,7 +306,11 @@ readblk(b: ref Blk, bp: Bptr, flg: int)
 	rem := Blksz;
 	o := 0;
 	while(rem != 0){
-		n := sys->pread(fs.fd, b.buf[o:], rem, off);
+		n: int;
+		if(vol != nil)
+			n = vol.read(b.buf[o:], rem, off);
+		else
+			n = sys->pread(fs.fd, b.buf[o:], rem, off);
 		if(n <= 0)
 			error(sys->sprint("%s: %r", Eio));
 		rem -= n;

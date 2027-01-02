@@ -149,7 +149,9 @@ listen -k $home/keyring/default tcp!*!17034 {
 .SH SEE ALSO
 .IR vacget (1),
 .IR vacfs (4),
-.IR auditfs (4)
+.IR auditfs (4),
+.IR offsite (8),
+.IR ventiblocks (8)
 .SH BUGS
 Bad data files have to be fixed manually, with diagostics from ventisrv.
 .br

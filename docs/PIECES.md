@@ -143,8 +143,15 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | Something done later, or again | A loop with sleep(1) in a process of its own ("Scheduling future work") |
 | State that survives an update | Anywhere under `/usr`; history by snapshot(8), and on a gefs(4) disk by itself |
 | Content kept by its hash | ventisrv(8), vacget(1) (`vacput`), vacfs(4) |
+| One secret, opened by a security key or a written key | keyslot(2), `ventikeys slot` (ventikeys(8)) |
+| Written here, readable only with a person's key | `seal` in keyslot(2); a class of period 0 in ventikeys(8) |
+| Content kept for a set time, encrypted, unreadable after | ventikeys(8), `vacput -k` (vacget(1)), venti(2) "Sealed blocks" |
+| What a venti store holds, block by block, checked, with no key | ventiblocks(8) (a line a block: grep, awk and wc do the rest) |
+| A copy of the snapshots that its keeper cannot read, and of their keys, on another disk or machine | offsite(8) (a script, `lib/sh/offsite`, on ventiblocks(8), read(1), dd(1), cmp(1)); the place is a directory of the name space |
 | A release of the system tree put into a running machine, with one to fall back to; releases installed as they are signed and published | dist(8) (scripts, `lib/sh/dist` and `lib/sh/distwatch`; a machine enrolled with a code, `lib/sh/enrol`) |
 | A disk file system | gefs(4), kfs(4) |
+| A disk, partition or file kept encrypted, under any of them | diskcrypt(4) (`disk/crypt`); in a program, diskcrypt(2) |
+| The encrypted volumes a machine opens, at login and by hand | volumes(8) (`lib/sh/volumes`) |
 | A key used without being held | factotum(4), factotum(2) |
 | Secrets at rest | secstore(1), secstored(8), keyfs(4) |
 | A certificate to mount with | getauthinfo(8), createsignerkey(8) |

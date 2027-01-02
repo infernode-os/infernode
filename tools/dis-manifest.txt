@@ -278,6 +278,7 @@ dis/disk/fdisk.dis
 dis/disk/format.dis
 dis/disk/fsbench.dis
 dis/disk/ftl.dis
+dis/disk/crypt.dis
 dis/disk/gefs.dis
 dis/disk/kfs.dis
 dis/disk/kfscmd.dis
@@ -633,6 +634,9 @@ dis/lib/unorm.dis
 dis/lib/url.dis
 dis/lib/vac.dis
 dis/lib/venti.dis
+dis/lib/ventiring.dis
+dis/lib/keyslot.dis
+dis/lib/diskcrypt.dis
 dis/lib/viewport.dis
 dis/lib/visnet.dis
 dis/lib/visrec.dis
@@ -999,6 +1003,7 @@ dis/tests/factotum_needkey_test.dis
 dis/tests/factotum_proto_test.dis
 dis/tests/factotum_test.dis
 dis/tests/fakebio.dis
+dis/tests/fakekey.dis
 dis/tests/fakecs.dis
 dis/tests/faulttrace.dis
 dis/tests/fdclose_test.dis
@@ -1039,6 +1044,10 @@ dis/tests/hello_test.dis
 dis/tests/hid_test.dis
 dis/tests/hostplumb_test.dis
 dis/tests/hotpatch_test.dis
+dis/tests/venti_seal_test.dis
+dis/tests/keyslot_test.dis
+dis/tests/aesxts_test.dis
+dis/tests/diskcrypt_test.dis
 dis/tests/html_test.dis
 dis/tests/httpd_confine_test.dis
 dis/tests/icc_test.dis
@@ -1547,6 +1556,8 @@ dis/veltro/veltrosrv.dis
 dis/veltro/wallet9p.dis
 dis/veltro/wiki9p.dis
 dis/venti/copy.dis
+dis/ventiblocks.dis
+dis/ventikeys.dis
 dis/ventisrv.dis
 dis/vid9p.dis
 dis/vidcodec.dis

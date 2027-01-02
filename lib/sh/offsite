@@ -1,0 +1,276 @@
+#!/dis/sh.dis
+# offsite — copies of a venti store and of its key ring kept elsewhere
+# (offsite(8))
+#
+#	offsite				list them: kind, directory, current,
+#					behind or never, when, bytes lacking
+#	offsite add [-p] store dir	list a copy of $ventistore/data
+#	offsite add ring dir		list a copy of $ventikeys
+#	offsite rm kind dir		stop listing one (it is not touched)
+#	offsite sync [kind dir]		bring them up to date, or one
+#
+# The list is $home/lib/offsite, a line each: kind, directory, and
+# plain if blocks that are not sealed may be copied there, or - .
+# $home/lib/offsite.stamps has a file for each: when it was last
+# copied, and of what (the ring's hash; how much of the store).
+#
+# A store's copy is files data.<offset>, each the whole blocks stored
+# since the one before (20000 at most, some 160MB), written as
+# part.data, read back, checked, and then named: nothing there is ever
+# changed, so write-once media do.
+load std expr
+tab=$home/lib/offsite
+stamps=$home/lib/offsite.stamps
+tmp=/tmp/offsite.^${pid}
+bad=()
+fn fail {
+	echo offsite: $* >[1=2]
+	rm -f $tmp.*
+	raise 'fail:offsite'
+}
+# said, and the rest goes on
+fn complain {
+	echo offsite: $* >[1=2]
+	bad=yes
+}
+fn usage {
+	echo 'usage: offsite [add [-p] store dir | add ring dir | rm kind dir | sync [kind dir]]' >[1=2]
+	raise 'fail:usage'
+}
+# rows: the list, a word each: kind dir plain kind dir plain ...
+fn rows {
+	if {ftest -e $tab} {sed -e '/^#/d' -e '/^[ 	]*$/d' $tab}
+}
+# (a function's arguments are not seen inside its pipelines and
+# substitutions: they are given names first.  Variables are the
+# script's, so a function uses no name its caller's loop does.)
+fn stampfile {
+	what=$*
+	echo $stamps/^`{echo $what | sha1sum | awk '{print $1}'}
+}
+# stamp kind dir mark
+fn stamp {
+	(k d m) = $*
+	mkdir -p $stamps
+	echo `{date -n} $m > `{stampfile $k $d}
+}
+fn size {
+	f=$1
+	ls -l $f | awk '{print $6}'
+}
+fn ringhash {
+	sha1sum -2 384 $ventikeys | awk '{print $1}'
+}
+# how much of the store is whole blocks, from an offset on
+fn wholeto {
+	from=$1
+	e=`{ventiblocks -o $from $ventistore/data >[2] /dev/null | tail -1 | awk '{print $2}'}
+	if {~ $#e 0} {echo $from} {echo $e}
+}
+
+fn syncring {
+	dir=$1
+	if {~ $#ventikeys 0} {
+		complain no ring: '$ventikeys' is not set
+	} {! ftest -f $ventikeys} {
+		complain no ring at $ventikeys
+	} {! ftest -d $dir} {
+		complain ring $dir: not there
+	} {
+		h=`{ringhash}
+		old=()
+		if {ftest -f $dir/ventikeys} {old=`{sha1sum -2 384 $dir/ventikeys | awk '{print $1}'}}
+		if {~ $h $old} {
+			stamp ring $dir $h
+		} {
+			# beside it first: a copy cut short must not replace a good one
+			if {cp $ventikeys $dir/ventikeys.new && cmp -s $ventikeys $dir/ventikeys.new && ventikeys -f $dir/ventikeys.new slot > /dev/null >[2] /dev/null && mv $dir/ventikeys.new $dir/ventikeys} {
+				stamp ring $dir $h
+				echo ring $dir copied
+			} {
+				rm -f $dir/ventikeys.new
+				complain ring $dir: not copied
+			}
+		}
+	}
+}
+
+# One more file of a store's copy: at most $most blocks of what the
+# copy lacks.  more is yes if there may be more to copy after it.
+most=20000
+fn syncstore1 {
+	(dir plain) = $*
+	src=$ventistore/data
+	more=no
+	have=0
+	last=`{ls $dir | grep '/data\.[0-9]*$' | sort | tail -1}
+	ok=yes
+	if {! ~ $#last 0} {
+		off=`{echo $last | sed 's/.*\.//' | awk '{print $1+0}'}
+		have=${expr $off `{size $last} +}
+		# is it this store's?  Its first file begins as the store does.
+		first=`{ls $dir | grep '/data\.[0-9]*$' | sort | sed 1q}
+		{read 512 < $first} > $tmp.a
+		{read 512 < $src} > $tmp.b
+		if {! cmp -s $tmp.a $tmp.b} {
+			complain store $dir: holds the copy of another store
+			ok=no
+		}
+	}
+	if {~ $ok yes} {
+		ventiblocks -o $have $src >[2] $tmp.err | sed $most^q > $tmp.list
+		nl=`{wc -l < $tmp.list}
+		if {~ $nl $most} {
+			more=yes
+		} {
+			# the store's end: a block being written now comes next
+			# time; anything else there is damage, and is said
+			why=`{grep -v 'ends inside' $tmp.err}
+			if {! ~ $#why 0} {
+				complain store $dir: $why
+				ok=no
+			}
+		}
+	}
+	if {~ $ok yes} {
+		end=`{tail -1 $tmp.list | awk '{print $2}'}
+		if {~ $#end 0} {
+			stamp store $dir $have
+		} {~ $plain - && ! ~ `{grep ' -$' $tmp.list | wc -l} 0} {
+			more=no
+			complain store $dir: the store holds blocks that are not sealed, which whoever keeps the copy could read: not copied '(offsite add -p copies them all the same)'
+		} {
+			n=${expr $end $have -}
+			nq=${expr $n 65536 /}
+			nr=${expr $n 65536 %}
+			seg=$dir/data.^`{echo $have | awk '{printf "%016d\n", $1}'}
+			rm -f $dir/part.data
+			{
+				read -o $have 0 > /dev/null >[2] /dev/null
+				if {! ~ $nq 0} {dd -bs 65536 -count $nq >[2] /dev/null}
+				if {! ~ $nr 0} {read $nr}
+			} < $src > $dir/part.data
+			# read back from where it went, and the same blocks
+			ventiblocks $dir/part.data >[2] /dev/null | awk '{print $3, $4, $5, $6, $7}' > $tmp.a
+			awk '{print $3, $4, $5, $6, $7}' $tmp.list > $tmp.b
+			if {~ `{size $dir/part.data} $n && cmp -s $tmp.a $tmp.b && mv $dir/part.data $seg} {
+				stamp store $dir $end
+				echo store $dir copied $n bytes
+			} {
+				more=no
+				rm -f $dir/part.data
+				complain store $dir: not copied
+			}
+		}
+	}
+}
+
+fn syncstore {
+	(sdir splain) = $*
+	if {~ $#ventistore 0} {
+		complain no store: '$ventistore' is not set
+	} {! ftest -f $ventistore/data} {
+		complain no store at $ventistore/data
+	} {! ftest -d $sdir} {
+		complain store $sdir: not there
+	} {
+		more=yes
+		while {~ $more yes} {syncstore1 $sdir $splain}
+	}
+}
+
+args=$*
+verb=list
+if {! ~ $#args 0} {
+	verb=${hd $args}
+	args=${tl $args}
+}
+if {~ $verb list} {
+	r=`{rows}
+	while {! ~ $#r 0} {
+		(kind dir plain r) = $r
+		f=`{stampfile $kind $dir}
+		state=never
+		when=0
+		lack=0
+		mark=()
+		if {ftest -f $f} {(when mark) = `{cat $f}}
+		if {~ $kind ring} {
+			if {! ~ $#mark 0} {
+				state=behind
+				if {! ~ $#ventikeys 0 && ftest -f $ventikeys} {
+					if {~ `{ringhash} $mark} {state=current}
+				}
+			}
+		} {
+			# never copied: all of it, with no reading of the store
+			if {! ~ $#ventistore 0 && ftest -f $ventistore/data} {
+				if {~ $#mark 0} {
+					lack=`{size $ventistore/data}
+				} {
+					lack=${expr `{wholeto $mark} $mark -}
+				}
+			}
+			if {! ~ $#mark 0} {
+				if {~ $lack 0} {state=current} {state=behind}
+			}
+		}
+		echo $kind $dir $state $when $lack
+	}
+} {~ $verb add} {
+	plain=-
+	if {! ~ $#args 0 && ~ ${hd $args} -p} {
+		plain=plain
+		args=${tl $args}
+	}
+	if {! ~ $#args 2} {usage}
+	(kind dir) = $args
+	if {! ~ $kind store ring} {usage}
+	if {~ $kind ring && ~ $plain plain} {usage}
+	if {! ~ $dir '/*'} {fail $dir: give the full name of the directory}
+	if {! ~ `{echo $dir | wc -w} 1} {fail the name of a directory has no blanks}
+	if {! ftest -d $dir} {fail $dir: not a directory}
+	if {~ $kind store && ! ~ $#ventistore 0 && ~ `{cleanname $dir} `{cleanname $ventistore}} {fail $dir is the store itself}
+	if {~ $kind ring && ! ~ $#ventikeys 0 && ~ `{cleanname $dir} `{cleanname `{basename -d $ventikeys}}} {fail $dir is where the ring is: a copy belongs on another disk}
+	r=`{rows}
+	while {! ~ $#r 0} {
+		(k d p r) = $r
+		if {~ $k $kind && ~ $d $dir} {fail $kind $dir is listed already}
+	}
+	# a new home has no lib
+	mkdir -p $home/lib
+	echo $kind $dir $plain >> $tab
+} {~ $verb rm} {
+	if {! ~ $#args 2} {usage}
+	(kind dir) = $args
+	found=no
+	r=`{rows}
+	rm -f $tmp.tab
+	touch $tmp.tab
+	while {! ~ $#r 0} {
+		(k d p r) = $r
+		if {~ $k $kind && ~ $d $dir} {found=yes} {echo $k $d $p >> $tmp.tab}
+	}
+	if {~ $found no} {
+		rm -f $tmp.tab
+		fail $kind $dir is not listed
+	}
+	cp $tmp.tab $tab
+	rm -f $tmp.tab `{stampfile $kind $dir}
+} {~ $verb sync} {
+	if {! ~ $#args 0 2} {usage}
+	found=no
+	r=`{rows}
+	while {! ~ $#r 0} {
+		(kind dir plain r) = $r
+		if {~ $#args 0 || {~ $kind ${hd $args} && ~ $dir ${hd ${tl $args}}}} {
+			found=yes
+			if {~ $kind ring} {syncring $dir} {syncstore $dir $plain}
+		}
+	}
+	rm -f $tmp.*
+	if {~ $#args 2 && ~ $found no} {fail $args is not listed}
+	if {~ $bad yes} {raise 'fail:offsite'} {}
+} {
+	usage
+}

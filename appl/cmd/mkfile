@@ -222,6 +222,8 @@ TARG=\
 	vacfs.dis\
 	vacget.dis\
 	vacput.dis\
+	ventiblocks.dis\
+	ventikeys.dis\
 	ventisrv.dis\
 	vid9p.dis\
 	videnc.dis\
@@ -323,6 +325,8 @@ SYSMODULES=\
 	vac.m\
 	web.m\
 	venti.m\
+	keyslot.m\
+	ventiring.m\
 	wmclient.m\
 	wmlib.m\
 	workdir.m\

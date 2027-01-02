@@ -10,6 +10,9 @@
 # local one, and $ventimax, its size, are for the warning that it fills up.
 # The profile sets them.
 #
+# $snapclass, or the word in the class file, which Settings writes, is the
+# class whose key in the ring (ventikeys(8)) a snapshot is sealed under.
+#
 load std
 s=/usr/inferno/snapshots
 (op trees)=$*
@@ -38,22 +41,34 @@ subfn filling {
 		result=`{ls -l $ventistore/data | awk '{p = int($6*100/'$ventimax')} p >= 80 {print "store at " p "% of capacity (" $6 " of '$ventimax' bytes)"}'}
 	}
 }
+fn failed {
+	echo snapshot failed: $* | keep $s/status
+	cat $s/status >[1=2]
+	raise fail:snapshot
+}
 fn take {
+	class=$snapclass
+	if {~ $#class 0} {if {ftest -e $s/class} {
+		class=`{cat $s/class}
+		if {~ $#class 0} {failed $s/class names no class}
+		class=${hd $class}
+	}}
+	# one that cannot be used is vacput's error: nothing is stored in clear for it
+	key=(); in=(); clear=('; not' encrypted)
+	if {! ~ $#class 0} {key=(-k $class); in='class='^$class; clear=()}
 	full=${filling}
 	if {! ~ $#full 0} {seal capacity $full; full=('; warning:' $full)}
 	# a read of the theme's event file waits for the next change of theme
-	if {echo /lib/lucifer/theme/event | vacput -x -a $snapventi $trees >[2=1] | keep $s/said} {}
+	if {echo /lib/lucifer/theme/event | vacput -x $key -a $snapventi $trees >[2=1] | keep $s/said} {}
 	score=`{grep '^vac:' $s/said}
 	if {~ $#score 1} {
 		now=${stamp}
-		echo $now $score >> $s/log
+		echo $now $score $class >> $s/log
 		chmod 600 $s/log
-		seal archive 'trees='^${join , $trees} 'score='^$score
-		echo ok $now $score^$"full | keep $s/status
+		seal archive 'trees='^${join , $trees} 'score='^$score $in
+		echo ok $now $score^$"full^$"clear | keep $s/status
 	} {
-		echo snapshot failed: `{cat $s/said} | keep $s/status
-		cat $s/status >[1=2]
-		raise fail:snapshot
+		failed `{cat $s/said}
 	}
 }
 fn today {	# there is one of today's
@@ -63,7 +78,13 @@ fn today {	# there is one of today's
 
 if {~ $op now} {take} {
 	while {} {
-		if {! today} {if {take} {}}	# one that failed is tried again
-		sleep 600
+		wait=600
+		if {! today} {
+			# One that failed is tried again: soon if it is to be sealed, as
+			# this starts before the login that gives factotum the ring's
+			# secret.  (if does not catch what take raises: it ended this.)
+			rescue 'fail:*' {if {! ~ $#class 0} {wait=60}} {take}
+		}
+		sleep $wait
 	}
 }

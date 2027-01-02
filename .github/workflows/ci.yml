@@ -898,6 +898,9 @@ jobs:
         # A time slice is bounded in time: Progs whose instructions clear
         # megabytes or free long lists do not hold every system call.
         ROOT=. sh tests/host/slice_time_test.sh
+        # A system call with nothing else ready costs no change of host
+        # thread: a request to a Limbo file server was 37 futex calls.
+        ROOT=. sh tests/host/vm_handoff_test.sh || [ $? -eq 77 ]
         # A shift by its width or more agrees across the interpreter and
         # the JITs: the count mod 64 (byte and big shifts were undefined C).
         ROOT=. sh tests/host/shift_count_test.sh
@@ -1099,7 +1102,7 @@ jobs:
           # shard 4 past its 40
           - shard: 5
             tests: >-
-              hotpatch_test venti_roundtrip_test venti_copy_test snapshot_test profile_venti_test ventisrv_clients_test vacfs_gone_test dist_parts_test distwatch_test relink_test relink_grow_test enrol_test sha1sum_test charon_live_test
+              hotpatch_test venti_roundtrip_test venti_copy_test venti_seal_test offsite_test diskcrypt_test volumes_test snapshot_test profile_venti_test ventisrv_clients_test vacfs_gone_test dist_parts_test distwatch_test relink_test relink_grow_test enrol_test sha1sum_test charon_live_test
           # a machine's copies of the system, booted again and again under
           # both modes: over 20 minutes by itself
           - shard: 6
@@ -1192,6 +1195,17 @@ jobs:
           echo "ERROR: $COMPILE_FAILURES test file(s) failed to compile"
           exit 1
         fi
+
+    - name: A Python cryptography with ML-KEM
+      if: matrix.shard == 5
+      run: |
+        # venti_seal_test has Python open what keyslot(2) sealed to an
+        # ML-KEM-1024 key; Ubuntu's package (41) has no ML-KEM
+        python3 -m venv --system-site-packages "$RUNNER_TEMP/mlkemvenv"
+        "$RUNNER_TEMP/mlkemvenv/bin/pip" install --quiet --only-binary :all: --require-hashes \
+          -r .github/requirements-upgrade-test.txt
+        "$RUNNER_TEMP/mlkemvenv/bin/python3" -c 'from cryptography.hazmat.primitives.asymmetric import mlkem; mlkem.MLKEM1024PrivateKey'
+        echo "$RUNNER_TEMP/mlkemvenv/bin" >> "$GITHUB_PATH"
 
     - name: Run host tests
       run: |
@@ -1487,7 +1501,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test cpu_devices_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test wm_view_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test editor_unsaved_test editor_fuzz_test wmshell_fuzz_test wm_edit_test wm_dir_test wm_rt_test ftree_test ftree_fuzz_test wm_names_test wm_keyring_test settings_save_test settings_updates_test settings_strict_test road_test page_test ns_topology_test sam_gui_test dialpad_test wm_wallet_test adict_test acme_edit_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
+        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test cpu_devices_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test wm_view_test settings_stall_test settings_edit_test settings_network_test settings_disks_test settings_snapshots_test wm_shell_test wm_editor_keys_test editor_unsaved_test editor_fuzz_test wmshell_fuzz_test wm_edit_test wm_dir_test wm_rt_test ftree_test ftree_fuzz_test wm_names_test wm_keyring_test settings_save_test settings_updates_test settings_strict_test road_test page_test ns_topology_test sam_gui_test dialpad_test wm_wallet_test adict_test acme_edit_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -2551,7 +2565,7 @@ jobs:
         # done in 37, took settings_network_test, dialpad_test (152 s),
         # settings_strict_test (120) and wm_rt_test (83).
         wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test wm_view_test settings_stall_test settings_edit_test wm_shell_test wm_editor_keys_test editor_unsaved_test editor_fuzz_test wmshell_fuzz_test wm_edit_test wm_dir_test ftree_test ftree_fuzz_test wm_names_test wm_keyring_test settings_save_test settings_updates_test road_test ns_topology_test sam_gui_test wm_wallet_test adict_test acme_edit_test lucictx_event_test" ;;
-        osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test lucifer_app_test page_test llmsetup_phone_test logon_bio_test settings_network_test wm_rt_test settings_strict_test dialpad_test" ;;
+        osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test lucifer_app_test page_test llmsetup_phone_test logon_bio_test settings_network_test settings_disks_test settings_snapshots_test wm_rt_test settings_strict_test dialpad_test" ;;
         esac
         failed=
         for t in $tests; do

@@ -20,6 +20,9 @@ include "tables.m";
 include "venti.m";
 	venti: Venti;
 	Root, Entry, Score, Session: import venti;
+include "keyslot.m";
+include "ventiring.m";
+	vr: Ventiring;
 include "vac.m";
 	vac: Vac;
 	Direntry, File, Sink, MSink: import vac;
@@ -36,6 +39,7 @@ iflag: int;
 vflag: int;
 xflag: int;
 blocksize := vac->Dsize;
+class: string;
 uid: string;
 gid: string;
 
@@ -64,11 +68,12 @@ init(nil: ref Draw->Context, args: list of string)
 	vac->init();
 
 	arg->init(args);
-	arg->setusage(arg->progname()+" [-dv] [-i | -x] [-a addr] [-b blocksize] [-n name] [-u uid] [-g gid] path ...");
+	arg->setusage(arg->progname()+" [-dv] [-i | -x] [-a addr] [-b blocksize] [-n name] [-u uid] [-g gid] [-k class] path ...");
 	while((c := arg->opt()) != 0)
 		case c {
 		'a' =>	addr = arg->earg();
 		'b' =>	blocksize = int arg->earg();
+		'k' =>	class = arg->earg();
 		'n' =>	name = arg->earg();
 		'd' =>	vac->dflag = dflag++;
 		'i' =>	iflag++;
@@ -99,6 +104,10 @@ init(nil: ref Draw->Context, args: list of string)
 			xtab = t;
 	}
 
+	ringpath: string;
+	if(class != nil)
+		ringpath = ring();
+
 	addr = dial->netmkaddr(addr, "net", "venti");
 	cc := dial->dial(addr, nil);
 	if(cc == nil)
@@ -109,6 +118,12 @@ init(nil: ref Draw->Context, args: list of string)
 	session = Session.new(fd);
 	if(session == nil)
 		fail(sprint("handshake: %r"));
+	if(class != nil) {
+		err: string;
+		(session.key, err) = vr->writekey(ringpath, class);
+		if(err != nil)
+			fail(err);
+	}
 	say("have handshake");
 
 	topde: ref Direntry;
@@ -173,6 +188,20 @@ init(nil: ref Draw->Context, args: list of string)
 	if(session.sync() < 0)
 		fail(sprint("syncing server: %r"));
 	sys->print("vac:%s\n", rscore.text());	# only now is it kept
+}
+
+# the ring of venti keys -k reads, $ventikeys
+ring(): string
+{
+	vr = load Ventiring Ventiring->PATH;
+	if(vr == nil)
+		fail(sprint("loading %s: %r", Ventiring->PATH));
+	if((err := vr->init()) != nil)
+		fail(err);
+	path := vr->defpath();
+	if(path == nil)
+		fail("-k needs $ventikeys, the ring of keys");
+	return path;
 }
 
 readpaths(): ref Strhash[string]

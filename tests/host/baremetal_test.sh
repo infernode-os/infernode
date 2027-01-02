@@ -396,6 +396,13 @@ build_kernel() {
             # the card is, and must be the build that matches the disk.
             # Everything it loads is here already (arg, daytime, styx).
             "/dis/disk/gefs.dis=$ROOT/dis/disk/gefs.dis"
+            # ...and, for a root that is an encrypted volume
+            # (diskcrypt(4)), what gefs opens one with: it is opened
+            # before the card's /dis is anybody's.
+            "/dis/lib/diskcrypt.dis=$ROOT/dis/lib/diskcrypt.dis"
+            "/dis/lib/keyslot.dis=$ROOT/dis/lib/keyslot.dis"
+            "/dis/lib/random.dis=$ROOT/dis/lib/random.dis"
+            "/dis/lib/twofa.dis=$ROOT/dis/lib/twofa.dis"
             "/dev="
             "/net="
             "/prog="
@@ -1762,7 +1769,12 @@ check "file: kopen/kread/kclose OK"      "os/port/sysfile opens, reads and close
 check "qio:  qopen/qwrite/qread/qbwrite OK" "os/port/qio queues bytes and Blocks with correct accounting"
 check "cons: hello from /dev/cons"       "text written to the PATH /dev/cons reaches the console"
 check "cons: /dev/cons OK"               "console device binds into the namespace and is writable"
+# The secondaries' "CLKn ctl=..." and "cpuN: up" can land inside this line,
+# as they can in setpower's (below): 4 boots in 180 of raspi3b.
+OUT_SAVED="$OUT"
+OUT="$(perl -0pe 's/CLK[0-9]+ ctl=[^\n]*\n//g; s/cpu[0-9]+: up\r?\n//g' <<<"$OUT")"
 check "Initial Dis:"                    "disinit loads the Dis module from the in-kernel root filesystem"
+OUT="$OUT_SAVED"
 check "Dis is running on bare metal"     "Limbo bytecode executes and reaches the console through Sys"
 check "init: 127.0.0.1/8 configured"    "an IP interface is configured on the loopback medium"
 
@@ -6831,6 +6843,20 @@ PYEOF
         *) echo "      $l" ;;
         esac
     done < <(python3 "$ROOT/tests/host/dist_board.py" "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$ROOT" "$BUILD" 2>&1 || true)
+
+    #
+    # A board whose disk is an encrypted volume (diskcrypt(4)): opened
+    # by a password asked for at the console, before anything that
+    # keeps a key is up; a wrong one refused; none, and the machine
+    # comes up on its card.
+    #
+    while IFS= read -r l; do
+        case "$l" in
+        PASS:*) pass "${l#PASS: }" ;;
+        FAIL:*) fail "${l#FAIL: }" ;;
+        *) echo "      $l" ;;
+        esac
+    done < <(python3 "$ROOT/tests/host/cryptroot_board.py" "$QEMU" "$BUILD/$PLAT-kernel.img" "$VIRTARGS" "$ROOT" "$BUILD" 2>&1 || true)
 
     #
     # A module replaced under the programs that have it loaded (relink(1)),

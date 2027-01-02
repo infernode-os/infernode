@@ -275,6 +275,31 @@ All notable changes to InferNode are documented in this file.
 
 ### Added
 
+- **Disks can be encrypted.** `disk/crypt` (diskcrypt(4)) keeps a disk, a
+  partition or a file under XTS-AES-256, and `disk/gefs` opens one itself.
+  A volume is opened by a security key, by either of two recovery keys made
+  with it, by a password where its owner adds one, or at login by a key
+  that factotum keeps, where its owner asks. `volumes` (volumes(8)) lists a
+  user's volumes and opens them at login, and Settings has a Disks panel.
+  A board whose disk is a volume asks for its password at the console as it
+  starts. The boot card itself is still in clear, and XTS hides what is
+  stored but does not show that it was changed. A hosted machine's files are
+  left to its host's disk encryption, which the security check now asks
+  about. `docs/DISK-ENCRYPTION.md`.
+- **Backups can be encrypted, and expire.** `vacput -k class` seals each
+  block with AES-256-GCM before a Venti server has it. Each class of data
+  has a key for each period, and the data ends when `ventikeys` destroys
+  that key, on copies that cannot be erased too, if no copy of the key is
+  left. A hold keeps a key. The machine keeps the current period's key
+  alone: older archives need a security key or a recovery key. Snapshots
+  turned on in Settings are encrypted; ones turned on before are as they
+  were until a class is named (snapshot(8)). `docs/VENTI-RETENTION.md`.
+- **Copies of a backup that their keeper cannot read.** `offsite`
+  (offsite(8)) copies a sealed store, and the ring of its keys, to
+  directories of the name space, and says which copies are behind.
+  `ventiblocks` (ventiblocks(8)) lists a store's blocks and checks each,
+  with no key.
+
 - **More of a release's modules go into running programs, and what cannot is
   said.** relink(1) refused a module with a new variable, one whose old
   version had yet to set a variable, and one that called something new of a
@@ -370,6 +395,14 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **A password typed at a board's serial console was shown.** The UART
+  drivers echoed what was typed even while a program had turned echo off,
+  for `login`, `getauthinfo` and anything else that read a secret there.
+- **A command substitution in a pipeline's later command hung the shell**:
+  ``echo one | cat `{echo /dev/null}``.
+- **File servers in Limbo answer sooner on a hosted machine.** A system
+  call with nothing else to run changed host threads three times; a request
+  to a server that does nothing took 253 us and takes 135.
 - **A snapshot of a tree in use no longer fails for a file that goes.**
   `vacput` stopped at a file removed after it had read the directory, or
   at a host's symbolic link to nothing, which stopped every snapshot of

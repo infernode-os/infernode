@@ -123,6 +123,8 @@ strtopk keyring-certtostr
 strtosk keyring-certtostr
 aescbc keyring-crypt
 aessetup keyring-crypt
+aesxts keyring-crypt
+aesxtssetup keyring-crypt
 keyring keyring-crypt
 keyring-crypt keyring-crypt
 dhparams keyring-gensk
@@ -400,6 +402,7 @@ opendict translate
 opendicts translate
 translate translate
 venti venti
+ventiring ventiring
 volume volume
 w3c w3c-css
 w3c-css w3c-css
@@ -430,6 +433,8 @@ tlspsk dp9ik
 tls tls
 legacy legacy
 nn nn
+diskcrypt diskcrypt
+keyslot keyslot
 popup popup
 idna idna
 unorm idna

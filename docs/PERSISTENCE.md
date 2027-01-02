@@ -109,7 +109,10 @@ the backing Venti directories to mode 0700 and their data/index files to
 
 Capacity: `snapshot` warns (status file, audit log when auditing is on)
 past 80% of the store's configured maximum. Venti is write-once —
-reclaiming space means starting a fresh store, by design.
+reclaiming space means starting a fresh store, by design. Archives can be
+made to expire by encrypting them (`vacput -k`, `ventikeys(8)`,
+[VENTI-RETENTION.md](VENTI-RETENTION.md)), as snapshots turned on in
+Settings are.
 
 On a disk of gefs(4) the file system keeps the history itself: snapshots
 by the minute, hour and day in `/n/dump`, costing only what differs. They

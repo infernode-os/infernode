@@ -87,7 +87,7 @@ and the four-family itemization in
 | **SC-13** / 3.13.11 | FIPS-validated cryptography | Approved algorithms present (AES-256, SHA-384/512, FIPS 203/204/205) — **module not FIPS-validated** | Partial | `CNSA-2.0.md`; `FIPS-140-3-readiness.md` | FCS_COP.1(*) | **gap (F-2)**: algorithms ✅ / validated module ☐ |
 | **SC-13 (KAT/ACVP)** | Algorithm correctness validation | SHA-3: **NIST FIPS 202 KATs**. ML-KEM/ML-DSA/SLH-DSA: functional + constant-time CBMC harnesses only | Partial | `tests/sha3_test.b`; `formal-verification/cbmc/harness_mlkem_ct.c`, `harness_mldsa_ct.c` | FCS_COP.1(KEM/SIG) | **gap (F-3)**: no ACVP KAT for lattice/hash-DSA; **pending external cryptographic audit** |
 | **SC-23** | Session authenticity | TLS/STS session keys; transcript binding rejects MITM | Configurable | `tests/pqauth_test.b` (*TamperedEkRejected*) | FTP_ITC.1 | |
-| **SC-28** / 3.13.16 | Protection of information at rest | AES-256-GCM secstore vault, DK-wrapped, factor-gated | Configurable | `SP800-63B-AAL3.md` §1 | FDP_RIP.1 | |
+| **SC-28** / 3.13.16 | Protection of information at rest | AES-256-GCM secstore vault, DK-wrapped, factor-gated; venti archives sealed on request | Partial | `SP800-63B-AAL3.md` §1; `docs/VENTI-RETENTION.md` | FDP_RIP.1 | **gap (F-8)** |
 | **SC-39** | Process isolation | Per-process namespaces; Dis VM memory/type safety | By construction | `emu/port/pgrp.c`; `libinterp/` | FPT_SEP.1 (informative) | Residual: emu-host races (F-1; `kchdir`/`namec` fixed in 89db5178, FORKNS swap see §9) |
 
 ## 5. System & Information Integrity (SI) — SP 800-53 / 800-171 §3.14
@@ -153,6 +153,7 @@ action). **None of these is presented as met.**
 | **F-5** | Audit non-repudiation: unsigned-tail window + factotum-held signing key | AU-10 | Hardening | INFR-356 |
 | **F-6** ✅ | ~~Authentication lockout thresholds unconfirmed~~ → **Resolved**: `secstored` enforces a 10-attempt / 60s per-account lockout on the password verifier | AC-7, IA-5, FIA_AFL.1 | **Resolved** | INFR-372 — `appl/cmd/auth/secstored.b`; `tests/host/secstore_lockout_test.sh` |
 | **F-7** | No cross-domain guarded transfer (information-flow guard) | AC-4 | Feature gap | EPIC 5 (planned) |
+| **F-8** | Data at rest is encrypted in secstore and in venti archives sealed on request, and nowhere else: gefs, a board's boot card and venti blocks written with no key are in clear | SC-28, SC-28(1), CP-9(8) | Feature gap | #1609 |
 
 ---
 

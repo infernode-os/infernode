@@ -132,6 +132,7 @@ dissigs(m: ref Decl, ds: ref Decl)
 #
 vbuf: list of string;
 vadts: list of ref Decl;	# the last first
+vbrief := 0;	# an adt is put by its digest
 
 vput(s: string)
 {
@@ -208,6 +209,10 @@ vtype(t: ref Type)
 		if(d != nil)
 			vput(d.sym.name);
 	Tadt =>
+		if(vbrief){
+			vput(vadtdig(d));
+			return;
+		}
 		n := len vadts;
 		for(l := vadts; l != nil; l = tl l){
 			n--;
@@ -226,6 +231,43 @@ vtype(t: ref Type)
 			vfields(tg.ty.ids, Dfield);
 		}
 	}
+}
+
+# the digest of what has been put, which is then gone
+vsum(): array of byte
+{
+	dig := array[Keyring->SHA256dlen] of byte;
+	st: ref Keyring->DigestState;
+	fwd: list of string;
+	for(; vbuf != nil; vbuf = tl vbuf)
+		fwd = hd vbuf :: fwd;
+	for(; fwd != nil; fwd = tl fwd){
+		b := array of byte hd fwd;
+		st = sha256(b, len b, nil, st);
+	}
+	sha256(nil, 0, dig, st);
+	return dig[0:VDIGLEN];
+}
+
+# an adt's type's digest, in hex: worked out once, as a function's type and
+# its frame's are of the same few adts, each with all it leads to
+vadtdig(d: ref Decl): string
+{
+	if(d.vdig != nil)
+		return d.vdig;
+	sv := vbuf;
+	vbuf = nil;
+	vadts = nil;
+	vbrief = 0;
+	vtype(d.ty);
+	vbrief = 1;
+	dig := vsum();
+	vbuf = sv;
+	s := "";
+	for(i := 0; i < len dig; i++)
+		s += sprint("%.2ux", int dig[i]);
+	d.vdig = s;
+	return s;
 }
 
 vname(s: string)
@@ -247,22 +289,13 @@ disvars(ids: ref Decl, fns: array of ref Decl, nfns: int)
 		if(id.store == Dglobal && isvis(id))
 			n++;
 	discon(n);
-	dig := array[Keyring->SHA256dlen] of byte;
 	for(id = ids; id != nil; id = id.next){
 		if(id.store != Dglobal || !isvis(id))
 			continue;
 		vbuf = nil;
 		vadts = nil;
 		vtype(id.ty);
-		st: ref Keyring->DigestState;
-		fwd: list of string;
-		for(; vbuf != nil; vbuf = tl vbuf)
-			fwd = hd vbuf :: fwd;
-		for(; fwd != nil; fwd = tl fwd){
-			b := array of byte hd fwd;
-			st = sha256(b, len b, nil, st);
-		}
-		sha256(nil, 0, dig, st);
+		dig := vsum();
 		vname(id.sym.name);
 		discon(id.offset);
 		discon(id.ty.size);
@@ -277,6 +310,33 @@ disvars(ids: ref Decl, fns: array of ref Decl, nfns: int)
 		vname(s);
 		discon(id.pc.pc);
 	}
+}
+
+#
+# For each of those functions the digest of its type and of its frame's:
+# where each argument, local and temporary is, and of what type.  A call
+# can go on in another version only if what it holds is what that takes it for.
+#
+disfns(fns: array of ref Decl, nfns: int)
+{
+	discon(nfns);
+	vbrief = 1;
+	for(i := 0; i < nfns; i++){
+		vbuf = nil;
+		vtype(fns[i].ty);
+		bout.write(vsum(), VDIGLEN);
+		ids := fns[i].ty.ids;
+		for(j := 0; j < 2; j++){
+			for(id := ids; id != nil; id = id.next){
+				vput(string id.offset + ":");
+				vtype(id.ty);
+				vput(",");
+			}
+			ids = fns[i].locals;
+		}
+		bout.write(vsum(), VDIGLEN);
+	}
+	vbrief = 0;
 }
 
 disentry(e: ref Decl)

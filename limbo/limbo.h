@@ -221,6 +221,7 @@ struct Decl
 	Decl	*iface;			/* used external declarations in a module */
 
 	Decl	*locals;		/* locals for a function */
+	char	*vdig;		/* of an adt: its type's text's digest (dis.c) */
 	Decl *link;			/* pointer to parent function or function argument or local share or parent type dec */
 	Inst	*pc;			/* start of function */
 	/* Inst	*endpc; */			/* limit of function - unused */

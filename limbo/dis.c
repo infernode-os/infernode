@@ -177,6 +177,7 @@ vput(char *s)
 }
 
 static	void	vtype(Type*);
+static	int	vbrief;		/* an adt is put by its digest */
 
 static void
 vfields(Decl *id, int store)
@@ -192,6 +193,39 @@ vfields(Decl *id, int store)
 		vput(",");
 	}
 	vput(")");
+}
+
+/*
+ * an adt's type's digest, in hex: worked out once, as a function's type and
+ * its frame's are of the same few adts, each with all it leads to
+ */
+static char*
+vadtdig(Decl *d)
+{
+	uchar dig[SHA256dlen];
+	char *sv;
+	int i, nsv, asv;
+
+	if(d->vdig != nil)
+		return d->vdig;
+	sv = vbuf;
+	nsv = nvbuf;
+	asv = avbuf;
+	vbuf = nil;
+	nvbuf = avbuf = 0;
+	nvadts = 0;
+	vbrief = 0;
+	vtype(d->ty);
+	vbrief = 1;
+	sha256((uchar*)vbuf, nvbuf, dig, nil);
+	free(vbuf);
+	vbuf = sv;
+	nvbuf = nsv;
+	avbuf = asv;
+	d->vdig = allocmem(2*VDIGLEN+1);
+	for(i = 0; i < VDIGLEN; i++)
+		seprint(d->vdig+2*i, d->vdig+2*VDIGLEN+1, "%.2ux", dig[i]);
+	return d->vdig;
 }
 
 static void
@@ -272,6 +306,10 @@ vtype(Type *t)
 			vput(d->sym->name);
 		break;
 	case Tadt:
+		if(vbrief){
+			vput(vadtdig(d));
+			break;
+		}
 		for(i = 0; i < nvadts; i++)
 			if(vadts[i] == d){
 				seprint(buf, buf+sizeof(buf), "@%d", i);
@@ -334,6 +372,43 @@ disvars(Decl *ids, Decl **fns, int nfns)
 		Bwrite(bout, id->sym->name, strlen(id->sym->name)+1);
 		discon(id->pc->pc);
 	}
+}
+
+/*
+ * For each of those functions the digest of its type and of its frame's:
+ * where each argument, local and temporary is, and of what type.  A call
+ * can go on in another version only if what it holds is what that takes it for.
+ */
+void
+disfns(Decl **fns, int nfns)
+{
+	uchar dig[SHA256dlen];
+	char buf[32];
+	Decl *id, *ids;
+	int i, j;
+
+	discon(nfns);
+	vbrief = 1;
+	for(i = 0; i < nfns; i++){
+		nvbuf = 0;
+		vtype(fns[i]->ty);
+		sha256((uchar*)vbuf, nvbuf, dig, nil);
+		Bwrite(bout, dig, VDIGLEN);
+		nvbuf = 0;
+		ids = fns[i]->ty->ids;
+		for(j = 0; j < 2; j++){
+			for(id = ids; id != nil; id = id->next){
+				seprint(buf, buf+sizeof(buf), "%ld:", id->offset);
+				vput(buf);
+				vtype(id->ty);
+				vput(",");
+			}
+			ids = fns[i]->locals;
+		}
+		sha256((uchar*)vbuf, nvbuf, dig, nil);
+		Bwrite(bout, dig, VDIGLEN);
+	}
+	vbrief = 0;
 }
 
 void

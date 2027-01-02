@@ -13,6 +13,7 @@ Dis: module
 	HASLDT:	con	1<<6;
 	HASSIGS:	con	1<<7;	# type digests follow the source path
 	HASVARS:	con	1<<8;	# and then the variables and functions
+	HASFNS:	con	1<<9;	# and then the functions' types, and their frames'
 
 	SIGDLEN:	con	32;	# bytes in a type digest (SHA-256)
 	VDIGLEN:	con	16;	# and in a variable's
@@ -111,6 +112,8 @@ Dis: module
 	{
 		name:	string;
 		pc:	int;
+		dig:	array of byte;	# of its type, and
+		fdig:	array of byte;	# of its frame's: both nil if the file does not say (HASFNS)
 	};
 
 	Except: adt

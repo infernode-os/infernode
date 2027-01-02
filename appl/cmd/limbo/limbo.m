@@ -172,6 +172,7 @@ Decl: adt
 	iface:		cyclic ref Decl;	# used external declarations in a module
 
 	locals:		cyclic ref Decl;	# locals for a function
+	vdig:		string;		# of an adt: its type's text's digest (dis.b)
 	link:		cyclic ref Decl;			# pointer to parent function or function argument or local share or parent type dec
 	pc:		cyclic ref Inst;	# start of function
 	# endpc:		cyclic ref Inst;	# limit of function - unused

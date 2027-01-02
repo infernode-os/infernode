@@ -230,6 +230,7 @@ HASLDT:	con	1<<6;
 HASSIGS:	con	1<<7;	# a digest of each link's and import's type, after the source path
 
 HASVARS:	con	1<<8;	# the variables and functions, after the digests
+HASFNS:	con	1<<9;	# and each function's type, and its frame's, after those
 
 VDIGLEN:	con	16;	# of a variable's type
 SIGDLEN:	con	32;	# SHA-256 of a signature's text

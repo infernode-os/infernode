@@ -322,6 +322,7 @@ int	shiftchk(Node*);
 ulong	sign(Decl*);
 uchar*	signdigest(Decl*);
 void	disvars(Decl*, Decl**, int);
+void	disfns(Decl**, int);
 int	isvis(Decl*);
 Node	*simplify(Node*);
 Szal	sizeids(Decl*, long);

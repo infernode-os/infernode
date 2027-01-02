@@ -465,6 +465,19 @@ readobj(disfile: string): (ref Mod, string)
 			f.name = gets();
 			f.pc = operand();
 		}
+		if(m.rt & Dis->HASFNS){
+			n := operand();
+			if(n != len m.funcs || disptr > len disobj || n > (len disobj - disptr)/(2*VDIGLEN)){
+				disobj = nil;
+				return (nil, "bad function types");
+			}
+			for(i = 0; i < n; i++){
+				f := m.funcs[i];
+				f.dig = disobj[disptr:disptr+VDIGLEN];
+				f.fdig = disobj[disptr+VDIGLEN:disptr+2*VDIGLEN];
+				disptr += 2*VDIGLEN;
+			}
+		}
 	}
 
 	disobj = nil;
@@ -736,7 +749,7 @@ writeobj(m: ref Mod): array of byte
 		obytes(o, m.sign);
 	} else
 		oop(o, XMAGIC);
-	rt := m.rt & ~(HASLDT|HASEXCEPT|HASSIGS|HASVARS);
+	rt := m.rt & ~(HASLDT|HASEXCEPT|HASSIGS|HASVARS|HASFNS);
 	if(m.imports != nil)
 		rt |= HASLDT;
 	if(m.handlers != nil)
@@ -761,6 +774,11 @@ writeobj(m: ref Mod): array of byte
 	vars := sigs && m.vars != nil;	# they follow the digests
 	if(vars)
 		rt |= HASVARS;
+	fns := vars && len m.funcs > 0;
+	for(i = 0; fns && i < len m.funcs; i++)
+		fns = len m.funcs[i].dig == VDIGLEN && len m.funcs[i].fdig == VDIGLEN;
+	if(fns)
+		rt |= HASFNS;
 	oop(o, rt);
 	oop(o, m.ssize);
 	oop(o, len m.inst);
@@ -884,6 +902,13 @@ writeobj(m: ref Mod): array of byte
 		for(i = 0; i < len m.funcs; i++) {
 			ostr(o, m.funcs[i].name);
 			oop(o, m.funcs[i].pc);
+		}
+		if(fns) {
+			oop(o, len m.funcs);
+			for(i = 0; i < len m.funcs; i++) {
+				obytes(o, m.funcs[i].dig);
+				obytes(o, m.funcs[i].fdig);
+			}
 		}
 	}
 	return o.b[0:o.n];

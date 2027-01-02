@@ -373,6 +373,7 @@ fnchk(n: ref Node): ref Decl
 	d.src = n.src;
 
 	d.locals = nil;
+	d.vdig = nil;
 
 	n.ty = t;
 

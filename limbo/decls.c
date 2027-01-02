@@ -424,6 +424,7 @@ fnchk(Node *n)
 	d->src = n->src;
 
 	d->locals = nil;
+	d->vdig = nil;
 
 	n->ty = t;
 

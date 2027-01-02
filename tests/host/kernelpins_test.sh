@@ -217,4 +217,18 @@ if echo "$fp" | grep -A1 'if(islo() || panicked)' | grep -q 'fbconslock()' &&
 then ok "a print with interrupts off does not wait for the screen console (os/fb/fbcons.c)"
 else no "a character echoed during a print waits for the lock the print holds"; fi
 
+# The shell begins with a copy of the descriptor table it is started in
+# (sh.b's FORKFD), and init's drivers share init's.  Started in that one
+# it kept open, for as long as it ran, whatever a driver had open at that
+# moment: a USB device's control endpoint, which its driver could then not
+# open, or UDP port 68, which the next interface's DHCP waited for (the
+# USB adapter with no address, one virt boot in seven).  The console's
+# three alone are given to it, and to the Wi-Fi supplicant.
+oi=os/init/osinit.b
+if grep -v '^[[:space:]]*#' $oi | grep -B1 'sh->init(nil, "sh" :: "-l" :: nil);' | grep -q 'sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: nil);' &&
+   sed -n '/^wparun(/,/^}/p' $oi | grep -q 'sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: nil);' &&
+   ! grep -v '^[[:space:]]*#' $oi | grep -q 'FORKFD'
+then ok "what init starts to stay has the console's descriptors, not the drivers' (os/init/osinit.b)"
+else no "the shell keeps open what a driver had open as it started: a USB adapter gets no address"; fi
+
 exit $fail

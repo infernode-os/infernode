@@ -332,6 +332,12 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **On the native kernel, a USB Ethernet adapter sometimes got no address
+  at boot.** The shell kept a copy of whatever file a driver had open at
+  the moment it started: the adapter's control endpoint, so that its
+  driver could not open it, or the DHCP port, so that the adapter waited
+  for it. The shell and the Wi-Fi supplicant are now given the console's
+  descriptors alone.
 - **On the native kernel, half of the TCP connections made to it ignored
   the other end's window.** Where the caller's first sequence number was in
   the upper half of its range, every window it told of after its first was

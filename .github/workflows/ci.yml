@@ -1188,6 +1188,17 @@ jobs:
           exit 1
         fi
 
+    - name: A Python cryptography with ML-KEM
+      if: matrix.shard == 5
+      run: |
+        # venti_seal_test has Python open what keyslot(2) sealed to an
+        # ML-KEM-1024 key; Ubuntu's package (41) has no ML-KEM
+        python3 -m venv --system-site-packages "$RUNNER_TEMP/mlkemvenv"
+        "$RUNNER_TEMP/mlkemvenv/bin/pip" install --quiet --only-binary :all: --require-hashes \
+          -r .github/requirements-upgrade-test.txt
+        "$RUNNER_TEMP/mlkemvenv/bin/python3" -c 'from cryptography.hazmat.primitives.asymmetric import mlkem; mlkem.MLKEM1024PrivateKey'
+        echo "$RUNNER_TEMP/mlkemvenv/bin" >> "$GITHUB_PATH"
+
     - name: Run host tests
       run: |
         # tests/host scripts that no other step runs, found by running

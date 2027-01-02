@@ -97,6 +97,7 @@ Only for vacput.
 .br
 .B /appl/cmd/vacput.b
 .SH SEE ALSO
+.IR venti-copy (1),
 .IR venti (2),
 .IR vacfs (4)
 .SH BUGS

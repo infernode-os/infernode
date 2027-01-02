@@ -1286,8 +1286,8 @@ fitnew(Relinking *k, Module *m)
 
 	om = k->om;
 	c = k->carry;
-	if(om->ntype == 0 || m->ntype == 0 || m->origmp == H || om->origmp == H)
-		return "it has no data";
+	if(om->ntype == 0 || m->ntype == 0)
+		return "it has no types";
 	ot = om->type[0];
 	ft = m->type[0];
 	n = 0;
@@ -1448,7 +1448,7 @@ fitold(Relinking *k, Module *m)
 	om = k->om;
 	nm = k->nm;
 	c = k->carry;
-	if(m->nprog != om->nprog || m->ntype == 0 || m->origmp == H)
+	if(m->nprog != om->nprog || m->ntype == 0)
 		return "the old file is not what was loaded";
 	t = nm->type[0];
 	m->slot = k->slot;
@@ -1766,7 +1766,7 @@ started(Relinking *k)
 	eachheap(starters, &w);
 	n = 0;
 	for(v = k->old; v < k->old+k->nold; v++){
-		if(&k->old[v->first] != v || v->mp == H)
+		if(&k->old[v->first] != v)
 			continue;
 		if(n == w.n)
 			return "busy: relinked was not called for each program that has it";
@@ -2120,6 +2120,24 @@ linkname(Modlink *ml, int j)
 	return "";
 }
 
+/* whose of the Modlinks in v, or its copy, the code of r goes on by: a built-in runs with its caller's data.  -1 if none's */
+static int
+calling(REG *r, Old *v, int n)
+{
+	Modlink *ml;
+	Frame *f;
+	int j;
+
+	ml = r->M;
+	for(f = (Frame*)r->FP; f != nil && ml->prog == nil; f = (Frame*)f->fp)
+		if(f->mr != nil)
+			ml = f->mr;
+	for(j = 0; j < n; j++)
+		if(v[j].mp == H && (v[j].ml == ml || v[j].copy == ml))
+			return j;
+	return -1;
+}
+
 /*
  * om replaced by nm, with its own data or (shared) the old's.  ask is set
  * if the first cannot be done and the second may.
@@ -2248,9 +2266,10 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 		v[i].self = H;
 		v[i].nmp = H;
 		v[i].mp = v[i].ml->MP;
+		/* with no data, nothing says which are one program's: each is another's */
 		for(j = 0; v[j].mp != v[i].mp; j++)
 			;
-		v[i].first = j;
+		v[i].first = v[i].mp != H ? j : i;
 	}
 	k->nold = n;
 	w.doit = 0;
@@ -2337,7 +2356,7 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 				ml->links[j].frame = sametype(br, om, ml->links[j].frame);
 			}
 		}
-		if(v[i].first != i || v[i].mp == H)
+		if(v[i].first != i || nm->origmp == H)
 			continue;
 		h = nheapok(nm->type[0]->size);
 		if(h == nil){
@@ -2372,16 +2391,18 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 	/* and from here nothing fails */
 	taken(k);
 	for(i = 0; i < n; i++){
-		if(v[i].first != i || v[i].mp == H)
+		if(v[i].first != i || v[i].nmp == H)
 			continue;
 		if(shared){
-			takevars(k, v[i].mp, v[i].nmp);
-			oldaddrs(k, v[i].mp, v[i].nmp, 1, &bad);
-			w.mp = v[i].mp;
-			w.doit = i+1;
-			D2H(v[i].mp)->ref++;	/* (kept, to look for the others by) */
-			eachheap(others, &w);
-			D2H(v[i].mp)->ref--;
+			if(v[i].mp != H){
+				takevars(k, v[i].mp, v[i].nmp);
+				oldaddrs(k, v[i].mp, v[i].nmp, 1, &bad);
+				w.mp = v[i].mp;
+				w.doit = i+1;
+				D2H(v[i].mp)->ref++;	/* (kept, to look for the others by) */
+				eachheap(others, &w);
+				D2H(v[i].mp)->ref--;
+			}
 			for(o = 0; br->compiled && o+IBY2WD <= nm->type[0]->size; o += IBY2WD)
 				if(!isptr(nm->type[0], o) && memcmp(k->raw+o, br->origmp+o, IBY2WD) != 0)
 					memmove(v[i].nmp+o, br->origmp+o, IBY2WD);
@@ -2389,12 +2410,12 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 			D2H(v[i].nmp)->ref++;
 			destroy(v[i].self);	/* the data has it */
 			v[i].self = H;
-		}else
+		}else if(v[i].mp != H)
 			copyvars(k, v[i].mp, v[i].nmp);
 	}
 	for(i = 0; i < n; i++){
 		j = v[i].first;
-		if(j != i && v[i].mp != H){
+		if(j != i && v[j].nmp != H){
 			v[i].nmp = v[j].nmp;
 			D2H(v[i].nmp)->ref++;
 		}
@@ -2426,6 +2447,8 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 		for(j = 0; j < n; j++)
 			if(v[j].mp != H && r->MP == v[j].mp)
 				r->MP = v[j].nmp;
+		if(r->MP == H && (j = calling(r, v, n)) >= 0)
+			r->MP = v[j].nmp;
 	}
 	for(i = 0; i < n; i++){
 		ml = v[i].ml;
@@ -2566,7 +2589,7 @@ relink(Relinking *k, char *b, char *said, int nsaid)
 			{
 				nmods++;
 				w.m = m;
-				eachheap(datas, &w);
+				eachheap(m->origmp != H ? datas : gather, &w);
 			}else if(strcmp(m->path, f[0]) == 0)
 				nother++;
 		}

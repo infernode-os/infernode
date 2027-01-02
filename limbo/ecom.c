@@ -533,6 +533,7 @@ if(debug['U']) print("call %n\n", left);
 				fatal("not Oname for addiface");
 			if(left == nil){
 				addiface(nil, d);
+				n->decl = ofself(d);
 				if(newfnptr)
 					n->flags |= FNPTRN;
 			}
@@ -1350,6 +1351,7 @@ ecom(Src *src, Node *nto, Node *n)
 			else{
 				mod = rewrite(mkn(Oself, nil, nil));
 				addiface(nil, d);
+				d = ofself(d);
 			}
 			sumark(mod);
 			talloc(&tto, n->ty, nto);

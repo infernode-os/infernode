@@ -451,6 +451,7 @@ rewrite(n: ref Node): ref Node
 				fatal("not Oname for addiface");
 			if(left == nil){
 				addiface(nil, d);
+				n.decl = ofself(d);
 				if(newfnptr)
 					n.flags |= byte FNPTRN;
 			}
@@ -1194,6 +1195,7 @@ ecom(src: Src, nto, n: ref Node): ref Node
 			else{
 				mod = rewrite(mkn(Oself, nil, nil));
 				addiface(nil, d);
+				d = ofself(d);
 			}
 			sumark(mod);
 			tto = talloc(n.ty, nto);

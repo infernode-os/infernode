@@ -781,6 +781,20 @@ addiface(m: ref Decl, d: ref Decl)
 }
 
 #
+# the declaration whose iface is d's entry in the list $self is called by:
+# of several modules implemented, d has the entry of its own, and the union
+# another, with another offset
+#
+ofself(d: ref Decl): ref Decl
+{
+	if(impdecls != nil && impdecls.next != nil && d.sym.decl == d)
+		for(id := impdecl.ty.ids; id != nil; id = id.next)
+			if(id.store == Dfn && id.sym == d.sym)
+				return id;
+	return d;
+}
+
+#
 # eliminate unused declarations from interfaces
 # label offset within interface
 #

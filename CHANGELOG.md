@@ -353,7 +353,9 @@ All notable changes to InferNode are documented in this file.
 
 - **A module of two interfaces crashed when it called its own functions by
   reference.** Both compilers put such a function in each interface's list
-  and its frame in neither: "invalid mframe" at the call.
+  and its frame in neither: "invalid mframe" at the call. One that is in an
+  interface was called by its place in that list, not the module's: the
+  wrong function.
   `tests/limbo_implements_test.b`.
 - **A Pi's Wi-Fi interface is not held for good by a frame its radio
   would not take.** After a failed write the driver waited, without limit

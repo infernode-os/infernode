@@ -1,6 +1,7 @@
 int	addfile(File*);
 void	addfnptrs(Decl*, int);
 void	addiface(Decl*, Decl*);
+Decl	*ofself(Decl*);
 void	addinclude(char*);
 char	*addrprint(char*, char*, int, Addr*);
 Typelist	*addtype(Type*, Typelist*);

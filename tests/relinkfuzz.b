@@ -122,6 +122,10 @@ excused(e: string): int
 		nomem++;
 		return 1;
 	}
+	# a program that ended with memory full may not have been collected yet,
+	# and counts as one that has the module
+	if(lowmem && has(e, "one program's, and several have it"))
+		return 1;
 	return 0;
 }
 
@@ -173,13 +177,17 @@ request(v, w: int): string
 	sync := chan of int;
 	spawn relinkn(in[0], o[0], sync);
 	<-sync;
-	in[0] = nil;
 	o[0] = nil;
+	# our end to read is kept until it is written: for want of memory
+	# relinkn may have gone already, and a write on a closed pipe kills
 	sys->fprint(in[1], "%s/v%d/mod.dis %s/v%d/mod.dis\n", dir, w, dir, v);
+	in[0] = nil;
 	in[1] = nil;
 	r := readall(o[1]);
 	for(i := 0; i < len r && r[i] != ' '; i++)
 		;
+	if(lowmem && has(r, "relink:") && excused(r))
+		return nil;
 	if(vers[w].kind == "r" && has(r, "relink:"))
 		reqs[v][w] = r;
 	else if(has(r, "relink:")){
@@ -205,6 +213,8 @@ relinkn(in, out: ref FD, sync: chan of int)
 	sync <-= a+b;
 	{
 		c := load Command "/dis/relink.dis";
+		if(c == nil)
+			raise sys->sprint("%r");
 		c->init(nil, "relink" :: "-n" :: nil);
 	} exception e {
 	"fail:*" =>
@@ -788,8 +798,8 @@ run()
 			* =>
 				r = request(v, nw);
 			}
-			if(r == nil && !refuse)
-				continue;
+			if(r == nil)
+				continue;	# for want of memory
 			if(refuse && has(r, "relink:")){
 				# refused by relink(1) itself, from the files
 				if(!has(r, what) && !(vers[v].level > 0 && has(r, ": G.e")))

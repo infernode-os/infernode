@@ -94,16 +94,18 @@ echo 'Step 5: the store must not accept more than it has'
 #
 # Counted rather than eyeballed, because this is the assertion that
 # catches a refund which credits back MORE than was charged -- the
-# failure a doubling table invites. sh.dis is 47779 bytes, so four of
-# them concatenated is 191116, and six of those files is 1146696
-# against a 1048576-byte store. So five may fit and the sixth must not.
+# failure a doubling table invites. The first 47779 bytes of sh.dis (all
+# there was of it once), four times over, is 191116, and six of those files
+# is 1146696 against a 1048576-byte store. So five may fit and the sixth
+# must not: sh.dis whole grew, the fourth filled the store, and making the
+# fifth was an error that ended this script.
 #
 # Without a number here the step passes whatever happens, which is how
 # an over-crediting store would have gone unnoticed.
 #
 over=0
 for i in 1 2 3 4 5 6 {
-	if {cat /dis/sh.dis /dis/sh.dis /dis/sh.dis /dis/sh.dis > /tmp/mfstest/g^$i} {
+	if {{for j in 1 2 3 4 {read 47779 < /dis/sh.dis}} > /tmp/mfstest/g^$i} {
 		echo '  wrote 191116 bytes as g'^$i
 	} {
 		echo '  g'^$i' refused, which is the store saying no'

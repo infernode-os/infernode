@@ -1624,7 +1624,7 @@ release(void)
 		isched.idle = 1;
 		if(*pq != nil) {	/* a proc waits for work, and there is none */
 			unlock(&isched.l);
-			strcpy(up->text, "released");
+			strcpy(up->text, "released");	/* Flawfinder: ignore — a constant, shorter than text */
 			return;
 		}
 		f = isched.creating;

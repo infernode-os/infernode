@@ -275,17 +275,17 @@ All notable changes to InferNode are documented in this file.
 
 ### Added
 
-- **More of a release's modules go into running programs, and what cannot
-  is said.** relink(1) refused a module with a new variable, one whose old
-  version had yet to set a variable, and one that called something new of
-  a module it had loaded, `lucitheme` and `speechcmd` among them. Now a call left in the old version and the new
-  code have one set of variables, lists of imports are made one, and a
-  module may say how to set what is new (`Relinked`, `module/relink.m`).
-  What is still refused, mostly a variable of another type (of 545 modules
-  changed since 0.12.1, 151 are), is named by
-  the console and `dist status`, which say that InferNode has to be
-  restarted to have all of the release. A release is tested by replacing
-  the last one's modules as they run (`relink_history_test.sh`). The first
+- **More of a release's modules go into running programs, and what cannot is
+  said.** relink(1) refused a module with a new variable, one whose old
+  version had yet to set a variable, and one that called something new of a
+  module it had loaded, `lucitheme` and `speechcmd` among them. Now a call
+  left in the old version and the new code have one set of variables, lists
+  of imports are made one, and a module may say how to set what is new
+  (`Relinked`, `module/relink.m`). What is still refused, mostly a variable
+  of another type (of 545 modules changed since 0.12.1, 151 are), is named
+  by the console and `dist status`, which say that InferNode has to be
+  restarted to have all of the release. A release is tested by replacing the
+  last one's modules as they run (`relink_history_test.sh`). The first
   release with this needs one restart: what older ones run cannot be
   replaced (docs/RELINK.md).
 - **The sites an agent's browser may reach can be changed while it runs.**

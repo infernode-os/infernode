@@ -2493,6 +2493,7 @@ enterdesc(uchar *map, long size, long nmap)
 	d = allocmem(sizeof *d);
 	d->id = -1;
 	d->used = 0;
+	d->own = 0;
 	d->map = map;
 	d->size = size;
 	d->nmap = nmap;

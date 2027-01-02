@@ -25,7 +25,7 @@ offsite \- copies of a venti store and of its key ring kept elsewhere
 ]
 .SH DESCRIPTION
 A machine's snapshots are in a venti store on its own disk (see
-.IR snapd (8)),
+.IR snapshot (8)),
 and what seals them is in a key ring beside it (see
 .IR ventikeys (8)).
 .I Offsite
@@ -136,7 +136,7 @@ when each copy was last made, and of what
 .SH SOURCE
 .B /lib/sh/offsite
 .SH "SEE ALSO"
-.IR snapd (8),
+.IR snapshot (8),
 .IR ventiblocks (8),
 .IR ventikeys (8),
 .IR ventisrv (8)

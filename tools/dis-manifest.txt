@@ -852,7 +852,6 @@ dis/sh/tk.dis
 dis/sha1sum.dis
 dis/slack9p.dis
 dis/sleep.dis
-dis/snapd.dis
 dis/sort.dis
 dis/stack.dis
 dis/stackv.dis

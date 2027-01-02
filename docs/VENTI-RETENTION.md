@@ -163,7 +163,7 @@ elsewhere. Slots for security keys are added with `ventikeys slot add`.
   new ring.
 
 - **Backups of the ring undo it.** So the ring is not under `/usr`, which
-  snapd(8) archives, and must not be in a backup (Time Machine, say) kept
+  snapshot(8) archives, and must not be in a backup (Time Machine, say) kept
   longer than the shortest class.
 - **The disk the ring is on.** The old file is replaced, not overwritten, and
   overwriting proves nothing on an SSD. Someone with that disk and the ring's
@@ -183,7 +183,7 @@ elsewhere. Slots for security keys are added with `ventikeys slot add`.
 
 ## Stages
 
-**Now.** `vacput -k`, `vacget -k`, `vacfs -k`, `ventikeys`; `snapd -k`, or the
+**Now.** `vacput -k`, `vacget -k`, `vacfs -k`, `ventikeys`; snapshot(8), under the
 class Settings names in `/usr/inferno/snapshots/class`; ventiblocks(8) and
 offsite(8). Each hour the login profile has the machine forget the keys of
 periods that have ended (`ventikeys expire`) and brings the copies up to
@@ -204,7 +204,7 @@ refused until it is asked for with `-p`, or the store is begun again.
 
 1. The audit payload store (auditprov(2)), which has prompts and tool results
    in it: a class, and the ring outside `/usr/inferno/audit`.
-2. A board's snapshots: the profile starts snapd only on a hosted machine,
+2. A board's snapshots: the profile starts snapshots only on a hosted machine,
    and a board's home is under `/usr`, where the ring must not be.
 
 **Only if**

@@ -293,7 +293,7 @@ All notable changes to InferNode are documented in this file.
   left. A hold keeps a key. The machine keeps the current period's key
   alone: older archives need a security key or a recovery key. Snapshots
   turned on in Settings are encrypted; ones turned on before are as they
-  were until a class is named (`snapd -k`). `docs/VENTI-RETENTION.md`.
+  were until a class is named (snapshot(8)). `docs/VENTI-RETENTION.md`.
 - **Copies of a backup that their keeper cannot read.** `offsite`
   (offsite(8)) copies a sealed store, and the ring of its keys, to
   directories of the name space, and says which copies are behind.
@@ -382,6 +382,17 @@ All notable changes to InferNode are documented in this file.
   `rimport` lend another machine, and what each restriction is for. Its
   tested findings about InferNode's own `cpu` are #1356.
 
+### Changed
+
+- **`snapd` is now a script, `lib/sh/snapshot` (snapshot(8)).** What it did
+  was `vacput(1)`, a line in a log and a loop with a sleep. `snapd -1` is
+  `sh /lib/sh/snapshot now`. Settings, the log, the store and the marker
+  that turns it on are as they were. There is one snapshot a day, where
+  each start of an emulator made one; and the audit log's record of it
+  begins `snapshot archive`, not `snapd snapshot`.
+- The snapshots' and the audit log's venti stores are set up by one
+  function of the login profile. Each is still on without the other.
+
 ### Fixed
 
 - **A password typed at a board's serial console was shown.** The UART
@@ -392,7 +403,11 @@ All notable changes to InferNode are documented in this file.
 - **File servers in Limbo answer sooner on a hosted machine.** A system
   call with nothing else to run changed host threads three times; a request
   to a server that does nothing took 253 us and takes 135.
-
+- **A snapshot of a tree in use no longer fails for a file that goes.**
+  `vacput` stopped at a file removed after it had read the directory, or
+  at a host's symbolic link to nothing, which stopped every snapshot of
+  `/usr`. Such a file is left out and named; one
+  that is there and cannot be read is still an error.
 - **A module of two interfaces crashed when it called its own functions by
   reference.** Both compilers put such a function in each interface's list
   and its frame in neither: "invalid mframe" at the call. One that is in an

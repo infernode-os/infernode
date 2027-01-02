@@ -1,0 +1,196 @@
+.TH SNAPSHOT 8
+.SH NAME
+snapshot \- archive /usr into a venti store
+.SH SYNOPSIS
+.B sh /lib/sh/snapshot now
+[
+.I tree ...
+]
+.br
+.B sh /lib/sh/snapshot daily
+[
+.I tree ...
+]
+.SH DESCRIPTION
+.I Snapshot
+archives the durable trees into a venti store as one vac archive, with
+.IR vacput (1).
+.B Now
+makes one and exits;
+.B daily
+makes one on each day that has none in the log yet, looking every ten
+minutes, so that one that failed is tried again and a machine started
+several times a day, or with several emulators, has one.
+.PP
+Without a
+.I tree
+it archives
+.B /usr
+and the settings kept outside it,
+.B /lib/lucifer/theme
+and
+.BR /lib/veltro ,
+each as the name space has it.
+Keys
+.RB ( /lib/keyring )
+and addresses
+.RB ( /lib/ndb )
+are left out: whoever can reach the store and has a score can read what it
+names, unless the snapshots are sealed.
+They can be named as
+.IR trees .
+.PP
+Once the store has a snapshot on its disk, a line goes to the end of
+.BR /usr/inferno/snapshots/log :
+the date, the time and the
+.B vac:
+score.
+A score names a tree that does not change: mount it with
+.IR vacfs (4),
+or extract files with
+.IR vacget (1).
+Content the store has already is not stored again, so a snapshot costs what
+changed.
+A file removed while the tree is read, or a host's symbolic link to
+nothing, is left out, and named in
+.BR said .
+.PP
+When
+.B $snapclass
+is set, or
+.B /usr/inferno/snapshots/class
+names a class (Settings, Snapshots writes it), a snapshot is sealed under
+the key of that class in the ring
+.B $ventikeys
+(see
+.IR ventikeys (8)):
+the store, and any copy of it, holds nothing that can be read without the
+ring, and nothing at all once the key is destroyed.
+The line in the log then ends with the class.
+The class is looked for at each snapshot.
+One that cannot be used fails the snapshot, and nothing is stored in clear in
+its place;
+.B daily
+then tries again each minute, as it is started before the login that gives
+.IR factotum (4)
+the ring's secret.
+With no class a snapshot is stored as it is, and
+.B status
+says
+.BR "not encrypted" .
+Copies of a sealed store and of its ring are kept elsewhere by
+.IR offsite (8).
+.PP
+What is in
+.B /usr
+survives without snapshots
+.RI ( docs/PERSISTENCE.md );
+they add its history.
+On a
+.IR gefs (4)
+disk the file system keeps a history itself, and a snapshot of one of its own, under
+.BR /n/dump ,
+is a tree that stands still to archive from.
+.PP
+The profile starts a
+.IR ventisrv (8)
+and
+.B snapshot daily
+when
+.B /usr/inferno/snapshots/on
+exists (Settings, Snapshots).
+The audit log's payloads have a store of their own
+.RI ( auditprov (2)),
+and either is turned on without the other.
+.SH ENVIRONMENT
+.TF $ventistore
+.TP
+.B $snapventi
+the address of the store
+.RB ( tcp!127.0.0.1!17034 )
+.TP
+.B $snapclass
+the class snapshots are sealed under, in place of the
+.B class
+file's
+.TP
+.B $ventikeys
+the ring
+.TP
+.B $ventistore
+the directory of a store on this machine
+.TP
+.B $ventimax
+its size in bytes: with both set, a store over 80% full is warned of in
+.B status
+and in the audit log.
+Nothing is ever removed from a store; begin a new one.
+.SH FILES
+.TF /usr/inferno/snapshots/status
+.TP
+.B /usr/inferno/snapshots/log
+the snapshots
+.TP
+.B /usr/inferno/snapshots/class
+the class they are sealed under
+.TP
+.B /usr/inferno/snapshots/status
+how the last went:
+.B ok
+and its line, or why it failed
+.TP
+.B /usr/inferno/snapshots/said
+what
+.I vacput
+said
+.TP
+.B ~/.infernode/venti
+the store, on the host: outside
+.BR /usr ,
+since a snapshot must not hold its own store
+.SH EXAMPLES
+Look at the last snapshot:
+.IP
+.EX
+score=`{awk '{s = $3} END {print s}' /usr/inferno/snapshots/log}
+mount {vacfs -a tcp!127.0.0.1!17034 $score} /n/snap
+.EE
+.IP
+A sealed one is opened with
+.BR "vacfs -k" ,
+after
+.B ventikeys unlock
+if its key's period has ended.
+.PP
+Copy it, and what it needs that is not there yet, to the store of another
+machine:
+.IP
+.EX
+venti/copy -f tcp!127.0.0.1!17034 tcp!store!17034 $score
+.EE
+.PP
+Archive
+.B /usr
+from a
+.I gefs
+disk, standing still:
+.IP
+.EX
+echo snap main night > /n/gefs.adm/ctl
+sh /lib/sh/snapshot now /n/dump/night/usr
+echo delsnap night > /n/gefs.adm/ctl
+.EE
+.SH SOURCE
+.B /lib/sh/snapshot
+.SH SEE ALSO
+.IR vacget (1),
+.IR venti-copy (1),
+.IR gefs (4),
+.IR vacfs (4),
+.IR offsite (8),
+.IR ventikeys (8),
+.IR ventisrv (8)
+.SH BUGS
+The venti protocol neither authenticates nor encrypts: see
+.IR ventisrv (8)'s
+EXAMPLES before reaching a store over a network.

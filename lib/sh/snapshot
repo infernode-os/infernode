@@ -1,0 +1,90 @@
+#!/dis/sh
+#
+# snapshot: /usr, and the settings kept outside it, archived into a venti
+# store.  See snapshot(8).
+#
+#	sh /lib/sh/snapshot now [tree ...]	one, now
+#	sh /lib/sh/snapshot daily [tree ...]	one on each day there is none yet
+#
+# $snapventi is the store's address; $ventistore, its directory if it is a
+# local one, and $ventimax, its size, are for the warning that it fills up.
+# The profile sets them.
+#
+# $snapclass, or the word in the class file, which Settings writes, is the
+# class whose key in the ring (ventikeys(8)) a snapshot is sealed under.
+#
+load std
+s=/usr/inferno/snapshots
+(op trees)=$*
+if {! ~ $"op now daily} {echo usage: snapshot 'now|daily' '[tree ...]' >[1=2]; raise fail:usage}
+# What the system can be given again is left out, and so are keys and
+# addresses (/lib/keyring, /lib/ndb): whoever has a score can read what it names.
+if {~ $#trees 0} {trees=(/usr /lib/lucifer/theme /lib/veltro)}
+if {~ $#snapventi 0} {snapventi=tcp!127.0.0.1!17034}
+mkdir -p $s
+chmod 700 $s
+
+subfn stamp {	# 2027-0102 15:04
+	result=`{date | awk '{printf "%04d-%02d%02d %s\n", $6, (index("JanFebMarAprMayJunJulAugSepOctNovDec", $2)+2)/3, $3, substr($4, 1, 5)}'}
+}
+fn keep {	# file: what comes in, for the owner alone
+	kf=$1
+	cat > $kf
+	chmod 600 $kf
+}
+fn seal {	# an audit record, where there is a log
+	rescue '*' {} {if {ftest -e /mnt/audit/log} {echo snapshot $* > /mnt/audit/log}}
+}
+subfn filling {
+	result=()
+	if {~ $#ventistore^$#ventimax 11} {
+		result=`{ls -l $ventistore/data | awk '{p = int($6*100/'$ventimax')} p >= 80 {print "store at " p "% of capacity (" $6 " of '$ventimax' bytes)"}'}
+	}
+}
+fn failed {
+	echo snapshot failed: $* | keep $s/status
+	cat $s/status >[1=2]
+	raise fail:snapshot
+}
+fn take {
+	class=$snapclass
+	if {~ $#class 0} {if {ftest -e $s/class} {
+		class=`{cat $s/class}
+		if {~ $#class 0} {failed $s/class names no class}
+		class=${hd $class}
+	}}
+	# one that cannot be used is vacput's error: nothing is stored in clear for it
+	key=(); in=(); clear=('; not' encrypted)
+	if {! ~ $#class 0} {key=(-k $class); in='class='^$class; clear=()}
+	full=${filling}
+	if {! ~ $#full 0} {seal capacity $full; full=('; warning:' $full)}
+	# a read of the theme's event file waits for the next change of theme
+	if {echo /lib/lucifer/theme/event | vacput -x $key -a $snapventi $trees >[2=1] | keep $s/said} {}
+	score=`{grep '^vac:' $s/said}
+	if {~ $#score 1} {
+		now=${stamp}
+		echo $now $score $class >> $s/log
+		chmod 600 $s/log
+		seal archive 'trees='^${join , $trees} 'score='^$score $in
+		echo ok $now $score^$"full^$"clear | keep $s/status
+	} {
+		failed `{cat $s/said}
+	}
+}
+fn today {	# there is one of today's
+	day=${hd ${stamp}}
+	if {ftest -f $s/log} {~ `{sed -n '$s/ .*//p' $s/log} $day} {~ no yes}
+}
+
+if {~ $op now} {take} {
+	while {} {
+		wait=600
+		if {! today} {
+			# One that failed is tried again: soon if it is to be sealed, as
+			# this starts before the login that gives factotum the ring's
+			# secret.  (if does not catch what take raises: it ended this.)
+			rescue 'fail:*' {if {! ~ $#class 0} {wait=60}} {take}
+		}
+		sleep $wait
+	}
+}

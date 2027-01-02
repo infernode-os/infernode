@@ -83,6 +83,21 @@ fn ventisha1aside {
 	}
 }
 
+# A venti store of this machine's own, for the one thing it is named for:
+# the snapshots and the audit log's payloads each have theirs, either
+# without the other, as they are kept for different times and read by
+# different people.  Returns when it answers.  If another emulator of this
+# user's has the address, that one serves the same files.
+fn localventi {	# directory address size
+	_vd=$1; _va=$2; _vz=$3
+	mkdir -p $_vd
+	ventisha1aside $_vd
+	touch $_vd/data $_vd/index
+	chmod 700 $_vd
+	chmod 600 $_vd/data $_vd/index
+	ventisrv -b -d $_vd/data -i $_vd/index -w $_va $_vz 8192
+}
+
 # ── The system tree (docs/UPDATES.md) ───────────────────────
 # /dis and /lib from the machine's own copy of the current release, on a machine
 # that asked for updates; any other keeps the tree it shipped with.
@@ -295,41 +310,6 @@ if {! ~ $#ghome 0}{
 	bind -bc $infhome/usr /usr
 	libstate $infhome/lib
 	bind -bc $infhome/tmp /tmp >[2] /dev/null
-
-	# ── Snapshots (venti archive) — OFF by default ──────────
-	# Daily vac snapshot of the whole durable /usr into a local venti
-	# (the dump filesystem's role; docs/PERSISTENCE.md). Enable with
-	# Settings → Snapshots, or: mkdir -p /usr/inferno/snapshots;
-	# touch /usr/inferno/snapshots/on. Durability of /usr does NOT
-	# depend on this — snapshots add history, not persistence.
-	# The store lives OUTSIDE /usr (a snapshot must not contain its
-	# own store): ~/.infernode/venti, on the canonical venti port.
-	# Size cap and snapd's -m must stay in sync.
-	# The ring of keys that snapshots are sealed under (ventikeys(8)),
-	# outside /usr: a snapshot that held it would keep keys past
-	# their time.  snapd seals once Settings has named a class.
-	if {~ $#ventikeys 0} {ventikeys=$infhome/ventikeys}
-	if {ftest -f /usr/inferno/snapshots/on} {
-		mkdir -p $infhome/venti
-		ventisha1aside $infhome/venti
-		touch $infhome/venti/data $infhome/venti/index >[2] /dev/null
-		chmod 700 $infhome/venti >[2] /dev/null
-		chmod 600 $infhome/venti/data $infhome/venti/index >[2] /dev/null
-		ventistore=$infhome/venti
-		ventisrv -d $ventistore/data -i $ventistore/index -w 'tcp!127.0.0.1!17034' 8589934592 8192 >[2] /dev/null &
-		snapd >[2] /dev/null &
-		# Each hour: have this machine forget the keys of periods that
-		# have ended, and bring the copies kept elsewhere up to date
-		# (offsite(8)).  Destroying a key is left to a person.
-		{
-			sleep 300
-			while {~ 1 1} {
-				if {ftest -f $ventikeys} {ventikeys expire > /dev/null >[2] /dev/null}
-				sh /lib/sh/offsite sync > /dev/null >[2] /dev/null
-				sleep 3600
-			}
-		} > /dev/null >[2] /dev/null &
-	}
 }{
 	# Native hardware and embedded, or a hosted emu with no host home
 	home=/usr/^$user
@@ -378,13 +358,42 @@ if {ftest -f /usr/inferno/audit/on} {
 	# Persistent under the audit dir; touch never truncates an existing
 	# store. Localhost-only; audit emitters find it at the auditprov
 	# default (override with the auditventi env var). Non-fatal.
-	mkdir -p /usr/inferno/audit/venti >[2] /dev/null
-	ventisha1aside /usr/inferno/audit/venti
-	touch /usr/inferno/audit/venti/data /usr/inferno/audit/venti/index >[2] /dev/null
-	chmod 700 /usr/inferno/audit/venti >[2] /dev/null
-	chmod 600 /usr/inferno/audit/venti/data /usr/inferno/audit/venti/index >[2] /dev/null
-	ventisrv -d /usr/inferno/audit/venti/data -i /usr/inferno/audit/venti/index -w 'tcp!127.0.0.1!17040' 1073741824 8192 >[2] /dev/null &
+	localventi /usr/inferno/audit/venti tcp!127.0.0.1!17040 1073741824 >[2] /dev/null &
 }
+
+# ── Snapshots (venti archive) — OFF by default ──────────
+# Daily vac snapshot of the whole durable /usr into a local venti
+# (the dump filesystem's role; docs/PERSISTENCE.md). Enable with
+# Settings → Snapshots, or: mkdir -p /usr/inferno/snapshots;
+# touch /usr/inferno/snapshots/on. Durability of /usr does NOT
+# depend on this — snapshots add history, not persistence.
+# The store lives OUTSIDE /usr (a snapshot must not contain its
+# own store): ~/.infernode/venti, on the canonical venti port.
+# After the audit log is mounted, which has a record of each.
+# The ring of keys that snapshots are sealed under (ventikeys(8)) is
+# outside /usr too: a snapshot that held it would keep keys past their
+# time.  They are sealed once Settings has named a class.
+if {! ~ $#ghome 0} {if {~ $#ventikeys 0} {ventikeys=$infhome/ventikeys}}
+if {! ~ $#ghome 0} {if {ftest -f /usr/inferno/snapshots/on} {
+	snapventi=tcp!127.0.0.1!17034
+	ventistore=$infhome/venti
+	ventimax=8589934592
+	{
+		localventi $ventistore $snapventi $ventimax
+		sh /lib/sh/snapshot daily
+	} >[2] /dev/null &
+	# Each hour: have this machine forget the keys of periods that
+	# have ended, and bring the copies kept elsewhere up to date
+	# (offsite(8)).  Destroying a key is left to a person.
+	{
+		sleep 300
+		while {~ 1 1} {
+			if {ftest -f $ventikeys} {ventikeys expire > /dev/null >[2] /dev/null}
+			sh /lib/sh/offsite sync > /dev/null >[2] /dev/null
+			sleep 3600
+		}
+	} > /dev/null >[2] /dev/null &
+}}
 
 # ── Secstored (persistent encrypted key storage) ──────────
 # One secstored per host user, on 127.0.0.1:5356, over the store in

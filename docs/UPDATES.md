@@ -46,7 +46,7 @@ The release store is venti, read through vacfs(4).
 | Mirrors and caches need no trust | Every block checks itself. A store is trusted with **availability only**: it can withhold, never forge |
 | An archive that stands by itself | Write-once: any release ever signed can be fetched and re-checked from its score, years later |
 | Deduplication | A release costs only the blocks that changed |
-| One primitive | Backup (snapd(8)) uses the same store |
+| One primitive | Backup (snapshot(8)) uses the same kind of store |
 
 **What it took, or takes, to be fit for this:**
 

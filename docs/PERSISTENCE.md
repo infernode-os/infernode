@@ -31,13 +31,13 @@ Config overlays outside `/usr` (`/lib/ndb`, theme, veltro state,
 
 On top of durability sits **history**: with snapshots enabled
 (`Settings → Snapshots`, or `touch /usr/inferno/snapshots/on`),
-`snapd(8)` archives the whole of `/usr` plus the non-secret config overlays
+`snapshot(8)`, a script round `vacput(1)`, archives the whole of `/usr` plus the non-secret config overlays
 outside it (theme and `/lib/veltro`, durable side first) daily into a local
 write-once venti store as one vac archive. Credential-bearing `/lib/keyring`
 and endpoint configuration under `/lib/ndb` are excluded by default; selecting
-them explicitly with `snapd -p` places them in the score-addressed,
+naming them to `snapshot` places them in the score-addressed,
 unauthenticated store. Each snapshot is one line — a date and a
-45-byte score — in `/usr/inferno/snapshots/log`; any past state mounts
+`vac:` score — in `/usr/inferno/snapshots/log`; any past state mounts
 read-only with `vacfs(4)` or extracts with `vacget(1)`. Identical
 content dedupes, so a snapshot costs only what changed.
 
@@ -98,15 +98,33 @@ day's `/usr` from the copy.
 Ports: the snapshot venti listens on the canonical venti port
 (`tcp!127.0.0.1!17034`, per `lib/ndb/common`); the audit content store
 uses `tcp!127.0.0.1!17040` (override: `auditventi` env). Both are
-localhost-only; the venti protocol is unauthenticated. The profile repairs
+localhost-only; the venti protocol is unauthenticated. They are two
+stores, set up by one function of the profile (`localventi`), and each
+is on only when its feature is: some want the audit log without the
+history and some the history without the audit log, and the two are kept
+for different times and read by different people. To its users a store is
+an address (`$snapventi`, `$auditventi`). The profile repairs
 the backing Venti directories to mode 0700 and their data/index files to
 0600 on every boot, including upgrades from older installations.
 
-Capacity: `snapd` warns (status file, audit log when auditing is on)
+Capacity: `snapshot` warns (status file, audit log when auditing is on)
 past 80% of the store's configured maximum. Venti is write-once —
 reclaiming space means starting a fresh store, by design. Archives can be
 made to expire by encrypting them (`vacput -k`, `ventikeys(8)`,
-[VENTI-RETENTION.md](VENTI-RETENTION.md)); `snapd` does not do so yet.
+[VENTI-RETENTION.md](VENTI-RETENTION.md)), as snapshots turned on in
+Settings are.
+
+On a disk of gefs(4) the file system keeps the history itself: snapshots
+by the minute, hour and day in `/n/dump`, costing only what differs. They
+are on the same disk and can be deleted, so they are not the archive.
+Fossil's and venti's split is that of gefs and venti here: gefs for what
+changed since this morning, venti for what must still be there when the
+disk is not. Archive from a snapshot in `/n/dump`, which stands still
+(snapshot(8), EXAMPLES). A hosted `/usr` is files of the host's and has
+no gefs under it; venti is its history and its archive.
+
+`venti/copy` takes a snapshot to another machine's store, sending only
+what that one has not.
 
 ## 4. What we deliberately do not do
 
@@ -128,7 +146,7 @@ made to expire by encrypting them (`vacput -k`, `ventikeys(8)`,
 
 ## 5. See also
 
-`newuser(8)`, `snapd(8)`, `ventisrv(8)`, `vacfs(4)`, `auditprov(2)`,
+`newuser(8)`, `snapshot(8)`, `ventisrv(8)`, `vacfs(4)`, `auditprov(2)`,
 `docs/DEVELOPER-GUIDE.md` (the `~/.infernode` tree),
 `docs/compliance/audit-log-design.md` (§8, the audit store),
 `docs/NAMESPACE-LAYOUT.md`.

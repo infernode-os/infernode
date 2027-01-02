@@ -1138,7 +1138,7 @@ widen a child's audit grant beyond the write-only `log` file.
 Capability grants are first-class records: the namespace is the
 record.
 
-**Durability** (`docs/PERSISTENCE.md`, `man/8/snapd`). The
+**Durability** (`docs/PERSISTENCE.md`, `man/8/snapshot`). The
 contract: system updates replace the system tree and never touch
 `/usr`; all of `/usr` is durable; snapshots (daily venti
 archives, one text line per snapshot: timestamp + `vac:` score)

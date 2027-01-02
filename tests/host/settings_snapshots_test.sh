@@ -3,11 +3,11 @@
 # settings_snapshots_test.sh — wm/settings's Snapshots panel under
 # wm/wm, driven by the pointer and keyboard through
 # tests/wm/snapshots.sh: sealed snapshots and the copies of them kept
-# elsewhere, a client of ventikeys(8), snapd(8) and offsite(8).
+# elsewhere, a client of ventikeys(8), snapshot(8) and offsite(8).
 #
 #  - with snapshots off, the panel's first button turns them on
 #    encrypted: it makes the ring of keys and the class snapshots are
-#    sealed under and names the class for snapd before any snapshot is
+#    sealed under and names the class for snapshots before any snapshot is
 #    taken (one in clear would stay in the store for good); the ring's
 #    two recovery keys are shown alone, whole, until dismissed;
 #  - "Snapshot now" then stores a sealed snapshot: no block of the
@@ -26,7 +26,7 @@ set -e
 set -u
 
 [ -x "$EMU" ] || { echo "SKIP: emulator not found at $EMU"; exit 77; }
-for f in dis/wm/wm.dis dis/wm/settings.dis dis/scap.dis dis/ventikeys.dis dis/ventiblocks.dis dis/snapd.dis dis/auth/factotum.dis; do
+for f in dis/wm/wm.dis dis/wm/settings.dis dis/scap.dis dis/ventikeys.dis dis/ventiblocks.dis dis/auth/factotum.dis; do
 	[ -f "$ROOT/$f" ] || { echo "SKIP: $f not built"; exit 77; }
 done
 syms=$(nm "$EMU" 2>/dev/null || true)
@@ -121,7 +121,7 @@ is open "0 0 0 568 448" "the panel's window is up"
 case "$(line plain0)" in *"does not exist"*) pass "no class before one is asked for";; *) fail "a class before any was asked for: $(line plain0)";; esac
 is ring /tmp/ring "enabled encrypted: the ring of keys is made"
 is on /usr/inferno/snapshots/on "snapshots are on"
-is class snapshots "names the class for snapd"
+is class snapshots "names the class for snapshots"
 is rule1 "class snapshots period 90 keep 365" "and makes it: a key for 90 days, kept 365"
 is slots 2 "the ring has its two recovery keys"
 is log snapshots "Snapshot now: the log names the class"

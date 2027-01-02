@@ -169,25 +169,25 @@ $o add store $d/other
 try other $o sync store $d/other
 $o rm store $d/other
 
-# snapd seals when a class is named
+# snapshot(8) seals when a class is named
 bind $d/usr /usr
 s=/usr/inferno/snapshots
 before=`{blocks $d/store/data}
-if {snapd -1 -a $a -p $d/src} {echo snap-plain ok} {echo snap-plain failed}
+if {snapventi=$a; sh /lib/sh/snapshot now $d/src} {echo snap-plain ok} {echo snap-plain failed}
 echo snap-plain status `{cat $s/status}
 echo snap-plain blocks `{plain $d/store/data}
 echo nosuch > $s/class
 n0=`{blocks $d/store/data}
-if {snapd -1 -a $a -p $d/src} {echo snap-noclass ok} {echo snap-noclass failed}
+if {snapventi=$a; sh /lib/sh/snapshot now $d/src} {echo snap-noclass ok} {echo snap-noclass failed}
 echo snap-noclass status `{cat $s/status}
 echo snap-noclass added ${expr `{blocks $d/store/data} $n0 -}
 echo daily > $s/class
 p0=`{plain $d/store/data}
-if {snapd -1 -a $a -p $d/src} {echo snap-sealed ok} {echo snap-sealed failed}
+if {snapventi=$a; sh /lib/sh/snapshot now $d/src} {echo snap-sealed ok} {echo snap-sealed failed}
 echo snap-sealed status `{cat $s/status}
 echo snap-sealed plain ${expr `{plain $d/store/data} $p0 -}
 echo snap-sealed log `{tail -1 $s/log}
-if {snapd -1 -k legal -a $a -p $d/src} {echo snap-k ok} {echo snap-k failed}
+if {snapclass=legal; snapventi=$a; sh /lib/sh/snapshot now $d/src} {echo snap-k ok} {echo snap-k failed}
 echo snap-k log `{tail -1 $s/log}
 
 # blocks not sealed are not given to a copy's keeper, unless asked

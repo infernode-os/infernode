@@ -83,7 +83,7 @@ Settings: module
 	init: fn(ctxt: ref Draw->Context, argv: list of string);
 };
 
-# for running one-shot commands (snapd -1) in-process
+# for running one-shot commands in-process
 Runnable: module
 {
 	init: fn(ctxt: ref Draw->Context, argv: list of string);
@@ -1747,8 +1747,8 @@ speechtest()
 
 # ── Snapshots panel ────────────────────────────────────────────
 # Daily vac snapshots of the durable /usr into the local venti store
-# (snapd(8)). Enable/disable persist the marker (daemons start at
-# boot); Snapshot Now talks to the store over TCP, so it works live
+# (snapshot(8)). Enable/disable persist the marker (read at boot);
+# Snapshot Now talks to the store over TCP, so it works live
 # whenever the store is up.
 
 SNAPON: con "/usr/inferno/snapshots/on";
@@ -1932,7 +1932,7 @@ factotumsaves(): int
 	return st != "" && st != "none";
 }
 
-# the class snapshots are sealed under: what snapd reads
+# the class snapshots are sealed under: what snapshot(8) reads
 snapclass(): string
 {
 	(nil, w) := sys->tokenize(readfile1(SNAPCLASS), " \t\n");
@@ -2060,7 +2060,7 @@ snpaction(verb: string)
 	case verb {
 	"snpencrypt" or "snpenenc" =>
 		# the ring if there is none (its recovery keys are its output),
-		# the class if it has not got it, and then snapd is told
+		# the class if it has not got it, and then snapshots are told
 		script = sys->sprint("mkdir -p /usr/inferno/snapshots\n" +
 			"if {! ftest -f $ventikeys} {ventikeys init}\n" +
 			"have=`{ventikeys ls | grep '^class %s '}\n" +
@@ -2317,17 +2317,14 @@ dosnapdisable()
 
 dosnapnow()
 {
-	snapd := load Runnable "/dis/snapd.dis";
-	if(snapd == nil) {
-		setpanellbl("snpres", sys->sprint("cannot load snapd: %r"));
-		return;
-	}
 	setpanellbl("snpres", "snapshotting...");
 	tk->cmd(top, "update");
-	{
-		snapd->init(nil, "snapd" :: "-1" :: nil);
-	} exception {
-	* =>
+	null := sys->open("/dev/null", Sys->OWRITE);
+	pidc := chan of int;
+	done := chan[1] of string;
+	spawn shproc(pidc, null, "sh" :: "/lib/sh/snapshot" :: "now" :: nil, done);
+	<-pidc;
+	if(<-done != nil) {
 		setpanellbl("snpres", "snapshot failed — is the store running? " + strip(readfile1("/usr/inferno/snapshots/status")));
 		return;
 	}

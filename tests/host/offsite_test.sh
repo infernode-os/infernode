@@ -3,7 +3,7 @@
 # tests/host/offsite_test.sh
 #
 # Sealed snapshots copied where their keeper cannot read them, and
-# read back on another machine: ventiblocks(8), offsite(8) and snapd's
+# read back on another machine: ventiblocks(8), offsite(8) and its
 # -k, under -c1 and -c0 (tests/venti/offsite.sh is the Inferno side).
 #
 #  - ventiblocks lists every block of a store's data file, whole and
@@ -18,7 +18,7 @@
 #    directory that holds another store's copy;
 #  - a home with no lib directory is given one (a new one has none);
 #  - a store with blocks that are not sealed is not copied unless asked;
-#  - snapd seals under the class named, fails rather than store
+#  - snapshot(8) seals under the class named, fails rather than store
 #    anything in clear when the class cannot be used, and says "not
 #    encrypted" when none is named;
 #  - a second machine with the store's copy, the ring's copy and a
@@ -30,7 +30,7 @@
 
 [ -x "$EMU" ] || { echo "SKIP: no emulator at $EMU"; exit 77; }
 command -v python3 >/dev/null || { echo "SKIP: no python3"; exit 77; }
-for f in ventiblocks ventisrv ventikeys vacput vacget snapd; do
+for f in ventiblocks ventisrv ventikeys vacput vacget; do
 	[ -f "$ROOT/dis/$f.dis" ] || { echo "SKIP: dis/$f.dis not built"; exit 77; }
 done
 
@@ -135,13 +135,13 @@ one() {
 	want "and the others are still current" '^away others 3$'
 	want "a directory with another store's copy" '^other refused .*another store'
 
-	want "snapd with no class: not encrypted, and says so" '^snap-plain status ok .*; not encrypted$'
+	want "with no class: not encrypted, and says so" '^snap-plain status ok .*; not encrypted$'
 	want "a class the ring has not: the snapshot fails" '^snap-noclass failed$'
 	want "and nothing is stored in its place" '^snap-noclass added 0$'
 	want "the class file's class" '^snap-sealed status ok .* vac:[0-9a-f]\{96\}$'
 	want "sealed: no block in clear" '^snap-sealed plain 0$'
 	want "the log names the class" '^snap-sealed log .* vac:[0-9a-f]\{96\} daily$'
-	want "snapd -k" '^snap-k log .* vac:[0-9a-f]\{96\} legal$'
+	want "snapclass" '^snap-k log .* vac:[0-9a-f]\{96\} legal$'
 	want "a store with blocks in clear is not copied" '^plainstore refused .*not sealed'
 	want "the copy as it was" '^plainstore files 2$'
 	want "unless asked" '^plainok ok'

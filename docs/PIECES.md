@@ -141,7 +141,7 @@ name: read it before writing a pipeline from habit. A mount point under `/n` app
 | Why it stopped | stack(1), deb(1) |
 | Stop it at a line, step it, read its variables | debugfs(4) (debug(2) as files; an editor's debugger drives it), in an emu started with `-D -c0`; on another machine (a board), served by `svc/debug` (svc(8)) |
 | Something done later, or again | A loop with sleep(1) in a process of its own ("Scheduling future work") |
-| State that survives an update | Anywhere under `/usr`; history by snapd(8) |
+| State that survives an update | Anywhere under `/usr`; history by snapshot(8), and on a gefs(4) disk by itself |
 | Content kept by its hash | ventisrv(8), vacget(1) (`vacput`), vacfs(4) |
 | One secret, opened by a security key or a written key | keyslot(2), `ventikeys slot` (ventikeys(8)) |
 | Written here, readable only with a person's key | `seal` in keyslot(2); a class of period 0 in ventikeys(8) |

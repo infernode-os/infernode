@@ -328,7 +328,7 @@ the ring while it is being changed
 .IR factotum (4),
 .IR vacfs (4),
 .IR offsite (8),
-.IR snapd (8),
+.IR snapshot (8),
 .IR ventiblocks (8),
 .IR ventisrv (8)
 .br

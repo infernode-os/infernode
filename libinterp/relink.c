@@ -89,7 +89,17 @@ struct Union
 	int*	at;		/* where each of the new one's is in l */
 	int	grown;		/* l has what the old's has not */
 	int	same;		/* l is the new one's as it was */
+	int	ny;		/* how many that has */
+	int	refs;		/* a handle by it is in references to functions, or a variable, and nothing else */
 	ulong	id;
+};
+
+typedef struct Turn Turn;
+struct Turn	/* a handle in references relinked made, by the file's list, and by un[x] */
+{
+	Modlink*	from;
+	Modlink*	to;
+	int	x;
 };
 
 typedef struct Grow Grow;
@@ -1026,6 +1036,7 @@ together(Union *u, Import *x, Import *y)
 		u->at[j] = i;
 		t[i].opt = y[j].opt;
 	}
+	u->ny = ny;
 	u->grown = u->n > nx;
 	u->same = u->n == ny;
 	for(j = 0; j < ny; j++)
@@ -1346,6 +1357,12 @@ fitnew(Relinking *k, Module *m)
 		return "no memory";
 	for(i = 0; i < k->nun; i++)
 		k->un[i].old = -1;
+	for(i = 0; i < k->ncarry; i++)
+		if(c[i].code == 'f'){
+			if(c[i].o >= k->nun)
+				return "bad list of imports";
+			k->un[c[i].o].refs = 1;
+		}
 	for(i = 0; i < k->ncarry; i++){
 		if(c[i].code != 'l')
 			continue;
@@ -1763,6 +1780,134 @@ isrunning(Module *m)
 	return 0;
 }
 
+/* h's handle, if it is a reference to a function (limbo's tfnptr): that, and its place in the list */
+static Modlink**
+reference(Heap *h)
+{
+	Modlink **p;
+
+	if(h->t == nil || h->t->size != 2*IBY2WD || h->t->np != 1 || h->t->map[0] != 0x80)
+		return nil;
+	p = H2D(Modlink**, h);
+	if(*p == H || *p == nil || D2H(*p)->t != &Tmodlink)
+		return nil;
+	return p;
+}
+
+/* references by the handle w->k->turn[w->n].from: how many, and if to be done, by the other */
+static void
+turn(Heap *h, void *a)
+{
+	Walk *w;
+	Turn *t;
+	Modlink **p;
+	WORD *o;
+
+	w = a;
+	t = &w->k->turn[w->n];
+	p = reference(h);
+	if(p == nil || *p != t->from)
+		return;
+	o = (WORD*)(p+1);
+	if(*o < 0 || *o >= w->k->un[t->x].ny){
+		w->ok = 0;
+		return;
+	}
+	w->by++;
+	if(!w->doit)
+		return;
+	*o = w->k->un[t->x].at[*o];
+	*p = t->to;
+	D2H(t->to)->ref++;
+	D2H(t->from)->ref--;	/* (k has one) */
+	Setmark(D2H(t->to));
+}
+
+/* the handles of m by its list x */
+static void
+handles(Heap *h, void *a)
+{
+	Walk *w;
+	Modlink *ml;
+
+	w = a;
+	if(h->t != &Tmodlink)
+		return;
+	ml = H2D(Modlink*, h);
+	if(ml->m != w->m || ml->by != w->by)
+		return;
+	if(w->doit)
+		w->k->turn[w->k->nturn+w->n].from = ml;
+	w->n++;
+}
+
+/*
+ * What relinked, called in the copy m with the data mp, made references to
+ * functions of is by the file's list x.  Those it has are to be by un[x].
+ */
+static char*
+turned(Relinking *k, Module *m, uchar *mp, int x)
+{
+	Walk w, c;
+	Turn *t;
+	Type *ty;
+	ulong o, n;
+	int i, j;
+
+	memset(&w, 0, sizeof w);
+	w.k = k;
+	w.m = m;
+	w.by = m->lid[x];
+	eachheap(handles, &w);
+	if(w.n == 0)
+		return nil;
+	t = mallocz((k->nturn+w.n)*sizeof(Turn), 1);
+	if(t == nil)
+		return "no memory";
+	if(k->nturn > 0)
+		memmove(t, k->turn, k->nturn*sizeof(Turn));
+	free(k->turn);
+	k->turn = t;
+	w.n = 0;
+	w.doit = 1;
+	eachheap(handles, &w);
+	ty = D2H(mp)->t;
+	for(i = w.n; i > 0; i--){
+		j = k->nturn++;
+		t[j].x = x;
+		t[j].to = H;
+		memset(&c, 0, sizeof c);
+		c.k = k;
+		c.n = j;
+		c.ok = 1;
+		D2H(t[j].from)->ref++;
+		eachheap(turn, &c);
+		n = c.by;
+		for(o = 0; o+IBY2WD <= ty->size; o += IBY2WD)
+			if(isptr(ty, o) && *(void**)(mp+o) == t[j].from)
+				n++;
+		if(!c.ok || n+1 != D2H(t[j].from)->ref){
+			for(i--; i > 0; i--){	/* (those not come to have no reference of k's) */
+				t[++j].to = H;
+				t[j].from = H;
+				k->nturn++;
+			}
+			return "what relinked sets has a module in it";
+		}
+		t[j].to = longerlink(t[j].from, k->un[x].l, k->un[x].n, 0, 0);
+		if(t[j].to == H){
+			for(i--; i > 0; i--){
+				t[++j].to = H;
+				t[j].from = H;
+				k->nturn++;
+			}
+			return "no memory";
+		}
+		t[j].to->by = k->nm->lid[x];
+	}
+	return nil;
+}
+
 static char*
 started(Relinking *k)
 {
@@ -1772,6 +1917,7 @@ started(Relinking *k)
 	Walk w;
 	Old *v;
 	void *p, *was;
+	char *e;
 	uchar *to, *from;
 	ulong o, l, j;
 	int i, n, x;
@@ -1844,6 +1990,12 @@ started(Relinking *k)
 		for(x = 0; x < k->nun; x++){
 			if(inorder(k, x))
 				continue;
+			if(k->un[x].refs){
+				e = turned(k, m, ml->MP, x);
+				if(e != nil)
+					return e;
+				continue;
+			}
 			w.by = m->lid[x];
 			w.ok = 1;
 			eachheap(hidden, &w);
@@ -1912,6 +2064,9 @@ taken(Relinking *k)
 
 	memset(&w, 0, sizeof w);
 	w.k = k;
+	w.doit = 1;
+	for(w.n = 0; w.n < k->nturn; w.n++)
+		eachheap(turn, &w);
 	for(w.n = 0; w.n < k->nold; w.n++){
 		if(k->old[w.n].start == nil)
 			continue;
@@ -2123,6 +2278,13 @@ unmade(Relinking *k)
 	k->seg = nil;
 	free(k->start);
 	k->start = nil;
+	for(i = 0; i < k->nturn; i++){
+		destroy(k->turn[i].from);
+		destroy(k->turn[i].to);
+	}
+	free(k->turn);
+	k->turn = nil;
+	k->nturn = 0;
 	free(k->live);
 	k->live = nil;
 	for(i = 0; k->un != nil && i < k->nun; i++){
@@ -2686,7 +2848,7 @@ relink(Relinking *k, char *b, char *said, int nsaid)
 		next = strchr(l, '\n');
 		if(next != nil)
 			*next++ = 0;
-		if(tokenize(l, f+1, 5) != 4 || f[1][0] == 0 || strchr("vckarblijtng", f[1][0]) == nil || f[1][1] != 0){
+		if(tokenize(l, f+1, 5) != 4 || f[1][0] == 0 || strchr("vckarblijtngf", f[1][0]) == nil || f[1][1] != 0){
 			relinkfail(k);
 			return "relink: bad list";
 		}

@@ -456,6 +456,9 @@ the lists of what is called of a module, by number
 an instruction of the new that goes by such a list;
 .B j
 is one of the old, and its own
+.TP
+.BI f " new \fB0 0\fP"
+a handle that goes by such a list is nowhere but in a variable and in references to functions
 .RE
 .IP
 With a fifth word on the first line,

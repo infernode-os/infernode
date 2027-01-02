@@ -77,7 +77,6 @@ nhook := 0;
 out := "";	# -x
 dir, cur, dep: string;
 vers: array of ref Ver;
-norder := 0;
 nv := 0;	# those that may follow each other
 reqs: array of array of string;
 stop := 0;
@@ -770,9 +769,7 @@ run()
 					nref++;
 					if(what != "" && !has(e, what) && !excused(e))
 						fail(sys->sprint("v%d to v%d: %q, not said: %s", v, nw, what, e));
-				}else if(has(e, "what relinked sets has a module in it"))
-					norder++;	# a reference it keeps, and a list in another order
-				else if(!excused(e))
+				}else if(!excused(e))
 					fail(sys->sprint("v%d to v%d refused: %s", v, nw, e));
 				if(!refuse)
 					now(v);
@@ -803,8 +800,6 @@ run()
 	}
 	sys->print("relinkfuzz: %d replaced, %d refused, %d with a start, %d busy, %d calls, %d waits, %d killed, %d for want of memory, %d failures\n",
 		nrel, nref, nhook, nbusy, calls, waits, kills, nomem, fails);
-	if(norder > 0)
-		sys->print("refused for a reference relinked keeps: %d\n", norder);
 	if(nrel == 0 && !has(out, "a"))
 		fail("nothing was replaced");
 }

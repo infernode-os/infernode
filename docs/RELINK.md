@@ -27,7 +27,7 @@ everything the loop calls already new. It is named as having some of the old lef
 | A module type that modules are given by, or got by, from others, changed | Such a module is called by its place in the whole type, and the others' code has the old places | Restart the programs |
 | A new variable that only the module's start sets, without `relinked` | The start is over: it would stay unset | Write `relinked`, below |
 | A call of a function that a module it has loaded does not have | That module is an old version | Tried again once that one is replaced |
-| `relinked` leaves a module inside something (a list, an adt, a reference to a function), and its imports are in another order | It would be called by the wrong places | Keep it in a variable, or restart the program |
+| `relinked` leaves a module inside something (a list, an adt), and its imports are in another order | It would be called by the wrong places | Keep it in a variable, or restart the program |
 | `relinked` has left a process | It would go on in a copy no program has | Start none there |
 | The data and the constants of all the versions still running pass 64K | An instruction has 16 bits for some places | Restart the program |
 | A file compiled before the compiler wrote what this needs | Nothing says what is the same | Restart the program |

@@ -360,6 +360,27 @@ own(m: ref Mv): (int, int)
 	return (-1, -1);
 }
 
+# whether that handle goes nowhere but into references to functions, where a place in its list is beside it
+onlyrefs(m: ref Mv, at, k: int): int
+{
+	for(p := 0; p < len m.mod.inst; p++){
+		i := m.mod.inst[p];
+		smode := (i.addr>>3)&7;
+		if(i.op == ILOAD){
+			if(i.mid == k && ((i.addr&7) != Dis->AMP || i.dst != at))
+				return 0;
+			continue;
+		}
+		if(branch(i.op) || i.op == IMCALL || i.op == IMSPAWN || i.op == IMFRAME)
+			continue;
+		if((i.addr&Dis->ARM) == Dis->AXINM && i.mid == at || (i.addr&7) == Dis->AMP && i.dst == at)
+			return 0;
+		if(smode == Dis->AMP && i.src == at && (i.op != IMOVP || p+1 >= len m.mod.inst || fnref(m, p+1) != k))
+			return 0;
+	}
+	return 1;
+}
+
 # a reference to one is made of the handle and its place in the list: that, if it is one (movw), or -1
 fnref(m: ref Mv, pc: int): int
 {
@@ -641,6 +662,8 @@ imports(o, n: ref Mv): string
 		r += sys->sprint("v %d %d 8\n", a, b);
 	# all of them: the order is that of the list there is, which may be of a
 	# version before the old one
+	if(b >= 0 && onlyrefs(n, b, i2))
+		r += sys->sprint("f %d 0 0\n", i2);
 	return r + listed(n, 'i', had) + listed(o, 'j', nil);
 }
 

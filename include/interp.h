@@ -517,6 +517,8 @@ struct Relinking
 	int	nold;
 	struct Seg*	seg;
 	Modlink**	start;	/* the new one's data, its new variables set, for each of old's */
+	struct Turn*	turn;	/* what is in references its relinked made */
+	int	nturn;
 	int	trying;		/* all but the doing of it */
 	int	ntried;		/* of those, had by what was tried */
 	uchar*	live;		/* of each word of the old data, whether a running version has anything there */

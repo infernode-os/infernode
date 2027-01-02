@@ -411,8 +411,14 @@ code(o, n: ref Mv): string
 			if((a.op == IMFRAME || a.op == IMCALL || a.op == IMSPAWN) && (a.addr&Dis->ARM) == Dis->AXIMM && !samecall(o, n, a, b))
 				break;
 		}
-		if(p == k && handlers(o, f.pc, o.ends[i]) == handlers(n, g.pc, n.ends[j]))
+		if(p == k && handlers(o, f.pc, o.ends[i]) == handlers(n, g.pc, n.ends[j])){
 			r += sys->sprint("c %d %d %d\n", f.pc, g.pc, k);
+			for(p = 0; p < k; p++){		# a constant it may be waiting to send
+				a := o.mod.inst[f.pc+p];
+				if((a.op == ILEA || a.op == ISEND) && ((a.addr>>3)&7) == Dis->AMP && !isvar(o, a.src))
+					r += sys->sprint("k %d %d 1\n", a.src, n.mod.inst[g.pc+p].src);
+			}
+		}
 	}
 	return r;
 }
@@ -592,6 +598,39 @@ still(m: ref Mv): string
 	return r;
 }
 
+# where in its frame, or in one it calls by, each function puts the address of a
+# variable or of a constant: nothing but lea makes one.  Any other word there
+# that looks like one is left from an earlier call
+addrs(m: ref Mv): string
+{
+	r := "";
+	for(f := 0; f < len m.mod.funcs; f++){
+		l: list of int;
+		for(pc := m.mod.funcs[f].pc; pc < m.ends[f]; pc++){
+			i := m.mod.inst[pc];
+			if(i.op != ILEA || (((i.addr>>3)&7) != Dis->AMP && ((i.addr>>3)&7) != Dis->AIMM))
+				continue;
+			o: int;
+			case i.addr&7 {
+			Dis->AFP =>
+				o = i.dst;
+			Dis->AIND|Dis->AFP =>
+				o = i.dst&16rFFFF;
+			* =>
+				continue;
+			}
+			for(k := l; k != nil; k = tl k)
+				if(hd k == o)
+					break;
+			if(k == nil)
+				l = o :: l;
+		}
+		for(; l != nil; l = tl l)
+			r += sys->sprint("a %d %d %d\n", m.mod.funcs[f].pc, hd l, m.ends[f]-m.mod.funcs[f].pc);
+	}
+	return r;
+}
+
 hash(file: string): string
 {
 	fd := sys->open(file, Sys->OREAD);
@@ -635,7 +674,7 @@ request(path, old: string): string
 		r += sys->sprint("v %d %d %d\n", o.vars[j].off, v.off, v.size);
 	}
 	mo := mkmv(o);
-	return r + code(mo, mkmv(n)) + still(mo);
+	return r + code(mo, mkmv(n)) + still(mo) + addrs(mo);
 }
 
 # one module; what became of it, a line

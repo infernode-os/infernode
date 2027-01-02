@@ -247,7 +247,7 @@ samelayout(Module *om, Module *nm, Carry *c)
 {
 	ulong j;
 
-	if(c->o+c->n >= om->nprog || c->w+c->n >= nm->nprog)
+	if(c->o+c->n > om->nprog || c->w+c->n > nm->nprog)	/* pctab has the end of the last */
 		return 0;
 	for(j = 0; j < c->n; j++)
 		if(om->pctab[c->o+j+1]-om->pctab[c->o+j] != nm->pctab[c->w+j+1]-nm->pctab[c->w+j])
@@ -328,7 +328,7 @@ newaddr(uchar *v, uchar *mp, uchar *nmp, Carry *c, int nc)
 
 	o = v - mp;
 	for(i = 0; i < nc; i++)
-		if(!c[i].code && o >= c[i].o && o < c[i].o+c[i].n)
+		if((!c[i].code || c[i].code == 'k') && o >= c[i].o && o < c[i].o+c[i].n)
 			return nmp + c[i].w + (o-c[i].o);
 	return nil;
 }
@@ -344,6 +344,7 @@ struct Seg
 	Modlink*	ml;
 	Old*	v;
 	int	stay;
+	uchar**	ptr;	/* where what it waits to send is, or to receive goes, if in the old */
 	int	sets;	/* what it waits for is put in the old data */
 	int	broken;	/* of a Prog kept for the debugger, which runs no more */
 	int	builtin;	/* above is a built-in's frame, the Prog waiting in it */
@@ -382,6 +383,69 @@ incode(void *p, Module *m)
 }
 
 /*
+ * Whether the word at off in the frame of a call at pc may be an address
+ * of the module's data, or of a constant in its code: whether its function
+ * puts one there ('a' in the list).  A word of another is what was on the
+ * stack before the call, which nothing clears and nothing reads, and may
+ * look like one.  At REGRET it is what the function puts in the frames of
+ * those it calls.
+ */
+static int
+holds(Module *om, Inst *pc, ulong off, Carry *c, int nc)
+{
+	long j;
+	int i;
+
+	j = dispc(om, pc);
+	if(j < 0)
+		return 1;
+	for(i = 0; i < nc; i++)
+		if(c[i].code == 'a' && (ulong)j >= c[i].o && (ulong)j < c[i].o+c[i].n && c[i].w == off)
+			return 1;
+	return 0;
+}
+
+/*
+ * A constant's address in the new module.  It is only read: where it is
+ * with the constants after compiled code, any place there with the same
+ * value is as good.
+ */
+static uchar*
+newconst(Module *om, Module *nm, uchar *v, Carry *c, int nc)
+{
+	uchar *p, *e;
+	ulong j;
+
+	if(!om->compiled){
+		j = (v - (uchar*)om->prog)/sizeof(Inst);
+		p = (uchar*)newpc(om, nm, om->prog+j, c, nc);
+		return p == nil ? nil : p + (v - (uchar*)(om->prog+j));
+	}
+	if(om->pctab == nil || nm->pctab == nil || !nm->compiled)
+		return nil;
+	if(v < codeat(om, om->nprog))
+		return (uchar*)newpc(om, nm, (Inst*)v, c, nc);
+	e = (uchar*)om->prog+om->jitsize;
+	if((uintptr)v%sizeof(uvlong) != 0 || v+sizeof(uvlong) > e)
+		return nil;
+	p = codeat(nm, nm->nprog);
+	p += -(uintptr)p & (sizeof(uvlong)-1);
+	for(e = (uchar*)nm->prog+nm->jitsize; p+sizeof(uvlong) <= e; p += sizeof(uvlong))
+		if(memcmp(p, v, sizeof(uvlong)) == 0)
+			return p;
+	return nil;
+}
+
+/* what an address of the old module's is in the new: nil if it has none */
+static uchar*
+newplace(void *v, Module *om, Module *nm, uchar *mp, uchar *nmp, Carry *c, int nc)
+{
+	if(within(v, mp, om))
+		return newaddr(v, mp, nmp, c, nc);
+	return newconst(om, nm, v, c, nc);
+}
+
+/*
  * whether s's frames can go on in the new; with nmp, they do
  */
 static int
@@ -389,20 +453,27 @@ moveseg(Seg *s, Module *om, Module *nm, uchar *nmp, Carry *c, int nc)
 {
 	Frame *f, *up;
 	Type **t, *ty;
-	Inst *pc;
+	Inst *pc, *opc;
 	uchar *mp, **w;
-	int i, k;
+	int i, k, ret;
 
 	mp = s->ml->MP;
 	up = s->above;
 	pc = up != nil ? up->lr : s->r->PC;
-	if(up != nil && within(((void**)up)[REGRET], mp, om)){
+	if(up != nil && within(((void**)up)[REGRET], mp, om) && holds(om, pc, REGRET*IBY2WD, c, nc)){
 		if(newaddr(((void**)up)[REGRET], mp, mp, c, nc) == nil)
 			return 0;
 		if(nmp != nil)
 			((void**)up)[REGRET] = newaddr(((void**)up)[REGRET], mp, nmp, c, nc);
 	}
+	if(s->ptr != nil && (within(*s->ptr, mp, om) || incode(*s->ptr, om))){
+		if(newplace(*s->ptr, om, nm, mp, mp, c, nc) == nil)
+			return 0;
+		if(nmp != nil)
+			*s->ptr = newplace(*s->ptr, om, nm, mp, nmp, c, nc);
+	}
 	for(i = 0, f = s->f; i < s->n; i++, f = (Frame*)f->fp){
+		opc = pc;
 		pc = newpc(om, nm, pc, c, nc);
 		if(pc == nil)
 			return 0;
@@ -411,9 +482,15 @@ moveseg(Seg *s, Module *om, Module *nm, uchar *nmp, Carry *c, int nc)
 			return 0;
 		w = (uchar**)f;
 		for(k = NREG; k < (*t)->size/IBY2WD; k++)
-			if(!isptr(*t, k*IBY2WD) && (within(w[k], mp, om) || incode(w[k], om)))
-				return 0;
-		if(i+1 < s->n && within(w[REGRET], mp, om) && newaddr(w[REGRET], mp, mp, c, nc) == nil)
+			if(!isptr(*t, k*IBY2WD) && (within(w[k], mp, om) || incode(w[k], om))
+			&& holds(om, opc, k*IBY2WD, c, nc)){
+				if(newplace(w[k], om, nm, mp, mp, c, nc) == nil)
+					return 0;
+				if(nmp != nil)
+					w[k] = newplace(w[k], om, nm, mp, nmp, c, nc);
+			}
+		ret = i+1 < s->n && within(w[REGRET], mp, om) && holds(om, f->lr, REGRET*IBY2WD, c, nc);
+		if(ret && newaddr(w[REGRET], mp, mp, c, nc) == nil)
 			return 0;
 		if(nmp != nil){
 			if(up != nil)
@@ -421,7 +498,7 @@ moveseg(Seg *s, Module *om, Module *nm, uchar *nmp, Carry *c, int nc)
 			else
 				s->r->PC = pc;
 			*t = ty;
-			if(i+1 < s->n && within(w[REGRET], mp, om))
+			if(ret)
 				w[REGRET] = newaddr(w[REGRET], mp, nmp, c, nc);
 		}
 		up = f;
@@ -447,10 +524,10 @@ maysets(Seg *s, Module *om, Carry *c, int nc)
 	if(s->sets)
 		return 1;
 	mp = s->ml->MP;
-	/* a result on its way to one */
-	if(s->above != nil && within(((void**)s->above)[REGRET], mp, om))
-		return 1;
 	pc = s->above != nil ? s->above->lr : s->r->PC;
+	/* a result on its way to one */
+	if(s->above != nil && within(((void**)s->above)[REGRET], mp, om) && holds(om, pc, REGRET*IBY2WD, c, nc))
+		return 1;
 	for(i = 0, f = s->f; i < s->n; i++, f = (Frame*)f->fp){
 		j = dispc(om, pc);
 		if(j < 0)
@@ -466,9 +543,9 @@ maysets(Seg *s, Module *om, Carry *c, int nc)
 		/* an address of one */
 		w = (uchar**)f;
 		for(k = NREG; k < (*t)->size/IBY2WD; k++)
-			if(!isptr(*t, k*IBY2WD) && within(w[k], mp, om))
+			if(!isptr(*t, k*IBY2WD) && within(w[k], mp, om) && holds(om, pc, k*IBY2WD, c, nc))
 				return 1;
-		if(i+1 < s->n && within(w[REGRET], mp, om))
+		if(i+1 < s->n && within(w[REGRET], mp, om) && holds(om, f->lr, REGRET*IBY2WD, c, nc))
 			return 1;
 		pc = f->lr;
 	}
@@ -477,7 +554,7 @@ maysets(Seg *s, Module *om, Carry *c, int nc)
 
 /* the calls into om there are; their number, and what there is room for in s */
 static int
-segs(Module *om, Seg *s, int max)
+segs(Module *om, Seg *s, int max, Carry *c, int nc)
 {
 	Prog *p;
 	REG *r;
@@ -519,15 +596,21 @@ segs(Module *om, Seg *s, int max)
 						cs->above = up;
 						cs->f = f;
 						cs->ml = ml;
-						/* it waits for something to be put where p->ptr says */
 						/* in an instruction of it that let the VM go: compiled, by that code */
 						if(up == nil && p->state == Prelease)
 							cs->stay = 1;
 						if(cs->builtin && om->compiled && !Retbylr)
 							cs->stay = 1;
 						/* or sends what is there: c <-= 1's is in the code */
-						if(p->ptr != nil && (within(p->ptr, ml->MP, om) || incode(p->ptr, om)))
-							cs->stay = 1;
+						if(p->ptr != nil && (within(p->ptr, ml->MP, om) || incode(p->ptr, om))){
+							if(up == nil && (p->state == Psend || p->state == Precv))
+								cs->ptr = (uchar**)&p->ptr;
+							else
+								cs->stay = 1;
+						}
+						/* an alt whose table, or where it says which, is in the data */
+						if(up == nil && p->state == Palt && (within(r->s, ml->MP, om) || within(r->d, ml->MP, om)))
+							cs->stay = cs->sets = 1;
 						if(p->ptr != nil && p->state != Psend && within(p->ptr, ml->MP, om))
 							cs->sets = 1;
 						/*
@@ -535,7 +618,8 @@ segs(Module *om, Seg *s, int max)
 						 * the address in hand already, and stores there with
 						 * the VM let go (Sys_read), wherever ret says by then
 						 */
-						if(cs->builtin && within(((void**)up)[REGRET], ml->MP, om))
+						if(cs->builtin && within(((void**)up)[REGRET], ml->MP, om)
+						&& holds(om, up->lr, REGRET*IBY2WD, c, nc))
 							cs->stay = 1;
 					}
 					n++;
@@ -779,9 +863,14 @@ relink1(Relinking *mk, Module *om, Module *nm, Carry *c, int nc, int *nrel, int 
 		if(!sameimports(om->ldt[i], nm->ldt[i]))
 			lists++;
 	for(i = 0; i < nc; i++){
-		if(c[i].code == 's'){
+		if(c[i].code == 's' || c[i].code == 'a'){
 			if(c[i].o+c[i].n > om->nprog)
 				return "bad list of functions";
+			continue;
+		}
+		if(c[i].code == 'k'){
+			if(c[i].o+c[i].n > om->type[0]->size || c[i].w+c[i].n > nm->type[0]->size)
+				return "bad list of constants";
 			continue;
 		}
 		if(c[i].code){
@@ -829,12 +918,12 @@ relink1(Relinking *mk, Module *om, Module *nm, Carry *c, int nc, int *nrel, int 
 	 * The calls under way, before the heap is gone through: these are
 	 * asked again and again until they are over.
 	 */
-	ns = segs(om, nil, 0);
+	ns = segs(om, nil, 0, c, nc);
 	sg = mallocz((ns+1)*sizeof(Seg), 1);
 	mk->seg = sg;
 	if(sg == nil)
 		return "no memory";
-	segs(om, sg, ns);
+	segs(om, sg, ns, c, nc);
 	for(i = 0; i < ns; i++){
 		if(!sg[i].stay && moveseg(&sg[i], om, nm, nil, c, nc))
 			continue;
@@ -1073,6 +1162,9 @@ hexhash(char *s, uchar *h)
  *	c old new n		a function: n instructions from old, the same from new
  *	s old 0 n		n instructions of the old: from any of them what is left of
  *				the call sets no variable
+ *	k old new n		a constant in the data, whose address may be held
+ *	a old off n		n instructions of the old, a function: it may put an address of a
+ *				variable or a constant at off in its frame
  * The VM is held by the caller.  nil, or why not; said is what was done.
  * It may raise, with the heap full: k, zero to begin with, has what is
  * then to be given back (relinkfail).
@@ -1118,7 +1210,7 @@ relink(Relinking *k, char *b, char *said, int nsaid)
 		next = strchr(l, '\n');
 		if(next != nil)
 			*next++ = 0;
-		if(tokenize(l, f+1, 4) != 4 || (f[1][0] != 'v' && f[1][0] != 'c' && f[1][0] != 's') || f[1][1] != 0){
+		if(tokenize(l, f+1, 4) != 4 || (f[1][0] != 'v' && f[1][0] != 'c' && f[1][0] != 's' && f[1][0] != 'a' && f[1][0] != 'k') || f[1][1] != 0){
 			relinkfail(k);
 			return "relink: bad list";
 		}

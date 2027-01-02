@@ -1769,7 +1769,12 @@ check "file: kopen/kread/kclose OK"      "os/port/sysfile opens, reads and close
 check "qio:  qopen/qwrite/qread/qbwrite OK" "os/port/qio queues bytes and Blocks with correct accounting"
 check "cons: hello from /dev/cons"       "text written to the PATH /dev/cons reaches the console"
 check "cons: /dev/cons OK"               "console device binds into the namespace and is writable"
+# The secondaries' "CLKn ctl=..." and "cpuN: up" can land inside this line,
+# as they can in setpower's (below): 4 boots in 180 of raspi3b.
+OUT_SAVED="$OUT"
+OUT="$(perl -0pe 's/CLK[0-9]+ ctl=[^\n]*\n//g; s/cpu[0-9]+: up\r?\n//g' <<<"$OUT")"
 check "Initial Dis:"                    "disinit loads the Dis module from the in-kernel root filesystem"
+OUT="$OUT_SAVED"
 check "Dis is running on bare metal"     "Limbo bytecode executes and reaches the console through Sys"
 check "init: 127.0.0.1/8 configured"    "an IP interface is configured on the loopback medium"
 

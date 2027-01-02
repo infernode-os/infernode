@@ -3,7 +3,7 @@
 # from, how small a peer may make our segments, and which reset closes
 # a connection.
 #
-# isnkey, tcpisn, peermss, rstexact and limboseg are extracted from the source
+# isnkey, tcpisn, peermss, rstexact and limbook are extracted from the source
 # and run. Initial sequence numbers (RFC 6528): the key is what the
 # hardware generator gives, taken in whatever pieces it gives them and
 # never waited for, and made up when there is none; the number is a
@@ -47,11 +47,9 @@ awk '/^static struct \{$/,/^\} isn;/' "$SRCFILE" > "$BUILD/fns.inc"
 { echo 'static u32int'; awk '/^tcpisn\(/,/^}/' "$SRCFILE"; } >> "$BUILD/fns.inc"
 { echo 'static int'; awk '/^peermss\(/,/^}/' "$SRCFILE"; } >> "$BUILD/fns.inc"
 { echo 'static int'; awk '/^rstexact\(/,/^}/' "$SRCFILE"; } >> "$BUILD/fns.inc"
-{ echo 'static int'; awk '/^seq_within\(/,/^}/' "$SRCFILE"; } >> "$BUILD/fns.inc"
-{ echo 'static int'; awk '/^limboseg\(/,/^}/' "$SRCFILE"; } >> "$BUILD/fns.inc"
-QMAX=$(sed -n 's/^[ \t]*QMAX[ \t]*=[ \t]*\([^,]*\),.*/\1/p' "$SRCFILE" | head -1)
+{ echo 'static int'; awk '/^limbook\(/,/^}/' "$SRCFILE"; } >> "$BUILD/fns.inc"
 MINMSS=$(sed -n 's/^[ \t]*Minmss[ \t]*=[ \t]*\([0-9]*\),.*/\1/p' "$SRCFILE" | head -1)
-for fn in isnkey tcpisn peermss rstexact seq_within limboseg; do
+for fn in isnkey tcpisn peermss rstexact limbook; do
 	if ! grep -q "^$fn(" "$BUILD/fns.inc"; then
 		fail "tcp.c has no $fn to run"
 		echo "Passed: $PASSED  Failed: $FAILED"
@@ -74,7 +72,7 @@ typedef unsigned int u32int;
 typedef unsigned long ulong;
 typedef unsigned long long uvlong;
 #define nil ((void*)0)
-enum { IPaddrlen = 16, SHA256dlen = 32, Minmss = $MINMSS, QMAX = $QMAX };
+enum { IPaddrlen = 16, SHA256dlen = 32, Minmss = $MINMSS };
 typedef struct Lock Lock;
 struct Lock { int held; };
 static void lock(Lock *l){ l->held++; }
@@ -234,14 +232,14 @@ main(void)
 	check(rstexact(0, 0xffffffffU) == 0 && rstexact(0xffffffffU, 0xffffffffU) == 1, "at the end of the sequence space too");
 
 	/* which segment brings a call out of limbo: irs 5000, iss 9000 */
-	check(limboseg(5001, 9001, 5000, 9000) == 1, "the handshake's ACK brings a call out of limbo");
-	check(limboseg(5001 + 2920, 9001, 5000, 9000) == 1 && limboseg(5001 + 65534, 9001, 5000, 9000) == 1,
+	check(limbook(5001, 9001, 5000, 9000) == 1, "the handshake's ACK brings a call out of limbo");
+	check(limbook(5001 + 2920, 9001, 5000, 9000) == 1 && limbook(5001 + 65534, 9001, 5000, 9000) == 1,
 		"so does a data segment that overtook it, anywhere in the window the SYN-ACK offered (the Zero 2 W reset the second to fifth)");
-	check(limboseg(5001 + 65535, 9001, 5000, 9000) == 0 && limboseg(5000, 9001, 5000, 9000) == 0 && limboseg(4000, 9001, 5000, 9000) == 0,
+	check(limbook(5001 + 65535, 9001, 5000, 9000) == 0 && limbook(5000, 9001, 5000, 9000) == 0 && limbook(4000, 9001, 5000, 9000) == 0,
 		"one past the window, or before the first byte, does not");
-	check(limboseg(5001, 9000, 5000, 9000) == 0 && limboseg(5001, 9002, 5000, 9000) == 0 && limboseg(5001, 1, 5000, 9000) == 0,
+	check(limbook(5001, 9000, 5000, 9000) == 0 && limbook(5001, 9002, 5000, 9000) == 0 && limbook(5001, 1, 5000, 9000) == 0,
 		"nor does one that does not acknowledge our SYN-ACK exactly");
-	check(limboseg(0xfffffff0U + 1 + 100, 0xfffffff0U + 1, 0xfffffff0U, 0xfffffff0U) == 1 && limboseg(0xfffffff0U, 0xfffffff0U + 1, 0xfffffff0U, 0xfffffff0U) == 0,
+	check(limbook(0xfffffff0U + 1 + 100, 0xfffffff0U + 1, 0xfffffff0U, 0xfffffff0U) == 1 && limbook(0xfffffff0U, 0xfffffff0U + 1, 0xfffffff0U, 0xfffffff0U) == 0,
 		"across the end of the sequence space too");
 	return bad != 0;
 }
@@ -272,10 +270,10 @@ else
 	fail "an initial sequence number is still drawn from nrand"
 fi
 
-# A call leaves limbo only through limboseg.
-if awk '/^tcpincoming\(/,/^}/' "$SRCFILE" | grep -q 'if(!limboseg(segp->seq, segp->ack, lp->irs, lp->iss)){' &&
+# A call leaves limbo only through limbook.
+if awk '/^tcpincoming\(/,/^}/' "$SRCFILE" | grep -q 'if(!limbook(segp->seq, segp->ack, lp->irs, lp->iss)){' &&
    ! awk '/^tcpincoming\(/,/^}/' "$SRCFILE" | grep -q 'segp->seq != lp->irs+1'; then
-	pass "tcpincoming takes a call out of limbo by limboseg, not by the first byte's sequence number alone"
+	pass "tcpincoming takes a call out of limbo by limbook, not by the first byte's sequence number alone"
 else
 	fail "tcpincoming resets a segment that overtook the handshake's ACK"
 fi

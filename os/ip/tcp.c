@@ -421,7 +421,6 @@ void	tcprxmit(Conv*, int);
 void	tcpsettimer(Tcpctl*);
 void	tcpsynackrtt(Conv*);
 void	tcpsetscale(Conv*, Tcpctl*, ushort, ushort);
-int	seq_within(u32int, u32int, u32int);
 
 static void limborexmit(Proto*);
 static void limbo(Conv*, uchar*, uchar*, Tcp*, int);
@@ -1445,6 +1444,23 @@ rstexact(u32int seq, u32int nxt)
 	return seq == nxt;
 }
 
+/*
+ * does a segment bring a call out of limbo? It must acknowledge our
+ * SYN-ACK exactly; its sequence number may be any in the window the
+ * SYN-ACK offered (unscaled: a SYN's window is never scaled), as a
+ * segment arriving ahead of the one before it is (RFC 793, SYN-RECEIVED:
+ * an acceptable ACK enters ESTABLISHED, and the data is resequenced).
+ * Only irs+1 was taken: over Wi-Fi the peer's second to fifth data
+ * segments reached a Zero 2 W before its handshake ACK, each was reset
+ * at an in-window sequence number, and the peer dropped a connection
+ * this end then established (2 Jan 2027).
+ */
+static int
+limbook(u32int seq, u32int ack, u32int irs, u32int iss)
+{
+	return ack == iss+1 && seq - (irs+1) < 65535;
+}
+
 void
 tcpsndsyn(Conv *s, Tcpctl *tcb)
 {
@@ -1799,20 +1815,6 @@ limborst(Conv *s, Tcp *segp, uchar *src, uchar *dst, uchar version)
 }
 
 /*
- *  Is a segment from the other end of a call in limbo one that answers our
- *  SYN-ACK?  It acknowledges it, and it is in the window the SYN-ACK gave.
- *  It need not be the first after the SYN: when many call at once the ACK
- *  and the first data can be lost, and what comes is the data after them.
- *  That was answered with a reset (RFC 793 has one only for a wrong ACK),
- *  and a call the client thought was made was broken off.
- */
-static int
-limboseg(u32int seq, u32int ack, u32int irs, u32int iss)
-{
-	return ack == iss+1 && seq_within(seq, irs+1, irs+QMAX);
-}
-
-/*
  *  come here when we finally get an ACK to our SYN-ACK.
  *  lookup call in limbo.  if found, create a new conversation
  *
@@ -1852,7 +1854,7 @@ tcpincoming(Conv *s, Tcp *segp, uchar *src, uchar *dst, uchar version)
 			continue;
 
 		/* we're assuming no data with the initial SYN */
-		if(!limboseg(segp->seq, segp->ack, lp->irs, lp->iss)){
+		if(!limbook(segp->seq, segp->ack, lp->irs, lp->iss)){
 			netlog(s->p->f, Logtcp, "tcpincoming s %lux/%lux a %lux %lux",
 				segp->seq, lp->irs+1, segp->ack, lp->iss+1);
 			lp = nil;

@@ -317,7 +317,21 @@ disvars(ids: ref Decl, fns: array of ref Decl, nfns: int)
 # where each argument, local and temporary is, and of what type.  A call
 # can go on in another version only if what it holds is what that takes it for.
 #
-disfns(fns: array of ref Decl, nfns: int)
+unsaid(in: ref Inst): int
+{
+	if(in.mod == nil || in.mod.kind != Tmodule)	# a function by reference: no call by place
+		return 0;
+	case in.op {
+	IMFRAME =>
+		return in.sm != Amp;
+	IMCALL or
+	IMSPAWN =>
+		return in.dm != Amp;
+	}
+	return 0;
+}
+
+disfns(fns: array of ref Decl, nfns: int, ldts: ref Decl, inst: ref Inst)
 {
 	discon(nfns);
 	vbrief = 1;
@@ -336,7 +350,67 @@ disfns(fns: array of ref Decl, nfns: int)
 		}
 		bout.write(vsum(), VDIGLEN);
 	}
+
+	# and what each import list is of: the module type's name
+	n := 0;
+	for(l := ldts; l != nil; l = l.next)
+		if(l.store == Dglobal && l.init != nil)
+			n++;
+	discon(n);
+	for(l = ldts; l != nil; l = l.next){
+		if(l.store != Dglobal || l.init == nil)
+			continue;
+		vname(l.init.decl.sym.name);
+	}
+
+	# and the module types whose modules may be had from another module,
+	# or given to one: they are called by their place in the whole of
+	# the type, which is then the same for both.  Of each, its name, and
+	# the digest of that
+	n = 0;
+	for(eq := modclass(); eq != nil; eq = eq.eq)
+		if(eq.ty.tof.linkall != byte 0)
+			n++;
+	discon(n);
+	for(eq = modclass(); eq != nil; eq = eq.eq){
+		if(eq.ty.tof.linkall == byte 0)
+			continue;
+		vname(eq.ty.tof.decl.sym.name);
+		vbuf = nil;
+		for(m := eq.ty.tof.ids; m != nil; m = m.next){
+			vput(m.sym.name);
+			vput(":");
+			vtype(m.ty);
+			vput(",");
+		}
+		bout.write(vsum(), VDIGLEN);
+	}
 	vbrief = 0;
+
+	# and each instruction of a call by a module that is not in a
+	# variable, which says: where it is, and its import list, counted
+	# from 1; 0 if nothing loads its type here
+	n = 0;
+	for(in := inst; in != nil; in = in.next)
+		if(unsaid(in))
+			n++;
+	discon(n);
+	for(in = inst; in != nil; in = in.next){
+		if(!unsaid(in))
+			continue;
+		discon(in.pc);
+		k := 1;
+		for(l = ldts; l != nil; l = l.next){
+			if(l.store != Dglobal || l.init == nil)
+				continue;
+			if(l.init.decl == in.mod.tof.decl)
+				break;
+			k++;
+		}
+		if(l == nil)
+			k = 0;
+		discon(k);
+	}
 }
 
 disentry(e: ref Decl)

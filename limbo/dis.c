@@ -374,18 +374,35 @@ disvars(Decl *ids, Decl **fns, int nfns)
 	}
 }
 
+static int
+unsaid(Inst *in)
+{
+	if(in->mod == nil || in->mod->kind != Tmodule)	/* a function by reference: no call by place */
+		return 0;
+	switch(in->op){
+	case IMFRAME:
+		return in->sm != Amp;
+	case IMCALL:
+	case IMSPAWN:
+		return in->dm != Amp;
+	}
+	return 0;
+}
+
 /*
  * For each of those functions the digest of its type and of its frame's:
  * where each argument, local and temporary is, and of what type.  A call
  * can go on in another version only if what it holds is what that takes it for.
  */
 void
-disfns(Decl **fns, int nfns)
+disfns(Decl **fns, int nfns, Decl *ldts, Inst *inst)
 {
 	uchar dig[SHA256dlen];
 	char buf[32];
 	Decl *id, *ids;
-	int i, j;
+	Teq *eq;
+	Inst *in;
+	int i, j, n;
 
 	discon(nfns);
 	vbrief = 1;
@@ -408,7 +425,72 @@ disfns(Decl **fns, int nfns)
 		sha256((uchar*)vbuf, nvbuf, dig, nil);
 		Bwrite(bout, dig, VDIGLEN);
 	}
+
+	/* and what each import list is of: the module type's name */
+	n = 0;
+	for(id = ldts; id != nil; id = id->next)
+		if(id->store == Dglobal && id->init != nil)
+			n++;
+	discon(n);
+	for(id = ldts; id != nil; id = id->next){
+		if(id->store != Dglobal || id->init == nil)
+			continue;
+		ids = id->init->decl;
+		Bwrite(bout, ids->sym->name, strlen(ids->sym->name)+1);
+	}
+
+	/*
+	 * and the module types whose modules may be had from another module,
+	 * or given to one: they are called by their place in the whole of
+	 * the type, which is then the same for both.  Of each, its name, and
+	 * the digest of that
+	 */
+	n = 0;
+	for(eq = modclass(); eq != nil; eq = eq->eq)
+		if(eq->ty->tof->linkall)
+			n++;
+	discon(n);
+	for(eq = modclass(); eq != nil; eq = eq->eq){
+		if(!eq->ty->tof->linkall)
+			continue;
+		id = eq->ty->tof->decl;
+		Bwrite(bout, id->sym->name, strlen(id->sym->name)+1);
+		nvbuf = 0;
+		for(id = eq->ty->tof->ids; id != nil; id = id->next){
+			vput(id->sym->name);
+			vput(":");
+			vtype(id->ty);
+			vput(",");
+		}
+		sha256((uchar*)vbuf, nvbuf, dig, nil);
+		Bwrite(bout, dig, VDIGLEN);
+	}
 	vbrief = 0;
+
+	/*
+	 * and each instruction of a call by a module that is not in a
+	 * variable, which says: where it is, and its import list, counted
+	 * from 1; 0 if nothing loads its type here
+	 */
+	n = 0;
+	for(in = inst; in != nil; in = in->next)
+		if(unsaid(in))
+			n++;
+	discon(n);
+	for(in = inst; in != nil; in = in->next){
+		if(!unsaid(in))
+			continue;
+		discon(in->pc);
+		i = 1;
+		for(id = ldts; id != nil; id = id->next){
+			if(id->store != Dglobal || id->init == nil)
+				continue;
+			if(id->init->decl == in->mod->tof->decl)
+				break;
+			i++;
+		}
+		discon(id != nil ? i : 0);
+	}
 }
 
 void

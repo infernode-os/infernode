@@ -146,6 +146,7 @@ struct Inst
 	Addr	s;			/* operands */
 	Addr	m;
 	Addr	d;
+	Type	*mod;			/* of a call of another module, that module's */
 	Inst	*branch;		/* branch destination */
 	Inst	*next;
 	int	block;			/* blocks nested inside */

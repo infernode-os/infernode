@@ -319,7 +319,7 @@ modcom(entry: ref Decl)
 		else
 			dissigs(impdecl, nil);
 		disvars(globals, fns, nfns);
-		disfns(fns, nfns);
+		disfns(fns, nfns, ldts, firstinst);
 	}else{
 		asminst(firstinst);
 		asmentry(entry);

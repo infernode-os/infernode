@@ -1946,7 +1946,8 @@ callcom(Src *src, int op, Node *n, Node *ret)
 	 * allocate the frame
 	 */
 	if(nfn->addable == Rmpc && !nfn->ty->varargs){
-		genrawop(src, IMFRAME, mod, ind, &frame);
+		in = genrawop(src, IMFRAME, mod, ind, &frame);
+		in->mod = mod->ty;
 	}else if(nfn->op == Odot){
 		genrawop(src, IFRAME, nfn->left, nil, &frame);
 	}else{
@@ -2010,7 +2011,8 @@ callcom(Src *src, int op, Node *n, Node *ret)
 		iop = IMCALL;
 		if(op == Ospawn)
 			iop = IMSPAWN;
-		genrawop(src, iop, &frame, ind, mod);
+		in = genrawop(src, iop, &frame, ind, mod);
+		in->mod = mod->ty;
 		tfree(&tmod);
 		tfree(&tind);
 	}else if(nfn->op == Odot){

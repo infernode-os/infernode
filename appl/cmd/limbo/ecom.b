@@ -1753,7 +1753,8 @@ callcom(src: Src, op: int, n, ret: ref Node)
 	# allocate the frame
 	#
 	if(nfn.addable == Rmpc && nfn.ty.varargs == byte 0){
-		genrawop(src, IMFRAME, mod, ind, frame);
+		in := genrawop(src, IMFRAME, mod, ind, frame);
+		in.mod = mod.ty;
 	}else if(nfn.op == Odot){
 		genrawop(src, IFRAME, nfn.left, nil, frame);
 	}else{
@@ -1819,7 +1820,8 @@ callcom(src: Src, op: int, n, ret: ref Node)
 		iop = IMCALL;
 		if(op == Ospawn)
 			iop = IMSPAWN;
-		genrawop(src, iop, frame, ind, mod);
+		in := genrawop(src, iop, frame, ind, mod);
+		in.mod = mod.ty;
 		tfree(tmod);
 		tfree(tind);
 	}else if(nfn.op == Odot){

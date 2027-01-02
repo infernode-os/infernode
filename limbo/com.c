@@ -336,7 +336,7 @@ if(debug['v']) print("fncom: %s %d %p\n", d->sym->name, d->refs, d);
 		dispath();
 		dissigs(impdecl, LDT ? ldts : nil);
 		disvars(globals, fns, nfns);
-		disfns(fns, nfns);
+		disfns(fns, nfns, LDT ? ldts : nil, firstinst);
 	}else{
 		asminst(firstinst);
 		asmentry(entry);

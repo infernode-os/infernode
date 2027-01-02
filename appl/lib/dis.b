@@ -477,6 +477,27 @@ readobj(disfile: string): (ref Mod, string)
 				f.fdig = disobj[disptr+VDIGLEN:disptr+2*VDIGLEN];
 				disptr += 2*VDIGLEN;
 			}
+			m.ilists = array[count(operand())] of string;
+			for(i = 0; i < len m.ilists; i++)
+				m.ilists[i] = gets();
+			m.mtypes = array[count(operand())] of ref Mtype;
+			for(i = 0; i < len m.mtypes; i++){
+				t := m.mtypes[i] = ref Mtype;
+				t.name = gets();
+				if(disptr + VDIGLEN > len disobj)
+					raise "short";
+				t.dig = disobj[disptr:disptr+VDIGLEN];
+				disptr += VDIGLEN;
+			}
+			m.calls = array[count(operand())] of (int, int);
+			for(i = 0; i < len m.calls; i++){
+				pc := operand();
+				m.calls[i] = (pc, operand());
+			}
+			if(len m.ilists != len m.imports){
+				disobj = nil;
+				return (nil, "bad names of imports");
+			}
 		}
 	}
 
@@ -774,7 +795,7 @@ writeobj(m: ref Mod): array of byte
 	vars := sigs && m.vars != nil;	# they follow the digests
 	if(vars)
 		rt |= HASVARS;
-	fns := vars && len m.funcs > 0;
+	fns := vars && m.ilists != nil && len m.ilists == len m.imports;
 	for(i = 0; fns && i < len m.funcs; i++)
 		fns = len m.funcs[i].dig == VDIGLEN && len m.funcs[i].fdig == VDIGLEN;
 	if(fns)
@@ -908,6 +929,20 @@ writeobj(m: ref Mod): array of byte
 			for(i = 0; i < len m.funcs; i++) {
 				obytes(o, m.funcs[i].dig);
 				obytes(o, m.funcs[i].fdig);
+			}
+			oop(o, len m.ilists);
+			for(i = 0; i < len m.ilists; i++)
+				ostr(o, m.ilists[i]);
+			oop(o, len m.mtypes);
+			for(i = 0; i < len m.mtypes; i++){
+				ostr(o, m.mtypes[i].name);
+				obytes(o, m.mtypes[i].dig);
+			}
+			oop(o, len m.calls);
+			for(i = 0; i < len m.calls; i++){
+				(pc, k) := m.calls[i];
+				oop(o, pc);
+				oop(o, k);
 			}
 		}
 	}

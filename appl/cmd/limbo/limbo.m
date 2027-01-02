@@ -97,6 +97,7 @@ Inst: adt
 	s:		cyclic Addr;		# operands
 	m:		cyclic Addr;
 	d:		cyclic Addr;
+	mod:		cyclic ref Type;	# of a call of another module, that module's
 	branch:		cyclic ref Inst;	# branch destination
 	next:		cyclic ref Inst;
 	block:		int;			# blocks nested inside

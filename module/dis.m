@@ -116,6 +116,12 @@ Dis: module
 		fdig:	array of byte;	# of its frame's: both nil if the file does not say (HASFNS)
 	};
 
+	Mtype: adt
+	{
+		name:	string;
+		dig:	array of byte;	# VDIGLEN bytes, a digest of what is in it, in order
+	};
+
 	Except: adt
 	{
 		s:	string;
@@ -155,6 +161,9 @@ Dis: module
 		handlers:	array of ref Handler;
 		vars:	array of ref Var;	# nil if the file has none
 		funcs:	array of ref Func;
+		ilists:	array of string;	# the module type each list of imports is of; nil if the file does not say (HASFNS)
+		mtypes:	array of ref Mtype;	# those whose modules may be had from others or given to them (HASFNS)
+		calls:	array of (int, int);	# where a call is by a module not in a variable, and its imports, from 1; 0 none (HASFNS)
 
 		sign:	array of byte;
 	};

@@ -25,6 +25,7 @@ include "draw.m";
 include "bufio.m"; bufio: Bufio; Iobuf: import bufio;
 include "keyring.m"; kr: Keyring;
 include "dis.m"; dism: Dis;
+include "relink.m";
 
 Relink: module { init: fn(nil: ref Draw->Context, args: list of string); };
 
@@ -79,8 +80,6 @@ Mv: adt {
 	names:	array of string;	# of its lists of imports
 	ldigs:	array of array of byte;	# the digest of a variable's type of each (limbo's vtype)
 };
-
-Relinked: module { relinked: fn(); };
 
 Req: adt {
 	text:	string;
@@ -349,6 +348,18 @@ isown(m: ref Mv, t: string): int
 	return some;
 }
 
+# where that handle is, and by which list; -1 if it makes no such references
+own(m: ref Mv): (int, int)
+{
+	for(p := 0; p < len m.mod.inst; p++){
+		l := m.mod.inst[p];
+		if(l.op == ILOAD && (l.addr&Dis->ARM) == Dis->AXIMM && (l.addr&7) == Dis->AMP && varat(m, l.dst) == nil
+		&& ((l.addr>>3)&7) == Dis->AMP && slot(m, l.src) == "0s$self")
+			return (l.dst, l.mid);
+	}
+	return (-1, -1);
+}
+
 # a reference to one is made of the handle and its place in the list: that, if it is one (movw), or -1
 fnref(m: ref Mv, pc: int): int
 {
@@ -521,21 +532,6 @@ samefn(o, n: ref Mv, i, j: int): int
 	return handlers(o, f.pc, o.ends[i]) == handlers(n, g.pc, n.ends[j]);
 }
 
-# the type of function f's frame, by number: where it is called, or where another module links to it
-frameof(m: ref Mv, f: int): int
-{
-	pc := m.mod.funcs[f].pc;
-	for(i := 0; i < len m.mod.links; i++)
-		if(m.mod.links[i].pc == pc)
-			return m.mod.links[i].desc;
-	for(p := 0; p < len m.mod.inst; p++){
-		q := frameat(m, p, pc);
-		if(q >= 0)
-			return m.mod.inst[q].src;
-	}
-	return -1;
-}
-
 # where the frame was made that the instruction at p calls the function at pc with; -1 if it does not
 frameat(m: ref Mv, p, pc: int): int
 {
@@ -552,6 +548,15 @@ frameat(m: ref Mv, p, pc: int): int
 	raise "relink:a call with no frame";
 }
 
+# whether a reference is made to the function (fnref), or may be
+referred(m: ref Mv, name: string): int
+{
+	for(p := 0; p < len m.mod.inst; p++)
+		if((k := fnref(m, p)) >= 0 && m.mod.imports[k][m.mod.inst[p].src].name == name)
+			return 1;
+	return 0;
+}
+
 # what the two have in common: functions, constants, and calls
 code(o, n: ref Mv): string
 {
@@ -560,8 +565,13 @@ code(o, n: ref Mv): string
 	link := array[len o.mod.funcs] of {* => -1};
 	for(i := 0; i < len o.mod.funcs; i++){
 		f := o.mod.funcs[i];
-		if(fnamed(o, f.name) < 0 || (j := fnamed(n, f.name)) < 0)
+		if(fnamed(o, f.name) < 0)
 			continue;
+		if((j := fnamed(n, f.name)) < 0){
+			if(!referred(o, f.name))
+				r += sys->sprint("g %d 0 0\n", f.pc);
+			continue;
+		}
 		g := n.mod.funcs[j];
 		if(samefn(o, n, i, j)){
 			k := o.ends[i] - f.pc;
@@ -574,15 +584,12 @@ code(o, n: ref Mv): string
 		}
 		if(!eq(f.dig, g.dig))
 			continue;
-		a := frameof(o, i);
-		b := frameof(n, j);
-		if(a >= 0 && b >= 0 && tydesc(o.mod, a) != tydesc(n.mod, b))
+		a := f.desc;
+		b := g.desc;
+		if(a < 0 || b < 0)
+			raise "relink:no type for the frame of " + f.name;
+		if(tydesc(o.mod, a) != tydesc(n.mod, b))
 			r += sys->sprint("t %d 0 0\n", a);
-		if(b < 0){
-			if(a >= 0)
-				raise "relink:" + f.name + " is called in the old one, and not in the new";
-			continue;
-		}
 		link[i] = nr++;
 		r += sys->sprint("r %d %d %d\n", f.pc, g.pc, b);
 	}
@@ -621,48 +628,37 @@ imports(o, n: ref Mv): string
 				raise "relink:module type " + t.name + ", had from others or given to them, is another";
 	}
 	r := "";
-	moved := array[len n.names] of {* => array[0] of int};
-	any := 0;
+	had := array[len n.names] of int;
 	for(k := 0; k < len n.names; k++){
-		j := findlist(o, n.names[k]);
-		if(j < 0)
-			continue;
-		r += sys->sprint("l %d %d 0\n", j, k);
-		x := o.mod.imports[j];
-		y := n.mod.imports[k];
-		at := array[len y] of int;
-		nx := len x;
-		for(i = 0; i < len y; i++){
-			for(h := 0; h < len x && x[h].name != y[i].name; h++)
-				;
-			if(h == len x)
-				h = nx++;
-			at[i] = h;
-			if(h != i)
-				any = 1;
-		}
-		moved[k] = at;
+		had[k] = findlist(o, n.names[k]);
+		if(had[k] >= 0)
+			r += sys->sprint("l %d %d 0\n", had[k], k);
 	}
-	if(!any)
-		return r;
-	for(f := 0; f < len n.mod.funcs; f++)
-		for(p := n.mod.funcs[f].pc; p < n.ends[f]; p++){
-			i := n.mod.inst[p];
-			if((k = fnref(n, p)) >= 0){
-				if(i.src < len moved[k] && moved[k][i.src] != i.src)
-					r += sys->sprint("i %d %d 0\n", p, k);
-				continue;
+	# a program may be between loading its own and making a reference of it
+	(a, i1) := own(o);
+	(b, i2) := own(n);
+	if(a >= 0 && b >= 0 && had[i2] == i1)
+		r += sys->sprint("v %d %d 8\n", a, b);
+	# all of them: the order is that of the list there is, which may be of a
+	# version before the old one
+	return r + listed(n, 'i', had) + listed(o, 'j', nil);
+}
+
+# the instructions that call a module's function, or refer to one, by its place in a list
+listed(m: ref Mv, c: int, had: array of int): string
+{
+	r := "";
+	for(f := 0; f < len m.mod.funcs; f++)
+		for(p := m.mod.funcs[f].pc; p < m.ends[f]; p++){
+			if((k := fnref(m, p)) < 0){
+				if(!iscall(m.mod.inst[p]))
+					continue;
+				k = listof(m, p);
+				if(k == Unknown)
+					raise "relink:what module " + m.mod.funcs[f].name + " calls cannot be told";
 			}
-			if(!iscall(i))
-				continue;
-			k = listof(n, p);
-			if(k >= 0){
-				if(i.mid < len moved[k] && moved[k][i.mid] != i.mid)
-					r += sys->sprint("i %d %d 0\n", p, k);
-				continue;
-			}
-			if(k == Unknown)
-				raise "relink:what module " + n.mod.funcs[f].name + " calls cannot be told";
+			if(k >= 0 && (had == nil || had[k] >= 0))
+				r += sys->sprint("%c %d %d 0\n", c, p, k);
 		}
 	return r;
 }
@@ -693,7 +689,7 @@ unset(n: ref Mv, new: list of ref Dis->Var): string
 		}
 	once := array[nf] of {* => 1};
 	for(i := 0; i < len n.mod.links; i++)
-		if((f = fnat1(n, n.mod.links[i].pc)) >= 0 && f != init)
+		if((f = fnat1(n, n.mod.links[i].pc)) >= 0 && f != init && n.mod.funcs[f].name != "relinked")
 			once[f] = 0;
 	for(more := 1; more;){
 		more = 0;
@@ -962,7 +958,7 @@ request(path, old: string): ref Req
 	return ref Req(r + code(mo, mn) + imports(mo, mn) + addrs(mo), start);
 }
 
-# one module; what became of it, a line
+# one module: whether it is done, 2 if there was nothing to do, and what became of it, a line
 replace(ctl: ref Sys->FD, path, old: string): (int, string)
 {
 	{
@@ -978,15 +974,17 @@ replace(ctl: ref Sys->FD, path, old: string): (int, string)
 		ndata := int hd f;
 		if(nmod == "0"){
 			if(hd tl tl tl tl f == "0")
-				return (1, path + ": not loaded\n");
+				return (2, path + ": not loaded\n");
 			return (0, path + ": not replaced: what is loaded is of an older version\n");
 		}
 		r := request(path, old);
 		made: list of Relinked;
 		if(r.start != nil){
 			# one for each that runs: what it sets is that one's alone
+			name := path;
 			for(; ndata > 0; ndata--){
-				m := load Relinked path;
+				name = "/." + name;	# a name nothing has it by: a module of its own
+				m := load Relinked name;
 				if(m == nil)
 					raise sys->sprint("relink:%r");
 				{
@@ -1110,7 +1108,8 @@ init(nil: ref Draw->Context, args: list of string)
 	}
 	in := bufio->fopen(sys->fildes(0), Bufio->OREAD);
 	bad := 0;
-	todo: list of (string, string);
+	again: list of (string, string);
+	done := 0;
 	while((l := in.gets('\n')) != nil){
 		(nf, f) := sys->tokenize(l, " \t\n");
 		if(nf == 0)
@@ -1130,31 +1129,29 @@ init(nil: ref Draw->Context, args: list of string)
 			}
 			continue;
 		}
-		todo = (hd f, hd tl f) :: todo;
+		(ok, said) := replace(ctl, hd f, hd tl f);
+		sys->print("%s", said);
+		if(ok == 0)
+			again = (hd f, hd tl f) :: again;
+		else if(ok == 1)
+			done = 1;
 	}
 	# one may call what only the new one of another has: those refused are
 	# tried again for as long as another is replaced
-	for(done := 1; done && todo != nil;){
+	while(done && again != nil){
 		done = 0;
-		l: list of (string, string);
-		for(; todo != nil; todo = tl todo)
-			l = hd todo :: l;
-		not := "";
-		for(; l != nil; l = tl l){
-			(path, old) := hd l;
+		not: list of (string, string);
+		for(; again != nil; again = tl again){
+			(path, old) := hd again;
 			(ok, said) := replace(ctl, path, old);
 			if(ok){
-				if((len said) > 12 && said[len said-12:] != "not loaded\n")
-					done = 1;
+				done = 1;
 				sys->print("%s", said);
-			}else{
-				todo = hd l :: todo;
-				not += said;
-			}
+			}else
+				not = hd again :: not;
 		}
-		if(todo == nil || !done)
-			sys->print("%s", not);
+		again = not;
 	}
-	if(bad || todo != nil)
+	if(bad || again != nil)
 		raise "fail:not replaced";
 }

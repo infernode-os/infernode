@@ -752,14 +752,8 @@ addiface(m: ref Decl, d: ref Decl)
 	if(d == nil || !local(d))
 		return;
 	modrefable(d.ty);
-	if(m == nil){
-		if(impdecls.next != nil)
-			for(dl := impdecls; dl != nil; dl = dl.next)
-				if(dl.d.ty.tof != impdecl.ty.tof)	# impdecl last
-					addiface(dl.d, d);
-		addiface(impdecl, d);
-		return;
-	}
+	if(m == nil)	# of several implemented, impdecl is the union: the one $self is of
+		m = impdecl;
 	t = m.ty.tof;
 	last = nil;
 	lastorig = nil;

@@ -26,10 +26,11 @@ implement Relinkfuzz;
 #   - what the module's variables held they hold after, and what a call
 #     left to finish in the old version set is not lost: an init under
 #     way is all done;
-#   - a handle of a module these load is called by the right list: where
-#     the new version's list is another (by the files), and one is held in
-#     more than a variable, the new is refused and that is why; where the
-#     lists are the same it is never refused for that;
+#   - and what such a call goes on to call, once it goes on, is of no
+#     version before the one there was when it began;
+#   - a handle of a module these load is called by the right list, whatever
+#     the order of the new version's;
+#   - none of the versions that may follow another is ever refused;
 #   - a version that must be refused is, with the reason, as is a list
 #     that is none, and then everything is as it was;
 #   - at the end the system answers.
@@ -48,8 +49,7 @@ include "draw.m";
 
 include "sh.m";
 
-include "dis.m";
-	dism: Dis;
+include "relink.m";
 
 include "relinkfuzz.m";
 
@@ -59,7 +59,7 @@ Relinkfuzz: module
 };
 
 Ver: adt {
-	kind:	string;	# v, r or d
+	kind:	string;	# v or r
 	why:	string;
 	ans:	list of string;
 };
@@ -71,10 +71,9 @@ secs := 20;
 nworkers := 4;
 lowmem := 0;
 verbose := 0;
-nested := 0;	# handles are held in an array, a list and an adt throughout
-nheld := 0;	# refused for one
-nlate := 0;	# given up, as calls in changed functions never left off
-lists: array of string;	# what each version calls of what it loads
+hist := array[1] of int;	# the versions there have been
+nhist := 0;
+nhook := 0;
 out := "";	# -x
 dir, cur, dep: string;
 vers: array of ref Ver;
@@ -252,6 +251,29 @@ broken(r: string): string
 	}
 }
 
+# it has variables for relinked to set
+starts(r: string): int
+{
+	for(l := lines(r); l != nil; l = tl l)
+		if(len hd l > 2 && (hd l)[:2] == "n ")
+			return 1;
+	return 0;
+}
+
+# how many have the old one's data: as relink(1) asks
+ndata(r: string): int
+{
+	for(i := 0; i < len r && r[i] != '\n'; i++)
+		;
+	b := array of byte (r[:i] + " loaded\n");
+	if(sys->write(ctl, b, len b) != len b)
+		return 0;
+	(n, l) := sys->tokenize(said(), " ;");
+	if(n < 5)
+		return 0;
+	return int hd tl tl tl tl l;
+}
+
 ctl: ref FD;
 nbusy := 0;
 
@@ -260,6 +282,20 @@ ask(r: string): string
 {
 	b := array of byte r;
 	e := "";
+	# the module's new variables set, for each of the programs: as relink(1) does
+	hooks: list of Relinked;
+	if(starts(r)){
+		nhook++;
+		name := cur;
+		for(i := ndata(r)+2; i > 0; i--){	# and for any loaded since
+			name = "/." + name;	# a module of its own
+			h := load Relinked name;
+			if(h == nil)
+				return sys->sprint("%r");
+			h->relinked();
+			hooks = h :: hooks;
+		}
+	}
 	for(i := 0; i < 1000; i++){
 		if(sys->write(ctl, b, len b) == len b)
 			return nil;
@@ -312,23 +348,32 @@ in(s: string, l: list of string): int
 	return 0;
 }
 
-HELD: con "is held elsewhere";
-
-# what a version calls of each module it loads, from its file
-calledby(f: string): string
+# there has been version v from here on, or may have been
+now(v: int)
 {
-	(m, e) := dism->loadobj(f);
-	if(m == nil){
-		fail(f + ": " + e);
-		return nil;
+	if(nhist == len hist){
+		h := array[2*nhist] of int;
+		h[0:] = hist;
+		hist = h;
 	}
-	s := "";
-	for(i := 0; i < len m.imports; i++){
-		for(j := 0; j < len m.imports[i]; j++)
-			s += m.imports[i][j].name + " ";
-		s += ";";
+	hist[nhist++] = v;
+}
+
+# what a call answered that waited in function at, and began when there
+# had been n versions: those after it are of one since
+since(s: string, at, n: int)
+{
+	(nil, l) := sys->tokenize(s, " ");
+	for(; l != nil; l = tl l){
+		(k, nil) := sys->tokenize(hd l, "=");
+		if(k < 2 || int (hd l)[1:] <= at)
+			continue;
+		ok := 0;
+		for(i := n-1; i < nhist && !ok; i++)
+			ok = in(hd l, vers[hist[i]].ans);
+		if(!ok)
+			fail(sys->sprint("waited in f%d, and then %s, of a version before", at, hd l));
 	}
-	return s;
 }
 
 # one of its own; a replacement in the middle of its init loses nothing
@@ -385,11 +430,13 @@ worker(m: Relinkfz, r: int, done: chan of int)
 waiter(m: Relinkfz, first: int, w: ref Rfwait, pidc: chan of int, dn: chan of int)
 {
 	pidc <-= sys->pctl(0, nil);
+	n := nhist;
 	{
 		a := m->work(first, 1, w);
 		if(verbose)
 			sys->print("waited in f%d: %s\n", w.at, a);
 		check(a, -1, sys->sprint("waiter in f%d", w.at));
+		since(a, w.at, n);
 	} exception e {
 	"*" =>
 		if(!excused(e))
@@ -537,6 +584,7 @@ full(m: Relinkfz, v: int): int
 			if((a := state(m)) != was)
 				fail(sys->sprint("heap full, v%d to v%d taken: state was %s, is %s", v, w, was, a));
 			v = w;
+			now(v);
 			taken++;
 		}else{
 			e := sys->sprint("%r");
@@ -592,6 +640,7 @@ mainpool(): int
 run()
 {
 	v := 0;
+	now(v);
 	if(install(v) < 0){
 		fail(sys->sprint("install: %r"));
 		return;
@@ -693,12 +742,12 @@ run()
 			}
 			if(rnd(4) == 0)
 				sys->sleep(rnd(10));
+			if(!refuse)
+				now(nw);
 			e := ask(r);
 			if(verbose)
 				sys->print("%d: v%d to v%d: %s %s", k, v, nw, e, said());
 			if(e == nil && !refuse){
-				if(nested && lists[v] != lists[nw])
-					fail(sys->sprint("v%d to v%d taken, with a handle held by the old list", v, nw));
 				if(!has(said(), "replaced ") || has(said(), "replaced 0,"))
 					fail(sys->sprint("v%d to v%d: %s", v, nw, said()));
 				v = nw;
@@ -710,12 +759,10 @@ run()
 					nref++;
 					if(what != "" && !has(e, what) && !excused(e))
 						fail(sys->sprint("v%d to v%d: %q, not said: %s", v, nw, what, e));
-				}else if(has(e, HELD) && lists[v] != lists[nw])
-					nheld++;
-				else if(has(e, "may still pass on") && lists[v] != lists[nw])
-					nlate++;
-				else if(!excused(e))
+				}else if(!excused(e))
 					fail(sys->sprint("v%d to v%d refused: %s", v, nw, e));
+				if(!refuse)
+					now(v);
 				install(v);
 			}
 			if((a := state(m)) != s)
@@ -731,25 +778,6 @@ run()
 		}
 		sys->sleep(rnd(8));
 	}
-	# one without a variable it had
-	r: string;
-	if(!has(out, "a"))
-		r = request(v, nv+3);
-	if(r != nil && install(nv+3) == 0){
-		{
-			s := state(m);
-			if((e := ask(r)) == nil){
-				if(state(m) != s)
-					fail("state after a variable was dropped");
-				check(m->work(0, 1, nil), nv+3, "after a variable was dropped");
-			}else if(!(has(e, HELD) && lists[v] != lists[nv+3]) && !(has(e, "may still pass on") && lists[v] != lists[nv+3]) && !excused(e))
-				fail("a version without a variable refused: " + e);
-		} exception x {
-		"*" =>
-			if(!excused(x))
-				fail("main: " + x);
-		}
-	}
 	stop = 1;
 	t := chan[1] of int;
 	spawn timer(t, 30000);
@@ -760,8 +788,8 @@ run()
 		fail(sys->sprint("%d did not end", n));
 		n = 1;
 	}
-	sys->print("relinkfuzz: %d replaced, %d refused, %d for a handle, %d given up, %d busy, %d calls, %d waits, %d killed, %d for want of memory, %d failures\n",
-		nrel, nref, nheld, nlate, nbusy, calls, waits, kills, nomem, fails);
+	sys->print("relinkfuzz: %d replaced, %d refused, %d with a start, %d busy, %d calls, %d waits, %d killed, %d for want of memory, %d failures\n",
+		nrel, nref, nhook, nbusy, calls, waits, kills, nomem, fails);
 	if(nrel == 0 && !has(out, "a"))
 		fail("nothing was replaced");
 }
@@ -809,10 +837,6 @@ init(nil: ref Draw->Context, args: list of string)
 	i: int;
 	for(l := lines(readfile(dir + "/plan")); l != nil; l = tl l){
 		(nil, f) := sys->tokenize(hd l, " ");
-		if(hd f == "n"){
-			nested = 1;
-			continue;
-		}
 		x := ref Ver(hd f, nil, tl tl f);
 		if(x.kind == "r"){
 			x.why = hd x.ans;
@@ -832,11 +856,6 @@ init(nil: ref Draw->Context, args: list of string)
 		sys->print("relinkfuzz: no plan in %s\n", dir);
 		raise "fail:plan";
 	}
-	dism = load Dis Dis->PATH;
-	dism->init();
-	lists = array[len vers] of string;
-	for(i = 0; i < len vers; i++)
-		lists[i] = calledby(sys->sprint("%s/v%d/mod.dis", dir, i));
 	reqs = array[len vers] of {* => array[len vers] of string};
 	ctl = sys->open("/dev/relink", Sys->ORDWR);
 	if(ctl == nil){

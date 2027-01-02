@@ -424,6 +424,7 @@ disfns(Decl **fns, int nfns, Decl *ldts, Inst *inst)
 		}
 		sha256((uchar*)vbuf, nvbuf, dig, nil);
 		Bwrite(bout, dig, VDIGLEN);
+		discon(fns[i]->desc != nil ? fns[i]->desc->id : -1);	/* the type of that */
 	}
 
 	/* and what each import list is of: the module type's name */

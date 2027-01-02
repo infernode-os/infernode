@@ -95,6 +95,11 @@ linkm(Module *m, Modlink *ml, int i, Import *ldt)
 	ml->links[i].frame = l->frame;
 	return 0;
 bad:
+	if(ldt->opt){
+		ml->links[i].u.pc = (Inst*)(uintptr)-1;
+		ml->links[i].frame = nil;	/* so calling it is a fault of the caller's */
+		return 0;
+	}
 	/* the error reaches the caller via errstr; a console print here
 	 * turns every intentional load-typecheck probe (e.g. Matrix's
 	 * optional-interface discovery) into alarming noise */
@@ -224,7 +229,7 @@ longerlink(Modlink *ml, Import *l, int n, int keep, int self)
 				destroy(new);
 				return H;
 			}
-			new->links[i].u.pc = (Inst*)-1;
+			new->links[i].u.pc = (Inst*)(uintptr)-1;
 			new->links[i].frame = nil;
 		}
 	return new;

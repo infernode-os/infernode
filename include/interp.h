@@ -442,6 +442,8 @@ struct Module
 	Carry*	addrs;		/* an old version calls are finishing in: where its frames have addresses */
 	int	naddrs;
 	Module*	newer;		/* and the version that replaced it */
+	ulong	slot;		/* where in the data such has what it calls the newer by, or 0 */
+	uchar	taken;		/* what its relinked set is a program's (relink) */
 	Handler*	htab;	/* Exception handler table */
 	ulong*	pctab;	/* dis pc to code pc when compiled */
 	ulong	jitsize;	/* bytes of executable memory at prog when compiled */
@@ -515,6 +517,7 @@ struct Relinking
 	int	nold;
 	struct Seg*	seg;
 	Modlink**	start;	/* the new one's data, its new variables set, for each of old's */
+	uchar*	live;		/* of each word of the old data, whether a running version has anything there */
 	struct Grow*	grow;	/* handles to be made longer */
 	int	ngrow;
 	char	err[ERRMAX];	/* why not: relinkfail leaves it */
@@ -540,6 +543,7 @@ struct Import
 	int	sig;
 	char*	name;
 	uchar*	dig;		/* as Link's */
+	uchar	opt;		/* only other versions of the module call it (relink): it may be missing */
 };
 
 struct Except

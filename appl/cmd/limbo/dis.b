@@ -349,6 +349,10 @@ disfns(fns: array of ref Decl, nfns: int, ldts: ref Decl, inst: ref Inst)
 			ids = fns[i].locals;
 		}
 		bout.write(vsum(), VDIGLEN);
+		d := -1;	# the type of that
+		if(fns[i].desc != nil)
+			d = fns[i].desc.id;
+		discon(d);
 	}
 
 	# and what each import list is of: the module type's name

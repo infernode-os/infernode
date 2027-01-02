@@ -16,8 +16,10 @@
 #
 #	v N f0=... f1=...	version N, and what its functions answer
 #	r N why f0=...	a version that must be refused, and what is said (_ for a blank)
-#	d N f0=...	one without a variable the others have: no way back
-#	n	these hold handles in an array, a list and an adt (NEST)
+#
+# A version may have a function the others have not (zz), a variable they
+# have not that looks after itself (zd), and ones only its start sets, with
+# what relink(1) calls for that (zh, relinked).
 #
 # The variables are of each type there is, given values by step and shown
 # by state: a replacement must leave what state shows as it was.
@@ -25,8 +27,9 @@
 # The compiler writes into a module a list of what it calls of each module
 # it loads, and only that.  A version that is full calls all there is of
 # the one these load, so that two full ones have the one list; the rest
-# have lists of their own, and one of those may not follow a version
-# that holds the module it loaded anywhere but in a variable (NEST).
+# have lists of their own, in an order of their own.  Where a handle is
+# passed on (NEST, and a reference to one of its functions) the list is the
+# whole of the module's type, which is then the same in every version.
 #
 
 import os
@@ -136,7 +139,7 @@ NEST = [
 	("vdepa", "ref Hold", "vdepa = ref Hold(1, load Relinkdep dep);", "vdepa.n = k;", 'string vdepa.n+","+string vdepa.d->df(1)'),
 ]
 
-HEAD = """implement Relinkfz;
+HEAD = """implement Relinkfz%s;
 
 # tools/relinkfuzz/gen.py, seed %d, version %s
 
@@ -172,6 +175,8 @@ P: adt { a, b, c, d: int; };
 Mix: adt { a: int; s: string; b: byte; r: real; l: list of int; };
 Hold: adt { n: int; d: Relinkdep; };
 Pk: adt { v: int; pick { A or B or C => } };
+
+include "relink.m";
 """
 
 FIXED = {
@@ -190,7 +195,8 @@ FIXED = {
 
 
 class Family:
-	def __init__(self, seed, nest, waits, kinds):
+	def __init__(self, seed, nest, waits, kinds, dep):
+		self.dep = dep
 		r = self.r = random.Random(seed)
 		self.seed = seed
 		self.kinds = [r.choice(kinds or KINDS) for i in range(NF)]
@@ -200,6 +206,7 @@ class Family:
 		# what may be held: anywhere, a reference to a function, or nothing but in variables
 		hold = r.choice(["nest", "nest", "ref", "", ""]) if nest else "ref"
 		nest = self.nest = hold == "nest"
+		self.whole = hold != ""
 		self.full = 0.7 if nest else 0.3
 		self.vars = [v for v in VARS if v[0] in ("vint", "vchan", "vpeek") or r.random() < 0.8]
 		if nest:
@@ -219,8 +226,12 @@ class Family:
 		decls += ["vlate: int;\n", "vcell: ref Hold;\n", "got: int;\n", "nread: int;\n", "never: chan of int;\n", "gdep: Relinkdep;\n", "vhelp: array of ref fn(x: int): int;\n",
 			"ktab := array[] of {70, 71, 72, 73, 74};\n",
 			"zt: %s;\n" % ("string" if special == "type" else "int")]
-		if special != "drop":
+		zd, zz, zh = [r.random() < 0.6 for i in range(3)]
+		zh = zh and special != "new"	# relinked would be for zextra too
+		if zd:
 			decls.append("zd: int;\n")
+		if zh:
+			decls += ["zhc: chan of int;\n", "zhd: Relinkdep;\n"]
 		if special == "new":
 			decls.append("zextra: int;\n")
 		for i in range(r.randrange(5)):
@@ -249,60 +260,60 @@ class Family:
 		# what a call left in the old version does last: each has a number
 		# of its version's, so that it is another function in each
 		fns["late"] = "late(k: int, c: chan of int)\n{\n\tt := <-c * %d;\n\tvlate += k;\n\tif(t < 0)\n\t\tvlate = 0;\n}\n" % r.randrange(1, 10**6)
-		fns["lated"] = "lated(): int\n{\n\treturn vlate;\n}\n"
+		fns["lated"] = "lated(): int\n{\n" + ("\tif(zhd->df(1) != 6001)\n\t\treturn -1;\n\tzhc <-= vlate;\n\treturn <-zhc;\n" if zh else "\treturn vlate;\n") + "}\n"
+		if zh:
+			fns["relinked"] = 'relinked()\n{\n\tzhc = chan[1] of int;\n\tzhd = load Relinkdep "%s";\n}\n' % self.dep
+		if special == "gone":
+			del fns["lated"]
 		fns["stash"] = "stash(c: chan of int)\n{\n\tx := vcell;\n\tx.n = <-c * %d;\n\tx.d = gdep;\n}\n" % r.randrange(1, 10**6)
 		fns["fetch"] = "fetch(): string\n{\n\tif(vcell.d == nil)\n\t\treturn \"none\";\n\ts := string vcell.d->df(1);\n\tvcell.d = nil;\n\treturn s;\n}\n"
 		for i in range(r.randrange(6)):
 			fns["padfn%d" % i] = "padfn%d(x: int): string\n{\n\tz := string x;\n\tfor(i := 0; i < %d; i++)\n\t\tz += \"pad%d\";\n\treturn z;\n}\n" % (i, r.randrange(99), r.randrange(99))
 		if full:
 			fns["all"] = "all(x: int): int\n{\n\treturn %s;\n}\n" % " + ".join("gdep->%s(x)" % d for d in DEPF)
-		if special == "iface":
+		if zz:
 			fns["zz"] = "zz(): int\n{\n\treturn 1;\n}\n"
 
 		# (a variable nothing uses is not in the module at all)
-		# (a private function a reference is made to is among a module's
-		# exports: one version with the first reference to one is refused
-		# as another interface.  Each version has them all.)
 		use = "\tvhelp = array[] of {help0, help1, help2};\n\tzt = %s;\n" % ('"z"' if special == "type" else "1")
-		use += "" if special == "drop" else "\tzd = 1;\n"
 		use += "\tzextra = 1;\n" if special == "new" else ""
+		use += "\trelinked();\n" if zh else ""
 		fns["init"] = "init(dep: string): string\n{\n\tsys = load Sys Sys->PATH;\n\tgdep = load Relinkdep dep;\n\tif(gdep == nil)\n\t\treturn sys->sprint(\"%r\");\n\tnever = chan of int;\n\tvlate = 0;\n\tvcell = ref Hold(0, nil);\n" + \
 			"".join("\t%s\n" % v[2] for v in vs) + use + "\treturn nil;\n}\n"
-		fns["step"] = "step(k: int)\n{\n" + "".join("\t%s\n" % v[3] for v in vs) + "\tif(vpeek == -1)\n\t\tgot = nread%s;\n}\n" % (" + all(1)" if full else "")
+		fns["step"] = "step(k: int)\n{\n" + "".join("\t%s\n" % v[3] for v in vs) + "\tif(vpeek == -1)\n\t\tgot = nread%s%s;\n%s}\n" % (" + all(1)" if full else "", " + zextra" if special == "new" else "", "\tif(zd == 0)\n\t\tzd = 5;\n\tzd++;\n" if zd else "")
 		fns["state"] = "state(): string\n{\n\ts := \"\";\n" + "".join("\ts += \" %s=\" + %s;\n" % (v[0], v[4]) for v in vs) + "\treturn s;\n}\n"
 		fns["work"] = "work(i, x: int, w: ref Rfwait): string\n{\n\tcase i {\n" + "".join("\t%d =>\n\t\treturn f%d(x, w);\n" % (i, i) for i in range(NF)) + "\t}\n\treturn \"bad call\";\n}\n"
 
 		# what the version says the module it loads has: all it calls, and of the rest some
 		used |= set(DEPF) if full else {"da", "db", "dc", "df"}
 		dep = "\tblock:\tfn(c: chan of int): int;\n\tcall:\tfn(f: ref fn(w: ref Rfwait): int, w: ref Rfwait): int;\n"
-		drop = r.random() < 0.5
+		drop = not self.whole and r.random() < 0.5
 		for d in DEPF:
 			if d in used or not drop or r.random() < 0.4:
 				dep += "\t%s:\tfn(x: int): int;\n" % d
 		order = sorted(fns)
 		r.shuffle(order)
-		src = HEAD % (self.seed, name, "\tzz:\tfn(): int;\n" if special == "iface" else "", dep)
+		src = HEAD % (", Relinked" if zh else "", self.seed, name, "\tzz:\tfn(): int;\n" if zz else "", dep)
+		if special == "gone":
+			src = src.replace("\tlated:\tfn(): int;\n", "")
 		src += "\n" + "".join(decls) + "\n" + "\n".join(fns[f] for f in order)
 		return src, answers
 
 
 def write(seed, d, nv=5, nest=True, waits=None, kinds=None):
-	f = Family(seed, nest, waits, kinds and [globals()["k_" + k] for k in kinds])
-	plan = ["n"] if f.nest else []
+	f = Family(seed, nest, waits, kinds and [globals()["k_" + k] for k in kinds], "/tmp/relinkfuzz/%s/dep.dis" % os.path.basename(d))
+	plan = []
 	for i in range(nv):
 		src, ans = f.version(str(i))
 		plan.append("v %d %s" % (i, " ".join(ans)))
 		put(d, i, src)
-	for i, (sp, why) in enumerate([("new", "zextra is a new variable"), ("type", "zt is of another type"), ("iface", "its interface is another")]):
+	for i, (sp, why) in enumerate([("new", "zextra is a new variable"), ("type", "zt is of another type"), ("gone", "lated, in use, is gone")]):
 		src, ans = f.version(sp, sp)
 		plan.append("r %d %s" % (nv+i, why.replace(" ", "_") + " " + " ".join(ans)))
 		put(d, nv+i, src)
-	src, ans = f.version("drop", "drop")
-	plan.append("d %d %s" % (nv+3, " ".join(ans)))
-	put(d, nv+3, src)
 	with open(os.path.join(d, "plan"), "w") as p:
 		p.write("\n".join(plan) + "\n")
-	return nv+4
+	return nv+3
 
 
 def put(d, i, src):

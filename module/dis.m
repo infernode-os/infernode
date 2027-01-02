@@ -114,6 +114,7 @@ Dis: module
 		pc:	int;
 		dig:	array of byte;	# of its type, and
 		fdig:	array of byte;	# of its frame's: both nil if the file does not say (HASFNS)
+		desc:	int;	# the type of that, by number; -1 none
 	};
 
 	Mtype: adt

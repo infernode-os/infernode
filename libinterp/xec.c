@@ -464,6 +464,8 @@ OP(mframe)
 	}
 	else
 		t = ml->m->ext[-o-1].frame;
+	if(t == nil)
+		error(exModule);	/* a function that version has not (Import.opt) */
 	if(cflag > 1)
 		print("mframe: t=%p about to access t->size\n", t);
 	nsp = R.SP + t->size;

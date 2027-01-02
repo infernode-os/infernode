@@ -476,6 +476,7 @@ readobj(disfile: string): (ref Mod, string)
 				f.dig = disobj[disptr:disptr+VDIGLEN];
 				f.fdig = disobj[disptr+VDIGLEN:disptr+2*VDIGLEN];
 				disptr += 2*VDIGLEN;
+				f.desc = operand();
 			}
 			m.ilists = array[count(operand())] of string;
 			for(i = 0; i < len m.ilists; i++)
@@ -929,6 +930,7 @@ writeobj(m: ref Mod): array of byte
 			for(i = 0; i < len m.funcs; i++) {
 				obytes(o, m.funcs[i].dig);
 				obytes(o, m.funcs[i].fdig);
+				oop(o, m.funcs[i].desc);
 			}
 			oop(o, len m.ilists);
 			for(i = 0; i < len m.ilists; i++)

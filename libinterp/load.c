@@ -980,8 +980,9 @@ lookmod(char *s)
 {
 	Module *m;
 
+	/* one replaced is only for the calls left in it (relink) */
 	for(m = modules; m != nil; m = m->link)
-		if(strcmp(s, m->path) == 0) {
+		if(m->newer == nil && strcmp(s, m->path) == 0) {
 			m->ref++;
 			return m;
 		}
@@ -1012,6 +1013,7 @@ dupimports(Import *l, int n)
 	dig = (uchar*)(d+n+1);
 	for(i = 0; i < n; i++, dig += SIGDLEN){
 		d[i].sig = l[i].sig;
+		d[i].opt = l[i].opt;
 		if(l[i].dig != nil){
 			memmove(dig, l[i].dig, SIGDLEN);
 			d[i].dig = dig;

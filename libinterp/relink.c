@@ -62,6 +62,7 @@ struct Old
 	uchar*	nmp;		/* and to be */
 	Modlink*	self;	/* what br calls the new by, in nmp */
 	int	first;		/* of those with this data */
+	int	gone;		/* what a version before calls by has not all it has: that stays with the old one */
 };
 
 typedef struct Seg Seg;
@@ -332,6 +333,18 @@ placeof(Places *pl, ulong o)
 	return pl->base+o;
 }
 
+/* whether that is a place of its own, a variable's another version has too */
+static int
+isplaced(Places *pl, ulong o)
+{
+	int i;
+
+	for(i = 0; i < pl->n; i++)
+		if(o >= pl->p[i].o && o < pl->p[i].o+pl->p[i].n)
+			return 1;
+	return 0;
+}
+
 /* the type of number n in the file: fitted, a module's first is another's (fit) */
 static Type*
 filetype(Module *m, ulong n)
@@ -476,21 +489,18 @@ static int
 half(Relinking *k, Prog *p, int doit)
 {
 	REG *r;
-	Modlink *ml;
 	Frame *f;
 	Type **t, *ty;
 	Carry *c;
-	uchar **w, *a, *mp, *nmp;
 	int i;
 
 	r = p == currun() ? &R : &p->reg;
 	t = uncalled(r, &f);
 	if(t == nil || *t == nil)
 		return 1;
-	ml = r->M;
 	if(oldtype(k->om, *t)){
 		c = k->carry;
-		if(ml->m != k->om || !same(k, r->PC))
+		if(r->M->m != k->om || !same(k, r->PC))
 			for(i = 0; i < k->ncarry; i++)
 				if(c[i].code == 't' && filetype(k->om, c[i].o) == *t)
 					return 0;
@@ -502,21 +512,6 @@ half(Relinking *k, Prog *p, int doit)
 		if(doit)
 			*t = ty;
 	}
-	if(ml->m != k->om || ml->MP == H)
-		return 1;
-	w = (uchar**)f;
-	mp = ml->MP;
-	if(!within(w[REGRET], mp) || !holds(k->om, r->PC, REGRET*IBY2WD, k->carry, k->ncarry))
-		return 1;
-	nmp = mp;
-	for(i = 0; doit && i < k->nold; i++)
-		if(k->old[i].ml == ml)
-			nmp = k->old[k->old[i].first].nmp;
-	a = newaddr(k, 0, w[REGRET], mp, nmp);
-	if(a == nil)
-		return 0;
-	if(doit)
-		w[REGRET] = a;
 	return 1;
 }
 
@@ -544,7 +539,7 @@ move(Relinking *k, Seg *s, int doit)
 	Type **t, *ty;
 	Inst *pc, *npc;
 	uchar *mp, *nmp, *a, **w;
-	int i, j, inbr, last, ret, some;
+	int i, j, inbr, last, some;
 
 	if(s->stay)
 		return 0;
@@ -582,14 +577,6 @@ move(Relinking *k, Seg *s, int doit)
 				*w = a;
 		}
 	}
-	w = (uchar**)up;
-	if(up != nil && within(w[REGRET], mp) && holds(om, pc, REGRET*IBY2WD, k->carry, k->ncarry)){
-		a = newaddr(k, inbr, w[REGRET], mp, nmp);
-		if(a == nil)
-			return 0;
-		if(doit)
-			w[REGRET] = a;
-	}
 	held = up != nil && up->mr != nil ? &up->mr : &s->r->M;
 	some = 0;
 	last = -1;
@@ -614,14 +601,6 @@ move(Relinking *k, Seg *s, int doit)
 				w[j] = a;
 		}
 		pc = f->lr;	/* of what called it: in this Seg, if it is not the last */
-		ret = i+1 < s->n && within(w[REGRET], mp) && holds(om, pc, REGRET*IBY2WD, k->carry, k->ncarry);
-		if(ret){
-			a = newaddr(k, 0, w[REGRET], mp, nmp);
-			if(a == nil)
-				return 0;
-			if(doit)
-				w[REGRET] = a;
-		}
 		if(doit){
 			if(up != nil)
 				up->lr = npc;
@@ -871,7 +850,7 @@ tooshort(Heap *h, void *a)
 	w->n++;
 }
 
-/* whether a handle by list w->by is anywhere but in the variables of w->mp */
+/* whether a handle by list w->by is anywhere but in a variable of w->mp */
 static void
 hidden(Heap *h, void *a)
 {
@@ -971,6 +950,11 @@ grow(Relinking *k, Union *u)
 				l = dupimports(u->l, u->n);
 				if(l == nil)
 					return "no memory";	/* those done are good as they are */
+				/* what it calls itself it needs, as before, and the rest it does not */
+				for(i = 0; i < u->n; i++)
+					l[i].opt = 1;
+				for(i = 0; m->ldt[j][i].name != nil; i++)
+					l[i].opt = m->ldt[j][i].opt;
 				freeimports(m->ldt[j]);
 				m->ldt[j] = l;
 			}
@@ -1021,6 +1005,8 @@ together(Union *u, Import *x, Import *y)
 	}
 	memmove(t, x, nx*sizeof(Import));
 	u->n = nx;
+	for(i = 0; i < nx; i++)
+		t[i].opt = 1;	/* until it is seen that the new calls it */
 	for(j = 0; j < ny; j++){
 		for(i = 0; i < u->n; i++)
 			if(strcmp(t[i].name, y[j].name) == 0)
@@ -1032,6 +1018,7 @@ together(Union *u, Import *x, Import *y)
 			return "a module it has loaded is called as another type";
 		}
 		u->at[j] = i;
+		t[i].opt = y[j].opt;
 	}
 	u->grown = u->n > nx;
 	u->same = u->n == ny;
@@ -1085,10 +1072,9 @@ relay(Module *m, Places *pl, Type *t)
 			moveword(to+pl->p[i].w+k, from+o, l, isptr(ft, o));
 		}
 	for(o = 0; o < ft->size; o += l){
-		l = ft->size-o;
-		if(l > IBY2WD)
-			l = IBY2WD;
-		moveword(to+pl->base+o, from+o, l, isptr(ft, o));
+		l = isptr(ft, o) ? IBY2WD : 1;
+		if(!isplaced(pl, o))
+			moveword(to+pl->base+o, from+o, l, l == IBY2WD);
 	}
 	m->origmp = to;
 	destroy(from);
@@ -1163,6 +1149,124 @@ addtype(Module *m, Type *t)
 	return 0;
 }
 
+/* which modules have data of the type w->k->om's has: versions with calls in them, by the same data */
+static void
+sharers(Heap *h, void *a)
+{
+	Walk *w;
+	Modlink *ml;
+
+	w = a;
+	if(h->t != &Tmodlink)
+		return;
+	ml = H2D(Modlink*, h);
+	if(ml->m == w->m && ml->MP != H && D2H(ml->MP)->t == w->k->om->type[0])
+		w->n++;
+}
+
+/* whether a version that is running has anything at o in the data */
+static int
+inuse(Relinking *k, ulong o)
+{
+	return o < k->om->type[0]->size && k->live[o/IBY2WD];
+}
+
+/*
+ * What of the data is anything's: of the version being replaced, or of one
+ * before it with calls left.  The rest was that of others, over since.
+ */
+static int
+living(Relinking *k)
+{
+	Module *m;
+	Type *t;
+	Walk w;
+	ulong o;
+
+	k->live = mallocz(k->om->type[0]->size/IBY2WD+1, 1);
+	if(k->live == nil)
+		return -1;
+	memset(&w, 0, sizeof w);
+	w.k = k;
+	for(m = modules; m != nil; m = m->link){
+		if(m->prog == nil || m->ntype == 0)
+			continue;
+		if(m != k->om){
+			w.m = m;
+			w.n = 0;
+			eachheap(sharers, &w);
+			if(w.n == 0)
+				continue;
+		}
+		t = filetype(m, 0);
+		for(o = 0; o < t->size; o++)
+			k->live[placeof(m->places, o)/IBY2WD] = 1;
+		if(m->slot != 0)
+			k->live[m->slot/IBY2WD] = 1;
+	}
+	return 0;
+}
+
+/* where what of the new file's data is not a variable both have can be, all of it by as much from where the file has it */
+static ulong
+room(Relinking *k, Places *pl, Type *ft)
+{
+	ulong base, size, o;
+
+	size = (k->om->type[0]->size+IBY2WD-1)&~(ulong)(IBY2WD-1);
+	for(base = 0; base < size; base += IBY2WD){
+		for(o = 0; o < ft->size; o++)
+			if(inuse(k, base+o) && !isplaced(pl, o))
+				break;
+		if(o == ft->size)
+			break;
+	}
+	return base;
+}
+
+/* the instruction at pc, which calls or refers to a function by its place in the file's list l, is to by at's */
+static int
+reorder(Module *m, ulong pc, Import *l, int *at)
+{
+	Inst *in;
+	int n;
+
+	in = &m->prog[pc];
+	for(n = 0; l[n].name != nil; n++)
+		;
+	if(in->op == IMOVW && UXSRC(in->add) == SRC(AIMM) && in->s.imm >= 0 && in->s.imm < n){
+		in->s.imm = at[in->s.imm];
+		return 1;
+	}
+	if((in->op != IMFRAME && in->op != IMCALL && in->op != IMSPAWN) || (in->add & ARM) != AXIMM || in->reg >= n)
+		return 0;
+	in->reg = at[in->reg];
+	return 1;
+}
+
+/* where what the file's list l has is in the one there is */
+static int*
+places(Import *l, Import *is)
+{
+	int i, j, n, *at;
+
+	for(n = 0; l[n].name != nil; n++)
+		;
+	at = malloc((n+1)*sizeof(int));
+	if(at == nil)
+		return nil;
+	for(i = 0; i < n; i++){
+		for(j = 0; is[j].name != nil && strcmp(l[i].name, is[j].name) != 0; j++)
+			;
+		if(is[j].name == nil){
+			free(at);
+			return nil;
+		}
+		at[i] = j;
+	}
+	return at;
+}
+
 /*
  * The new version, parsed and not yet compiled, made to go by the data
  * and the handles there are.
@@ -1175,7 +1279,6 @@ fitnew(Relinking *k, Module *m)
 	Union *u;
 	Carry *c;
 	Type *ot, *ft, *t;
-	Inst *in;
 	uchar *map;
 	char *e;
 	ulong o, size, base, j;
@@ -1194,6 +1297,7 @@ fitnew(Relinking *k, Module *m)
 			if(c[i].o+c[i].n > om->nprog || c[i].w+c[i].n > m->nprog)
 				return "bad list of functions";
 			break;
+		case 'g':
 		case 'a':
 			if(c[i].o+c[i].n > om->nprog)
 				return "bad list of functions";
@@ -1255,16 +1359,8 @@ fitnew(Relinking *k, Module *m)
 			continue;
 		if(c[i].o >= m->nprog || c[i].w >= k->nun || (u = &k->un[c[i].w])->l == nil)
 			return "bad list of calls";
-		in = &m->prog[c[i].o];
-		for(n = 0; m->ldt[c[i].w][n].name != nil; n++)
-			;
-		if(in->op == IMOVW && UXSRC(in->add) == SRC(AIMM) && in->s.imm >= 0 && in->s.imm < n){
-			in->s.imm = u->at[in->s.imm];
-			continue;
-		}
-		if((in->op != IMFRAME && in->op != IMCALL && in->op != IMSPAWN) || (in->add & ARM) != AXIMM || in->reg >= n)
+		if(!reorder(m, c[i].o, m->ldt[c[i].w], u->at))
 			return "bad list of calls";
-		in->reg = u->at[in->reg];
 	}
 	for(i = 0; i < k->nun; i++)
 		if((u = &k->un[i])->l != nil){
@@ -1288,33 +1384,37 @@ fitnew(Relinking *k, Module *m)
 		return "no memory";
 	m->places = pl;
 	pl->n = 0;
-	base = (ot->size+IBY2WD-1)&~(ulong)(IBY2WD-1);
-	pl->base = base;
 	for(i = 0; i < k->ncarry; i++)
 		if(c[i].code == 0){
 			pl->p[pl->n].o = c[i].w;
 			pl->p[pl->n].w = placeof(om->places, c[i].o);
 			pl->p[pl->n++].n = c[i].n;
 		}
-	size = base + ((ft->size+IBY2WD-1)&~(ulong)(IBY2WD-1));
-	k->slot = size;
-	size += IBY2WD;
+	if(living(k) < 0)
+		return "no memory";
+	base = room(k, pl, ft);
+	pl->base = base;
+	size = (ot->size+IBY2WD-1)&~(ulong)(IBY2WD-1);
+	if(size < base+ft->size)
+		size = (base+ft->size+IBY2WD-1)&~(ulong)(IBY2WD-1);
+	/* a word for what the old version's calls go by */
+	for(o = IBY2WD; o < size; o += IBY2WD)
+		if(!inuse(k, o) && (o < base || o >= base+ft->size))
+			break;
+	k->slot = o;
+	if(o == size)
+		size += IBY2WD;
 	n = (size/IBY2WD+7)/8;
 	map = mallocz(n, 1);
 	if(map == nil)
 		return "no memory";
 #define	SETPTR(o)	map[(o)/IBY2WD/8] |= 0x80>>((o)/IBY2WD%8)
 	for(o = 0; o+IBY2WD <= ot->size; o += IBY2WD)
-		if(isptr(ot, o))
+		if(isptr(ot, o) && inuse(k, o))
 			SETPTR(o);
 	for(o = 0; o+IBY2WD <= ft->size; o += IBY2WD)
-		if(isptr(ft, o)){
-			for(i = 0; i < pl->n; i++)
-				if(o >= pl->p[i].o && o < pl->p[i].o+pl->p[i].n)
-					break;
-			if(i == pl->n)
-				SETPTR(base+o);
-		}
+		if(isptr(ft, o) && !isplaced(pl, o))
+			SETPTR(base+o);
 	SETPTR(k->slot);
 #undef SETPTR
 	t = dtype(freeheap, size, map, n);
@@ -1343,7 +1443,7 @@ fitold(Relinking *k, Module *m)
 	Import *l;
 	char *e;
 	ulong w;
-	int i;
+	int i, j, *at;
 
 	om = k->om;
 	nm = k->nm;
@@ -1351,6 +1451,7 @@ fitold(Relinking *k, Module *m)
 	if(m->nprog != om->nprog || m->ntype == 0 || m->origmp == H)
 		return "the old file is not what was loaded";
 	t = nm->type[0];
+	m->slot = k->slot;
 	m->places = dupplaces(om->places);
 	if(m->places == nil)
 		return "no memory";
@@ -1383,6 +1484,15 @@ fitold(Relinking *k, Module *m)
 	for(i = 0; m->ldt != nil && m->ldt[i] != nil; i++){
 		for(w = 0; om->ldt[i][w].name != nil; w++)
 			;
+		at = places(m->ldt[i], om->ldt[i]);
+		if(at == nil)
+			return "no memory";
+		for(j = 0; j < k->ncarry; j++)
+			if(c[j].code == 'j' && c[j].w == i && (c[j].o >= m->nprog || !reorder(m, c[j].o, m->ldt[i], at))){
+				free(at);
+				return "bad list of calls";
+			}
+		free(at);
 		l = dupimports(om->ldt[i], w);
 		if(l == nil)
 			return "no memory";
@@ -1407,46 +1517,80 @@ fit(Module *m, void *a)
 }
 
 /*
- * What link l of the old's is to be in the new: one of its interface, by
- * name, or one that the old version's calls are made by ('r').
+ * What link j of ml is to be in the new: one of its interface, by name,
+ * or one that the old version's calls are made by ('r').  One that only
+ * the module's own list has, for references to its functions, may be
+ * gone if there is none to it ('g'): it has no function then, until a
+ * version has it again.
  */
-static int
-relinked(Relinking *k, Modl *l, char *name, Modl *new)
-{
-	Link *a, *b;
-	Carry *c;
-	long j;
-	int i;
+#define	NOPC	((Inst*)(uintptr)-1)
 
-	for(a = k->om->ext; a->name != nil; a++){
-		if(name != nil ? strcmp(a->name, name) != 0 : a->u.pc != l->u.pc)
-			continue;
+static int
+relinked(Relinking *k, Modlink *ml, int j, Modl *new)
+{
+	Module *m;
+	Modl *l;
+	Link *a, *b;
+	Import *t;
+	Carry *c;
+	char *name;
+	uchar *dig;
+	int i, sig;
+	long o;
+
+	l = &ml->links[j];
+	name = nil;
+	sig = 0;
+	dig = nil;
+	if(l->u.pc == NOPC){
+		for(m = modules; m != nil && name == nil; m = m->link)
+			for(i = 0; m->ldt != nil && m->ldt[i] != nil; i++)
+				if(m->lid[i] == ml->by){
+					t = &m->ldt[i][j];
+					name = t->name;
+					sig = t->sig;
+					dig = t->dig;
+					break;
+				}
+	}else{
+		for(a = k->om->ext; a->name != nil; a++)
+			if(a->u.pc == l->u.pc){
+				name = a->name;
+				sig = a->sig;
+				dig = a->dig;
+				break;
+			}
+	}
+	new->u.pc = NOPC;
+	new->frame = nil;
+	if(name != nil)
 		for(b = k->nm->ext; b->name != nil; b++)
-			if(strcmp(a->name, b->name) == 0 && a->sig == b->sig && samedig(a->dig, b->dig)){
+			if(strcmp(name, b->name) == 0 && sig == b->sig && samedig(dig, b->dig)){
 				new->u = b->u;
 				new->frame = b->frame;
 				return 1;
 			}
-	}
-	if(name != nil){
-		for(b = k->nm->ext; b->name != nil; b++)
-			if(strcmp(b->name, name) == 0){
-				new->u = b->u;
-				new->frame = b->frame;
+	if(l->u.pc == NOPC)
+		return 1;
+	o = dispc(k->om, l->u.pc);
+	if(o >= 0 && (uchar*)l->u.pc == codeat(k->om, o))
+		for(c = k->carry; c < k->carry+k->ncarry; c++){
+			if((ulong)o != c->o)
+				continue;
+			if(c->code == 'r'){
+				new->u.pc = (Inst*)codeat(k->nm, c->w);
+				new->frame = filetype(k->nm, c->n);
 				return 1;
 			}
-		return 0;
-	}
-	j = dispc(k->om, l->u.pc);
-	c = k->carry;
-	for(i = 0; i < k->ncarry; i++)
-		if(c[i].code == 'r' && j >= 0 && (ulong)j == c[i].o && (uchar*)l->u.pc == codeat(k->om, j)){
-			new->u.pc = (Inst*)codeat(k->nm, c[i].w);
-			new->frame = filetype(k->nm, c[i].n);
-			return 1;
+			if(c->code == 'g')
+				for(i = 0; k->om->ldt != nil && k->om->ldt[i] != nil; i++)
+					if(ml->by == k->om->lid[i])
+						return 1;
 		}
+	snprint(k->err, sizeof k->err, "%s, in use, is gone, or is of another type", name != nil ? name : "a function of it");
 	return 0;
 }
+
 
 /* whether what a variable begins with is the same in both files */
 static int
@@ -1541,6 +1685,8 @@ takevars(Relinking *k, uchar *mp, uchar *nmp)
 		l = size-o;
 		if(l > IBY2WD)
 			l = IBY2WD;
+		if(!inuse(k, o))
+			continue;		/* that of a version that is over: it goes with the old */
 		memmove(t, mp+o, l);
 		memmove(mp+o, nmp+o, l);
 		memmove(nmp+o, t, l);
@@ -1551,8 +1697,10 @@ takevars(Relinking *k, uchar *mp, uchar *nmp)
 
 /*
  * What a new variable is to be where the file does not say ('n' in the
- * list): relink(1) has loaded the new module once for each of the
- * programs, and had it set them (relinked).
+ * list): relink(1) has loaded the new module once more for each of the
+ * programs, and had it set them (relinked).  Each of those is a module
+ * of its own, by a name of its own, so that what it has loaded, by its
+ * lists, is told from what any other has.
  */
 static void
 starters(Heap *h, void *a)
@@ -1560,20 +1708,33 @@ starters(Heap *h, void *a)
 	Walk *w;
 	Modlink *ml;
 	Link *l;
+	int i;
 
 	w = a;
 	if(h->t != &Tmodlink)
 		return;
 	ml = H2D(Modlink*, h);
-	if(ml->nlinks != 1 || ml->MP == H || ml->m == w->k->nm || ml->m->prog == nil || memcmp(ml->m->hash, w->k->hash[0], SHA384dlen) != 0)
+	if(ml->nlinks != 1 || ml->MP == H || ml->m == w->k->nm || ml->m->taken || ml->m->prog == nil
+	|| memcmp(ml->m->hash, w->k->hash[0], SHA384dlen) != 0)
 		return;
 	for(l = ml->m->ext; l->name != nil && strcmp(l->name, "relinked") != 0; l++)
 		;
 	if(l->name == nil || ml->links[0].u.pc != l->u.pc)
 		return;
-	if(w->doit)
+	if(w->doit){
+		for(i = 0; i < w->n; i++)
+			if(w->k->start[i]->m == ml->m)
+				return;
 		w->k->start[w->n] = ml;
+	}
 	w->n++;
+}
+
+/* whether the new version's list x is in the order of its file, as one that only relinked ran has it */
+static int
+inorder(Relinking *k, int x)
+{
+	return k->un[x].l == nil || k->un[x].same;
 }
 
 static char*
@@ -1597,7 +1758,7 @@ started(Relinking *k)
 	memset(&w, 0, sizeof w);
 	w.k = k;
 	eachheap(starters, &w);
-	k->start = malloc((w.n+1)*sizeof(Modlink*));
+	k->start = mallocz((w.n+1)*sizeof(Modlink*), 1);
 	if(k->start == nil)
 		return "no memory";
 	w.n = 0;
@@ -1608,7 +1769,7 @@ started(Relinking *k)
 		if(&k->old[v->first] != v || v->mp == H)
 			continue;
 		if(n == w.n)
-			return "busy";	/* another program has loaded it since */
+			return "busy: relinked was not called for each program that has it";
 		ml = k->start[n++];
 		m = ml->m;
 		for(c = k->carry; c < k->carry+k->ncarry; c++){
@@ -1626,45 +1787,59 @@ started(Relinking *k)
 					continue;
 				}
 				p = *(void**)from;
+				if(p != H)
+					D2H(p)->ref++;
 				if(p != H && D2H(p)->t == &Tmodlink){
-					/* by its own list, in the file's order: by the one there is now */
+					/* by the file's list: by the one there is now, if it has another order */
 					for(x = 0; x < k->nun && ((Modlink*)p)->by != m->lid[x]; x++)
 						;
-					if(x < k->nun && k->un[x].l != nil && !k->un[x].same){
+					if(x < k->nun && !inorder(k, x)){
+						was = p;
 						p = longerlink(p, k->un[x].l, k->un[x].n, 0, 0);
+						D2H(was)->ref--;
 						if(p == H)
 							return "a module it has loaded has not what it calls";
 						((Modlink*)p)->by = nm->lid[x];
-						D2H(p)->ref--;
 					}
 				}
-				if(p != H){
-					D2H(p)->ref++;
+				if(p != H)
 					Setmark(D2H(p));
-				}
 				was = *(void**)to;
 				*(void**)to = p;
 				destroy(was);
 			}
 		}
 		/* one it has elsewhere than in a variable would be by the file's order */
+		w.mp = ml->MP;
 		for(x = 0; x < k->nun; x++){
-			if(k->un[x].l == nil){
-				nm->lid[x] = m->lid[x];
+			if(inorder(k, x))
 				continue;
-			}
 			w.by = m->lid[x];
-			w.mp = ml->MP;
 			w.ok = 1;
-			if(!k->un[x].same)
-				eachheap(hidden, &w);
+			eachheap(hidden, &w);
 			if(!w.ok)
 				return "what relinked sets has a module in it";
-			if(k->un[x].same)
-				relabel(k, m->lid[x], nm->lid[x]);
 		}
 	}
+	k->start[n] = nil;
 	return nil;
+}
+
+/* and when it is sure to be done: those are the programs' now */
+static void
+taken(Relinking *k)
+{
+	Modlink **s;
+	int x;
+
+	if(k->start == nil)
+		return;
+	for(s = k->start; *s != nil; s++){
+		for(x = 0; x < k->nun; x++)
+			if(inorder(k, x))
+				relabel(k, (*s)->m->lid[x], k->nm->lid[x]);
+		(*s)->m->taken = 1;
+	}
 }
 
 static void
@@ -1739,9 +1914,6 @@ oldaddrs(Relinking *k, uchar *mp, uchar *nmp, int doit, int *bad)
 							r->d = nmp + ((uchar*)r->d-mp);
 					}
 				}
-				w = (uchar**)up;
-				if(doit && up != nil && within(w[REGRET], mp) && holds(m, pc, REGRET*IBY2WD, m->addrs, m->naddrs))
-					w[REGRET] = nmp + (w[REGRET]-mp);
 				w = (uchar**)f;
 				for(j = NREG; doit && j < (*t)->size/IBY2WD; j++)
 					if(!isptr(*t, j*IBY2WD) && within(w[j], mp) && holds(m, pc, j*IBY2WD, m->addrs, m->naddrs))
@@ -1751,6 +1923,95 @@ oldaddrs(Relinking *k, uchar *mp, uchar *nmp, int doit, int *bad)
 				ml = f->mr;
 		}
 	}
+}
+
+/* whose data, of what is being replaced, v is an address in; or nil */
+static Old*
+datawith(Relinking *k, void *v)
+{
+	int i;
+
+	for(i = 0; i < k->nold; i++)
+		if(within(v, k->old[i].mp))
+			return &k->old[k->old[i].first];
+	return nil;
+}
+
+static int
+moved(Relinking *k, uchar **w, int doit)
+{
+	Old *v;
+	uchar *a;
+
+	v = datawith(k, *w);
+	if(v == nil)
+		return 1;
+	a = newaddr(k, 0, *w, v->mp, doit ? v->nmp : v->mp);
+	if(a == nil)
+		return 0;
+	if(doit)
+		*w = a;
+	return 1;
+}
+
+/*
+ * Where the results of the calls Prog p is in go (REGRET): an address in
+ * the data if a version with it put one there, called or not yet, and the
+ * same in what that calls in its turn, of any module, to have its result
+ * for its own (return f()).  In what returns nothing it is what was on the
+ * stack before, as others are (holds).  And where what it waits to receive
+ * goes, when that is another module's result.  0 if one cannot be moved.
+ */
+static int
+results(Relinking *k, Prog *p, int doit)
+{
+	REG *r;
+	Modlink *ml;
+	Module *m;
+	Frame *f, *g, *from, *top;
+	Type **t;
+	Inst *pc;
+	uchar *v;
+	int real;
+
+	r = p == currun() ? &R : &p->reg;
+	ml = r->M;
+	if(ml->m != k->om){
+		if((p->state == Psend || p->state == Precv) && !moved(k, (uchar**)&p->ptr, doit))
+			return 0;
+		if(p->state == Palt && (!moved(k, (uchar**)&r->s, doit) || !moved(k, (uchar**)&r->d, doit)))
+			return 0;
+	}
+	from = nil;
+	v = nil;
+	t = uncalled(r, &top);
+	if(t != nil && *t != nil){
+		from = top;
+		v = ((uchar**)top)[REGRET];
+	}
+	pc = r->PC;
+	for(f = (Frame*)r->FP; f != nil; f = (Frame*)f->fp){
+		m = ml->m;
+		if(from != nil && datawith(k, v) != nil){
+			if(m == k->om)
+				real = holds(m, pc, REGRET*IBY2WD, k->carry, k->ncarry);
+			else
+				real = m->addrs != nil && holds(m, pc, REGRET*IBY2WD, m->addrs, m->naddrs);
+			if(real){
+				for(g = from; g != f; g = g == top && t != nil && from == top ? (Frame*)r->FP : (Frame*)g->fp)
+					if(!moved(k, &((uchar**)g)[REGRET], doit))
+						return 0;
+			}else if(((uchar**)f)[REGRET] == v)
+				goto next;
+		}
+		from = f;
+		v = ((uchar**)f)[REGRET];
+	next:
+		pc = f->lr;
+		if(f->mr != nil)
+			ml = f->mr;
+	}
+	return 1;
 }
 
 /* what has been made, nothing being changed yet */
@@ -1780,6 +2041,8 @@ unmade(Relinking *k)
 	k->seg = nil;
 	free(k->start);
 	k->start = nil;
+	free(k->live);
+	k->live = nil;
 	for(i = 0; k->un != nil && i < k->nun; i++){
 		freeimports(k->un[i].l);
 		free(k->un[i].at);
@@ -2010,6 +2273,12 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 		unmade(k);
 		return "busy";
 	}
+	for(i = 0; (p = progn(i)) != nil; i++)
+		if(!results(k, p, 0)){
+			*ask = !shared;
+			unmade(k);
+			return "busy: a call it is in is to put its result where there is nothing in the new";
+		}
 	for(i = 0; i < ns; i++){
 		for(j = 0; j < n && v[j].ml != sg[i].ml; j++)
 			;
@@ -2029,9 +2298,18 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 			return "no memory";
 		}
 		for(j = 0; j < ml->nlinks; j++)
-			if(!relinked(k, &ml->links[j], linkname(ml, j), &v[i].links[j])){
+			if(!relinked(k, ml, j, &v[i].links[j])){
+				/*
+				 * by no list: what a call in a version before this calls
+				 * its module by (slot).  It is to call the last that had it.
+				 */
+				if(ml->by == 0 && br != nil){
+					v[i].gone = 1;
+					continue;
+				}
+				*ask = !shared && ml->by == 0;
 				unmade(k);
-				return "a function of it that is in use is gone, or of another type";
+				return k->err;
 			}
 		if(br != nil){
 			h = nheapok(sizeof(Modlink)+(ml->nlinks-1)*sizeof(Modl));
@@ -2052,6 +2330,8 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 			ml->compiled = br->compiled;
 			ml->by = 0;
 			for(j = 0; j < ml->nlinks; j++){
+				if(ml->links[j].u.pc == NOPC)
+					continue;
 				o = dispc(om, ml->links[j].u.pc);
 				ml->links[j].u.pc = (Inst*)codeat(br, o <= br->nprog ? o : 0);
 				ml->links[j].frame = sametype(br, om, ml->links[j].frame);
@@ -2090,6 +2370,7 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 	}
 
 	/* and from here nothing fails */
+	taken(k);
 	for(i = 0; i < n; i++){
 		if(v[i].first != i || v[i].mp == H)
 			continue;
@@ -2118,8 +2399,10 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 			D2H(v[i].nmp)->ref++;
 		}
 	}
-	for(i = 0; (p = progn(i)) != nil; i++)
+	for(i = 0; (p = progn(i)) != nil; i++){
 		half(k, p, 1);
+		results(k, p, 1);
+	}
 	bad = 0;
 	for(i = 0; i < ns; i++){
 		*nact += move(k, &sg[i], 1) > 1;
@@ -2161,6 +2444,13 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 			v[i].copy->MP = ml->MP;
 			D2H(ml->MP)->ref++;
 		}
+		if(v[i].gone && ml->MP != H)
+			for(o = 0; o+IBY2WD <= nm->type[0]->size; o += IBY2WD)
+				if(isptr(nm->type[0], o) && *(Modlink**)(ml->MP+o) == ml){
+					*(Modlink**)(ml->MP+o) = v[i].copy;
+					addref(v[i].copy);
+					D2H(ml)->ref--;
+				}
 	}
 	/* handles by the old version's lists are by the new one's: they have the same numbers.  $self in an older one is the newest */
 	for(m = modules; m != nil; m = m->link)
@@ -2236,6 +2526,8 @@ readfile(Relinking *k, char *path, int i)
  *	b frame call r		in the old, the two instructions of a call of the r'th of those
  *	l old new 0		lists of what is called of one module
  *	i at new 0		an instruction of the new that calls by that list, or has a place in it
+ *	j at old 0		or of the old, by its own
+ *	g old 0 0		where a function begins that the new has not, and no reference is made to
  *	t old 0 0		a type of the old, by number, of the frame of a function whose frame
  *				is another in the new
  *	n new 0 n		a variable only the new has, n bytes, that relinked sets
@@ -2292,7 +2584,7 @@ relink(Relinking *k, char *b, char *said, int nsaid)
 		next = strchr(l, '\n');
 		if(next != nil)
 			*next++ = 0;
-		if(tokenize(l, f+1, 5) != 4 || f[1][0] == 0 || strchr("vckarblitn", f[1][0]) == nil || f[1][1] != 0){
+		if(tokenize(l, f+1, 5) != 4 || f[1][0] == 0 || strchr("vckarblijtng", f[1][0]) == nil || f[1][1] != 0){
 			relinkfail(k);
 			return "relink: bad list";
 		}

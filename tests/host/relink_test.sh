@@ -4,11 +4,13 @@
 #
 #  1. tests/relinkdrive.b on versions of tests/relink/mod.b: the next call
 #     is the new code with the module's data kept, a call in progress
-#     finishes in the old, a function reference held from before calls the
-#     new; the control file opens to write once; a list made for another
-#     old version replaces nothing; a variable of another type and a new
-#     variable are refused; replaced back and forth for some seconds with
-#     four processes calling it throughout.
+#     finishes in the old and what it sets the new has, a function reference
+#     held from before calls the new; the control file opens to write once;
+#     a list made for another old version replaces nothing; a variable of
+#     another type is refused, and a new one that only the start of the
+#     program sets, but not one the file begins or relinked sets; replaced
+#     back and forth for some seconds with four processes calling it
+#     throughout.
 #  2. tests/host/relink/stream.py: vid9p streams video to a 9P client that
 #     checks every frame; styx(2) with a flaw put back (a Twrite's count of
 #     ff ff ff ff ends the server's reader) is attacked, replaced by the
@@ -16,9 +18,7 @@
 #     was waiting for its next message since before: nothing breaks, no
 #     server was restarted, and the stream never stopped.
 #
-#  3. a call in a changed function that has yet to set a variable: the new
-#     is not put in until it is over, and what it set is kept.
-#  4. styxservers(2) with another list of what it calls of sys, under a
+#  3. styxservers(2) with another list of what it calls of sys, under a
 #     server that is waiting for its next message.
 #
 # An argument of 1 or 0 runs one mode.
@@ -33,9 +33,9 @@ one() {
 	c=$1
 	T=/tmp/relink$c; D="$ROOT$T"
 	rm -rf "$D"; mkdir -p "$D/cur" "$D/old" "$D/new"
-	ver() {	# name, extra, spare's type, check, spare's value
+	ver() {	# name, extra, spare's type, check, spare's value, how extra is set, what it implements besides
 		mkdir -p "$D/v$1"
-		sed "s/VERSION/v$1/g; s/^EXTRA\$/$2/; s/^SPARE\$/spare: $3;/; s/^	SPARESET\$/	spare = $5;/; s/^	CHECK\$/	$4/" tests/relink/mod.b > "$D/v$1/mod.b"
+		sed "s/VERSION/v$1/g; s/^EXTRA\$/$2/; s/^SPARE\$/spare: $3;/; s/^	SPARESET\$/	spare = $5;/; s/^	EXTRASET\$/	$6/; s/^implement Relinkmod;/implement Relinkmod$7;/; s/^	CHECK\$/	$4/" tests/relink/mod.b > "$D/v$1/mod.b"
 		(cd "$D/v$1" && "$LIMBO" -I"$ROOT/module" -o mod.dis mod.b) || { echo "FAIL: -c$c: version $1 does not compile"; rc=1; }
 	}
 	chk='if(len s > 8) raise "refused: " + why;'
@@ -44,7 +44,10 @@ one() {
 	ver 2 "$why" int "$chk" 0
 	ver 3 "$why" int "$chk # 3" 0
 	ver 4 "$why" string "$chk" '"x"'
-	ver 5 "extra := 7; $why" int "$chk" 0
+	is7='if(extra != 7) raise "extra is not set"; '
+	ver 5 "extra: int; $why" int "$is7$chk" 0 'extra = 7;'
+	ver 6 "extra := 7; $why" int "$is7$chk" 0
+	ver 7 "include \"relink.m\"; extra: int; relinked() { extra = 7; } $why" int "$is7$chk" 0 'relinked();' ', Relinked'
 	out=$(with_timeout 120 "$EMU" -c$c -r"$ROOT" /dis/sh.dis -c "/dis/tests/relinkdrive.dis $T 8; echo halt > /dev/sysctl" 2>&1)
 	echo "$out" | grep -E '^(PASS|FAIL)' | sed "s/: /: -c$c: /"
 	echo "$out" | grep -q '^FAIL' && rc=1

@@ -235,15 +235,35 @@ fn look {
 	}
 }
 # The release's modules, put in place of the ones they replace in the programs that
-# run: what was signed for is what they run from their next call on.  What could not be,
-# and what is still in a call it began in the old one, is kept in left (dist status).
+# run: what was signed for is what they run from their next call on.  One that calls what
+# only the new one of another has waits for that: those refused are tried again for as long
+# as others are replaced.  What could not be, and what is still in a call it began in the
+# old one, is kept in left (dist status).
 fn patch {
 	if {ftest -e /tmp/run/relink && ftest -s patch} {
-		getlines {echo $line > /tmp/run/relink >[2] /dev/null; cat /tmp/run/relink} < patch | grep -v ': not loaded$' > /tmp/did
+		cp patch /tmp/todo
+		> /tmp/did
+		more=yes
+		while {~ $more yes} {
+			getlines {echo $line > /tmp/run/relink >[2] /dev/null; cat /tmp/run/relink} < /tmp/todo | grep -v ': not loaded$' > /tmp/now
+			sed -n '/^[^ ]*: not replaced: /p' /tmp/now > /tmp/not
+			sed '/^[^ ]*: not replaced: /d' /tmp/now >> /tmp/did
+			more=no
+			if {ftest -s /tmp/not && grep -s '^[^ ]*: replaced ' /tmp/now} {
+				more=yes
+				sed 's/: not replaced: .*$//' /tmp/not > /tmp/names
+				awk 'FILENAME == "/tmp/names" {again[$1] = 1; next} $1 in again' /tmp/names /tmp/todo > /tmp/next
+				mv /tmp/next /tmp/todo
+			}
+		}
+		cat /tmp/not >> /tmp/did
 		sed -n -e 's/^([^ ]*): not replaced: (.*)$/\1 \2/p' -e 's/^([^ ]*): replaced .*; calls left in the old ([1-9][0-9]*);.*$/\1 calls it was in: \2/p' /tmp/did > left
 		if {~ $#quiet 0} {cat /tmp/did >[1=2]}
 		n=`{grep ': replaced ' /tmp/did | wc -l}
 		say release $name: modules replaced in running programs: $n^, those with something of the old one left: `{wc -l < left}
+		if {ftest -s /tmp/not} {
+			say release $name: restart InferNode to have all of it: running programs keep the old `{sed 's/: not replaced: .*$//' /tmp/not}
+		}
 		if {ftest -e /mnt/audit/log} {
 			getlines {echo dist patched release'='$name $line > /mnt/audit/log} < /tmp/did
 		}

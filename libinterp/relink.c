@@ -2405,7 +2405,8 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 	}
 	bad = 0;
 	for(i = 0; i < ns; i++){
-		*nact += move(k, &sg[i], 1) > 1;
+		if(move(k, &sg[i], 1) > 1 && sg[i].p->state != Pbroken)	/* (which is over) */
+			++*nact;
 		if(sg[i].builtin){
 			/* a built-in it waits in leaves MP the caller's, and interpreted, PC */
 			sg[i].r->PC = sg[i].above->lr;

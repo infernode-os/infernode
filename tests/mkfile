@@ -751,6 +751,7 @@ SYSMODULES=\
 	styxservers.m\
 	tool.m\
 	twofaslot.m\
+	developers.m\
 	url.m\
 	venti.m\
 	web/originfs.m\

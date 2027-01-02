@@ -244,11 +244,13 @@ readobj(disfile: string): (ref Mod, string)
 	m.magic = operand();
 	if(m.magic == SMAGIC) {
 		n := operand();
+		if(n < 0 || n > objlen-disptr){
+			disobj = nil;
+			return (nil, "corrupt signature");
+		}
 		m.sign = disobj[disptr:disptr+n];
 		disptr += n;
-		m.magic = operand();
-	}
-	if(m.magic != XMAGIC){
+	} else if(m.magic != XMAGIC){
 		disobj = nil;
 		return (nil, "bad magic number");
 	}
@@ -732,8 +734,8 @@ writeobj(m: ref Mod): array of byte
 		oop(o, SMAGIC);
 		oop(o, len m.sign);
 		obytes(o, m.sign);
-	}
-	oop(o, XMAGIC);
+	} else
+		oop(o, XMAGIC);
 	rt := m.rt & ~(HASLDT|HASEXCEPT|HASSIGS|HASVARS);
 	if(m.imports != nil)
 		rt |= HASLDT;

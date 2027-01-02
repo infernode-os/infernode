@@ -66,6 +66,12 @@ The usage data is re-read and displayed once every second.
 A Dis module inspector: it can show the Dis instructions, strings,
 types and other attributes of a module; it also allows the user
 to set some attributes stored in a module's header.
+.B "Sign module"
+signs it with the key in
+.IR factotum (4),
+as
+.IR dissign (8)
+does; a signed module that is changed after is no longer signed.
 .TP
 .B wm/task
 Task manager: it lists the processes running when it starts,

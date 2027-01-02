@@ -1098,6 +1098,10 @@ jobs:
           - shard: 6
             tests: >-
               distboot_test
+          # modules that are signed, and a machine that takes no others: 10 minutes
+          - shard: 7
+            tests: >-
+              sign_test dev_sign_test dist_strict_test
           # Every emu a test starts is in the core, as every process is
           # (/dis/lib/crypt as built): the exceptions' tests above
           # (mail9p_imap_test mail9p_hostile_test mail9p_send_test
@@ -1468,7 +1472,7 @@ jobs:
         # in dis/wm opening at a size that shows it, under wm/wm and in
         # Lucifer's zone.  wm_test.sh was written to
         # keep New from breaking again, and nothing ran it.
-        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test cpu_devices_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test wm_view_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test editor_unsaved_test editor_fuzz_test wmshell_fuzz_test wm_edit_test wm_dir_test wm_rt_test ftree_test ftree_fuzz_test wm_names_test wm_keyring_test settings_save_test settings_updates_test road_test page_test ns_topology_test sam_gui_test dialpad_test wm_wallet_test adict_test acme_edit_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
+        for t in wm_test wm_screenchange_test wm_dock_test remote_window_test cpu_devices_test charon_watch_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test wm_view_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test editor_unsaved_test editor_fuzz_test wmshell_fuzz_test wm_edit_test wm_dir_test wm_rt_test ftree_test ftree_fuzz_test wm_names_test wm_keyring_test settings_save_test settings_updates_test settings_strict_test road_test page_test ns_topology_test sam_gui_test dialpad_test wm_wallet_test adict_test acme_edit_test lucifer_app_test lucictx_event_test llmsetup_phone_test logon_bio_test; do
           echo "--- $t ---"
           ROOT=. sh tests/host/$t.sh
         done
@@ -2148,12 +2152,14 @@ jobs:
             # once, half the time interpreted.  At 3300 it was cut off
             # again on 2026-12-12 in its last 20 modules, nothing hung: the
             # same modules took 3084 s on one runner and 7% more on another
-            # (bt_ns 310 s and 412 s).  The backstop bounds a hang.  100
-            # minutes: the suite takes 52 to 56 of them, and the first run
+            # (bt_ns 310 s and 412 s).  The backstop bounds a hang.  120
+            # minutes: the suite takes 59 to 69 of them, and the first run
             # with no cache builds Homebrew's formulae from source, 37
-            # (.github/actions/brew-install).
-            backstop: 4200
-            timeout: 100
+            # (.github/actions/brew-install).  At 4200 it was cut off on
+            # 2027-01-02 with 67 tests to go, nothing hung: every test took
+            # longer, 36% in all, and runs that finish take 3513 to 4123 s.
+            backstop: 5700
+            timeout: 120
     env:
       ROOT: ${{ github.workspace }}
       OBJTYPE: ${{ matrix.arch }}
@@ -2525,8 +2531,12 @@ jobs:
         # llmsetup_phone_test and logon_bio_test.  In one list, the wm
         # half's 1960 s of GUI tests took its job past 75 minutes
         # (2026-12-12; settings_network_test, 162 s, came with #1407).
-        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test wm_view_test settings_stall_test settings_edit_test settings_network_test wm_shell_test wm_editor_keys_test editor_unsaved_test editor_fuzz_test wmshell_fuzz_test wm_edit_test wm_dir_test wm_rt_test ftree_test ftree_fuzz_test wm_names_test wm_keyring_test settings_save_test settings_updates_test road_test ns_topology_test sam_gui_test dialpad_test wm_wallet_test adict_test acme_edit_test lucictx_event_test" ;;
-        osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test lucifer_app_test page_test llmsetup_phone_test logon_bio_test" ;;
+        # On 2027-01-01 it was cut off again with four tests to go (two
+        # runs on master that passed had taken 74 and 75): the osk half,
+        # done in 37, took settings_network_test, dialpad_test (152 s),
+        # settings_strict_test (120) and wm_rt_test (83).
+        wm)	tests="wm_test draw_release_test subfont_free_test wm_cursor_test lucifer_cursor_test wm_size_test wm_theme_test wm_ghost_test wm_view_plumb_test wm_view_test settings_stall_test settings_edit_test wm_shell_test wm_editor_keys_test editor_unsaved_test editor_fuzz_test wmshell_fuzz_test wm_edit_test wm_dir_test ftree_test ftree_fuzz_test wm_names_test wm_keyring_test settings_save_test settings_updates_test road_test ns_topology_test sam_gui_test wm_wallet_test adict_test acme_edit_test lucictx_event_test" ;;
+        osk)	tests="osk_test osk_lucifer_test osk_sizes_test osk_fuzz_test osk_logon_test osk_theme_test osk_mobile_test logon_osk_test interface_test phone_fuzz_test tablet_layout_test lucifer_app_test page_test llmsetup_phone_test logon_bio_test settings_network_test wm_rt_test settings_strict_test dialpad_test" ;;
         esac
         failed=
         for t in $tests; do

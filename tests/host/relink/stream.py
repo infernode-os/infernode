@@ -11,7 +11,7 @@
 # stream.py ROOT MODE DIR HOST:PORT LOG WxH@FPS GAP: another machine, a board,
 # LOG its console, no frame to wait GAP seconds; the clip it is to serve
 # there is made by stream.py clip FILE WxH@FPS.
-import socket,struct,sys,time,subprocess,threading,os,random
+import glob, socket,struct,sys,time,subprocess,threading,os,random
 def video(size):
     global W,H,FPS,N,FSZ,frames
     W,H,FPS=[int(x) for x in size.replace('@','x').split('x')]
@@ -44,7 +44,7 @@ listen -A tcp!127.0.0.1!{port} {{vid9p -w 5 -r {T}/clip.y4m}}
 live or open(R+T+'/s.sh','w').write(sh)
 
 log=open(live,'r') if live else open(R+T+'/emu.log','w')
-p=None if live else subprocess.Popen([R+'/emu/Linux/o.emu','-c'+c,'-r'+R,'/dis/sh.dis',T+'/s.sh'],stdout=log,stderr=log,stdin=subprocess.DEVNULL)
+p=None if live else subprocess.Popen([os.environ.get('EMU') or glob.glob(R+'/emu/*/o.emu')[0],'-c'+c,'-r'+R,'/dis/sh.dis',T+'/s.sh'],stdout=log,stderr=log,stdin=subprocess.DEVNULL)
 msg=lambda t,tag,b: struct.pack('<IBH',7+len(b),t,tag)+b
 s=lambda x: struct.pack('<H',len(x))+x.encode()
 def rd(so):

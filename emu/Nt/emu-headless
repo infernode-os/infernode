@@ -10,6 +10,7 @@ dev
 	prog
 	srv
 	dup
+	sign
 	ssl
 	fs
 	cmd	cmd

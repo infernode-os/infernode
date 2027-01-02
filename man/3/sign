@@ -6,7 +6,7 @@ sign \- control use of signed modules
 .PP
 .B /dev/signerkey
 .br
-.B /dev/signctl
+.B /dev/signerctl
 .SH DESCRIPTION
 .I Sign
 is a device, still experimental, to
@@ -53,9 +53,24 @@ see
 A signed module is `acceptable' if it was signed by the secret key corresponding to one
 of the public keys written to
 .BR signerkey .
-There can be up to 8 such keys.
+There can be up to 32 such keys; the signature of one of them is enough.
+The algorithm is ML-DSA-87 with SHA-384.
+What is signed is the text
+.B "dis sha384"
+and the hash of the rest of the file, in hexadecimal:
+.B auth/dissign
+signs so, with the key that
+.IR factotum (4)
+holds for an
+.IR auditfs (4)
+log.
 The set of keys and the secured status is shared across
 .BR spawn .
+Opening
+.B signerkey
+to write gives a process that has no set of keys an empty one, which restricts nothing
+until a key is written: the first program of the system does that, and so a key written by
+any program it started restricts them all.
 .PP
 .B Signerkey
 is generally readable, and when read yields a list of the keys installed, one per line,
@@ -67,16 +82,37 @@ and other attributes in
 format, space separated.
 The actual key value is not currently shown.
 .PP
-.B Signctl
+.B Signerctl
 can be read or written only by the host owner.
 Each write contains a textual control request.
-(Currently there are none such.)
+There are two:
+.TP
+.BI "allow " hash
+A key can still be added after the
+.BR lock ,
+if the SHA-384 of what is written to
+.B signerkey
+is
+.IR hash ,
+96 lower case hexadecimal digits, and no key there has its owner's name.
+It is refused once the keys are locked.
+.TP
+.B lock
+No key can be replaced from then on, and none added but those allowed before, by anyone, while the system runs.
+.PP
 If security is not enabled, it is empty when read.
 Otherwise, it contains the number of keys loaded, as a decimal integer.
+.PP
+A machine that takes releases
+.RI ( dist (8))
+sets the keys, and locks them, as it starts from a release whose modules are signed.
+It allows those of the developers its owner trusts, which the login adds from
+.IR secstore (8).
 .SH SOURCE
 .B /emu/port/devsign.c
 .br
 .B /os/port/devsign.c
+.B /appl/cmd/auth/dissign.b
 .SH SEE ALSO
 .B wm/rt
 in

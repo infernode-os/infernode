@@ -69,7 +69,12 @@ The magic number is defined as 819248
 for modules that have not been signed cryptographically, and 923426
 (symbolically
 .BR  "SMAGIC" ),
-for modules that contain a signature.
+for modules that contain a signature:
+.B auth/dissign
+.RI ( dissign (8))
+makes it, over all that follows it in the file, and
+.IR sign (3)
+checks it.
 The symbolic names
 .B  "XMAGIC"
 and

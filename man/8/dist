@@ -443,6 +443,54 @@ Each attach of a device is an instance of its own, and a bind is over a
 directory of one instance;
 by a path of the name space the running copy has the core's few pieces
 where the release has more.
+.SS Strict mode
+If every module of a release is signed
+.RI ( dissign (8))
+by one of its release keys,
+.I distboot start
+gives
+.IR sign (3)
+those keys as the copy is started, and lets no other be added while the system runs.
+From then on a module that none of them signed is not loaded, whoever made it: one compiled on
+the machine is refused too.
+.I Install
+then refuses a release with any such module, before it changes anything.
+.PP
+.B "dist strict off"
+turns this off from the next start, and
+.B "dist strict on"
+on again; Settings has a switch for it, under Updates, which asks for the owner's password.
+With it off,
+.I distboot
+says so at each start.
+.B Status
+has a line
+.B strict
+with what is so now, what will be at the next start, and
+.B unsigned
+if the release that runs has modules with no signature.
+The application's own tree is not signed: strict mode begins with the first signed release.
+.PP
+The owner can trust other developers, in Settings, under Trusted Developers:
+a program one of them signed
+.RI ( dissign (8))
+is loaded as the release's are.
+It asks for the owner's password, and for the security key if the account has one.
+Their public keys are in the owner's
+.IR secstore (8),
+in the file
+.BR developers ,
+and
+.B $distdir/developers
+has a line for each, a name and the SHA-384 of the key.
+.I Distboot start
+says whose they are and has
+.IR sign (3)
+allow those keys and no others; the login adds them.
+So a change takes effect at the next start, and a developer's programs do not run before the login,
+or at all if it is skipped.
+A developer's key counts for nothing in a release,
+and one that has the name of a release's key, or is one, is not taken.
 .SH EXAMPLES
 Ask for updates, from the next login on:
 .IP
@@ -491,6 +539,15 @@ been seen
 .B /usr/inferno/dist/paused
 no release is installed while it is there
 .TP
+.B /usr/inferno/dist/a/signers
+the public keys that the modules of the copy are signed with
+.TP
+.B /usr/inferno/dist/unsigned
+strict mode is off while it is there
+.TP
+.B /usr/inferno/dist/developers
+the developers the owner trusts, and the SHA-384 of their keys
+.TP
 .B /lib/dist/parts
 what a release has
 .TP
@@ -509,11 +566,13 @@ a copy to run
 .SH SEE ALSO
 .IR auditfs (4),
 .IR auditverify (8),
+.IR dissign (8),
 .IR fs (1),
 .IR listen (1),
 .IR mv (1),
 .IR relink (1),
 .IR sha1sum (1),
+.IR sign (3),
 .IR vacfs (4),
 .IR ventisrv (8),
 .IR legacy (2),
@@ -522,7 +581,14 @@ a copy to run
 .I Install
 by hand trusts the tree it is given: only
 .I distwatch
-looks for signatures.
+looks for signatures, but for those of the modules in strict mode.
+It does not wait for what
+.I distwatch
+is doing, a release it is installing or, after a start, the copy to fall back to:
+.B pause
+first, once
+.B status
+has the watcher connected.
 .br
 The first log a machine sees of a key can be an old one, truly signed; it is
 held to nothing but the date the application was built.
@@ -530,6 +596,22 @@ held to nothing but the date the application was built.
 A list says that a copy is whole, not who made it: someone who can write
 .I dir
 can write both.
+.br
+Strict mode is about Dis modules: a shell script of anybody's is run, by a shell that is signed.
+.br
+Strict mode protects a system that runs.
+Someone who can write
+.I dir
+or the application's files while it does not can change what it starts from, the keys among it;
+only a machine that verifies its own start can refuse that.
+So can a script that is run as the host owner: it can put the file
+.B unsigned
+there, or a line in
+.BR developers ,
+for the next start.
+That start says that strict mode is off, or names the developer, and the login says that the owner did not trust them.
+.br
+A developer who is trusted is trusted with everything: nothing holds their programs to less than the release's own can do.
 .br
 The login profile and
 .I distboot start

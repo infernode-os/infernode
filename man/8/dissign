@@ -1,0 +1,83 @@
+.TH DISSIGN 8
+.SH NAME
+dissign \- sign Dis modules
+.SH SYNOPSIS
+.B auth/dissign
+[
+.BI -k " key"
+.B ...
+.BI -p " dir"
+]
+.I file ...
+.PP
+.B auth/dissign -n
+[
+.BI -k " key"
+]
+.B ...
+.I file ...
+.PP
+.B auth/dissign -s
+.I file ...
+.SH DESCRIPTION
+.I Dissign
+signs each Dis module
+.I file
+in its place, for
+.IR sign (3),
+with the key that
+.IR factotum (4)
+has for
+.BR "proto=sign service=audit" ,
+the one an
+.IR auditfs (4)
+log is signed with.
+A signature the file had is replaced.
+.PP
+No two signatures of the same module are alike.
+With
+.BR -p ,
+a file that is in
+.I dir
+too, by the name given, the same but for its signature, and signed there by
+.IR key ,
+a file with a public key, keeps that signature.
+A release made so differs from the last only in the modules that changed, and those are all that a machine
+fetches and puts under its programs.
+.PP
+With
+.B -n
+nothing is signed: the files that have no signature are named or, given public keys,
+those that none of the keys signed.
+With
+.B -s
+the signature is taken off, which leaves the module as the compiler made it.
+.PP
+.B "Sign module"
+in
+.B wm/rt
+.RI ( wm-misc (1))
+does it for one module.
+.SH EXAMPLE
+Make a key of your own, in your name, sign a program you compiled, and keep the public key to give
+to those who trust you with their machines, yourself perhaps
+.RI ( dist (8),
+Strict mode):
+.IP
+.EX
+run /lib/sh/audit-setup
+auth/dissign hello.dis
+cat /mnt/audit/pubkey > me.pub
+.EE
+.PP
+.B docs/SIGNING.md
+has all of it, and what those who trust the key do.
+.SH SOURCE
+.B /appl/cmd/auth/dissign.b
+.SH SEE ALSO
+.IR sign (3),
+.IR auditfs (4),
+.IR factotum (4),
+.IR dis (6),
+.IR createsignerkey (8),
+.IR dist (8)

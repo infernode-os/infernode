@@ -338,7 +338,7 @@ enum
 	MNTHASH =	1<<MNTLOG,		/* Hash to walk mount table */
 	DELTAFD=		20,		/* allocation quantum for process file descriptors */
 	MAXNFD =		4000,		/* max per process file descriptors */
-	MAXKEY =		8,	/* keys for signed modules */
+	MAXKEY =		32,	/* keys for signed modules */
 };
 #define MOUNTH(p,qid)	((p)->mnthash[(qid).path&((1<<MNTLOG)-1)])
 
@@ -411,6 +411,8 @@ struct Skeyset
 	char*	devs;
 	int	nkey;
 	Signerkey	*keys[MAXKEY];
+	int	nallow;			/* keys that can be added once it is locked, by SHA-384 */
+	uchar	allow[MAXKEY][48];
 };
 
 /*

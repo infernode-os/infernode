@@ -46,6 +46,9 @@ init()
 	sys = load Sys Sys->PATH;
 	if(sys == nil)
 		return;
+	# the set of keys that modules are held to (sign(3)), with none in it:
+	# made here, it is that of everything started
+	sys->open("#Σ/signerkey", Sys->OWRITE);
 
 	sys->print("*** Dis is running on bare metal ***\n");
 

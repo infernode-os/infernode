@@ -49,6 +49,7 @@ extern Dev vmdevtab;
 extern Dev drawdevtab;
 extern Dev srvdevtab;
 extern Dev dupdevtab;
+extern Dev signdevtab;
 extern Dev ssldevtab;
 extern Dev archdevtab;
 extern Dev camdevtab;
@@ -80,6 +81,7 @@ Dev*	devtab[] =
 	&drawdevtab,		/* 'i' -- #i, the draw device */
 	&srvdevtab,		/* 's' -- #s, names a Limbo program serves */
 	&dupdevtab,		/* 'd' -- #d, a process's open files by number */
+	&signdevtab,		/* U+03A3 -- #Σ, the keys signed modules are held to */
 	&ssldevtab,		/* 'D' -- #D, SSL/TLS record layer; secstore's transport */
 	&archdevtab,		/* 'P' -- #P, the firmware's temperature and throttling flags (os/bcm/devarch.c) */
 	&camdevtab,		/* 'V' -- #V, the camera receiver */

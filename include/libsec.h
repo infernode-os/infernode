@@ -482,7 +482,10 @@ int	genstrongprime(mpint *p, int n, int accuracy);	/* generate an n bit strong p
 void	DSAprimes(mpint *q, mpint *p, uchar seed[SHA1dlen]);
 int	probably_prime(mpint *n, int nrep);	/* miller-rabin test */
 int	probably_primestop(mpint *n, int nrep, int (*stop)(void));	/* the same; -1 if stop() said to give up */
-int	smallprimetest(mpint *p);		/* returns -1 if not prime, 0 otherwise */
+int	probably_primesieved(mpint*, int nrep, int (*stop)(void));	/* of one no small prime divides */
+int	smallprimetest(mpint *p);
+int	smallprimemods(mpint *p, ulong *r, int n);	/* p modulo each of them, n at most; how many */
+int	smallprimestep(ulong *r, int n, ulong by);	/* -1 if p+by is divisible by one */		/* returns -1 if not prime, 0 otherwise */
 
 /* ===================================================== */
 /* rc4: kept for PDFs encrypted with it (appl/lib/pdf.b), and for nothing else */

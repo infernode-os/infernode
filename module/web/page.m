@@ -97,9 +97,12 @@ Page: module
 		bringing:	int;
 		later:	int;	# its scripts run: a sheet they put in is owed, not waited for with the page held
 		had:	list of string;	# the sheets its scripts have had: fetched as they are wanted all the same
+		linktexts:	list of (string, array of byte, string);	# its own linked sheets, by the key of sheetcache, as they came, and the charset said
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
+		linktext:	fn(p: self ref Pg, n: int, url: string): (int, string);	# the sheet link n has brought (0: an @import's, at url), if the page may read it
+		starts:	fn(p: self ref Pg): int;	# as its scripts begin: whether it is to be styled afresh
 		update:	fn(p: self ref Pg);	# restyle and relayout after the document changed
 		scrolled:	fn(p: self ref Pg);	# a scroller was scrolled: styled again if its state changed (:target-current)
 		restyle:	fn(p: self ref Pg);	# restyle only (computed styles for a script), the layout as it was

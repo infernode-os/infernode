@@ -25,6 +25,9 @@
 # matcher holding the document, and each kept the page until another
 # page's scripts asked the same (docs.python.org's os page left for
 # about:blank: 85000 boxes and 31000 nodes for good).
+# (Later two of page.b's notes of the last document with scripts kept it
+# the same way, and this passed by fifty nodes, as half of what was alive
+# after the page before, which was two documents: now a tenth.)
 # And a page left while a task of its scripts runs, six times over:
 # its realm is killed, so its engine's own shutdown never ran, and an
 # engine holds itself (its tables of its own functions), freed only by
@@ -165,7 +168,7 @@ n=$(val FNODES); h=$(val FHEAP)
 	pass "a page of four frames shown five times leaves no frame's page behind ($n nodes alive; $((h / 1048576)) MB)" ||
 	fail "after a page of four frames, five times: ${n:-?} nodes alive, ${n0:-?} for a page, ${h:-?} bytes"
 t=$(val ASKED); n=$(val ANODES); b=$(val ABOXES)
-[ "$t" = "asked 1 1" ] && [ -n "$n" ] && [ "$n" -lt $((n0 / 2)) ] && [ -n "$b" ] && [ "$b" -lt $((b0 / 2)) ] &&
+[ "$t" = "asked 1 1" ] && [ -n "$n" ] && [ "$n" -lt $((n0 / 10)) ] && [ -n "$b" ] && [ "$b" -lt $((b0 / 2)) ] &&
 	pass "a page whose script measured and selected is given back when left ($n nodes and $b boxes alive)" ||
 	fail "after a page whose script measured and selected ('$t'): ${n:-?} nodes and ${b:-?} boxes alive, $n0 and $b0 for the page"
 t=$(echo "$out" | grep -c '^R_KEPT kept 200000'); kb=$(val KBUSY); h=$(val KHEAP)

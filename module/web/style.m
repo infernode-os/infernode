@@ -98,7 +98,7 @@ Style: module
 	WBalign, WBpack: con 8 + 3*iota;	# (where in wbox -webkit-box-align and -pack are, three bits each: 0 unset, start, end, center, then baseline and stretch, or justify)
 	CBpadding, CBcontent, CBborder: con iota;	# St.clipbox
 	Vvisible, Vhidden, Vcollapse: con iota;		# visibility
-	PEnone, PEauto, PEvfill, PEvstroke, PEvisible, PEpainted, PEfill, PEstroke, PEall, PEbox: con iota;	# pointer-events (auto: visiblePainted too)
+	PEnone, PEauto, PEvfill, PEvstroke, PEvisible, PEpainted, PEfill, PEstroke, PEall, PEbox, PEvpainted: con iota;	# pointer-events
 	Wnormal, Wpre, Wnowrap, Wprewrap, Wpreline, Wbreakspaces: con iota;	# white-space
 	Astart, Aend, Aleft, Aright, Acenter, Ajustify, Aauto: con iota;	# text-align (auto: text-align-last only)
 	TTnone, TTupper, TTlower, TTcap: con iota;			# text-transform's case, and its bits:
@@ -823,6 +823,7 @@ Style: module
 	settimed:	fn(d: ref Dom->Doc, prev: ref Computed, asked: list of (int, ref St));	# asked: elements' styles made since prev
 	moved:	fn(d: ref Dom->Doc): list of string;
 	motion:	fn(): int;
+	starting:	fn(): int;	# whether any sheet has had an @starting-style rule
 	playing:	fn(): int;	# whether an animation was given its time here since last asked
 	beneath:	fn(d: ref Dom->Doc, n: int, pse, pn: string): string;	# what n has beneath its animations, "" when not known
 	refused:	fn(d: ref Dom->Doc, n: int, what: string);	# the scripts make no transition of it: its pseudo-element's name, \u001f, the property, \u001f, to what

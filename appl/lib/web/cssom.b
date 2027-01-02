@@ -474,9 +474,9 @@ image(st: ref St, t: ref Css->Tok): string
 				s += image(st, k);
 		Css->Kdimension =>
 			case k.s {	# (an angle in degrees)
-			"turn" =>	k = ref Css->Tok(k.kind, "deg", k.n * 360.0, 0, nil);
-			"grad" =>	k = ref Css->Tok(k.kind, "deg", k.n * 0.9, 0, nil);
-			"rad" =>	k = ref Css->Tok(k.kind, "deg", k.n * 180.0 / Math->Pi, 0, nil);
+			"turn" =>	k = ref Css->Tok(k.kind, "deg", k.n * 360.0, 0, nil, nil);
+			"grad" =>	k = ref Css->Tok(k.kind, "deg", k.n * 0.9, 0, nil, nil);
+			"rad" =>	k = ref Css->Tok(k.kind, "deg", k.n * 180.0 / Math->Pi, 0, nil, nil);
 			}
 			if(k.s == "deg")
 				s += num(k.n) + "deg";
@@ -1021,7 +1021,7 @@ gridline(g: Style->Gline): string
 	if(g.name != nil) {
 		if(s != "")
 			s += " ";
-		s += css->tostring(array[] of {ref Css->Tok(Css->Kident, g.name, 0.0, 0, nil)});
+		s += css->tostring(array[] of {ref Css->Tok(Css->Kident, g.name, 0.0, 0, nil, nil)});
 	}
 	if(s == "")
 		return "auto";
@@ -1475,6 +1475,16 @@ value(st: ref St, prop: string, w, h, ps: int): string
 				return "-webkit-box";
 			if(st.display == Style->Dinlineflex)
 				return "-webkit-inline-box";
+			if(st.wbox & Style->WBvert) {	# (laid out as a block container; clamped it is one)
+				clamped := st.clamp != 0 || st.wbox & (Style->WBdiscard | Style->WBclampht);
+				if(st.display == Style->Dblock) {
+					if(clamped)
+						return "flow-root";
+					return "-webkit-box";
+				}
+				if(st.display == Style->Dinlineblock && !clamped)
+					return "-webkit-inline-box";
+			}
 		}
 		if(st.inlineli == 2)
 			return "flow-root list-item";
@@ -1873,7 +1883,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			if(st.liststyle[i] == 1)
 				return st.liststyle[0:i];	# (less the scope it is used in)
 		if(st.liststyle != nil && st.liststyle[0] == '"')
-			return css->tostring(array[] of {ref Css->Tok(Css->Kstring, st.liststyle[1:], 0.0, 0, nil)});
+			return css->tostring(array[] of {ref Css->Tok(Css->Kstring, st.liststyle[1:], 0.0, 0, nil, nil)});
 		return st.liststyle;
 	"list-style-position" =>
 		if(st.listinside)
@@ -2165,7 +2175,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		us := array[] of {"auto", "text", "none", "contain", "all"};
 		return us[st.usersel];
 	"pointer-events" =>
-		return (array[] of {"none", "auto", "visiblefill", "visiblestroke", "visible", "painted", "fill", "stroke", "all", "bounding-box"})[st.pointer];
+		return (array[] of {"none", "auto", "visiblefill", "visiblestroke", "visible", "painted", "fill", "stroke", "all", "bounding-box", "visiblepainted"})[st.pointer];
 	"appearance" =>
 		if(st.base || st.appearance == 4)	# (4: a ::picker(select)'s, which styleof does not make over)
 			return "base-select";

@@ -1292,14 +1292,19 @@ ticker(tick, stop: chan of int)
 # has happened to the session by then.
 refresh(s: ref Session, g: int, pg: ref Pg)
 {
+	if(!sandboxlets(s, "allow-scripts"))
+		return;	# (nothing by itself in a sandbox without them)
 	d := pg.doc;
 	for(n := 1; n < d.n; n++) {
 		nd := d.nodes[n];
-		if(nd.kind != Dom->Element || nd.ns != Dom->HTML || nd.tag != Dom->Tmeta)
+		said := "";
+		if(n == 1)	# (the Refresh header's: page.b's document)
+			said = d.attr(1, "\u0000refresh");
+		else if(nd.kind == Dom->Element && nd.ns == Dom->HTML && nd.tag == Dom->Tmeta && lower(d.attr(n, "http-equiv")) == "refresh")
+			said = d.attr(n, "content");
+		if(said == nil)
 			continue;
-		if(lower(d.attr(n, "http-equiv")) != "refresh")
-			continue;
-		(secs, u) := refreshcontent(d.attr(n, "content"));
+		(secs, u) := refreshcontent(said);
 		if(secs < 0)
 			continue;
 		if(u == "")
@@ -1322,34 +1327,48 @@ refresher(s: ref Session, g: int, url: string, secs: int)
 		sys->fprint(sys->fildes(2), "charon: refresh to %s: %s\n", url, e);
 }
 
-# "5; url=http://x", "0;URL='x'", "3" -> (seconds, url); seconds -1 if unreadable
+# "5; url=http://x", "0;URL='x'", "3" -> (seconds, url); seconds -1 if it
+# is none (HTML 4.2.5.3's shared declarative refresh steps)
 refreshcontent(c: string): (int, string)
 {
-	i := 0;
-	while(i < len c && isws(c[i]))
-		i++;
-	j := i;
-	while(j < len c && c[j] >= '0' && c[j] <= '9')
-		j++;
-	if(j == i)
+	for(i := 0; i < len c && isws(c[i]); i++)
+		;
+	secs := 0;
+	for(j := i; j < len c && c[j] >= '0' && c[j] <= '9'; j++)
+		if(secs < 1000000)
+			secs = secs * 10 + c[j] - '0';
+	if(j == i && (j >= len c || c[j] != '.'))
 		return (-1, nil);
-	secs := int c[i:j];
 	while(j < len c && (c[j] >= '0' && c[j] <= '9' || c[j] == '.'))
 		j++;	# a fraction is ignored
-	while(j < len c && (isws(c[j]) || c[j] == ';' || c[j] == ','))
+	if(j < len c && !isws(c[j]) && c[j] != ';' && c[j] != ',')
+		return (-1, nil);
+	while(j < len c && isws(c[j]))
 		j++;
-	if(j >= len c)
-		return (secs, "");
+	if(j < len c && (c[j] == ';' || c[j] == ','))
+		j++;
+	while(j < len c && isws(c[j]))
+		j++;
 	u := c[j:];
-	if(len u >= 4 && lower(u[0:3]) == "url") {
+	if(u == "")
+		return (secs, "");
+	if(u[0] == 'u' || u[0] == 'U') {
 		k := 3;
-		while(k < len u && (isws(u[k]) || u[k] == '='))
+		if(len u < 4 || lower(u[0:3]) != "url")
+			return (secs, trim(u));
+		while(k < len u && isws(u[k]))
 			k++;
+		if(k >= len u || u[k] != '=')
+			return (secs, trim(u));	# (a URL that begins so)
+		for(k++; k < len u && isws(u[k]); k++)
+			;
 		u = u[k:];
 	}
-	u = trim(u);
-	if(len u >= 2 && (u[0] == '\'' || u[0] == '"') && u[len u - 1] == u[0])
-		u = u[1:len u - 1];
+	if(u != "" && (u[0] == '\'' || u[0] == '"')) {
+		for(k := 1; k < len u && u[k] != u[0]; k++)
+			;
+		u = u[1:k];
+	}
 	return (secs, trim(u));
 }
 
@@ -5489,7 +5508,7 @@ newrealm(s: ref Session, g: int, pg: ref Pg): ref Realm
 	r := ref Realm(++realmids, s, g, pg, chan of ref Event, chan[16] of ref Req, 0, 0, 0, pg.doc.gen, pg.doc.gen, nil, 0, 0, nil,
 		chan of ref Lay, 0, nil, 0, nil, nil, nil, nil, chan[1] of int, 0, nil, nil, 0, 0, chan[1] of int, pg.doc.gen, 0, 0, Point(0, 0), 0, 0);
 	pg.timed = 1;	# (lib/js/animate.js)
-	if(pg.animated) {
+	if(pg.starts() || pg.animated) {
 		# styled again, for its animations to be the realm's to keep
 		pg.computed = nil;
 		r.styled = r.laidout = -1;
@@ -8232,6 +8251,20 @@ hcomputed(id, n: int, prop: string): string
 			return "1";
 		return "";
 	}
+	if(prefix(prop, "\u0000importtext ")) {	# an @import's
+		styled(r);
+		(ok, t) := r.pg.linktext(0, prop[len "\u0000importtext ":]);
+		if(ok)
+			return "1" + t;
+		return "";
+	}
+	if(prop == "\u0000sheettext") {	# a link's (cssrules.js)
+		styled(r);
+		(ok, t) := r.pg.linktext(n, nil);
+		if(ok)
+			return "1" + t;
+		return "";
+	}
 	if(prop == "\u0000snapped") {	# what each scroller is snapped to (dom.js's snapsnow)
 		laidout(r);
 		s := "";
@@ -8292,13 +8325,23 @@ hcomputed(id, n: int, prop: string): string
 			return "0";
 		return string r.pg.mixes(prop[len "\u0000mixes ":k0], prop[k0+1:k1], prop[k1+1:]);
 	}
+	if(prefix(prop, "\u0000lost ")) {	# whether this address was sent for and did not come, or not as its modifiers ask (FontFaceSet.check)
+		u := prop[6:];
+		for(el := r.pg.errors; el != nil; el = tl el)
+			if(prefix(hd el, u) && len hd el > len u && ((hd el)[len u] == 1 || (hd el)[len u] == ':'))
+				return "1";
+		return "";
+	}
 	if(prefix(prop, "\u0000had ")) {
 		if(!member(u := prop[5:], r.pg.had))
 			r.pg.had = u :: r.pg.had;
 		return "";
 	}
 	if(len prop > 4 && prop[0:4] == "\u0000px ") {	# a length of n's in pixels (svg.js), "" what is none
-		styled(r);
+		if(contains(prop, "cq"))
+			laidout(r);
+		else
+			styled(r);
 		return r.pg.lengthof(n, prop[4:]);
 	}
 	if(prefix(prop, "\u0000unshown ")) {	# of these nodes, those that are not
@@ -9256,7 +9299,7 @@ used(r: ref Realm, n: int, st: ref Style->St, prop: string, pse: int): string
 		return nil;
 	case prop {
 	"width" or "height" =>
-		if(b.kind == Layout->Kinline)
+		if(b.kind == Layout->Kinline || st.ruby == Style->RBtext && r.pg.doc.nodes[n].tag != Dom->Tfieldset)
 			return nil;	# (they do not apply to one)
 		if(b.kind == Layout->Kmarker) {
 			(mw, mh) := layout->markersize(b);
@@ -9411,7 +9454,14 @@ used(r: ref Realm, n: int, st: ref Style->St, prop: string, pse: int): string
 	# absolute or fixed: from the containing block's padding box, both as
 	# they are on the page (either may be laid out turned)
 	cr := Draw->Rect((0, 0), (r.pg.env.width, r.pg.env.height));
-	for(p := above(r.pg.root, b); p != nil; p = above(r.pg.root, p))
+	p := above(r.pg.root, b);
+	if(b.cbarea != nil && b.parent != nil) {
+		cr = (*b.cbarea).addpt((absx(b.parent), absy(b.parent)));
+		if((l := physrects(r.pg.root, b.parent, cr)) != nil)
+			cr = hd l;
+		p = nil;
+	}
+	for(; p != nil; p = above(r.pg.root, p))
 		if(p.node > 0 && (p.node != n || pse && p.pse == 0) && p.st != nil && (layout->isfixedcb(p.st) || st.position == Style->Pabsolute && (p.st.position != Style->Pstatic || p.st.ctx & Style->SCabs)) &&
 		   (ps := r.pg.stylefor(p.node)) != nil) {
 			cr = onpage(r.pg.root, p);

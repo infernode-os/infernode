@@ -4913,8 +4913,8 @@ parsettf(data: array of byte): (ref FaceData, string)
 		(ascent, descent, nil) = linemetrics(data, hheaoff);
 		numhmetrics = getu16be(data, hheaoff + 34);
 	}
+	if(descent == 0 && ascent == 0) descent = -int (real upem * 0.2);	# (one may have none)
 	if(ascent == 0) ascent = int (real upem * 0.8);
-	if(descent == 0) descent = -int (real upem * 0.2);
 
 	# Parse loca table
 	locaoffs := array[nglyphs + 1] of { * => 0 };

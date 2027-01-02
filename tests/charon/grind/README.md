@@ -118,3 +118,9 @@ the raw summaries (14 MB each) stay in `tmp/grind`.
 Chromium installed here whether it passes each test, pixel for pixel,
 served from `tmp/wptmore` (or `$W`): a test wpt.fyi's Chromium passes and
 this one does not is no gap to close.
+
+Asking one page a question: `serve.py` keeps the suite's own server up and
+`page.sh PATH` shows a page of it with its console; `concmp.sh FILE.html`
+shows a page of yours here and in Chromium and prints where their consoles
+differ; `mine.py MESSAGES [SUBSTR]` lists the failing checks Chromium
+passes, and `jscmp.py NEW [OLD]` what two script runs differ in.

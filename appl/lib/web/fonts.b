@@ -697,6 +697,57 @@ Typeface.xheight(f: self ref Typeface): real
 	return f.size / 2.0;	# CSS's fallback: 0.5em
 }
 
+Typeface.baselines(f: self ref Typeface): (int, real, real)
+{
+	o := firstface(f);
+	if(o == nil || o.upem <= 0 || (d := o.table("BASE")) == nil)
+		return (0, 0.0, 0.0);
+	k := gsize(f, o) / real o.upem;
+	ok := 0;
+	v := array[2] of {* => 0.0};
+	# its horizontal axis's tags, and the first script's coordinate for each
+	h := word16(d, 4);
+	tl0 := h + word16(d, h);
+	sl := h + word16(d, h + 2);
+	if(h <= 0 || word16(d, sl) <= 0)
+		return (0, 0.0, 0.0);
+	s := sl + word16(d, sl + 6);
+	bv := s + word16(d, s);
+	if(bv <= s)
+		return (0, 0.0, 0.0);
+	n := word16(d, tl0);
+	if(word16(d, bv + 2) < n)
+		n = word16(d, bv + 2);
+	for(i := 0; i < n; i++) {
+		t := tl0 + 2 + 4*i;
+		if(t + 4 > len d)
+			break;
+		w := string d[t:t+4];
+		j := 0;
+		if(w == "ideo")
+			j = 1;
+		else if(w != "hang")
+			continue;
+		c := bv + word16(d, bv + 4 + 2*i);
+		if(c <= bv || c + 4 > len d)
+			continue;
+		x := word16(d, c + 2);
+		if(x >= 1<<15)
+			x -= 1<<16;
+		v[j] = real x * k;
+		ok |= 1 << j;
+	}
+	return (ok, v[0], v[1]);
+}
+
+# two bytes of d at o, 0 past its end
+word16(d: array of byte, o: int): int
+{
+	if(o < 0 || o + 2 > len d)
+		return 0;
+	return be16(d, o);
+}
+
 Typeface.capheight(f: self ref Typeface): real
 {
 	o := firstface(f);
@@ -2145,8 +2196,8 @@ pathdata(f: ref Typeface, s: string, m: array of real, rtl: int): string
 		if(defignorable(c) || c == ' ' || c == 16rA0 && f.parts == nil || c == 16rAD)
 			continue;
 		if(o == nil) {
-			if((o = f.outline) == nil)
-				continue;
+			if((o = f.outline) == nil || c == 16r3000 || c >= 16r2000 && c <= 16r200A || c == 16r202F || c == 16r205F)
+				continue;	# (a space no font has is still one)
 			g = 0;
 		}
 		gx := xs[i];
@@ -2566,7 +2617,7 @@ styleorder(w: ref Web, style: int, slant: real): (int, real)
 			return (1, rmax(0.0, amin));
 		return (3, -amax);
 	}
-	return (2, 0.0);
+	return (4, 0.0);	# (italic last: normal is an oblique angle of 0)
 }
 
 rmax(a, b: real): real

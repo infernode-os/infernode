@@ -576,8 +576,10 @@ letgo(s: ref Session): int
 			continue;
 		changed := letgo(f.s);
 		f.held = 0;
-		if(f.s.pg != nil && f.s.pg.doc.gen != f.gen)
+		if(f.s.pg != nil && f.s.pg.doc.gen != f.gen) {
 			changed = 1;
+			csp->metas(f.s.pg.doc, f.s.pg.url);	# (written there by its scripts)
+		}
 		unlock(f.s);
 		if(changed) {
 			any = f.dirty = 1;
@@ -693,8 +695,16 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 	}
 	if(op == "load" && s.parent != nil && (c.pg == nil || f.blank && framesrc(d, n) != "" || prefix(c.status, "loading")))
 		return (0, nil, "loading");	# (framedone tells of it)
-	if(!mayreach(s, c))
-		return (0, nil, "another origin's");
+	if(!mayreach(s, c)) {
+		# (how many frames it has, and their names, are anyone's to
+		# ask of its window: HTML 7.2.3.1)
+		how = "another origin's";
+		if(op == "load" && c.pg != nil)
+			for(i := 1; i < c.pg.doc.n; i++)
+				if(isframeel(c.pg.doc, i) && attachedto(c.pg.doc, i))
+					how += "\n" + nobreaks(c.pg.doc.attr(i, "name"));
+		return (0, nil, how);
+	}
 	pr := standin(c);
 	if(pr == nil || pr.pg != c.pg) {
 		nostandin(c);
@@ -716,7 +726,7 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 		# srcdoc's has those of its <meta>s alone); and of what is
 		# markup, not whatever is shown as if it were.  (A csp=
 		# attribute would be a policy to hold each to as well)
-		if(page->setting("framescripts") != "same" || !sandboxlets(c, "allow-scripts") || c.pg.doc.policies != nil || s.pg.doc.hasattr(c.pnode, "csp") || !ofitspage(c) && !ismarkup(c.pg.ctype))
+		if(page->setting("framescripts") != "same" || !sandboxlets(c, "allow-scripts") || !csp->allgiven(c.pg.doc) || s.pg.doc.hasattr(c.pnode, "csp") || !ofitspage(c) && !ismarkup(c.pg.ctype))
 			return (0, nil, "its scripts do not run");
 		c.runs = c.pg;
 		return (1, nil, nil);
@@ -781,6 +791,7 @@ blankpage(s: ref Session, f: ref Frame)
 	old := c.pg;
 	c.pg = page->parse(array of byte "<html><head></head><body></body></html>", "text/html", "about:blank", c.width, c.height);
 	c.pg.doc.url = s.pg.doc.url;
+	csp->give(c.pg.doc, s.pg.doc, s.parent == nil);
 	c.pg.live = 1;
 	if(!prefix(c.status, "loading"))
 		(c.url, c.title, c.status) = ("about:blank", "", "done");
@@ -1054,8 +1065,8 @@ boxes(c: ref Session)
 # document's <base target>
 targetname(d: ref Doc, n: int, a: string): string
 {
-	if(d.hasattr(n, a))
-		return d.attr(n, a);
+	if((t := d.attr(n, a)) != nil)	# (an empty one is none, as browsers have it)
+		return t;
 	for(i := 1; i < d.n; i++)
 		if(d.nodes[i].kind == Dom->Element && d.nodes[i].tag == Dom->Tbase && d.hasattr(i, "target"))
 			return d.attr(i, "target");

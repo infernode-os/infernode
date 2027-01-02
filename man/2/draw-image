@@ -692,6 +692,14 @@ and its corners
 .B Joinround
 or
 .BR Joinbevel .
+A mitre longer than 4 widths is cut to a bevel;
+another limit, in 256ths of
+.IR width ,
+is given above
+.IR join 's
+low byte:
+.BR "Draw->Joinmiter | 10*256<<8"
+for 10 widths.
 .TP
 .B Path
 A shape for

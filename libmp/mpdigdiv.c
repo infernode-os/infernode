@@ -21,7 +21,16 @@ mpdigdiv(mpdigit *dividend, mpdigit divisor, mpdigit *quotient)
 		return;
 	}
 
-	// at this point we know that hi < divisor
+	// at this point we know that hi < divisor, so the quotient is a
+	// digit.  Where two digits are a uvlong (everywhere now) the
+	// machine divides them: bit by bit, as below, it was nearly all
+	// the time of a search for a prime, whose candidates are each
+	// divided by 600 small primes, and much of any mpdiv's
+	if(2*sizeof(mpdigit) <= sizeof(uvlong)){
+		*quotient = (((uvlong)hi<<(Dbits/2)<<(Dbits/2)) | lo)/divisor;
+		return;
+	}
+
 	// just shift and subtract till we're done
 	q = 0;
 	x = divisor;

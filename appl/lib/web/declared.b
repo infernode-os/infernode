@@ -1039,6 +1039,8 @@ declare(p, value: string): (int, string, list of (string, string))
 		ofprop = q.name;
 		r := declare1(q, v);
 		letgo();
+		if(p == "font-style" && r.t0 && len v == 2 && v[1].kind == Kdimension && v[1].n == 0.0)
+			return (1, "normal", (p, "normal") :: nil);	# (oblique by nothing)
 		return r;
 	} exception {
 	"*" =>
@@ -1173,7 +1175,7 @@ spacedout(v: array of ref Tok): array of ref Tok
 {
 	r := array[2*len v] of ref Tok;
 	for(i := 0; i < len v; i++) {
-		r[2*i] = ref Tok(Kws, " ", 0.0, 0, nil);
+		r[2*i] = ref Tok(Kws, " ", 0.0, 0, nil, nil);
 		r[2*i+1] = v[i];
 	}
 	return r[1:];
@@ -3091,7 +3093,7 @@ mathfn(t: ref Tok): ref X
 				raise Bad;
 			pre = "fixed " + css->tostring(w[1:]);
 			if(w[1].kind == Kfunction && fx.op == Xnum)
-				pre = "fixed calc(" + css->tostring(array[] of {ref Tok(Knumber, nil, fx.n, 0, nil)}) + ")";
+				pre = "fixed calc(" + css->tostring(array[] of {ref Tok(Knumber, nil, fx.n, 0, nil, nil)}) + ")";
 			l = tl l;
 		} else if(len w > 0 && w[0].kind == Kident && randkey(w)) {
 			for(i := 0; i < len w; i++) {
@@ -3877,15 +3879,15 @@ colourchans(f, space, out: string, k: array of ref Tok, rel: int, t: ref Tok): s
 			kind := Knumber;
 			if(c[i].kind == PCT || f != "rgb" && i > 0)
 				kind = Kpercent;
-			p[i] = ref Tok(kind, nil, c[i].n, 0, nil);
+			p[i] = ref Tok(kind, nil, c[i].n, 0, nil, nil);
 			if(f == "rgb" && kind == Knumber)
 				p[i].n = math->fmax(0.0, math->fmin(255.0, p[i].n));
 		}
-		p[3] = ref Tok(Kdelim, "/", 0.0, 0, nil);
-		p[4] = ref Tok(Knumber, nil, 1.0, 0, nil);
+		p[3] = ref Tok(Kdelim, "/", 0.0, 0, nil, nil);
+		p[4] = ref Tok(Knumber, nil, 1.0, 0, nil, nil);
 		if(al != nil)
 			p[4].n = al.n;
-		(ok, col) := style->color(array[] of {ref Tok(Kfunction, f, 0.0, 0, p[0:5])});
+		(ok, col) := style->color(array[] of {ref Tok(Kfunction, f, 0.0, 0, p[0:5], nil)});
 		if(!ok)
 			return nil;
 		return rgbtext(col);
@@ -4546,6 +4548,15 @@ generic(s: string): int
 	return 0;
 }
 
+oldgeneric(s: string): int
+{
+	case lower(s) {
+	"serif" or "sans-serif" or "cursive" or "fantasy" or "monospace" or "system-ui" or "math" or "-webkit-body" =>
+		return 1;
+	}
+	return 0;
+}
+
 family(v: array of ref Tok, i: int): list of ref M
 {
 	if(v[i].kind == Kstring) {
@@ -4574,6 +4585,8 @@ family(v: array of ref Tok, i: int): list of ref M
 		s = sp(s) + identtext(v[e].s);
 		e++;
 	}
+	if(e > i+1 && oldgeneric(v[i].s))	# (a generic's name begins no other: font-family-invalid)
+		return nil;
 	if(e == i || e == i+1 && (iswide(v[i].s) || lower(v[i].s) == "default"))
 		return nil;
 	if(e == i+1 && generic(s))

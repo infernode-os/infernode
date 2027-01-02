@@ -23,6 +23,10 @@ Csp: module
 	# the <meta> n, if it is one that says a policy and is new
 	meta:	fn(d: ref Dom->Doc, n: int, own: string);
 	metas:	fn(d: ref Dom->Doc, own: string);	# all of a parsed document's
+	# what d, made of no server's answer, has of from's, the page it is
+	# in (HTML 7.1.4); top: from is a window's own page and no frame
+	give:	fn(d, from: ref Dom->Doc, top: int);
+	allgiven:	fn(d: ref Dom->Doc): int;	# whether it has none but those
 	# the nonces of a document that came with a policy put where no
 	# style sheet or script reads them as an attribute (HTML 3.2.6.4)
 	hide:	fn(d: ref Dom->Doc);

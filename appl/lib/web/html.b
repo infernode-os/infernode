@@ -1187,7 +1187,7 @@ metalang(d: ref Doc): string
 			l := trim(d.attr(i, "content"));
 			for(k := 0; k < len l; k++)
 				if(l[k] == ',')
-					return trim(l[0:k]);	# the first of a list
+					return nil;	# (HTML 4.2.5.3: a list says none)
 			return l;
 		}
 	}

@@ -40,6 +40,7 @@ Fonts: module
 		has:	fn(f: self ref Typeface, c: int): int;	# a glyph for c, in it or its fallbacks (not the bitmap fallback)
 		ligspan:	fn(f: self ref Typeface, a, b: string): int;	# how many characters of b a ligature begun in a takes
 		xheight:	fn(f: self ref Typeface): real;
+		baselines:	fn(f: self ref Typeface): (int, real, real);	# px above the alphabetic one: the hanging (the int's 1) and the ideographic (2), where the font says
 		capheight:	fn(f: self ref Typeface): real;	# px: the top of "H" in the first available font
 		kernpair:	fn(f: self ref Typeface, a, b: int): real;	# px between the characters a and b	# px: the top of "x" (the ex unit)
 		draw:	fn(f: self ref Typeface, dst: ref Draw->Image, p: Draw->Point, s: string, src: ref Draw->Image, rtl: int): real;	# p is on the baseline; s in logical order, drawn from the right if rtl

@@ -314,6 +314,44 @@ text(void)
 	mpfree(r);
 }
 
+// mpdigdiv: two digits by one, against what the quotient times the
+// divisor comes to
+static void
+digdivs(void)
+{
+	mpdigit d[2], v, q, top;
+	unsigned __int128 n, m;
+	int i, j;
+	uvlong x;
+
+	top = (mpdigit)1<<(Dbits-1);
+	x = 88172645463325252ULL;
+	for(i = 0; i < 200000; i++){
+		mpdigit w[3];
+		for(j = 0; j < 3; j++){
+			x ^= x<<13; x ^= x>>7; x ^= x<<17;
+			w[j] = x>>7;
+			if((x&7) == 0)
+				w[j] = (x>>3) & 3;		// small ones
+			if((x&7) == 1)
+				w[j] = (mpdigit)0 - ((x>>3) & 3);	// and the largest
+			if((x&7) == 2)
+				w[j] = top + ((x>>3)&3) - 1;
+		}
+		v = w[2];
+		d[0] = w[0];
+		d[1] = w[1];
+		mpdigdiv(d, v, &q);
+		if(d[1] >= v){
+			check(q == (mpdigit)~(mpdigit)0, "mpdigdiv: a quotient of more than a digit is not the largest");
+			continue;
+		}
+		n = (unsigned __int128)d[1]<<Dbits | d[0];
+		m = (unsigned __int128)q*v;
+		check(m <= n && n-m < v, "mpdigdiv: wrong quotient");
+	}
+}
+
 static void
 arith(void)
 {
@@ -648,8 +686,10 @@ main(int argc, char **argv)
 		rands();
 	if(WANT("text"))
 		text();
-	if(WANT("arith"))
+	if(WANT("arith")){
 		arith();
+		digdivs();
+	}
 	if(WANT("nomem"))
 		nomem();
 	if(WANT("sweeps"))

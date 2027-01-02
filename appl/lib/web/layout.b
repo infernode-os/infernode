@@ -162,7 +162,7 @@ newbox(kind, inl, node: int, st: ref St): ref Box
 	}
 	return ref Box(kind, inl, node, st, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, nil, nil, nil, 0, 0, 0, 0.0, 0.0, 0.0, nil, nil, nil, nil, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, 0,
-		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0, nil, 0, 0.0, 0.0, 0, nil, 1.0, 0, nil, nil, -1, 0, mb, nil, 0.0, 0.0, 0, 0);
+		nil, nil, nil, nil, 0, 0, 0, nil, nil, 0, nil, 0, nil, 0, nil, nil, nil, nil, 0, nil, nil, 0, 0, nil, nil, 0, 0, nil, 0, 0.0, 0.0, 0, nil, 1.0, 0, nil, nil, -1, 0, mb, nil, 0.0, 0.0, 0, 0, nil);
 }
 
 # Boxes kept from the last build, by node, given back for a subtree
@@ -1072,6 +1072,17 @@ textmetrics(st: ref St): (real, real, real)
 {
 	f := face(st);
 	return (f.ascent, f.descent, f.xheight());
+}
+
+baselines(st: ref St): (real, real)
+{
+	f := face(st);
+	(ok, hang, ideo) := f.baselines();
+	if(!(ok & 1))
+		hang = f.ascent * 0.8;
+	if(!(ok & 2))
+		ideo = -f.descent;
+	return (hang, ideo);
 }
 
 # the mix-blend-mode every element svg n draws directly has; 0 where they differ
@@ -5852,10 +5863,11 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		r.ih = zdp(dimattr(ha, 0), st);
 		r.ipw = pctattr(wa);
 		r.iph = pctattr(ha);
-		if((vb := viewbox(b.d.attr(n, "viewBox"))) != nil && vb[2] > 0.0 && vb[3] > 0.0)
-			r.iratio = vb[2] / vb[3];
-		else if(r.iw > 0 && r.ih > 0)
+		# (the size it gives itself before its viewBox's, as an image of it has)
+		if(r.iw > 0 && r.ih > 0)
 			r.iratio = real r.iw / real r.ih;
+		else if((vb := viewbox(b.d.attr(n, "viewBox"))) != nil && vb[2] > 0.0 && vb[3] > 0.0)
+			r.iratio = vb[2] / vb[3];
 		return r;
 	}
 	if(nd.ns != Dom->HTML)
@@ -5917,8 +5929,8 @@ replaced(b: ref B, n: int, st: ref St): ref Box
 		r.ih = zdp(150, st);
 		if(nd.tag == Dom->Tcanvas) {
 			# its bitmap's size (HTML §4.12.5: 300 by 150 by default)
-			r.iw = zdp(dimattr(b.d.attr(n, "width"), 300), st);
-			r.ih = zdp(dimattr(b.d.attr(n, "height"), 150), st);
+			r.iw = zdp(wholeattr(b.d.attr(n, "width"), 300), st);
+			r.ih = zdp(wholeattr(b.d.attr(n, "height"), 150), st);
 			# what its 2D context has drawn, as an image (dom.js)
 			if((bm := canvasurl(b.d, n)) != nil)
 				r.url = bm;
@@ -6133,6 +6145,22 @@ next(d: ref Doc, n, top: int): int
 		n = d.nodes[n].parent;
 	}
 	return 0;
+}
+
+# a whole number as HTML reads one (2.3.4.2): a canvas's sides
+wholeattr(s: string, dflt: int): int
+{
+	for(i := 0; i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == 16rC); i++)
+		;
+	if(i < len s && s[i] == '+')
+		i++;
+	if(i == len s || s[i] < '0' || s[i] > '9')
+		return dflt;
+	v := big 0;
+	for(; i < len s && s[i] >= '0' && s[i] <= '9'; i++)
+		if((v = v * big 10 + big (s[i] - '0')) > big 16r7FFFFFFF)
+			return dflt;
+	return int v;
 }
 
 dimattr(s: string, dflt: int): int
@@ -14154,7 +14182,7 @@ tracks1(v: array of ref Tok, avail, gap: int): (array of ref Track, array of lis
 					if(len x > 0) {
 						y := array[len x + 1 + len hd r] of ref Tok;
 						y[0:] = x;
-						y[len x] = ref Tok(Css->Kcomma, ",", 0.0, 0, nil);
+						y[len x] = ref Tok(Css->Kcomma, ",", 0.0, 0, nil, nil);
 						y[len x + 1:] = hd r;
 						x = y;
 					} else
@@ -24624,6 +24652,9 @@ layabs1(l: ref L, a: ref Abs, cb: ref Box, pr: Rect)
 		if(a.flexsp == 0 || a.flexsp == 4)
 			pr = *a.area;	# a grid area is the containing block too
 	}
+	k.cbarea = nil;
+	if(a.area != nil && (a.flexsp == 0 || a.flexsp == 4))
+		k.cbarea = ref pr;
 	ovr := pr;	# what overflow is kept in
 	if(ancarea)
 		ovr = cbr;
@@ -26279,7 +26310,7 @@ zdp(n: int, st: ref St): int
 denspx(n: int, b: ref Box): int
 {
 	if(b.dens > 0.0 && b.dens != 1.0)
-		n = nz1(int (real n / b.dens));
+		n = int (real n / b.dens);	# (nothing, of a density past its size)
 	return zdp(n, b.st);
 }
 
@@ -26524,6 +26555,8 @@ srcset(s, sizes, src: string, ratio: real): string
 		# HTML §4.8.4.3.12, its density w over the slot's px)
 		if(slotpx > 0.0 && layenv != nil)
 			srcdens = real bestw * layenv.dpr / slotpx;
+		else if(layenv != nil)
+			srcdens = 1e9;	# (a slot of no width)
 		if(slotfit && layenv != nil)
 			srcdens = bestr * layenv.dpr;
 	} else if(best != "" && bestd > 0.0)
@@ -44117,7 +44150,7 @@ paintborders(dst: ref Image, b: ref Box, r: Rect)
 			w := real (array[] of {b.bt, b.br, b.bb, b.bl})[i];
 			p := Path.new();
 			outlinepath(p, o.map(array[] of {1.0, 0.0, 0.0, 1.0, real rr.min.x, real rr.min.y}));
-			dst.strokepath(p, w, Draw->Capbutt, Draw->Joinmiter, colorimg(c), (0, 0));
+			dst.strokepath(p, w, Draw->Capbutt, Draw->Joinmiter | 10*256<<8, colorimg(c), (0, 0));	# (ten widths: border-shape-polygon-miter-limit)
 			return;
 		}
 	}
@@ -46328,15 +46361,15 @@ paintgradient(dst: ref Image, b: ref Box, r: Rect, bg: ref Style->Bg)
 		legacy := t.s == "-webkit-linear-gradient";
 		if(legacy && len a > 0 && a[0].kind == Css->Kident && lower(a[0].s) != "to") {
 			na := array[len a + 1] of ref Css->Tok;
-			na[0] = ref Css->Tok(Css->Kident, "to", 0.0, 0, nil);
+			na[0] = ref Css->Tok(Css->Kident, "to", 0.0, 0, nil, nil);
 			for(k := 0; k < len a; k++) {
 				na[k+1] = a[k];
 				if(a[k].kind == Css->Kident)
 					case lower(a[k].s) {
-					"left" => na[k+1] = ref Css->Tok(Css->Kident, "right", 0.0, 0, nil);
-					"right" => na[k+1] = ref Css->Tok(Css->Kident, "left", 0.0, 0, nil);
-					"top" => na[k+1] = ref Css->Tok(Css->Kident, "bottom", 0.0, 0, nil);
-					"bottom" => na[k+1] = ref Css->Tok(Css->Kident, "top", 0.0, 0, nil);
+					"left" => na[k+1] = ref Css->Tok(Css->Kident, "right", 0.0, 0, nil, nil);
+					"right" => na[k+1] = ref Css->Tok(Css->Kident, "left", 0.0, 0, nil, nil);
+					"top" => na[k+1] = ref Css->Tok(Css->Kident, "bottom", 0.0, 0, nil, nil);
+					"bottom" => na[k+1] = ref Css->Tok(Css->Kident, "top", 0.0, 0, nil, nil);
 					}
 			}
 			a = na;
@@ -46627,7 +46660,7 @@ turns(t: ref Css->Tok): ref Css->Tok
 	if(t.kind == Css->Kdimension) {
 		(ok, v) := angleof(t);
 		if(ok)
-			return ref Css->Tok(Css->Kpercent, nil, v / 3.6, 0, nil);
+			return ref Css->Tok(Css->Kpercent, nil, v / 3.6, 0, nil, nil);
 		return t;
 	}
 	if(t.kids == nil)
@@ -46635,7 +46668,7 @@ turns(t: ref Css->Tok): ref Css->Tok
 	k := array[len t.kids] of ref Css->Tok;
 	for(i := 0; i < len k; i++)
 		k[i] = turns(t.kids[i]);
-	return ref Css->Tok(t.kind, t.s, t.n, t.flag, k);
+	return ref Css->Tok(t.kind, t.s, t.n, t.flag, k, t.raw);
 }
 
 # A gradient over cr, a pixel at a time, through a table of the stops'

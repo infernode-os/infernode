@@ -384,6 +384,8 @@ begin0(from, url, method, reqctype: string, body: array of byte, width, height: 
 		(hdrfields(header, "content-security-policy"), hdrfields(header, "content-security-policy-report-only"), hdrfields(header, "reporting-endpoints")));
 	if(p == nil)
 		return (nil, "superseded");
+	if((rf := hdrfield(header, "refresh")) != nil)
+		p.doc.setattr(1, "\u0000refresh", rf);	# (browser.b's refresh)
 	return (p, nil);
 }
 
@@ -475,7 +477,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 	scripting := setting("scripts") == "on" && !(fp != nil && noscripts(fp.doc, fe));
 	html->scripting(scripting);
 	p := ref Pg(url, nil, Styles.new(), nil, nil,
-		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting, nil, 0, 0), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0, 0, nil, nil, nil, 0, nil, ctype, nil, nil, 0, 0, nil);
+		ref Env(width, height, pxscale, 0, 0, 0, 0, 0, 0, scripting, nil, 0, 0), nil, width, height, nil, nil, nil, nil, nil, 0, nil, nil, nil, 0, 0, nil, nil, nil, 0, nil, 0, nil, nil, nil, 0, 0, nil, nil, (0, 0), 0, nil, nil, nil, nil, 0, 0, nil, 0, nil, 0, nil, 0, 0, 0.0, nil, 0, 0, 0, nil, nil, nil, 0, nil, ctype, nil, nil, 0, 0, nil, nil);
 	if(prefix(lower(ctype), "text/plain")) {
 		# as a page of its own bytes, so that its charset applies
 		p.doc = html->parse(escapebytes(data), charset, url);
@@ -492,7 +494,7 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 		p.doc = html->parse(data, charset, url);
 	}
 	d := p.doc;
-	policies(p, fp, cspl);
+	policies(p, fp, cspl, want != nil && want.over != nil && tl want.over == nil);
 	d.scripted = scripting && (fp == nil || want != nil && want.over != nil && (setting("framescripts") == "on" || setting("framescripts") == "same" && (url == hd want.over || mayread(hd want.over, url))));
 	if(fp != nil)
 		framegives(p, fp, fe);
@@ -562,18 +564,15 @@ document1(data: array of byte, ctype, url: string, width, height: int, lang: str
 # p's document's policies: its server's (kept to, and only told of), its
 # own, and those of the page it is in where it was made of no answer of
 # a server's (HTML 7.1.4)
-policies(p, fp: ref Pg, l: (string, string, string))
+policies(p, fp: ref Pg, l: (string, string, string), top: int)
 {
 	(keep, tell, ends) := l;
 	d := p.doc;
 	if(fp != nil && fp.doc.policies != nil) {
 		(scheme, nil) := splitscheme(p.url);
-		if(scheme == "about" || scheme == "data" || scheme == "blob")
-			for(o := fp.doc.policies; o != nil; o = tl o) {
-				q := ref *hd o;
-				q.from = 0;
-				d.policies = q :: d.policies;
-			}
+		# (a srcdoc's address is its page's: no other is in itself)
+		if(scheme == "about" || scheme == "data" || scheme == "blob" || unfrag(p.url) == unfrag(fp.url))
+			csp->give(d, fp.doc, top);
 	}
 	if(keep != nil) {
 		d.setattr(1, "\u0000csp", keep);	# (lib/js/csp.js)
@@ -896,7 +895,7 @@ cqpass(p: ref Pg)
 {
 	timed := 0;
 	for(pass := 0; pass < 8; pass++) {	# (one container in another: a pass each)
-		cq := style->containersasked();
+		cq := style->containersasked() || p.cqs != nil;
 		if(!timed && movetimes(p)) {
 			timed = 1;	# (once: what it moves may be what it is timed by)
 			styleagain(p);
@@ -2796,8 +2795,9 @@ Pg.restyle(p: self ref Pg)
 	plockp(p);
 	{
 		styleagain(p);
-		if(style->containersasked()) {
+		if(style->containersasked() || p.cqs != nil) {
 			# what it is by a container's size is by the layout
+			# (one styled before and not again asks nothing: sibling-layout-dependency)
 			style->setcqasked();
 			rebuild(p);
 		}
@@ -2935,9 +2935,15 @@ Pg.lengthof(p: self ref Pg, n: int, v: string): string
 			if((rn := p.doc.root()) != 0 && rn < len c.st)
 				root = c.st[rn];
 		}
+		if(p.root != nil && index(v, "cq") >= 0) {	# (of its containers: as they are laid out)
+			sizes := array[p.doc.n] of {* => (-1, -1)};
+			if(cqsizes(p.root, sizes))
+				style->setcontainers(sizes);
+		}
 		style->cqfor(p.doc, n, p.computed);
 		(ok, l, nil) := style->attrcalc(v, st, root, p.env);
 		style->cqfor(nil, 0, nil);
+		style->setcontainers(p.cqs);
 		if(ok)
 			r = string l;
 	} exception e {
@@ -2947,6 +2953,36 @@ Pg.lengthof(p: self ref Pg, n: int, v: string): string
 	}
 	pdone(p);
 	return r;
+}
+
+# a length of an attribute of n's in an svg (style(2)'s attrcalc), one
+# of a container's size by the boxes as they are laid out
+svgcalc(v: string, d: ref Doc, cs: ref Style->Computed, n: int): (int, real, real)
+{
+	cq := index(v, "cq") >= 0 && curpg != nil && curpg.doc == d;
+	if(cq) {
+		if(curpg.root != nil) {
+			sizes := array[d.n] of {* => (-1, -1)};
+			if(cqsizes(curpg.root, sizes))
+				style->setcontainers(sizes);
+		}
+		style->cqfor(d, n, cs);
+	}
+	r := style->attrcalc(v, cs.st[n], rootst(d, cs), curenv());
+	if(cq) {
+		style->cqfor(nil, 0, nil);
+		style->setcontainers(curpg.cqs);
+	}
+	return r;
+}
+
+# the same, of no percentage
+svglength(v: string, d: ref Doc, cs: ref Style->Computed, n: int): (int, real)
+{
+	(ok, l, pct) := svgcalc(v, d, cs, n);
+	if(!ok || pct != 0.0)
+		return (0, 0.0);
+	return (1, l);
 }
 
 # the size of image n of an svg: w and h, which its attributes and its
@@ -3522,6 +3558,16 @@ istimed(p: ref Pg)
 		style->settimed(nil, nil, nil);
 }
 
+# its scripts begin: styled until now with nobody to run what its
+# @starting-style rules begin, if it has any it is styled afresh
+Pg.starts(p: self ref Pg): int
+{
+	if(p.styled == nil || !style->starting())
+		return 0;
+	p.styled = nil;
+	return 1;
+}
+
 computeof(p: ref Pg): ref Style->Computed
 {
 	istimed(p);
@@ -3641,6 +3687,8 @@ csstype(t: string, link: int): int
 sheetsof(p: ref Pg): array of (string, string, string, int)
 {
 	d := p.doc;
+	pref := d.attr(1, "\u0000preferred");	# the title whose sheets apply (kept as the first was put in: dom.js)
+	inset: int;
 	sheets: list of (string, string, string, int);
 	# in tree order, not the order the nodes were made in: a sheet a
 	# script put before another comes before it (cascade-import-dynamic-001)
@@ -3652,8 +3700,11 @@ sheetsof(p: ref Pg): array of (string, string, string, int)
 			# an svg's <style> is the document's as any is (SVG 2 §6.2; scope-implicit-003)
 			if(indoc(d, n) && style->mediamatch(css->tokenize(d.attr(n, "media")), p.env)) {
 				t := d.textof(n);
-				if(d.policies == nil || csp->inline(d, "style-src-elem", n, t))
+				if(d.policies == nil || csp->inline(d, "style-src-elem", n, t)) {
+					if(d.hasattr(n, "\u0000css"))	# (as a script has made it: cssrules.js)
+						t = d.attr(n, "\u0000css");
 					sheets = (t, nil, scopeat(d, n, t), n) :: sheets;
+				}
 			}
 			continue;
 		}
@@ -3662,11 +3713,16 @@ sheetsof(p: ref Pg): array of (string, string, string, int)
 		case nd.tag {
 		Dom->Tstyle =>
 			# (disabled as its script sets it, the attribute dom.js keeps: table-anonymous-objects-015)
-			if(d.hasattr(n, "disabled") || !indoc(d, n) || !csstype(d.attr(n, "type"), 0) || !style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
+			if(!indoc(d, n) || !csstype(d.attr(n, "type"), 0))
+				continue;
+			(pref, inset) = preferred(d, n, pref);
+			if(!inset || d.hasattr(n, "\u0000off") || !style->mediamatch(css->tokenize(d.attr(n, "media")), p.env))
 				continue;
 			t := d.textof(n);
 			if(d.policies != nil && !csp->inline(d, "style-src-elem", n, t))
 				continue;
+			if(d.hasattr(n, "\u0000css"))
+				t = d.attr(n, "\u0000css");
 			sheets = (t, nil, scopeat(d, n, t), n) :: sheets;
 		Dom->Tlink =>
 			rel := " " + lower(d.attr(n, "rel")) + " ";
@@ -3682,6 +3738,13 @@ sheetsof(p: ref Pg): array of (string, string, string, int)
 				continue;
 			if(d.hasattr(n, "disabled") || !indoc(d, n) || !csstype(d.attr(n, "type"), 1))
 				continue;
+			if(index(rel, " alternate ") < 0) {
+				(pref, inset) = preferred(d, n, pref);
+				if(!inset)
+					continue;
+			}
+			if(d.hasattr(n, "\u0000off"))
+				continue;
 			media := d.attr(n, "media");
 			if((m := assigned(onload, "media")) != nil)
 				media = m;
@@ -3690,6 +3753,11 @@ sheetsof(p: ref Pg): array of (string, string, string, int)
 			href := d.attr(n, "href");
 			if(href == nil)
 				continue;
+			if(d.hasattr(n, "\u0000css")) {	# (as its rules are now: cssrules.js)
+				t := d.attr(n, "\u0000css");
+				sheets = (t, nil, scopeat(d, n, t), n) :: sheets;
+				continue;
+			}
 			href = d.encquery(style->resolveurl(d.url, href));
 			if(d.policies != nil && !csp->url(d, "style-src-elem", n, href, 0))
 				continue;
@@ -3706,6 +3774,19 @@ sheetsof(p: ref Pg): array of (string, string, string, int)
 		sheets = tl sheets;
 	}
 	return a;
+}
+
+# whether the sheet of n, in the document's order, is of the set that
+# applies, which is the first's that has a title, pref (CSSOM 6.2.1: the
+# preferred CSS style sheet set), or one a script has enabled
+preferred(d: ref Doc, n: int, pref: string): (string, int)
+{
+	t := d.attr(n, "title");
+	if(t == nil)
+		return (pref, 1);
+	if(pref == nil)
+		pref = t;
+	return (pref, t == pref || d.hasattr(n, "\u0000enabled"));
 }
 
 # the quoted value a script assigns to this.name (or name) in js, nil
@@ -3862,6 +3943,8 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 			css->quirksheet(sh);
 		parsed = (key, sh) :: parsed;
 		p.styles.add(sh, Style->Author, u, owner);
+		if(p.env.scripting && !elsewhere(got, u, d.url) && !prefix(u, "file:"))	# (as it came, for a script that asks: linktext)
+			p.linktexts = (key, data, param(ctype, "charset")) :: p.linktexts;
 	}
 	# kept: what these sheets are (a <style> rewritten many times leaves
 	# only its last text)
@@ -3875,6 +3958,11 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 			}
 	}
 	p.sheetcache = keep;
+	texts: list of (string, array of byte, string);
+	for(tl0 := p.linktexts; tl0 != nil; tl0 = tl tl0)
+		if((hd tl0).t0[0] == '@' || cached(keep, (hd tl0).t0))
+			texts = hd tl0 :: texts;
+	p.linktexts = texts;
 	shadowsheets(p);
 	# @import, to a depth of 4
 	for(depth := 0; depth < 4; depth++) {
@@ -3889,12 +3977,38 @@ applysheets(p: ref Pg, a: array of (string, string, string, int))
 			if(err != nil) {
 				p.errors = hd urls + ": " + err :: p.errors;
 				data = nil;
+			} else if((d.quirks != 1 || elsewhere(got, hd urls, d.url)) && ctype != nil && lower(mediatype(ctype)) != "text/css") {
+				p.errors = hd urls + ": not text/css (" + ctype + ")" :: p.errors;
+				data = nil;
 			}
+			if(err == nil && p.env.scripting && !elsewhere(got, hd urls, d.url) && !prefix(hd urls, "file:"))
+				p.linktexts = ("@" + hd urls, data, param(ctype, "charset")) :: p.linktexts;
 			style->addimport(hd urls, css->parse(html->cssdecode(data, param(ctype, "charset"), nil, d.charset)));
 		}
 		p.styles.idx = nil;
 	}
 	p.brought = nil;
+}
+
+# the text of the sheet link n has brought, if it is the page's own to
+# read (CSSOM 6.2: its origin-clean flag); whether it is
+Pg.linktext(p: self ref Pg, n: int, url: string): (int, string)
+{
+	d := p.doc;
+	if(n == 0) {	# (an @import's, by its address)
+		for(l := p.linktexts; l != nil; l = tl l)
+			if((hd l).t0 == "@" + url)
+				return (1, html->cssdecode((hd l).t1, (hd l).t2, nil, d.charset));
+		return (0, nil);
+	}
+	if((href := d.attr(n, "href")) == nil)
+		return (0, nil);
+	hint := d.attr(n, "charset");
+	key := d.encquery(style->resolveurl(d.url, href)) + " " + hint;
+	for(l := p.linktexts; l != nil; l = tl l)
+		if((hd l).t0 == key)
+			return (1, html->cssdecode((hd l).t1, (hd l).t2, hint, d.charset));
+	return (0, nil);
 }
 
 # Sheets for p.  A script that asks for a style has them fetched in its
@@ -4113,6 +4227,10 @@ forget(p: ref Pg)
 		curdoc = nil;
 	if(curpg == p)
 		curpg = nil;
+	if(svgdoc == p.doc)
+		svgdoc = nil;
+	if(animdoc == p.doc)
+		animdoc = nil;	# (either kept the last page with scripts whole)
 	if(svgseen.t0 == p.doc)
 		svgseen = (nil, 0, 0);
 	if(iddoc == p.doc) {
@@ -4579,6 +4697,8 @@ fontrules(p: ref Pg, rs: array of ref Css->Rule, base: string, acc: list of ref 
 			acc = fontrules(p, r.rules, base, acc);
 		Starting =>
 			acc = fontrules(p, r.rules, base, acc);
+		Container =>	# (whatever it asks)
+			acc = fontrules(p, r.rules, base, acc);
 		Layer =>
 			acc = fontrules(p, r.rules, base, acc);
 		Import =>
@@ -4790,6 +4910,8 @@ fontsrc(v: array of ref Css->Tok, base: string): string
 				for(k := 0; k < len t.kids; k++)
 					if(t.kids[k].kind == Css->Kstring)
 						u = t.kids[k].s;
+				if(u != nil)	# (cross-origin(), integrity(): kept to as it is fetched)
+					u += css->reqmods(t.kids);
 			"format" =>
 				fmt := "";
 				for(k := 0; k < len t.kids; k++)
@@ -6522,7 +6644,7 @@ svgunder2(d: ref Doc, cs: ref Style->Computed, k: int, x, y: real, depth: int): 
 	pic := nd.name == "image" || nd.name == "foreignObject";
 	case st.pointer {
 	Style->PEnone =>	;
-	Style->PEauto =>
+	Style->PEauto or Style->PEvpainted =>
 		if(visible && (pic || svgpainted(d, cs, k, "fill") != "none"))
 			fill = 1;
 		if(visible && svgpainted(d, cs, k, "stroke") != "none")
@@ -6814,7 +6936,7 @@ calcattr(d: ref Doc, cs: ref Style->Computed, n: int, v: string): string
 	if(index(v, "(") <= 0 || prefix(v, "calc(") && index(v, "% ") > 0 && index(v[5:], "(") < 0 && index(v, "+") < 0 && index(v, "- ") < 0 ||
 	   cs == nil || n >= len cs.st || cs.st[n] == nil)
 		return v;
-	(ok, l, pct) := style->attrcalc(v, cs.st[n], rootst(d, cs), curenv());
+	(ok, l, pct) := svgcalc(v, d, cs, n);
 	if(!ok)
 		return v;
 	if(pct == 0.0)
@@ -6855,7 +6977,7 @@ svgnum(d: ref Doc, cs: ref Style->Computed, n: int, name: string, basis: real): 
 	if(pctattr(v))
 		return real v * basis / 100.0;
 	if(relunit(v) && n < len cs.st && cs.st[n] != nil) {
-		(ok, l) := style->attrlength(v, cs.st[n], rootst(d, cs), curenv());
+		(ok, l) := svglength(v, d, cs, n);
 		if(ok)
 			return l;
 	}
@@ -7471,7 +7593,7 @@ xmlnode(d: ref Doc, cs: ref Style->Computed, n: int, pst: ref Style->St): string
 					if(index((hd a).t1, "var(") >= 0 && unitless(av) && d.quirks != 1 && (nd.name == "rect" || (hd a).t0 != "width" && (hd a).t0 != "height"))
 						continue;	# (a property's value with var() in it is CSS's, whose lengths have units)
 					av = geomcalc((hd a).t0, calcattr(d, cs, n, av));
-					(ok, l) := style->attrlength(av, st, rootst(d, cs), curenv());
+					(ok, l) := svglength(av, d, cs, n);
 					if(ok)
 						av = sys->sprint("%g", l);
 				}
@@ -8067,6 +8189,8 @@ canvastext1(st0: ref Style->St, s: string, rtl: int): (array of real, string)
 		}
 		t := s[from:end];
 		w := (layout->textwidth(st, t) + st.letterspacing) / z;
+		if(one && !mixed && end < len s)	# (kerned with what follows all the same)
+			w = (layout->textwidth(st, s[from:end+1]) - layout->textwidth(st, s[end:end+1]) + st.letterspacing) / z;
 		if(t == " ")
 			w += st.wordspacing / z;
 		d += layout->textpath(st, t, array[] of {1.0/z, 0.0, 0.0, 1.0/z, x, 0.0}, back);
@@ -8074,7 +8198,8 @@ canvastext1(st0: ref Style->St, s: string, rtl: int): (array of real, string)
 		i = j;
 	}
 	(x0, y0, x1, y1) := inkof(d);
-	return (array[] of {x, asc, desc, ea, ed, xh, size, x0, y0, x1, y1}, d);
+	(hang, ideo) := layout->baselines(st);
+	return (array[] of {x, asc, desc, ea, ed, xh, size, x0, y0, x1, y1, hang / z, ideo / z}, d);
 }
 
 # the box about a path's points (all absolute, as fonts writes them)
@@ -8884,7 +9009,7 @@ attrnum(v: string, d: ref Doc, cs: ref Style->Computed, n: int, basis: real): re
 {
 	if(pctattr(v))
 		return real v * basis / 100.0;
-	(ok, r) := style->attrlength(v, cs.st[n], rootst(d, cs), curenv());
+	(ok, r) := svglength(v, d, cs, n);
 	if(!ok)
 		return 0.0;
 	return r;

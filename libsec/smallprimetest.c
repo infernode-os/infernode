@@ -1006,8 +1006,8 @@ static ulong smallprimes[] = {
 };
 
 //  return 1 if p is divisable by sp, 0 otherwise
-static int
-divides(mpint *dividend, ulong divisor)
+static ulong
+modulo(mpint *dividend, ulong divisor)
 {
 	mpdigit d[2], q;
 	int i;
@@ -1018,22 +1018,76 @@ divides(mpint *dividend, ulong divisor)
 		mpdigdiv(d, divisor, &q);
 		d[1] = d[0] - divisor*q;
 	}
-	return d[1] == 0;
+	return d[1];
+}
+
+// the product of the small primes from i to *j, as many as a digit holds:
+// the number is divided by it once, and what is left by each of them
+static ulong
+several(int i, int n, int *j)
+{
+	uvlong m;
+
+	m = smallprimes[i++];
+	for(; i < n && m*smallprimes[i] >> 32 == 0; i++)
+		m *= smallprimes[i];
+	*j = i;
+	return m;
 }
 
 //  return -1 if p is divisable by one of the small primes, 0 otherwise
 int
 smallprimetest(mpint *p)
 {
-	int i;
-	ulong sp;
+	int i, j;
+	ulong sp, x;
 
+	if(p->top > 1){
+		for(i = 0; i < nelem(smallprimes); i = j){
+			x = modulo(p, several(i, nelem(smallprimes), &j));
+			for(; i < j; i++)
+				if(x % smallprimes[i] == 0)
+					return -1;
+		}
+		return 0;
+	}
 	for(i = 0; i < nelem(smallprimes); i++){
 		sp = smallprimes[i];
-		if(p->top == 1 && p->p[0] <= sp)
+		if(p->p[0] <= sp)
 			break;
-		if(divides(p, sp))
+		if(p->p[0] % sp == 0)
 			return -1;
 	}
+	return 0;
+}
+
+// For a search that counts up from p (genprime): what p leaves after
+// each small prime once, and then whether p+by has one of them for a
+// factor, which is an addition each and not p divided again.  p is
+// greater than all of them.
+int
+smallprimemods(mpint *p, ulong *r, int n)
+{
+	int i, j;
+	ulong x;
+
+	if(n > nelem(smallprimes))
+		n = nelem(smallprimes);
+	for(i = 0; i < n; i = j){
+		x = modulo(p, several(i, n, &j));
+		for(; i < j; i++)
+			r[i] = x % smallprimes[i];
+	}
+	return n;
+}
+
+int
+smallprimestep(ulong *r, int n, ulong by)
+{
+	int i;
+
+	for(i = 0; i < n; i++)
+		if((r[i] + by) % smallprimes[i] == 0)
+			return -1;
 	return 0;
 }

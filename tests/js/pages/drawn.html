@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html style="font-size: 20px"><head><title>loading</title>
+<link id="l1" rel="stylesheet" href="data:text/css,.l { left: 1px } @media all { .l { top: 2px } }">
+<link id="l2" rel="stylesheet" title="one" href="data:text/css,.l { right: 3px }">
+<link id="l3" rel="stylesheet" title="two" href="data:text/css,.l { right: 4px }">
+<style>
+body { margin: 0; width: 600px; font: 16px/20px monospace }
+.l { position: relative }
+#rem { --x: 2rem; width: var(--x) }
+@keyframes v { from { --w: 10px; width: var(--w) } to { --w: 30px; width: var(--w) } }
+#kf { animation: v 10s linear -5s paused }
+.cq { container-type: inline-size; width: 200px }
+.sib { width: calc(sibling-index() * 10px) }
+@layer base { @layer inner { .lay { top: 7px } } }
+</style></head><body>
+<!-- what a page draws on a canvas and in an SVG, its linked sheets and its controls, and P-521, each answer Chromium's; js_dom_test.sh -->
+<p>a paragraph, for there to be something painted</p>
+<div class="l" id="l"></div><div id="rem"></div><div id="kf"></div><div class="cq"><svg id="cqs" width="100" height="10"><rect id="cqr" width="10cqw" height="5"/></svg></div>
+<div><i class="sib" style="display: block"></i><i class="sib" id="sib" style="display: block"></i></div>
+<div><svg viewBox="0 0 100 200" width="200" height="200" style="height: auto" id="ratio"></svg></div>
+<div id="clamp" style="display: -webkit-box; -webkit-box-orient: vertical"></div>
+<select id="list" size="4"><option>a<option>b<option disabled>c<option>d</select><select id="one" multiple size="1"><option>a<option>b</select>
+<input type="number" id="num" step="0.1" value="0.2"><textarea id="ta">one</textarea><textarea id="hard" cols="5" wrap="hard" name="h"></textarea>
+<div id="radios"></div><canvas id="c" width="100" height="100"><button id="in">b</button></canvas><canvas id="odd" width="+40" height=" 20"></canvas>
+<script>
+const results = []; let fails = 0;
+const show = (v) => JSON.stringify(v);
+function check(name, got, want) {
+	const ok = show(got) === show(want);
+	results.push(ok);
+	if (!ok) { fails++; console.log('FAIL ' + name + ': ' + show(got) + ', not ' + show(want)); }
+}
+const $ = (i) => document.getElementById(i), cs = (e, p) => getComputedStyle(e)[p];
+addEventListener('load', async () => {
+	// linked sheets: their rules read and changed
+	const s1 = $('l1').sheet;
+	check('a linked sheet', [s1.cssRules.length, s1.cssRules[1].cssRules[0].style.top, cs($('l'), 'left')], [2, '2px', '1px']);
+	s1.cssRules[0].style.left = '9px';
+	s1.insertRule('.l { bottom: 5px }', 2);
+	check('changed', [cs($('l'), 'left'), cs($('l'), 'top'), s1.cssRules.length, $('l1').getAttribute('href').includes('left: 1px')], ['9px', '2px', 3, true]);
+	s1.disabled = true;
+	check('disabled', [cs($('l'), 'left'), cs($('l'), 'top')], ['auto', 'auto'].map((v, k) => cs($('l'), ['left', 'top'][k])));
+	check('the preferred set', cs($('l'), 'right'), '3px');
+	check('a layer', [...document.styleSheets].at(-1).cssRules[7].cssRules[0].name, 'inner');
+	// values
+	check('a root\'s rem', [cs($('rem'), 'width'), cs(document.documentElement, 'fontSize')], ['40px', '20px']);
+	check('a keyframe\'s variable', cs($('kf'), 'width'), '30px');
+	check('cqw in an SVG', Math.round($('cqr').getBoundingClientRect().width), 20);
+	check('sibling-index', cs($('sib'), 'width'), '20px');
+	check('hsl past 100%', cs(Object.assign($('l'), {style: 'color: hsl(120 200% 50%)'}), 'color'), 'rgb(0, 255, 0)');
+	check('an SVG\'s own ratio', $('ratio').getBoundingClientRect().height, 200);
+	const d0 = cs($('clamp'), 'display');
+	$('clamp').style.webkitLineClamp = '2';
+	check('a clamped box', [d0, cs($('clamp'), 'display')], ['-webkit-box', 'flow-root']);
+	check('a canvas\'s size', [cs($('odd'), 'width'), cs($('odd'), 'height'), $('odd').width], ['40px', '20px', 40]);
+	// controls
+	$('num').stepUp(); $('num').stepUp(); $('num').stepUp();
+	check('stepUp', $('num').value, '0.5');
+	$('num').stepDown(4);
+	check('stepDown', $('num').value, '0.1');
+	$('ta').textContent = 'two words';
+	check('a textarea\'s text', [$('ta').value, $('ta').selectionStart], ['two words', 0]);
+	$('ta').value = 'set'; $('ta').textContent = 'other';
+	check('and once it has been set', $('ta').value, 'set');
+	$('hard').value = 'abcdefghij';
+	const form = document.createElement('form'); document.body.append(form); form.append($('hard'));
+	check('hard wrap', new FormData(form).get('h').split(/\r?\n/).length, 2);
+	$('radios').innerHTML = '<input type=radio name=q checked><input type=radio name=q checked>';
+	check('radios made together', [...$('radios').children].map((e) => e.checked), [false, true]);
+	check('selects', [$('list').selectedIndex, $('one').offsetHeight < $('list').offsetHeight], [-1, true]);
+	// a canvas
+	const c = $('c').getContext('2d'), at = (x, y) => [...c.getImageData(x, y, 1, 1).data];
+	const clear = () => { c.reset(); c.fillStyle = '#f00'; c.fillRect(0, 0, 100, 100); c.strokeStyle = '#0f0'; };
+	const angle = (limit) => { clear(); c.lineWidth = 20; c.miterLimit = limit; c.beginPath(); c.moveTo(20, 80); c.lineTo(50, 40); c.lineTo(80, 80); c.stroke(); return at(50, 25)[1]; };
+	check('a miter and its limit', [angle(10), angle(1)], [255, 0]);
+	clear(); c.scale(10, 1); c.lineWidth = 2; c.beginPath(); c.moveTo(5, 20); c.lineTo(5, 80); c.stroke();
+	check('a stroke scaled one way', [at(42, 50)[1], at(57, 50)[1], at(37, 50)[1], at(62, 50)[1]], [255, 255, 0, 0]);
+	c.reset(); c.lineWidth = 10; c.setLineDash([10, 10]); c.beginPath(); c.moveTo(0, 50); c.lineTo(100, 50);
+	check('in a dashed stroke', [5, 15, 25].map((x) => c.isPointInStroke(x, 52)), [true, false, true]);
+	c.setLineDash([]); c.lineCap = 'square'; c.beginPath(); c.moveTo(20, 50); c.lineTo(50, 50);
+	check('past its end', [c.isPointInStroke(53, 50), c.isPointInStroke(57, 50)], [true, false]);
+	const no = (f) => { try { return f() === null ? 'null' : 'taken'; } catch (e) { return e.name; } };
+	const nil = new Image(); nil.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="0" height="10"/>');
+	await nil.decode().catch(() => {});
+	check('what is no argument', [no(() => c.isPointInPath()), no(() => new OffscreenCanvas(1, 1).getContext('3d')), no(() => CanvasRenderingContext2D.prototype.createImageData.call(null, 1, 1)), no(() => c.createPattern(nil, 'repeat')), nil.naturalWidth],
+		['TypeError', 'TypeError', 'TypeError', 'null', 0]);
+	c.reset(); c.font = '2rem monospace';
+	check('a font in rem', c.font, '40px monospace');
+	const g = c.createLinearGradient(0, 0, 100, 0); g.addColorStop(0, 'color-mix(in srgb, red, red)'); g.addColorStop(1, 'color-mix(in srgb, lime, lime)');
+	c.fillStyle = g; c.fillRect(0, 0, 100, 100);
+	check('a gradient in Oklab', at(50, 50).slice(0, 2).every((v) => v > 150), true);
+	$('in').focus(); clear(); c.beginPath(); c.rect(20, 20, 60, 60); c.drawFocusIfNeeded($('in'));
+	const ring = [20, 21, 19].some((y) => at(50, y)[0] !== 255);
+	$('in').blur(); clear(); c.drawFocusIfNeeded($('in'));
+	check('a focus ring', [ring, [20, 21, 19].some((y) => at(50, y)[0] !== 255)], [true, false]);
+	check('out of range, clipped', ['color(srgb -0.2 1.2 -0.2)', 'hsl(120 140% 50%)', 'color(srgb 1.2 0.2 0.4)'].map((v) => { c.reset(); c.fillStyle = v; c.fillRect(0, 0, 9, 9); return at(5, 5).slice(0, 3); }), [[0, 255, 0], [0, 255, 0], [255, 51, 102]]);
+	check('in a shape', [$('cqr').isPointInFill(), $('cqr').isPointInFill({x: 300, y: 1})], [true, false]);
+	check('a slant', ['oblique 0deg 10deg', 'oblique 0deg'].map((style) => new FontFace('q', 'url(x)', {style}).style), ['oblique 0deg 10deg', 'normal']);
+	// forty @scopes in one another: each was tried at each place its outer may be
+	const deep = document.createElement('style'), t0 = performance.now();
+	let css = 'u { top: 8px }', el = document.createElement('u');
+	for (let i = 0; i < 40; i++) {
+		css = `@scope (.d${i}) { ${css} }`;
+		const d = document.createElement('div');
+		d.className = 'd' + i;
+		d.append(el);
+		el = d;
+	}
+	deep.textContent = css;
+	document.body.append(deep, el);
+	check('scopes', [cs(el.querySelector('u'), 'top'), performance.now() - t0 < 5000], ['8px', true]);
+	el.remove();
+	// an SVG's colours
+	const im = new Image(); im.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20"><rect width="20" height="20" fill="color(srgb 0 1 0)"/><rect x="20" width="20" height="20" style="fill: oklch(0.6279554 0.25768330 29.23388)"/><rect x="40" width="20" height="20" fill="lab(100 0 0)"/></svg>');
+	await im.decode(); c.reset(); c.drawImage(im, 0, 0);
+	check('an SVG\'s colours', [at(10, 10), at(30, 10), at(50, 10)].map((p) => p.map((v) => Math.round(v / 5) * 5)), [[0, 255, 0, 255], [255, 0, 0, 255], [255, 255, 255, 255]]);
+	// P-521, whose arithmetic is the page engine's own (jscrypt.b): a signature and a shared secret OpenSSL made
+	const u8 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)), E = {name: 'ECDSA', namedCurve: 'P-521'}, D = {name: 'ECDH', namedCurve: 'P-521'}, text = new TextEncoder().encode('sample');
+	const pub = 'BADh2VGZisQszdl0dwBDU22sbG6Q0b4HpSEkBQRDqLQSUHbJ57pw/SLjCISDZATn/QLmRpFdyVbWkrLmirK0U2HkRgFutBX8AKuh1OEj+yrFhwKfTc8xgFAVtGeB6QLQ3kYlisKjv4Zx3TVZecxxIBIB7o23E0evLkSKGl5e6BAR4P5Djg==', sig = u8('AM8GolWx6XW2UpykEPIci48Me5xEBTdl3bg7nDogd1W7DHN8GnATqNVSqvTGO30HquS4VKJEchHspOu0iCB1yQtJAEcJGc4swKMCqT3LZb8cYZ4K9FELa0re1HTrKU27uJ8FqYG689a/F5I2c8m5PtthMIIIyhv/cF77ztUgIrBQAeP9');
+	const pk = 'MIHuAgEAMBAGByqGSM49AgEGBSuBBAAjBIHWMIHTAgEBBEIAAAAAAAAAAAAAAAAAY2hhcm9uIHRlc3Qga2V5LCBvZiBubyB1c2VjaGFyb24gdGVzdCBrZXksIG9mIG5vIHVzZXihgYkDgYYABADh2VGZisQszdl0dwBDU22sbG6Q0b4HpSEkBQRDqLQSUHbJ57pw/SLjCISDZATn/QLmRpFdyVbWkrLmirK0U2HkRgFutBX8AKuh1OEj+yrFhwKfTc8xgFAVtGeB6QLQ3kYlisKjv4Zx3TVZecxxIBIB7o23E0evLkSKGl5e6BAR4P5Djg==';
+	const vk = await crypto.subtle.importKey('raw', u8(pub), E, true, ['verify']), sk = await crypto.subtle.importKey('pkcs8', u8(pk), E, true, ['sign']);
+	const ok = await crypto.subtle.verify({name: 'ECDSA', hash: 'SHA-512'}, vk, sig, text);
+	sig[9] ^= 1;
+	check('P-521', [ok, await crypto.subtle.verify({name: 'ECDSA', hash: 'SHA-512'}, vk, sig, text), await crypto.subtle.verify({name: 'ECDSA', hash: 'SHA-512'}, vk, await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-512'}, sk, text), text)], [true, false, true]);
+	const bits = await crypto.subtle.deriveBits({name: 'ECDH', public: await crypto.subtle.importKey('raw', u8('BACtfsjMkeutCMI8NFTasCybZrw4JXwm2rtD/1YdGrj3CcW1CsjvUTyWIvhse57FtQW4O0+HTRivdPIkjhngf+99AQHGVf+/KI4nCJy/midAMZWCLpcIC8Fk9U40Fk1tTUsI6iWnUMRl4Pko5MMioaQgo5nmwMEt/y2sF06S/NZrSQemCA=='), D, true, [])}, await crypto.subtle.importKey('pkcs8', u8(pk), D, true, ['deriveBits']), 528);
+	check('P-521 shared', btoa(String.fromCharCode(...new Uint8Array(bits))), 'AARBLfHdc87lx+x47eU5zXf0oUHuwiNa1dlssbHS8heJl7BjkhtM5eP6xtSr5h1/2Tpv8MSgEjJiWmq0kG0BNRiZ');
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+});
+</script></body></html>

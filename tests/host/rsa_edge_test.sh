@@ -73,7 +73,7 @@ for f in mpaux mpadd mpsub mpcmp mpmul mpleft mpright mpvecadd mpvecsub \
 	betomp letomp mptobe mprand mptoi mptoui mpfmt strtomp; do
 	SRCS="$SRCS $ROOT/libmp/$f.c"
 done
-for f in rsaencrypt rsadecrypt rsafill rsaalloc rsagen probably_prime smallprimetest genprime; do
+for f in rsaencrypt rsadecrypt rsafill rsaalloc rsagen probably_prime smallprimetest genprime securezero; do
 	SRCS="$SRCS $LIBSEC/$f.c"
 done
 PLAIN="-g -O -fno-strict-aliasing -w"

@@ -21,7 +21,8 @@ int
 genprimestop(mpint *p, int n, int accuracy, int (*stop)(void))
 {
 	mpdigit x;
-	int r;
+	int r, nr;
+	ulong by, mods[1000];
 
 	// a prime has two bits at least.  with none, the top digit set
 	// below is the word before the number; with a count near the
@@ -45,17 +46,28 @@ genprimestop(mpint *p, int n, int accuracy, int (*stop)(void))
 		p->p[p->top-1] |= x;
 		p->p[0] |= 1;
 
-		// keep icrementing till it looks prime
-		for(;;){
-			r = probably_primestop(p, accuracy, stop);
-			if(r < 0)
-				return -1;
-			if(r)
+		// keep icrementing till it looks prime.  those with a small
+		// factor, nine in ten, are passed over by p's remainders, taken
+		// once: each was divided by the small primes from the start,
+		// and that was most of the time a key took
+		nr = 0;
+		if(n > 32)
+			nr = smallprimemods(p, mods, nelem(mods));
+		for(by = 0;; by += 2){
+			r = 0;
+			if(nr == 0)
+				r = probably_primestop(p, accuracy, stop);
+			else if(smallprimestep(mods, nr, by) == 0)
+				r = probably_primesieved(p, accuracy, stop);
+			if(r == 0 && stop != nil && (*stop)())
+				r = -1;
+			if(r != 0)
 				break;
-			if(stop != nil && (*stop)())
-				return -1;
 			mpadd(p, mptwo, p);
 		}
+		secureZero(mods, sizeof(mods));
+		if(r < 0)
+			return -1;
 	}while(mpsignif(p) != n);
 	return 0;
 }

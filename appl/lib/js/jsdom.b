@@ -1745,20 +1745,38 @@ dn_cspinline(nil: V, a, n: int, nil: V, nil: int): V
 
 # what the host has refused since last asked, in order: of each the
 # directive, what was not had, how it began, the element or 0, the
-# policy and whether it only reports
+# policy and whether it only reports, and for what a frame of the page's
+# was not let have, its document here
 dn_csptold(nil: V, nil, nil: int, nil: V, nil: int): V
 {
-	r: list of ref Dom->Told;
-	for(l := pgd.csptold; l != nil && !(hd l).said; l = tl l) {
-		(hd l).said = 1;
-		r = hd l :: r;
-	}
+	r := csptolds(pgd, nil, nil);
+	for(m := mirrors; m != nil; m = tl m)
+		if((hd m).child != nil)
+			r = csptolds((hd m).child, hd m, r);
 	v := array[len r] of V;
-	for(i := 0; r != nil; r = tl r) {
-		t := hd r;
-		v[i++] = objv(arrayof(array[] of {strv(t.what), strv(t.blocked), strv(t.sample), inum(t.node), strv(t.p.text), bool(t.p.report)}));
-	}
+	for(i := len r; r != nil; r = tl r)
+		v[--i] = hd r;
 	return objv(arrayof(v));
+}
+
+csptolds(d: ref Dom->Doc, m: ref Mirror, r: list of V): list of V
+{
+	o: list of ref Dom->Told;
+	for(l := d.csptold; l != nil && !(hd l).said; l = tl l) {
+		(hd l).said = 1;
+		o = hd l :: o;
+	}
+	for(; o != nil; o = tl o) {
+		t := hd o;
+		(n, root) := (t.node, 0);
+		if(m != nil) {
+			root = m.root;
+			if(n != 0)
+				n = m.ours(n);
+		}
+		r = objv(arrayof(array[] of {strv(t.what), strv(t.blocked), strv(t.sample), inum(n), strv(t.p.text), bool(t.p.report), inum(root)})) :: r;
+	}
+	return r;
 }
 
 dn_kind(nil: V, a, n: int, nil: V, nil: int): V

@@ -58,6 +58,27 @@ const reaches = (f) => f.contentDocument !== null;
 
 	ok(!reaches(await frame({src: OTHER + '/one'})), 'another site\'s frame has none');
 	ok(!reaches(await frame({src: '/hop?' + OTHER + '/one'})), 'nor one sent there by the page\'s own site');
+	{	// what its window and its location are to this page (HTML 7.2.1.3)
+		const w = (await frame({src: OTHER + '/named'})).contentWindow, l = w.location;
+		const no = (f) => { try { f(); return 'nothing'; } catch (e) { return e.name; } };
+		const SAFE = ['window', 'self', 'location', 'close', 'closed', 'focus', 'blur', 'frames', 'length', 'top', 'opener', 'parent', 'postMessage'];
+		eq(Reflect.ownKeys(w).filter((k) => typeof k === 'string').sort().join(), ['0', '1', '2', '3', 'then', ...SAFE].sort().join(), 'another site\'s window has these and no more');
+		eq(Object.keys(w).join(), '0,1,2,3', '... its frames alone told over');
+		eq(w.length + typeof w[3] + typeof w[3].location, '4objectobject', '... each a window as shut');
+		eq(no(() => w[0].document) + no(() => w[9]) + no(() => w.sub.document), 'SecurityErrorSecurityErrorSecurityError', '... and nothing of theirs');
+		eq(typeof w.sub + typeof w.close + typeof w.then, 'objectfunctionobject', 'a frame is had by its name, where that is none of these');
+		for (const k of ['document', 'name', 'onload', 'fetch', 'localStorage', '__proto__', 'x'])
+			eq([no(() => w[k]), no(() => { w[k] = 1; }), no(() => k in w), no(() => delete w[k]), no(() => Object.defineProperty(w, k, {value: 1, configurable: true})), no(() => Object.getOwnPropertyDescriptor(w, k))].join(),
+				Array(6).fill('SecurityError').join(), 'its ' + k + ' is not to be read, set, asked after, taken or made');
+		for (const k of ['assign', 'reload', 'pathname', 'hash', 'toString', 'x'])
+			eq(no(() => l[k]) + no(() => { l[k] = 1; }), 'SecurityErrorSecurityError', 'nor its location\'s ' + k);
+		eq(no(() => l.href), 'SecurityError', '... nor where it is');
+		eq(no(() => Object.getOwnPropertyDescriptor(location, 'href') && Object.getOwnPropertyDescriptor(Location.prototype, 'href')?.get.call(l)) !== 'nothing' || Object.getOwnPropertyDescriptor(Location.prototype, 'href') === undefined, true, '... by this page\'s own getter either');
+		eq(String(Object.getPrototypeOf(w)) + Object.getPrototypeOf(l), 'nullnull', 'neither has a prototype');
+		eq(no(() => Object.setPrototypeOf(w, {})) + no(() => Object.preventExtensions(l)), 'TypeErrorTypeError', '... or takes one');
+		eq(w.close === w.close && w.close !== close, true, 'its functions are made for who asks');
+		eq(no(() => Object.create(w).location), 'TypeError', 'what inherits from it is no window');
+	}
 	ok(reaches(await frame({src: '/hop?/one'})), 'one sent within the site has');
 	ok(!reaches(await frame({src: '/one', sandbox: ''})), 'a sandboxed one has none');
 	ok(!reaches(await frame({src: '/one', sandbox: 'allow-scripts'})), 'nor one that says something else');

@@ -33,6 +33,7 @@ Css: module
 		n:	real;		# Knumber, Kpercent, Kdimension
 		flag:	int;		# number: 1 integer-valued, 2 written with "+"; hash: valid as an id
 		kids:	cyclic array of ref Tok;	# Kfunction arguments, Kblock contents
+		raw:	string;	# in a custom property's value: how it was written (a function or block: as far as it opens), with the comments before it, where that is not how tostring has it
 	};
 
 	Decl: adt {
@@ -127,6 +128,7 @@ Css: module
 	parsesels:	fn(s: string): array of ref Sel;	# nil if invalid
 	tokenize:	fn(s: string): array of ref Tok;	# component values
 	tostring:	fn(v: array of ref Tok): string;
+	aswritten:	fn(v: array of ref Tok): string;	# a custom property's value as its sheet had it
 	# v, property nm's value, with what each random() in it is shared by
 	# said in full (Values 5 §9.2: element-scoped ua-width-1); inif: in if()s alone
 	rekey:	fn(nm: string, v: array of ref Tok, inif: int): array of ref Tok;

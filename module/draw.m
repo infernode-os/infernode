@@ -39,7 +39,8 @@ Draw: module
 	Enddisc:	con 1;
 	Endarrow:	con 2;
 
-	# ends and joins for Image.strokepath
+	# ends and joins for Image.strokepath; a join may have the longest mitre
+	# above its low byte, in 256ths of the stroke's width (none: 4 widths)
 	Capbutt, Capround, Capsquare:	con iota;
 	Joinmiter, Joinround, Joinbevel:	con iota;
 

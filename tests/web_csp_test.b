@@ -106,7 +106,8 @@ asked := array[] of {
 	(" ; ,; ", "img-src", "http://other.org/a", 0, 1),
 	("img-src :", "img-src", "http://other.org/a", 0, 0),
 	("img-src / // :// *. 'x", "img-src", "http://other.org/a", 0, 0),
-	("img-src 'self'", "img-src", "", 0, 0),
+	("img-src 'self'", "img-src", "", 0, 1),	# (no address: refused where every one is)
+	("img-src 'none'", "img-src", "", 0, 0),
 };
 
 testUrl(t: ref T)

@@ -82,6 +82,7 @@ Dom: module
 		own:	string;	# the address 'self' is
 		text:	string;
 		dirs:	list of (string, list of string);	# directives, their sources
+		given:	int;	# that of the page it is in, whose scripts are held to it there
 	};
 	Told: adt {	# something a policy refused
 		p:	ref Policy;

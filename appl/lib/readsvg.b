@@ -125,6 +125,7 @@ Style: adt {
 	markers:	array of string;	# the ids of marker-start, marker-mid and marker-end's; nil for none (inherited)
 	order:	string;	# paint-order: "fsm", the fill, the stroke and the markers (inherited)
 	fctx, sctx:	ref Context;	# its fill or stroke is that of the element whose marker this is in
+	miter:	real;	# stroke-miterlimit (inherited)
 };
 
 # the element a marker is drawn for: what context-fill and
@@ -3685,7 +3686,7 @@ flatten(path: list of ref Segment, scale: real): list of ref Sub
 				(bx, by) = (ex + (ax - ex)*2.0/3.0, ey + (ay - ey)*2.0/3.0);
 				(ax, ay) = (x + (ax - x)*2.0/3.0, y + (ay - y)*2.0/3.0);
 			}
-			n := int (hyp(ax - x, ay - y) + hyp(bx - ax, by - ay) + hyp(ex - bx, ey - by)) * int (scale + 1.0) / 2;
+			n := int ((hyp(ax - x, ay - y) + hyp(bx - ax, by - ay) + hyp(ex - bx, ey - by)) * (scale + 1.0) / 2.0);
 			if(n < 8)
 				n = 8;
 			if(n > 200)
@@ -4072,7 +4073,220 @@ stroke_path(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, st
 	src := paint(current(style, style.stroke), style.opacity*style.stroke_opacity);
 	if(src == nil)
 		return;
-	canvas.img.strokepath(topath(path, xform), sw, style.cap, style.join, src, (0, 0));
+	strokeon(canvas.img, path, xform, sw, style, src);
+}
+
+# Stroke path sw pixels wide.  The draw device's stroke is as wide every
+# way: where the transform is not the same every way the stroke's outline
+# is made here, in the path's own units, and filled.
+strokeon(img: ref Image, path: list of ref Segment, m: ref Matrix, sw: real, style: ref Style, src: ref Image)
+{
+	w := style.stroke_width;
+	span := hyp(m.a, m.d) + hyp(m.b, m.e);
+	even := mag(m.a*m.b + m.d*m.e) < 1e-4*span*span && mag(m.a*m.a + m.d*m.d - m.b*m.b - m.e*m.e) < 1e-4*span*span;
+	if(style.nonscale > 0.0) {
+		if(!even)
+			path = moved(path, m);
+		if(!even)
+			m = ref Matrix(1.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+		else
+			w = sw / (span/2.0);
+		if(!even)
+			w = sw;
+		even = 1;
+	}
+	if(span <= 0.0 || w <= 0.0 || even) {
+		join := style.join;
+		if(join == Draw->Joinmiter) {
+			lim := style.miter;
+			if(lim > 30000.0)
+				lim = 30000.0;
+			join |= int math->ceil(lim*256.0 - 0.01) << 8;	# (no less than asked: canvas's 1.416 mitres a right angle, 2d.line.miter.within)
+		}
+		img.strokepath(topath(path, m), sw, style.cap, join, src, (0, 0));
+		return;
+	}
+	o := Outline.new(w/2.0, style.cap, style.join, style.miter, span/2.0);
+	for(l := flatten(path, span/2.0); l != nil; l = tl l)
+		o.sub(hd l);
+	img.fillpath(topath(reverse_segments(o.segs), m), ~0, src, (0, 0));
+}
+
+# The outline of strokes hw either side of their paths: the left side of
+# each out and then of it walked backwards, as libmemdraw's aastroke
+# makes it.
+Outline: adt {
+	hw:	real;
+	cap, join:	int;
+	miter, scale:	real;
+	segs:	list of ref Segment;	# last first
+	begun:	int;
+
+	new:	fn(hw: real, cap, join: int, miter, scale: real): ref Outline;
+	line:	fn(o: self ref Outline, x, y: real);
+	end:	fn(o: self ref Outline);
+	sub:	fn(o: self ref Outline, s: ref Sub);
+	turn:	fn(o: self ref Outline, v, u0, u1: (real, real), l0, l1: real);
+	stop:	fn(o: self ref Outline, v, u: (real, real));
+	round:	fn(o: self ref Outline, v, a, b: (real, real));
+};
+
+Outline.new(hw: real, cap, join: int, miter, scale: real): ref Outline
+{
+	return ref Outline(hw, cap, join, miter, scale, nil, 0);
+}
+
+Outline.line(o: self ref Outline, x, y: real)
+{
+	t := SEG_LINETO;
+	if(!o.begun)
+		t = SEG_MOVETO;
+	o.begun = 1;
+	o.segs = ref Segment(t, x, y, 0.0, 0.0, 0.0, 0.0) :: o.segs;
+}
+
+Outline.end(o: self ref Outline)
+{
+	if(o.begun)
+		o.segs = ref Segment(SEG_CLOSE, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0) :: o.segs;
+	o.begun = 0;
+}
+
+Outline.sub(o: self ref Outline, s: ref Sub)
+{
+	n := len s.p;
+	p := array[n] of (real, real);
+	k := 0;
+	r: list of (real, real);
+	for(l := s.p; l != nil; l = tl l)
+		r = hd l :: r;
+	for(; r != nil; r = tl r)	# (one after itself is no line)
+		if(k == 0 || (hd r).t0 != p[k-1].t0 || (hd r).t1 != p[k-1].t1)
+			p[k++] = hd r;
+	if(s.closed && k > 1 && p[0].t0 == p[k-1].t0 && p[0].t1 == p[k-1].t1)
+		k--;
+	if(k == 1) {	# a dot, where its caps have extent
+		if(n > 1 || s.closed) {
+			u := (1.0, 0.0);
+			if(o.cap == Draw->Capbutt)
+				return;
+			o.stop(p[0], u);
+			o.stop(p[0], (-1.0, 0.0));
+			o.end();
+		}
+		return;
+	}
+	m := k - 1;
+	if(s.closed)
+		m = k;
+	u := array[m] of (real, real);
+	d := array[m] of real;
+	for(i := 0; i < m; i++) {
+		(x0, y0) := p[i];
+		(x1, y1) := p[(i+1) % k];
+		d[i] = hyp(x1 - x0, y1 - y0);
+		u[i] = ((x1 - x0)/d[i], (y1 - y0)/d[i]);
+	}
+	if(s.closed) {
+		for(i = 1; i <= k; i++)
+			o.turn(p[i%k], u[i-1], u[i%k], d[i-1], d[i%k]);
+		o.end();
+		for(i = k; i > 0; i--)
+			o.turn(p[i%k], opp(u[i%k]), opp(u[i-1]), d[i%k], d[i-1]);
+		o.end();
+		return;
+	}
+	for(i = 1; i < k-1; i++)
+		o.turn(p[i], u[i-1], u[i], d[i-1], d[i]);
+	o.stop(p[k-1], u[m-1]);
+	for(i = k-2; i > 0; i--)
+		o.turn(p[i], opp(u[i]), opp(u[i-1]), d[i], d[i-1]);
+	o.stop(p[0], opp(u[0]));
+	o.end();
+}
+
+opp(u: (real, real)): (real, real)
+{
+	return (-u.t0, -u.t1);
+}
+
+# the left side past v, where the line along u0 turns along u1
+Outline.turn(o: self ref Outline, v, u0, u1: (real, real), l0, l1: real)
+{
+	(x, y) := v;
+	(nx, ny) := (u0.t1, -u0.t0);
+	(mx, my) := (u1.t1, -u1.t0);
+	hw := o.hw;
+	cross := u0.t0*u1.t1 - u0.t1*u1.t0;
+	dot := u0.t0*u1.t0 + u0.t1*u1.t1;
+	if(mag(cross) < 1e-9 && dot > 0.0) {
+		o.line(x + hw*mx, y + hw*my);
+		return;
+	}
+	near := l0;
+	if(l1 < near)
+		near = l1;
+	if(cross < 0.0) {	# inside the turn
+		if(dot > -1.0 && -hw*cross/(1.0 + dot) <= near) {
+			k := hw/(1.0 + dot);
+			o.line(x + k*(nx + mx), y + k*(ny + my));
+			return;
+		}
+		o.line(x + hw*nx, y + hw*ny);
+		o.line(x, y);
+		o.line(x + hw*mx, y + hw*my);
+		return;
+	}
+	o.line(x + hw*nx, y + hw*ny);
+	case o.join {
+	Draw->Joinround =>
+		o.round(v, (nx, ny), (mx, my));
+	Draw->Joinmiter =>
+		if(dot > -1.0 && 2.0/(1.0 + dot) <= o.miter*o.miter) {
+			k := hw/(1.0 + dot);
+			o.line(x + k*(nx + mx), y + k*(ny + my));
+		}
+	}
+	o.line(x + hw*mx, y + hw*my);
+}
+
+# the end at v, walking out along u: from the left side to the right
+Outline.stop(o: self ref Outline, v, u: (real, real))
+{
+	(x, y) := v;
+	(nx, ny) := (o.hw*u.t1, -o.hw*u.t0);
+	(ex, ey) := (o.hw*u.t0, o.hw*u.t1);
+	o.line(x + nx, y + ny);
+	case o.cap {
+	Draw->Capround =>
+		o.round(v, (u.t1, -u.t0), u);
+		o.line(x + ex, y + ey);
+		o.round(v, u, (-u.t1, u.t0));
+	Draw->Capsquare =>
+		o.line(x + nx + ex, y + ny + ey);
+		o.line(x - nx + ex, y - ny + ey);
+	}
+	o.line(x - nx, y - ny);
+}
+
+# the arc about v from its direction a to b, the short way, without its ends
+Outline.round(o: self ref Outline, v, a, b: (real, real))
+{
+	t := math->atan2(a.t0*b.t1 - a.t1*b.t0, a.t0*b.t0 + a.t1*b.t1);
+	n := int (mag(t) * sqrt(o.hw*o.scale) * 1.5) + 1;
+	if(n > 64)
+		n = 64;
+	for(i := 1; i < n; i++) {
+		(c, s) := (cos(t * real i / real n), sin(t * real i / real n));
+		o.line(v.t0 + o.hw*(a.t0*c - a.t1*s), v.t1 + o.hw*(a.t0*s + a.t1*c));
+	}
+}
+
+mag(x: real): real
+{
+	if(x < 0.0)
+		return -x;
+	return x;
 }
 
 # ==================== Gradients ====================
@@ -4446,7 +4660,7 @@ patfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, p: ref
 	g := int (opacity * 255.0);
 	src := display.newimage(Rect((0, 0), (1, 1)), Draw->GREY8, 1, g << 24 | g << 16 | g << 8 | 16rFF);
 	if(stroke)
-		mask.strokepath(topath(path, xform), sw, style.cap, style.join, src, (0, 0));
+		strokeon(mask, path, xform, sw, style, src);
 	else
 		mask.fillpath(topath(path, xform), style.fill_rule, src, (0, 0));
 	canvas.img.gendraw(r, gimg, r.min, mask, r.min);
@@ -4575,7 +4789,7 @@ gradfill(canvas: ref Canvas, path: list of ref Segment, xform: ref Matrix, g: re
 		return;
 	gimg.writepixels(r, buf);
 	if(stroke)
-		mask.strokepath(topath(path, xform), sw, style.cap, style.join, display.white, (0, 0));
+		strokeon(mask, path, xform, sw, style, display.white);
 	else
 		mask.fillpath(topath(path, xform), style.fill_rule, display.white, (0, 0));
 	canvas.img.gendraw(r, gimg, r.min, mask, r.min);
@@ -4802,7 +5016,7 @@ default_style(): ref Style
 		Fsans, 0, 0,			# text: sans, normal, start
 		0, 0.0,
 		nil, 0.0, nil, "fsm",
-		nil, nil
+		nil, nil, 4.0
 	);
 }
 
@@ -4828,7 +5042,7 @@ parse_style(attrs: Attributes, parent: ref Style): ref Style
 		parent.hidden,
 		0.0,
 		parent.dash, parent.dashoff, parent.markers, parent.order,
-		parent.fctx, parent.sctx
+		parent.fctx, parent.sctx, parent.miter
 	);
 
 	# the color property first: currentColor in a fill or stroke below,
@@ -4911,7 +5125,7 @@ parse_style(attrs: Attributes, parent: ref Style): ref Style
 	return s;
 }
 
-strokeprops := array[] of {"fill-rule", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset", "paint-order",
+strokeprops := array[] of {"fill-rule", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "paint-order",
 	"marker", "marker-start", "marker-mid", "marker-end"};
 textprops := array[] of {"font-family", "font-weight", "text-anchor"};
 
@@ -4967,6 +5181,9 @@ setstrokeprop(s: ref Style, name, value: string)
 		"round" =>	s.join = Draw->Joinround;
 		"bevel" =>	s.join = Draw->Joinbevel;
 		}
+	"stroke-miterlimit" =>
+		if((m := pd(value, 0.0)) >= 1.0)
+			s.miter = m;
 	"stroke-dasharray" =>
 		s.dash = dashes(value);
 	"stroke-dashoffset" =>
@@ -5203,7 +5420,11 @@ parse_color(s: string): ref Color
 
 	for(i := 0; i < len s; i++)
 		if(s[i] == '(')
+		{
+			if(lower(s[0:i]) == "color")
+				return colorspace(s[i+1:]);
 			return colorfunc(s[0:i], s[i+1:]);
+		}
 
 	# Named colors (common ones used in Wikipedia SVGs)
 	case s {
@@ -5692,8 +5913,161 @@ colorfunc(name, s: string): ref Color
 			o[i] = channel((l - m*t)*255.0);
 		}
 		return ref Color(o[0], o[1], o[2], a);
+	"lab" or "oklab" or "lch" or "oklch" =>
+		ok := name[0] == 'o';
+		if(ok && pc[0] || !ok && !pc[0])
+			v[0] /= 100.0;	# (0 to 1 both)
+		if(name[len name - 1] == 'h') {
+			if(pc[1])
+				if(ok)
+					v[1] *= 0.004;
+				else
+					v[1] *= 1.5;
+			h := v[2] * Math->Pi / 180.0;
+			(v[1], v[2]) = (v[1] * math->cos(h), v[1] * math->sin(h));
+		} else
+			for(i = 1; i < 3; i++)
+				if(pc[i])
+					if(ok)
+						v[i] *= 0.004;
+					else
+						v[i] *= 1.25;
+		c: (real, real, real);
+		if(ok) {
+			l := cube(v[0] + 0.3963377774*v[1] + 0.2158037573*v[2]);
+			m := cube(v[0] - 0.1055613458*v[1] - 0.0638541728*v[2]);
+			q := cube(v[0] - 0.0894841775*v[1] - 1.2914855480*v[2]);
+			c = (4.0767416621*l - 3.3077115913*m + 0.2309699292*q,
+				-1.2684380046*l + 2.6097574011*m - 0.3413193965*q,
+				-0.0041960863*l - 0.7034186147*m + 1.7076147010*q);
+		} else {
+			fy := (v[0]*100.0 + 16.0) / 116.0;
+			c = fromxyz50(0.9642956764*unlab(fy + v[1]/500.0), unlab(fy), 0.8251046025*unlab(fy - v[2]/200.0));
+		}
+		return encoded(c, a);
 	}
 	return black;
+}
+
+cube(x: real): real
+{
+	return x*x*x;
+}
+
+unlab(t: real): real
+{
+	if(t > 6.0/29.0)
+		return t*t*t;
+	return (116.0*t - 16.0) / (24389.0/27.0);
+}
+
+fromxyz50(x, y, z: real): (real, real, real)
+{
+	return (3.1341358529*x - 1.6173863321*y - 0.4906619460*z,
+		-0.9787954765*x + 1.9162543773*y + 0.0334427312*z,
+		0.0719553988*x - 0.2289767598*y + 1.4053860351*z);
+}
+
+fromxyz65(x, y, z: real): (real, real, real)
+{
+	return (3.2409699419*x - 1.5373831776*y - 0.4986107603*z,
+		-0.9692436363*x + 1.8759675015*y + 0.0415550574*z,
+		0.0556300797*x - 0.2039769589*y + 1.0569715142*z);
+}
+
+# linear-light sRGB as a colour
+encoded(c: (real, real, real), a: int): ref Color
+{
+	return ref Color(channel(gammaed(c.t0)*255.0 + 0.5), channel(gammaed(c.t1)*255.0 + 0.5), channel(gammaed(c.t2)*255.0 + 0.5), a);
+}
+
+gammaed(x: real): real
+{
+	if(x <= 0.0031308)
+		return 12.92*x;
+	return 1.055*math->pow(x, 1.0/2.4) - 0.055;
+}
+
+linear(x: real): real
+{
+	if(x < 0.0)
+		return -linear(-x);
+	if(x <= 0.04045)
+		return x/12.92;
+	return math->pow((x + 0.055)/1.055, 2.4);
+}
+
+# color(space a b c / alpha) (CSS Color 4 10)
+colorspace(s: string): ref Color
+{
+	black := ref Color(0, 0, 0, 255);
+	s = lower(s);
+	for(i := 0; i < len s && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n'); i++)
+		;
+	from := i;
+	while(i < len s && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != ')')
+		i++;
+	space := s[from:i];
+	# (its numbers as an lab()'s are: percentages of 1)
+	v := array[4] of {* => 0.0};
+	v[3] = 1.0;
+	n := 0;
+	while(i < len s && s[i] != ')' && n < 4) {
+		if(s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '/') {
+			i++;
+			continue;
+		}
+		if(len s - i >= 4 && s[i:i+4] == "none") {
+			v[n++] = 0.0;
+			i += 4;
+			continue;
+		}
+		(x, ni) := parse_path_number(s, i, len s);
+		if(ni == i)
+			return black;
+		(i, v[n]) = (ni, x);
+		if(i < len s && s[i] == '%') {
+			v[n] /= 100.0;
+			i++;
+		}
+		n++;
+	}
+	if(n < 3)
+		return black;
+	a := channel(v[3]*255.0);
+	(r, g, b) := (v[0], v[1], v[2]);
+	case space {
+	"srgb" =>
+		return ref Color(channel(r*255.0 + 0.5), channel(g*255.0 + 0.5), channel(b*255.0 + 0.5), a);
+	"srgb-linear" =>
+		return encoded((r, g, b), a);
+	"display-p3" or "display-p3-linear" =>
+		if(space == "display-p3")
+			(r, g, b) = (linear(r), linear(g), linear(b));
+		return encoded((1.2249401763*r - 0.2249401763*g, -0.0420569547*r + 1.0420569547*g,
+			-0.0196375546*r - 0.0786360456*g + 1.0982736001*b), a);
+	"xyz" or "xyz-d65" =>
+		return encoded(fromxyz65(r, g, b), a);
+	"xyz-d50" =>
+		return encoded(fromxyz50(r, g, b), a);
+	"a98-rgb" =>
+		(r, g, b) = (signed(r, 563.0/256.0), signed(g, 563.0/256.0), signed(b, 563.0/256.0));
+		return encoded(fromxyz65(0.5766690429*r + 0.1855582379*g + 0.1882286462*b,
+			0.2973449753*r + 0.6273635663*g + 0.0752914585*b,
+			0.0270313614*r + 0.0706888525*g + 0.9913375368*b), a);
+	"prophoto-rgb" =>
+		(r, g, b) = (signed(r, 1.8), signed(g, 1.8), signed(b, 1.8));
+		return encoded(fromxyz50(0.7977604896*r + 0.1351791733*g + 0.0313493495*b,
+			0.2880711282*r + 0.7118432178*g + 0.0000856540*b, 0.8251046026*b), a);
+	}
+	return black;
+}
+
+signed(x, p: real): real
+{
+	if(x < 0.0)
+		return -math->pow(-x, p);
+	return math->pow(x, p);
 }
 
 channel(v: real): int

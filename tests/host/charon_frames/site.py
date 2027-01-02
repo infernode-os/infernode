@@ -17,6 +17,7 @@ POSTED = []	# what has been posted, and where
 PAGES = {
     '/outer': '<!doctype html><title>outer</title>' + CSS + '<body style="padding:10px"><iframe src=/one width=100 height=100></iframe>'
               '<iframe srcdoc="<p>words of its own" width=100 height=100></iframe>',
+    '/named': '<!doctype html><iframe src=/one></iframe><iframe name=sub></iframe><iframe name=close></iframe><iframe name=then></iframe>',
     '/one': box('#0f0', '<div>one</div><a id=next href=/two style="display:block;height:40px">next</a>'),
     '/two': box('#00f', 'two'),
     '/tall': '<!doctype html>' + CSS + '<body style="padding:10px;width:50%;box-sizing:border-box"><iframe src=/red style="width:100%" height=100></iframe><div style="height:900px">',

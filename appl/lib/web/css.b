@@ -27,6 +27,7 @@ Fint, Fplus: con 1<<iota;	# Tok.flag bits for numbers
 Lx: adt {
 	s:	string;
 	i:	int;
+	custom:	int;	# in a custom property's declaration, or a query of one: its tokens keep how they are written
 };
 
 preprocess(s: string): string
@@ -157,7 +158,7 @@ name(l: ref Lx): string
 
 tok(kind: int, s: string): ref Tok
 {
-	return ref Tok(kind, s, 0.0, 0, nil);
+	return ref Tok(kind, s, 0.0, 0, nil, nil);
 }
 
 # (value, flags): Fint if integer-valued, Fplus if written with a '+'
@@ -352,6 +353,39 @@ str(l: ref Lx, q: int): ref Tok
 
 next(l: ref Lx): ref Tok
 {
+	st := l.i;
+	t := next1(l);
+	if(l.custom) {
+		case t.kind {
+		Ksemicolon or Krbrace or Klbrace or Keof =>
+			l.custom = 0;
+		* =>
+			raw := l.s[st:l.i];
+			if(raw != written(t))
+				t.raw = raw;
+		}
+	} else if(t.kind == Kident && len t.s > 2 && t.s[0] == '-' && t.s[1] == '-') {
+		for(i := l.i; i < len l.s && isws(l.s[i]); i++)
+			;
+		l.custom = i < len l.s && l.s[i] == ':';
+	}
+	return t;
+}
+
+# a token as tostring has it, a function or block as far as it opens
+written(t: ref Tok): string
+{
+	case t.kind {
+	Kfunction =>	return t.s + "(";
+	Klparen or Klbracket or Klbrace =>	return t.s;
+	Krparen =>	return ")";
+	Krbracket =>	return "]";
+	}
+	return tostring(array[] of {t});
+}
+
+next1(l: ref Lx): ref Tok
+{
 	# comments
 	while(peek(l, 0) == '/' && peek(l, 1) == '*') {
 		e := index(l.s, "*/", l.i+2);
@@ -448,7 +482,7 @@ next(l: ref Lx): ref Tok
 
 tokenize(s: string): array of ref Tok
 {
-	l := ref Lx(preprocess(s), 0);
+	l := ref Lx(preprocess(s), 0, 0);
 	(v, nil) := values(l, Keof);
 	return v;
 }
@@ -466,13 +500,13 @@ values(l: ref Lx, close: int): (array of ref Tok, int)
 		Kfunction =>
 			(t.kids, nil) = values(l, Krparen);
 		Klparen =>
-			t = ref Tok(Kblock, "(", 0.0, 0, nil);
+			t = ref Tok(Kblock, "(", 0.0, 0, nil, t.raw);
 			(t.kids, nil) = values(l, Krparen);
 		Klbracket =>
-			t = ref Tok(Kblock, "[", 0.0, 0, nil);
+			t = ref Tok(Kblock, "[", 0.0, 0, nil, t.raw);
 			(t.kids, nil) = values(l, Krbracket);
 		Klbrace =>
-			t = ref Tok(Kblock, "{", 0.0, 0, nil);
+			t = ref Tok(Kblock, "{", 0.0, 0, nil, nil);
 			(t.kids, nil) = values(l, Krbrace);
 		}
 		if(n == len a) {
@@ -591,11 +625,13 @@ strhash(s: string): int
 sharetok(sh: ref Shared, t: ref Tok): (ref Tok, string)
 {
 	k := sys->sprint("%d %.17g %d %s", t.kind, t.n, t.flag, t.s);
+	if(t.raw != nil)
+		k += "\u0000" + t.raw;
 	if(t.kids != nil) {
 		(kids, kk) := sharetoks(sh, t.kids);
 		k += "(" + kk + ")";
 		if(kids != t.kids)
-			t = ref Tok(t.kind, t.s, t.n, t.flag, kids);
+			t = ref Tok(t.kind, t.s, t.n, t.flag, kids, t.raw);
 	}
 	h := strhash(k);
 	for(l := sh.toks[h]; l != nil; l = tl l)
@@ -1268,7 +1304,7 @@ quirkdecls(l: array of ref Decl)
 		"clip" =>
 			v := l[i].val;
 			if(len v == 1 && v[0].kind == Kfunction && v[0].s == "rect")
-				l[i].val = array[] of {ref Tok(Kfunction, v[0].s, v[0].n, v[0].flag, quirkval(v[0].kids, 0))};
+				l[i].val = array[] of {ref Tok(Kfunction, v[0].s, v[0].n, v[0].flag, quirkval(v[0].kids, 0), nil)};
 		}
 }
 
@@ -1281,7 +1317,7 @@ quirkval(v: array of ref Tok, colour: int): array of ref Tok
 		if(colour)
 			n = quirkcolour(t);
 		else if(t.kind == Knumber && t.n != 0.0)
-			n = ref Tok(Kdimension, "px", t.n, t.flag, nil);
+			n = ref Tok(Kdimension, "px", t.n, t.flag, nil, nil);
 		if(n == nil)
 			continue;
 		if(r == v) {
@@ -1317,7 +1353,7 @@ quirkcolour(t: ref Tok): ref Tok
 	for(i := 0; i < len s; i++)
 		if(!ishex(s[i]))
 			return nil;
-	return ref Tok(Khash, s, 0.0, 0, nil);
+	return ref Tok(Khash, s, 0.0, 0, nil, nil);
 }
 
 parsedecls(s: string): array of ref Decl
@@ -2387,7 +2423,7 @@ selprefixes(v: array of ref Tok): array of ref Tok
 						k = array[] of {k[j+1]};
 					else {
 						k = own(k);
-						k[j] = ref Tok(Kdelim, "*", 0.0, 0, nil);
+						k[j] = ref Tok(Kdelim, "*", 0.0, 0, nil, nil);
 					}
 				}
 		} else
@@ -2633,7 +2669,7 @@ rekey1(nm: string, v: array of ref Tok, inif: int, n: array of int): array of re
 		}
 		if(hasrandom(kids))
 			kids = rekey1(nm, kids, inif && fnn != "if", n);
-		r[i] = ref Tok(t.kind, t.s, t.n, t.flag, kids);
+		r[i] = ref Tok(t.kind, t.s, t.n, t.flag, kids, t.raw);
 	}
 	return r;
 }
@@ -2683,11 +2719,11 @@ randomkey(nm: string, n: int, v: array of ref Tok): array of ref Tok
 		"property-scoped" =>
 			if(ua != nil)
 				return v;
-			ua = ref Tok(Kident, "ua-" + nm, 0.0, 0, nil);
+			ua = ref Tok(Kident, "ua-" + nm, 0.0, 0, nil, nil);
 		"property-index-scoped" =>
 			if(ua != nil)
 				return v;
-			ua = ref Tok(Kident, "ua-" + nm + "-" + string n, 0.0, 0, nil);
+			ua = ref Tok(Kident, "ua-" + nm + "-" + string n, 0.0, 0, nil, nil);
 		* =>
 			return v;	# (no key, or fixed)
 		}
@@ -2695,7 +2731,7 @@ randomkey(nm: string, n: int, v: array of ref Tok): array of ref Tok
 	rest := v;
 	if(nw == 0) {
 		el = 1;
-		ua = ref Tok(Kident, "ua-" + nm + "-" + string n, 0.0, 0, nil);
+		ua = ref Tok(Kident, "ua-" + nm + "-" + string n, 0.0, 0, nil, nil);
 	} else {
 		if(e >= len v)
 			return v;
@@ -2703,20 +2739,20 @@ randomkey(nm: string, n: int, v: array of ref Tok): array of ref Tok
 	}
 	r := array[6 + len rest] of ref Tok;
 	k := 0;
-	ws := ref Tok(Kws, " ", 0.0, 0, nil);
+	ws := ref Tok(Kws, " ", 0.0, 0, nil, nil);
 	if(name != nil)
 		r[k++] = name;
 	if(el) {
 		if(k > 0)
 			r[k++] = ws;
-		r[k++] = ref Tok(Kident, "element-scoped", 0.0, 0, nil);
+		r[k++] = ref Tok(Kident, "element-scoped", 0.0, 0, nil, nil);
 	}
 	if(ua != nil) {
 		if(k > 0)
 			r[k++] = ws;
 		r[k++] = ua;
 	}
-	r[k++] = ref Tok(Kcomma, ",", 0.0, 0, nil);
+	r[k++] = ref Tok(Kcomma, ",", 0.0, 0, nil, nil);
 	r[k:] = rest;
 	return r[0:k + len rest];
 }
@@ -2779,18 +2815,38 @@ identstr(s: string): string
 
 tostring(v: array of ref Tok): string
 {
+	return asstring(v, 0);
+}
+
+aswritten(v: array of ref Tok): string
+{
+	return asstring(v, 1);
+}
+
+asstring(v: array of ref Tok, raw: int): string
+{
 	r := "";
 	for(i := 0; i < len v; i++) {
 		t := v[i];
-		if(i > 0 && runsinto(v[i-1], t))
+		if(i > 0 && runsinto(v[i-1], t) && !(raw && len t.raw > 1 && t.raw[0:2] == "/*"))
 			r += "/**/";	# (var() can put two words side by side: Syntax 3 §9)
+		if(raw && t.raw != nil) {
+			r += t.raw;
+			if(t.kind == Kfunction)
+				r += asstring(t.kids, 1) + ")";
+			else if(t.kind == Kblock && t.s == "(")
+				r += asstring(t.kids, 1) + ")";
+			else if(t.kind == Kblock)
+				r += asstring(t.kids, 1) + "]";
+			continue;
+		}
 		case t.kind {
 		Kident =>
 			r += identstr(t.s);
 		Kdelim =>
 			r += t.s;
 		Kfunction =>
-			r += t.s + "(" + tostring(t.kids) + ")";
+			r += t.s + "(" + asstring(t.kids, raw) + ")";
 		Katkeyword =>
 			r += "@" + t.s;
 		Khash =>
@@ -2819,7 +2875,7 @@ tostring(v: array of ref Tok): string
 			"[" => cl = "]";
 			"{" => cl = "}";
 			}
-			r += t.s + tostring(t.kids) + cl;
+			r += t.s + asstring(t.kids, raw) + cl;
 		Kcdo =>
 			r += "<!--";
 		Kcdc =>
@@ -3380,7 +3436,7 @@ inparenstext(t: ref Tok): string
 			if(suffix(n, "resolution") && len v == 3 && v[2].kind == Kfunction && v[2].s == "calc") {
 				(ok, x) := dots(v[2:]);
 				if(ok)
-					return "(" + n + ": calc(" + tostring(array[] of {ref Tok(Kdimension, "dppx", x, 0, nil)}) + "))";
+					return "(" + n + ": calc(" + tostring(array[] of {ref Tok(Kdimension, "dppx", x, 0, nil, nil)}) + "))";
 			}
 			if(!suffix(n, "aspect-ratio"))	# (as it was written: no feature of these has a ratio)
 				for(k := 2; k < len v; k++)

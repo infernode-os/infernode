@@ -17,9 +17,28 @@ dn_crypt(nil: V, a, n: int, nil: V, nil: int): V
 	name := "";
 	k := 1;
 	v := arg(a, n, 1);
+	if(op == "toint")	# bytes, the most significant first, as a BigInt
+		return fromip(IPint.bebytestoip(bytesarg(v)));
+	if(op == "frint" && v.t == Tbig)	# and a BigInt that is not negative as bytes
+		return u8array(toip(v).iptobebytes());
 	if(v.t == Tstr) {
 		name = tostring(v);
 		k = 2;
+	}
+	if((op == "inverse" || op == "gcd") && v.t == Tbig && arg(a, n, 2).t == Tbig) {	# of two BigInts that are not negative
+		(x, y) := (toip(v), toip(arg(a, n, 2)));
+		if(op == "inverse") {	# x's modulo y, 0 where it has none
+			i := IPint.inttoip(0);
+			{
+				i = x.mod(y).invert(y);
+			} exception {
+			"*" =>	;
+			}
+			return fromip(i);
+		}
+		while(y.bits() != 0)
+			(x, y) = (y, x.mod(y));
+		return fromip(x);
 	}
 	b := array[8] of {* => array[0] of byte};
 	for(i := 0; i < len b && k + i < n; i++)
@@ -92,6 +111,8 @@ cryptop(kr: Keyring, op, name: string, b: array of array of byte): array of byte
 		else if(len q < len p)
 			q = joined(array[len p - len q] of {* => byte 0}, q);
 		return joined(p, q);
+	"p521" =>	# so many times a point of P-521 (x and y, 66 bytes each), and so many another
+		return p521sum(b[0], b[1], b[2], b[3]);
 	"x25519" =>
 		return kr->x25519(b[0], b[1]);
 	"edsign" =>
@@ -145,6 +166,116 @@ cryptop(kr: Keyring, op, name: string, b: array of array of byte): array of byte
 		return nil;
 	}
 	return nil;
+}
+
+# ---- P-521, which Keyring has not ----
+#
+# Points in Jacobian coordinates (SEC 1 2.2, the formulas of EFD's
+# dbl-2001-b and add-2007-bl as written out by hand), four bits of the
+# number at a time; a digit of nothing is an addition too, thrown away.
+
+P5: adt {
+	x, y, z:	ref IPint;	# z nil: the point at infinity
+};
+p521p: ref IPint;
+
+m5(a, b: ref IPint): ref IPint
+{
+	return a.mul(b).mod(p521p);
+}
+
+# a - b, of two that are less than p
+s5(a, b: ref IPint): ref IPint
+{
+	r := a.sub(b);
+	if(a.cmp(b) < 0)
+		r = r.add(p521p);
+	return r;
+}
+
+dbl5(a: P5): P5
+{
+	if(a.z == nil)
+		return a;
+	d := m5(a.z, a.z);
+	g := m5(a.y, a.y);
+	b := m5(a.x, g);
+	t := m5(s5(a.x, d), a.x.add(d));
+	al := t.shl(1).add(t);
+	b4 := b.shl(2).mod(p521p);
+	x := s5(m5(al, al), b4.shl(1).mod(p521p));
+	y := s5(m5(al, s5(b4, x)), m5(g, g).shl(3).mod(p521p));
+	return P5(x, y, m5(a.y, a.z).shl(1).mod(p521p));
+}
+
+add5(a, b: P5): P5
+{
+	if(a.z == nil)
+		return b;
+	if(b.z == nil)
+		return a;
+	za := m5(a.z, a.z);
+	zb := m5(b.z, b.z);
+	u := m5(a.x, zb);
+	s := m5(m5(a.y, b.z), zb);
+	h := s5(m5(b.x, za), u);
+	r := s5(m5(m5(b.y, a.z), za), s);
+	if(h.bits() == 0) {
+		if(r.bits() == 0)
+			return dbl5(a);
+		return P5(nil, nil, nil);
+	}
+	hh := m5(h, h);
+	hhh := m5(h, hh);
+	w := m5(u, hh);
+	x := s5(s5(m5(r, r), hhh), w.shl(1).mod(p521p));
+	return P5(x, s5(m5(r, s5(w, x)), m5(s, hhh)), m5(m5(a.z, b.z), h));
+}
+
+times5(k, pt: array of byte): P5
+{
+	tab := array[16] of P5;
+	tab[0] = P5(nil, nil, nil);
+	tab[1] = P5(IPint.bebytestoip(pt[0:66]), IPint.bebytestoip(pt[66:]), IPint.inttoip(1));
+	for(i := 2; i < 16; i++)
+		tab[i] = add5(tab[i-1], tab[1]);
+	r := tab[0];
+	for(i = 0; i < 2 * len k; i++) {
+		d := int k[i/2];
+		if(i & 1)
+			d &= 15;
+		else
+			d >>= 4;
+		r = dbl5(dbl5(dbl5(dbl5(r))));
+		if(d == 0)
+			add5(r, tab[1]);
+		else
+			r = add5(r, tab[d]);
+	}
+	return r;
+}
+
+p521sum(k, a, j, b: array of byte): array of byte
+{
+	if(len a != 132 || len b != 0 && len b != 132)
+		return nil;
+	if(p521p == nil) {
+		one := IPint.inttoip(1);
+		p521p = one.shl(521).sub(one);
+	}
+	r := times5(k, a);
+	if(len b != 0)
+		r = add5(r, times5(j, b));
+	if(r.z == nil)
+		return nil;
+	i := r.z.invert(p521p);
+	ii := m5(i, i);
+	o := array[132] of {* => byte 0};
+	x := m5(r.x, ii).iptobebytes();
+	y := m5(m5(r.y, ii), i).iptobebytes();
+	o[66 - len x:] = x;
+	o[132 - len y:] = y;
+	return o;
 }
 
 pq(): Jspq

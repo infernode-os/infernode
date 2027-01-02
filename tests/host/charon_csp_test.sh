@@ -13,7 +13,9 @@
 # event.  The same page under a policy that only reports is told of the
 # same and refused nothing, and one with no policy is told nothing.  A
 # policy's report-uri and report-to are sent what was refused, with no
-# fragment in an address, and a ReportingObserver is told.  Two
+# fragment in an address, and a ReportingObserver is told.  The
+# about:blank, srcdoc, blob: and javascript: frames a page makes are held
+# to its policy too, and told of it in their own documents.  Two
 # loopback servers.  Skipped without python3.
 
 . "$(dirname "$0")/common.sh"
@@ -73,6 +75,19 @@ let seen = 0;
 new ReportingObserver((l) => { for (const r of l) seen += r.type === 'csp-violation' && r.body.blockedURL.endsWith('/p.png'); }, {buffered: true}).observe();
 onload = () => setTimeout(async () => { document.title = 'observed ' + seen + ' ' + await (await fetch('/reported')).text(); }, 900);
 </script><img src="/p.png#frag">"""
+FRAMES = r"""<!doctype html><title>start</title><body><script>
+const told = [], IMG = '<img src="OTHER/NAME.png">';
+const hear = (f, k) => f.contentDocument.addEventListener('securitypolicyviolation', (e) => told.push(k + ':' + e.effectiveDirective));
+const frame = (k, set) => { const f = document.createElement('iframe'); set(f, IMG.replace('NAME', k)); return f; };
+onload = async () => {
+	const bl = frame('blank', () => {}); document.body.append(bl);
+	hear(bl, 'blank'); bl.contentDocument.body.innerHTML = IMG.replace('NAME', 'blank');
+	document.body.append(frame('srcdoc', (f, i) => f.srcdoc = i));
+	document.body.append(frame('blob', (f, i) => f.src = URL.createObjectURL(new Blob([i], {type: 'text/html'}))));
+	document.body.append(frame('js', (f, i) => f.src = 'javascript:' + JSON.stringify(i)));
+	setTimeout(() => { document.title = 'frames ' + [...document.querySelectorAll('iframe')].map((f) => { const i = f.contentDocument.querySelector('img'); return i ? i.naturalWidth : 'none'; }).join('/') + ' ' + told.join('+'); }, 1800);
+};
+</script></body>"""
 asked = []
 reported = []
 class H(http.server.BaseHTTPRequestHandler):
@@ -101,7 +116,9 @@ class H(http.server.BaseHTTPRequestHandler):
         elif mine and p in ('/page', '/report', '/none'):
             t = 'text/html'
             b = PAGE.replace('OTHER', 'http://127.0.0.1:%d' % other.server_address[1]).replace('FORM', 'true' if p == '/page' else 'false').encode()
-        elif p == '/p.png' or p == '/elsewhere/p.png':
+        elif mine and p in ('/frames', '/freeframes'):
+            t, b = 'text/html', FRAMES.replace('OTHER', 'http://127.0.0.1:%d' % other.server_address[1]).encode()
+        elif p.endswith('.png'):
             t, b = 'image/png', PNG
         elif p == '/s.js':
             t, b = 'text/javascript', b"ran.push('fetched')"
@@ -112,6 +129,8 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(b)))
         if p == '/page':
             self.send_header('Content-Security-Policy', POLICY)
+        if p == '/frames':
+            self.send_header('Content-Security-Policy', "img-src 'self'")
         if p == '/reports':
             self.send_header('Reporting-Endpoints', 'me="/to"')
             self.send_header('Content-Security-Policy', "img-src 'none'; report-uri /uri, img-src 'none'; report-to me; report-uri /unused")
@@ -139,7 +158,7 @@ load std
 bind -a '#I' /net
 ndb/cs
 webfs
-for i in page asked report asked none reports {
+for i in page asked report asked none reports asked frames asked freeframes asked {
 	/dis/tests/js/jspage.dis -k -w 3000 http://127.0.0.1:$port/^\$i
 }
 SH
@@ -167,5 +186,9 @@ check 3 "inline+fetched+nonce+handler+eval+url 11111 3 8/8 elsewhere $reported" 
 check 4 "asked: /p.png /s.js" "what is only told of is had"
 check 5 "inline+fetched+nonce+handler+eval+url 11111 3 8/8 elsewhere" "a page with no policy"
 check 6 "observed 2 /to:reports+json:p.png+/uri:csp-report:p.png" "a policy's reports are sent, and observed"
+check 8 "frames 0/0/0/0 blank:img-src" "a page's policy holds the frames it makes, told of in theirs"
+check 9 "asked:" "and what they name is not asked for"
+check 10 "frames 8/8/8/8" "the same frames with no policy"
+check 11 "asked: /blank.png /blob.png /js.png /srcdoc.png" "have their pictures"
 [ $fail = 0 ] || { echo "$out" | tail -40; exit 1; }
 exit 0

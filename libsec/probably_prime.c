@@ -10,16 +10,10 @@
 int
 probably_primestop(mpint *n, int nrep, int (*stop)(void))
 {
-	int j, k, rep, nbits, isprime;
-	mpint *nm1, *q, *x, *y, *r;
+	int k;
 
 	if(n->sign < 0)
 		sysfatal("negative prime candidate");
-
-	if(nrep <= 0)
-		nrep = 18;
-	if(nrep > 256)
-		nrep = 256;	/* an error of 4**-256 is as sure as arithmetic is */
 
 	k = mptoi(n);
 	/*
@@ -36,6 +30,24 @@ probably_primestop(mpint *n, int nrep, int (*stop)(void))
 	/* test against small prime numbers */
 	if(smallprimetest(n) < 0)
 		return 0;
+
+	return probably_primesieved(n, nrep, stop);
+}
+
+/*
+ * the same of an odd n past the small primes that none of them divides,
+ * as genprime has found: it is not divided by them all again
+ */
+int
+probably_primesieved(mpint *n, int nrep, int (*stop)(void))
+{
+	int j, k, rep, nbits, isprime;
+	mpint *nm1, *q, *x, *y, *r;
+
+	if(nrep <= 0)
+		nrep = 18;
+	if(nrep > 256)
+		nrep = 256;	/* an error of 4**-256 is as sure as arithmetic is */
 
 	/* fermat test, 2^n mod n == 2 if p is prime */
 	x = uitomp(2, nil);

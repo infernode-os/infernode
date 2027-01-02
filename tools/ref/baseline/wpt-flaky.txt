@@ -303,3 +303,6 @@ webvtt/rendering/cues-with-video/processing-model/embedded_style_selectors.html
 webvtt/rendering/cues-with-video/processing-model/embedded_style_urls.html
 # 2027-01-01: failed under the full run's load, passed alone 4x on the gated build
 css/css-tables/paint/table-border-paint-caption-change.html
+# 2027-01-02: failed under the full run's load (a first frame of the video not yet drawn), passed alone 3x on the gated build
+webvtt/rendering/cues-with-video/processing-model/embedded_style_cascade_priority.html
+webvtt/rendering/cues-with-video/processing-model/embedded_style_cascade_priority_layer.html

@@ -277,6 +277,8 @@ mathval(f: int, k: array of ref Expr, basis: real): real
 	Matan2 =>	return math->atan2(a, evalexpr(k[1], basis));
 	Mpow =>
 		b := evalexpr(k[1], basis);
+		if(a != a || b != b)
+			return math->NaN;	# (of any power: hypot-pow-sqrt-computed)
 		if(a == 0.0 && b < 0.0)
 			return CALCMAX;
 		if(a < 0.0 && b != math->floor(b))
@@ -360,19 +362,19 @@ worked(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
 			continue;
 		if(!ismath(t.s)) {
 			if(anymath(t.kids))
-				r[i] = ref Tok(t.kind, t.s, t.n, t.flag, worked(t.kids, ctx));
+				r[i] = ref Tok(t.kind, t.s, t.n, t.flag, worked(t.kids, ctx), t.raw);
 			continue;
 		}
 		if((e := calcexpr1(t, ctx)) == nil)
 			continue;
 		case exprtype(e) {
-		1 =>	r[i] = ref Tok(Knumber, "calc", evalexpr(e, 0.0), 1, nil);
+		1 =>	r[i] = ref Tok(Knumber, "calc", evalexpr(e, 0.0), 1, nil, nil);
 		2 =>
 			a := evalexpr(e, 0.0) * 180.0 / Math->Pi;
 			if(math->fabs(a) >= CALCMAX/2.0)
 				a = 0.0;	# (an endless angle is none, Values 4 §10.9.1)
-			r[i] = ref Tok(Kdimension, "deg", a, 0, nil);
-		3 =>	r[i] = ref Tok(Kdimension, "s", evalexpr(e, 0.0), 0, nil);
+			r[i] = ref Tok(Kdimension, "deg", a, 0, nil, nil);
+		3 =>	r[i] = ref Tok(Kdimension, "s", evalexpr(e, 0.0), 0, nil, nil);
 		}
 	}
 	return r;
@@ -499,13 +501,38 @@ Ix: adt {
 	# sheet importing itself recursed in findlayers until the heap ran
 	# out, and indexrules took 2^16 copies of one importing itself twice)
 	chain:	list of string;
+	# the tier of each of idx's keyframes, tryrules, counters and props:
+	# the first is the one that counts
+	tiers:	array of list of int;
 };
+Ikeyframes, Itry, Icounter, Iprop, Nix: con iota;
+
+# where a rule in layer goes among those of its kind, which are in the
+# order they count: before those of its own layer, after those of a later
+inrank(ix: ref Ix, kind, origin: int, layer: string): int
+{
+	t := ix.nlayers;	# unlayered
+	if(origin != Author)
+		t = -1;
+	else if(layer != nil)
+		t = layerpos(ix, layer);
+	above: list of int;
+	l := ix.tiers[kind];
+	for(k := 0; l != nil && hd l > t; k++) {
+		above = hd l :: above;
+		l = tl l;
+	}
+	for(l = t :: l; above != nil; above = tl above)
+		l = hd above :: l;
+	ix.tiers[kind] = l;
+	return k;
+}
 
 buildindex(s: ref Styles, env: ref Env): ref Index
 {
 	nsuris = nil;
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
-		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil), 0, nil, 0, env, nil);
+		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil), 0, nil, 0, env, nil, array[Nix] of list of int);
 	# layer names first, in order of first appearance, so tiers are known
 	sheets: list of (ref Sheet, int, string, int);
 	for(l := s.sheets; l != nil; l = tl l)
@@ -717,7 +744,7 @@ indexin(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, dep
 
 indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, depth: int)
 {
-	if(depth > 16)
+	if(depth > 256)
 		return;
 	for(i := 0; i < len rs; i++)
 		pick r := rs[i] {
@@ -730,8 +757,11 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 				tier = Tauthor + lp;
 			}
 			decls := absurls(r.decls, base);
-			for(k := 0; k < len decls && !sibfns; k++)
-				sibfns = hassibfn(decls[k].val);
+			for(k := 0; k < len decls; k++)
+				if(hassibfn(decls[k].val)) {
+					sibfns = 1;
+					ix.idx.sibs |= Sibbefore|Sibafter;	# (how many there are is every one's)
+				}
 			for(k = 0; k < len decls && !attrall; k++)
 				if(hasattrfn(decls[k].val))
 					attrfns = 1;
@@ -792,8 +822,21 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 			ix.chain = was;
 		Other =>
 			if(r.name == "keyframes" || r.name == "-webkit-keyframes")
-				if((kf := keyframes(r.prelude, r.block)).t0 != nil)
-					ix.idx.keyframes = kf :: ix.idx.keyframes;
+				if((kf := keyframes(r.prelude, r.block)).t0 != nil) {
+					if((k := inrank(ix, Ikeyframes, origin, layer)) == 0)
+						ix.idx.keyframes = kf :: ix.idx.keyframes;
+					else {
+						above: list of (string, list of (real, array of ref Decl));
+						l := ix.idx.keyframes;
+						for(; k > 0; k--) {
+							above = hd l :: above;
+							l = tl l;
+						}
+						for(l = kf :: l; above != nil; above = tl above)
+							l = hd above :: l;
+						ix.idx.keyframes = l;
+					}
+				}
 			if(r.name == "page" && origin == Author) {
 				lp := ix.nlayers;
 				if(layer != nil)
@@ -801,17 +844,42 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 				pagerule(ix, r.prelude, r.block, Tauthor + lp, base);
 			}
 			if(r.name == "position-try")
-				if((pt := postry(r.prelude, r.block)).t0 != nil)
-					ix.idx.tryrules = pt :: ix.idx.tryrules;
+				if((pt := postry(r.prelude, r.block)).t0 != nil) {
+					above: list of (string, array of ref Decl);
+					l := ix.idx.tryrules;
+					for(k := inrank(ix, Itry, origin, layer); k > 0; k--) {
+						above = hd l :: above;
+						l = tl l;
+					}
+					for(l = pt :: l; above != nil; above = tl above)
+						l = hd above :: l;
+					ix.idx.tryrules = l;
+				}
 			if(r.name == "counter-style") {
 				if(ix.idx.counters == nil)
 					ix.idx.counters = ref Counters(nil);
-				ix.idx.counters.l = (r.prelude, r.block) :: ix.idx.counters.l;	# the last first
+				above: list of (array of ref Tok, array of ref Tok);
+				l := ix.idx.counters.l;	# the last first
+				for(k := inrank(ix, Icounter, origin, layer); k > 0; k--) {
+					above = hd l :: above;
+					l = tl l;
+				}
+				for(l = (r.prelude, r.block) :: l; above != nil; above = tl above)
+					l = hd above :: l;
+				ix.idx.counters.l = l;
 			}
 			if(r.name == "property" && origin == Author && (pr := property(r.prelude, r.block, ix.env)) != nil) {
 				if(index(pr.syntax, "<url>", 0) >= 0 || index(pr.syntax, "<image>", 0) >= 0)
 					pr.init = fromurl(pr.init, base);
-				ix.idx.props = pr :: ix.idx.props;
+				above: list of ref Prop;
+				l := ix.idx.props;
+				for(k := inrank(ix, Iprop, origin, layer); k > 0; k--) {
+					above = hd l :: above;
+					l = tl l;
+				}
+				for(l = pr :: l; above != nil; above = tl above)
+					l = hd above :: l;
+				ix.idx.props = l;
 			}
 			if(r.name == "function" && (f := customfn(fromurl(r.prelude, base), fromurl(r.block, base), ix.env)) != nil) {
 				f.tier = 1 << 20;	# (one in no layer over all that are: Mixins 1 2.1)
@@ -1061,11 +1129,11 @@ fromurl(v: array of ref Tok, base: string): array of ref Tok
 	for(i := 0; i < len v; i++) {
 		r[i] = v[i];
 		if(v[i].kind == Kurl && v[i].s != nil && v[i].s[0] != '#')
-			r[i] = ref Tok(Kfunction, "url", 0.0, 0, array[] of {ref Tok(Kstring, resolveurl(base, v[i].s), 0.0, 0, nil)});
+			r[i] = ref Tok(Kfunction, "url", 0.0, 0, array[] of {ref Tok(Kstring, resolveurl(base, v[i].s), 0.0, 0, nil, nil)}, nil);
 		else if(v[i].kind == Kfunction && v[i].s == "url" && len v[i].kids == 1 && (v[i].kids[0].s == nil || v[i].kids[0].s[0] != '#'))
-			r[i] = ref Tok(Kfunction, "url", 0.0, 0, array[] of {ref Tok(Kstring, resolveurl(base, v[i].kids[0].s), 0.0, 0, nil)});
+			r[i] = ref Tok(Kfunction, "url", 0.0, 0, array[] of {ref Tok(Kstring, resolveurl(base, v[i].kids[0].s), 0.0, 0, nil, nil)}, nil);
 		else if(v[i].kids != nil)
-			r[i] = ref Tok(v[i].kind, v[i].s, v[i].n, v[i].flag, fromurl(v[i].kids, base));
+			r[i] = ref Tok(v[i].kind, v[i].s, v[i].n, v[i].flag, fromurl(v[i].kids, base), v[i].raw);
 	}
 	return r;
 }
@@ -1544,9 +1612,9 @@ sibnumbers(v: array of ref Tok): array of ref Tok
 		n := t;
 		if(len t.kids == 0) {
 			if(ctxnow != nil && (e := calcexpr(t, ctxnow)) != nil)
-				n = ref Tok(Knumber, nil, e.px, 1, nil);
+				n = ref Tok(Knumber, nil, e.px, 1, nil, nil);
 		} else if((k := sibnumbers(t.kids)) != t.kids)
-			n = ref Tok(t.kind, t.s, t.n, t.flag, k);
+			n = ref Tok(t.kind, t.s, t.n, t.flag, k, t.raw);
 		if(n != t) {
 			if(r == v) {
 				r = array[len v] of ref Tok;
@@ -1598,9 +1666,9 @@ ofsyntax(syntax: string, v: array of ref Tok): (int, array of ref Tok)
 			if(!iok)
 				break;
 			if(out != nil) {
-				ws := array[] of {ref Tok(Kws, " ", 0.0, 0, nil)};
+				ws := array[] of {ref Tok(Kws, " ", 0.0, 0, nil, nil)};
 				if(mult == '#')
-					ws = catted(array[] of {ref Tok(Kcomma, ",", 0.0, 0, nil)}, ws);
+					ws = catted(array[] of {ref Tok(Kcomma, ",", 0.0, 0, nil, nil)}, ws);
 				out = catted(out, ws);
 			}
 			out = catted(out, r);
@@ -1659,7 +1727,7 @@ isreserved(w: string): int
 
 dimension(n: real, u: string): array of ref Tok
 {
-	return array[] of {ref Tok(Kdimension, u, n, 0, nil)};
+	return array[] of {ref Tok(Kdimension, u, n, 0, nil, nil)};
 }
 
 ofitem(typ: string, v: array of ref Tok): (int, array of ref Tok)
@@ -1691,7 +1759,7 @@ ofitem(typ: string, v: array of ref Tok): (int, array of ref Tok)
 		if(typ == "<length>" && pct || typ == "<percentage>" && (l.px != 0.0 || !pct))
 			return (0, nil);
 		if(pct && l.px == 0.0)
-			return (1, array[] of {ref Tok(Kpercent, nil, l.pct, 0, nil)});
+			return (1, array[] of {ref Tok(Kpercent, nil, l.pct, 0, nil, nil)});
 		if(!pct)
 			return (1, dimension(l.px, "px"));
 		sign := "+";
@@ -1710,7 +1778,7 @@ ofitem(typ: string, v: array of ref Tok): (int, array of ref Tok)
 			return (0, nil);
 		if(typ == "<integer>")
 			n = math->floor(n + 0.5);
-		return (1, array[] of {ref Tok(Knumber, nil, n, 1, nil)});
+		return (1, array[] of {ref Tok(Knumber, nil, n, 1, nil, nil)});
 	"<angle>" or "<time>" or "<resolution>" =>
 		if(!one || t.kind != Kdimension && t.kind != Kfunction)
 			return (0, nil);
@@ -1753,7 +1821,7 @@ ofitem(typ: string, v: array of ref Tok): (int, array of ref Tok)
 				u = uk[0].s;
 			if(attrdoc != nil && u != nil && u[0] != '#')
 				u = resolveurl(attrdoc.url, u);
-			return (1, array[] of {ref Tok(Kfunction, "url", 0.0, 0, array[] of {ref Tok(Kstring, u, 0.0, 0, nil)})});
+			return (1, array[] of {ref Tok(Kfunction, "url", 0.0, 0, array[] of {ref Tok(Kstring, u, 0.0, 0, nil, nil)}, nil)});
 		}
 		if(typ == "<url>" || t.kind != Kfunction)
 			return (0, nil);
@@ -1811,7 +1879,7 @@ absolute(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
 			"skewx" =>	nm = "skewX";
 			"skewy" =>	nm = "skewY";
 			}
-			r[i] = ref Tok(t.kind, nm, t.n, t.flag, absolute(t.kids, ctx));
+			r[i] = ref Tok(t.kind, nm, t.n, t.flag, absolute(t.kids, ctx), nil);
 		}
 	}
 	return r;
@@ -1998,7 +2066,7 @@ wholecalcs(v: array of ref Tok): array of ref Tok
 			r[0:] = v;
 		}
 		t := ref *v[i];
-		(t.kind, t.s, t.n, t.flag, t.kids) = (Knumber, "", real n, 1, nil);
+		(t.kind, t.s, t.n, t.flag, t.kids, t.raw) = (Knumber, "", real n, 1, nil, nil);
 		r[i] = t;
 	}
 	return r;
@@ -2590,6 +2658,19 @@ animdecls(mds: array of ref Md, st: ref St, idx: ref Index, d: ref Doc, n: int, 
 						props = (hd ll).t0 :: props;
 			}
 		}
+		# its variables first: what its keyframes' var()s, and the
+		# animations' after it, are of is what they have been moved to
+		# (Variables 1 3: variable-animation-substitute-within-keyframe)
+		nv := 0;
+		for(vl := props; vl != nil; vl = tl vl)
+			if(prefix(hd vl, "--"))
+				nv++;
+		if(nv > 0)
+			st = ref *st;
+		for(k1 := 0; k1 < nv && k1 < 4; k1++)	# (one may be of another)
+			for(vl = props; vl != nil; vl = tl vl)
+				if(prefix(hd vl, "--") && (vv := animvalue(a, frames, hd vl, p, before, mds, st)) != nil)
+					st.vars = varset(st.vars, hd vl, vv);
 		for(; props != nil; props = tl props) {
 			pn := hd props;
 			v := animvalue(a, frames, pn, p, before, mds, st);
@@ -2880,6 +2961,11 @@ motion(): int
 	return anymotion;
 }
 
+starting(): int
+{
+	return anystart;
+}
+
 playing(): int
 {
 	p := playingseen;
@@ -3113,8 +3199,22 @@ motioned(mds: array of ref Md, st: ref St, parent: ref St, ctx: ref Ctx, idx: re
 							props = (hd ll).t0 :: props;
 				}
 			}
+			# (its variables first, as in animdecls)
+			mst := st;
+			nv := 0;
+			for(vl := props; vl != nil; vl = tl vl)
+				if(prefix(hd vl, "--"))
+					nv++;
+			if(nv > 0 && tl props != nil)
+				mst = ref *st;
+			else
+				nv = 0;
+			for(k1 := 0; k1 < nv && k1 < 4; k1++)
+				for(vl = props; vl != nil; vl = tl vl)
+					if(prefix(hd vl, "--") && (vv := movedvalue(a, frames, hd vl, p, before, comp, acc, mst)) != nil)
+						mst.vars = varset(mst.vars, hd vl, vv);
 			for(; props != nil; props = tl props) {
-				v := movedvalue(a, frames, hd props, p, before, comp, acc, st);
+				v := movedvalue(a, frames, hd props, p, before, comp, acc, mst);
 				if(v != nil)
 					acc = ref Md(399, 0, order++, ref Decl(hd props, attrkept(key, hd props, v), 0, 1), 0) :: acc;
 			}
@@ -3598,7 +3698,7 @@ mixtrack(x, y: ref Tok, q: real): ref Tok
 	if(x.kind == Kdimension && y.kind == Kdimension && lower(x.s) == "fr" && lower(y.s) == "fr" || lengthish(x) && lengthish(y)) {
 		t := interp1(x, y, q);
 		if(t != nil && (t.kind == Kdimension || t.kind == Kpercent) && t.n < 0.0)
-			t = ref Tok(t.kind, t.s, 0.0, 0, nil);
+			t = ref Tok(t.kind, t.s, 0.0, 0, nil, nil);
 		return t;
 	}
 	if(x.kind == Kident && (x.s == "none" || x.s == "subgrid") || y.kind == Kident && (y.s == "none" || y.s == "subgrid"))
@@ -3609,7 +3709,7 @@ mixtrack(x, y: ref Tok, q: real): ref Tok
 			k := mixtracks(nows(x.kids), nows(y.kids), q, 1);
 			if(k == nil)
 				return nil;
-			return ref Tok(Kfunction, x.s, 0.0, 0, k);
+			return ref Tok(Kfunction, x.s, 0.0, 0, k, nil);
 		"repeat" =>
 			(k, l) := (nows(x.kids), nows(y.kids));
 			if(len k < 3 || len l < 3 || k[0].kind == Kident || k[0].kind != l[0].kind || k[0].s != l[0].s || k[0].n != l[0].n)
@@ -3619,9 +3719,9 @@ mixtrack(x, y: ref Tok, q: real): ref Tok
 				return nil;
 			o := array[len m + 3] of ref Tok;
 			o[0:] = k[0:2];
-			o[2] = ref Tok(Kws, " ", 0.0, 0, nil);
+			o[2] = ref Tok(Kws, " ", 0.0, 0, nil, nil);
 			o[3:] = m;
-			return ref Tok(Kfunction, x.s, 0.0, 0, o);
+			return ref Tok(Kfunction, x.s, 0.0, 0, o, nil);
 		}
 	else if(x.kind == Kfunction && x.s == "repeat" || y.kind == Kfunction && y.s == "repeat")
 		return nil;
@@ -3740,7 +3840,7 @@ sizeparts(v, other: array of ref Tok): (string, string)
 			if(s != "any" && s != "0%")
 				e = linsize(e, movctx);
 			else if(movctx != nil) {
-				(ok, y) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, e)}, movctx);
+				(ok, y) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, e, nil)}, movctx);
 				if(ok && y.kind == Lpx && y.pct == 0.0 && s == "any")
 					return (s, sys->sprint("%.17gpx", y.px));
 				if(ok && y.kind == Lpx)
@@ -3896,6 +3996,8 @@ movedvalue(a: ref Anim, frames: list of (real, array of ref Decl), pn: string, p
 			return summed(pn, x, added);
 		return summed(pn, y, added);
 	}
+	if(q != 0.0 && q != 1.0 && (namesinf(x) || namesinf(y)) && (fv := infmix(x, y, q)) != nil)
+		return fv;
 	(x0, y0) := (x, y);
 	if(worded(x) || worded(y) || iswide(x) != nil || iswide(y) != nil) {
 		if((pn != "transform" || iswide(x) != nil) && !(issize(pn) && iscalcsize(x)))
@@ -4106,6 +4208,8 @@ changes(mds: array of ref Md, after, st: ref St, d: ref Doc, n: int, pse: string
 		was = cascade(sortmd(sl, nm), chparent, movctx);
 		*movctx = saved;
 		curmds = mds;
+		if(after.display == Dblock && d != nil && n > 0 && d.nodes[n].tag == Dom->Tlegend && d.nodes[n].ns == Dom->HTML)
+			was = blockified(was);	# (a legend is one whatever its rules say: starting-style-adjustment)
 	}
 	if(was == nil || was == after || was.display == Dnone && after.display != Dnone)
 		return begun;
@@ -4694,7 +4798,7 @@ addto(pn: string, u, v: array of ref Tok): array of ref Tok
 		}
 		return trim(css->tokenize(r));
 	"translate" =>
-		zero := ref Tok(Kdimension, "px", 0.0, 0, nil);
+		zero := ref Tok(Kdimension, "px", 0.0, 0, nil, nil);
 		(x, y) = (filled(x, 3, zero), filled(y, 3, zero));
 		r := "";
 		for(i := 0; i < 3; i++)
@@ -4889,7 +4993,7 @@ cat3(a, b: array of ref Tok): array of ref Tok
 {
 	r := array[len a + 1 + len b] of ref Tok;
 	r[0:] = a;
-	r[len a] = ref Tok(Kws, " ", 0.0, 0, nil);
+	r[len a] = ref Tok(Kws, " ", 0.0, 0, nil, nil);
 	r[len a + 1:] = b;
 	return r;
 }
@@ -5652,8 +5756,8 @@ pathnum(d: string, i, flag: int): int
 # an origin's two or three values, its words as the percentages they are
 origin3(pn: string, x: array of ref Tok): array of ref Tok
 {
-	mid := ref Tok(Kpercent, nil, 50.0, 0, nil);
-	r := array[] of {mid, mid, ref Tok(Kdimension, "px", 0.0, 0, nil)};
+	mid := ref Tok(Kpercent, nil, 50.0, 0, nil, nil);
+	r := array[] of {mid, mid, ref Tok(Kdimension, "px", 0.0, 0, nil, nil)};
 	(n, v) := (0, 0);
 	for(i := 0; i < len x; i++) {
 		if(x[i].kind != Kident) {
@@ -5663,10 +5767,10 @@ origin3(pn: string, x: array of ref Tok): array of ref Tok
 			continue;
 		}
 		case lower(x[i].s) {
-		"left" =>	r[0] = ref Tok(Kpercent, nil, 0.0, 0, nil);
-		"right" =>	r[0] = ref Tok(Kpercent, nil, 100.0, 0, nil);
-		"top" =>	r[1] = ref Tok(Kpercent, nil, 0.0, 0, nil); v = 1;
-		"bottom" =>	r[1] = ref Tok(Kpercent, nil, 100.0, 0, nil); v = 1;
+		"left" =>	r[0] = ref Tok(Kpercent, nil, 0.0, 0, nil, nil);
+		"right" =>	r[0] = ref Tok(Kpercent, nil, 100.0, 0, nil, nil);
+		"top" =>	r[1] = ref Tok(Kpercent, nil, 0.0, 0, nil, nil); v = 1;
+		"bottom" =>	r[1] = ref Tok(Kpercent, nil, 100.0, 0, nil, nil); v = 1;
 		"center" =>	;
 		* =>	return x;
 		}
@@ -5711,7 +5815,7 @@ atleast0(v: array of ref Tok): array of ref Tok
 	for(i := 0; i < len v; i++) {
 		r[i] = v[i];
 		if((v[i].kind == Knumber || v[i].kind == Kpercent || v[i].kind == Kdimension) && v[i].n < 0.0)
-			r[i] = ref Tok(v[i].kind, v[i].s, 0.0, 0, nil);
+			r[i] = ref Tok(v[i].kind, v[i].s, 0.0, 0, nil, nil);
 	}
 	return r;
 }
@@ -5754,7 +5858,7 @@ full(pn: string, v: array of ref Tok): array of ref Tok
 			return spaced(array[] of {x[0], x[0]});
 	"background-size" or "mask-size" =>
 		if(len x == 1 && (x[0].kind != Kident || lower(x[0].s) == "auto"))
-			return spaced(array[] of {x[0], ref Tok(Kident, "auto", 0.0, 0, nil)});
+			return spaced(array[] of {x[0], ref Tok(Kident, "auto", 0.0, 0, nil, nil)});
 	}
 	return v;
 }
@@ -5846,13 +5950,13 @@ add1(x, y: ref Tok): ref Tok
 	if(x.kind == Knumber && y.kind == Knumber)
 		return num1(x.n + y.n);
 	if(x.kind == y.kind && (x.kind == Kpercent || x.kind == Kdimension) && lower(x.s) == lower(y.s))
-		return ref Tok(x.kind, x.s, x.n + y.n, 0, nil);
+		return ref Tok(x.kind, x.s, x.n + y.n, 0, nil, nil);
 	(ok0, p0, l0, h0) := linear1(x);
 	(ok1, p1, l1, h1) := linear1(y);
 	if(ok0 && ok1) {
 		if(h0 || h1)
 			return sumlen(p0 + p1, l0 + l1);
-		return ref Tok(Kdimension, "px", l0 + l1, 0, nil);
+		return ref Tok(Kdimension, "px", l0 + l1, 0, nil, nil);
 	}
 	if(lengthish(x) && lengthish(y))
 		return trim(css->tokenize("calc(" + css->tostring(array[] of {x}) + " + " + css->tostring(array[] of {y}) + ")"))[0];
@@ -5872,14 +5976,14 @@ add1(x, y: ref Tok): ref Tok
 		}
 		# (its parts may be past 255, for what is mixed of it: Sumcolour says so)
 		sc := trim(css->tokenize(sys->sprint("rgba(%d, %d, %d, %.6g)", w[0], w[1], w[2], al)))[0];
-		return ref Tok(sc.kind, sc.s, Sumcolour, 0, sc.kids);
+		return ref Tok(sc.kind, sc.s, Sumcolour, 0, sc.kids, nil);
 	}
 	if(x.kind == y.kind && (x.kind == Kident || x.kind == Kcomma || x.kind == Kdelim) && lower(x.s) == lower(y.s))
 		return x;
 	if(x.kind == Kfunction && y.kind == Kfunction && x.s == y.s && x.s != "var" && x.s != "url") {
 		k := addlist(x.kids, y.kids);
 		if(k != nil)
-			return ref Tok(Kfunction, x.s, 0.0, 0, k);
+			return ref Tok(Kfunction, x.s, 0.0, 0, k, nil);
 	}
 	return nil;
 }
@@ -5889,9 +5993,9 @@ add1(x, y: ref Tok): ref Tok
 shadowparts(v: array of ref Tok): (int, int, ref Tok, array of ref Tok)
 {
 	x := nows(v);
-	zero := ref Tok(Kdimension, "px", 0.0, 0, nil);
+	zero := ref Tok(Kdimension, "px", 0.0, 0, nil, nil);
 	l := array[4] of {* => zero};
-	c := ref Tok(Kident, "currentcolor", 0.0, 0, nil);
+	c := ref Tok(Kident, "currentcolor", 0.0, 0, nil, nil);
 	(n, inset) := (0, 0);
 	for(i := 0; i < len x; i++)
 		if(x[i].kind == Kident && lower(x[i].s) == "inset")
@@ -5943,7 +6047,7 @@ mixshadows(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 			if(t == nil)
 				return nil;
 			if(i == 2 && t.n < 0.0)
-				t = ref Tok(t.kind, t.s, 0.0, 0, nil);
+				t = ref Tok(t.kind, t.s, 0.0, 0, nil, nil);
 			s += " " + css->tostring(array[] of {t});
 		}
 		if(i0 || i1)
@@ -5957,6 +6061,40 @@ mixshadows(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 }
 
 # interpolate for property pn: transforms and shapes have ways of their own
+# whether v says infinity
+namesinf(v: array of ref Tok): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i].kids != nil && namesinf(v[i].kids) ||
+		   v[i].kind == Kident && (lower(v[i].s) == "infinity" || lower(v[i].s) == "-infinity"))
+			return 1;
+	return 0;
+}
+
+# between two lengths of which one is said to be infinite: a part of it is
+# as far (calc-interpolation; what a transition is between has been computed,
+# and is a number). nil for what are not lengths
+infmix(a, b: array of ref Tok, q: real): array of ref Tok
+{
+	(a, b) = (nows(a), nows(b));
+	if(len a != 1 || len b != 1 || !lengthish(a[0]) || !lengthish(b[0]))
+		return nil;
+	(oa, x) := length(a, movctx);
+	(ob, y) := length(b, movctx);
+	if(!oa || !ob || x.kind != Lpx || y.kind != Lpx)
+		return nil;
+	s := 0.0;
+	if(math->fabs(x.px) >= CALCMAX)
+		s += x.px * (1.0 - q);
+	if(math->fabs(y.px) >= CALCMAX)
+		s += y.px * q;
+	if(s > 0.0)
+		return css->tokenize("calc(infinity * 1px)");
+	if(s < 0.0)
+		return css->tokenize("calc(-infinity * 1px)");
+	return nil;
+}
+
 interprop(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 {
 	case pn {
@@ -5966,6 +6104,13 @@ interprop(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 			return a;
 		return b;
 	}
+	if(prefix(pn, "--") && ((pr := propof(pn)) == nil || pr.syntax == "*")) {	# (of no type: discrete, Variables 2 2)
+		if(q < 0.5)
+			return a;
+		return b;
+	}
+	if(q != 0.0 && q != 1.0 && (namesinf(a) || namesinf(b)) && (i := infmix(a, b, q)) != nil)
+		return i;
 	r := interpropn(pn, a, b, q);
 	if(r == nil)
 		return nil;
@@ -5982,7 +6127,7 @@ inrange(pn: string, r: array of ref Tok): array of ref Tok
 		for(i := 0; i < len r; i++) {
 			w[i] = r[i];
 			if(r[i].kind == Knumber)
-				w[i] = ref Tok(Knumber, nil, fmax(real least, math->floor(r[i].n + 0.5 + 1e-4)), 1, nil);
+				w[i] = ref Tok(Knumber, nil, fmax(real least, math->floor(r[i].n + 0.5 + 1e-4)), 1, nil, nil);
 		}
 		return w;
 	}
@@ -5999,7 +6144,7 @@ inrange(pn: string, r: array of ref Tok): array of ref Tok
 		for(i := 0; i < len r; i++) {
 			w[i] = r[i];
 			if(r[i].kind == Kfunction && lower(r[i].s) != "hue-rotate" && len (k := nows(r[i].kids)) == 1 && k[0].kind == Knumber && k[0].n < 0.0)
-				w[i] = ref Tok(Kfunction, r[i].s, 0.0, 0, array[] of {num1(0.0)});
+				w[i] = ref Tok(Kfunction, r[i].s, 0.0, 0, array[] of {num1(0.0)}, nil);
 		}
 		return w;
 	}
@@ -6151,7 +6296,7 @@ aspolys(x, y: ref Tok): (ref Tok, ref Tok)
 	(fy, ry, py) := polyhead(y);
 	if(fx != fy || rx == nil && ry == nil)
 		return (x, y);
-	zero := ref Tok(Kdimension, "px", 0.0, 0, nil);
+	zero := ref Tok(Kdimension, "px", 0.0, 0, nil, nil);
 	if(rx == nil)
 		rx = zero;
 	if(ry == nil)
@@ -6187,7 +6332,7 @@ polyof(rule: string, r: ref Tok, pts: array of ref Tok): ref Tok
 	for(i := 0; i < len h; i++)
 		if(h[i].kind == Kdimension)
 			h[i] = r;
-	return ref Tok(Kfunction, "polygon", 0.0, 0, join2(h, trim(pts)));
+	return ref Tok(Kfunction, "polygon", 0.0, 0, join2(h, trim(pts)), nil);
 }
 
 # two of inset(), rect() and xywh() as the insets they are, with as many
@@ -6201,9 +6346,9 @@ asinsets(x, y: ref Tok): (ref Tok, ref Tok)
 	if(lower(x.s) == "inset" && lower(y.s) == "inset" && len nows(x.kids) == len nows(y.kids) && (r == nil) == (s == nil))
 		return (x, y);
 	if(r == nil && s != nil)
-		r = array[8] of {* => ref Tok(Kdimension, "px", 0.0, 0, nil)};
+		r = array[8] of {* => ref Tok(Kdimension, "px", 0.0, 0, nil, nil)};
 	if(s == nil && r != nil)
-		s = array[8] of {* => ref Tok(Kdimension, "px", 0.0, 0, nil)};
+		s = array[8] of {* => ref Tok(Kdimension, "px", 0.0, 0, nil, nil)};
 	return (insetfn(a, r), insetfn(b, s));
 }
 
@@ -6214,7 +6359,7 @@ insetfn(a, r: array of ref Tok): ref Tok
 		v = join2(v, css->tokenize(" round "));
 		v = join2(v, join2(spaced(r[0:4]), join2(css->tokenize(" / "), spaced(r[4:]))));
 	}
-	return ref Tok(Kfunction, "inset", 0.0, 0, v);
+	return ref Tok(Kfunction, "inset", 0.0, 0, v, nil);
 }
 
 insetargs(t: ref Tok): (array of ref Tok, array of ref Tok)
@@ -6289,11 +6434,11 @@ radii0(v: array of ref Tok): array of ref Tok
 		"circle" or "ellipse" =>
 			while(n < len k && k[n].kind != Kident)
 				n++;
-			r[i] = ref Tok(Kfunction, v[i].s, 0.0, 0, join2(atleast0(k[0:n]), k[n:]));
+			r[i] = ref Tok(Kfunction, v[i].s, 0.0, 0, join2(atleast0(k[0:n]), k[n:]), nil);
 		"inset" =>
 			while(n < len k && k[n].kind != Kident)
 				n++;
-			r[i] = ref Tok(Kfunction, v[i].s, 0.0, 0, join2(k[0:n], atleast0(k[n:])));
+			r[i] = ref Tok(Kfunction, v[i].s, 0.0, 0, join2(k[0:n], atleast0(k[n:])), nil);
 		}
 	}
 	return r;
@@ -6371,13 +6516,13 @@ interpropn(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 				s /= 1000.0;
 			if(lower(y[0].s) == "ms")
 				t /= 1000.0;
-			return array[] of {ref Tok(Kdimension, "s", s + (t - s) * q, 0, nil)};
+			return array[] of {ref Tok(Kdimension, "s", s + (t - s) * q, 0, nil, nil)};
 		}
 	"zoom" =>	# a percentage is a number of it
 		(a, b) = (zoomnum(a), zoomnum(b));
 	"letter-spacing" or "word-spacing" or "vertical-align" =>
 		# normal and baseline are a length of none
-		zero := array[] of {ref Tok(Kdimension, "px", 0.0, 0, nil)};
+		zero := array[] of {ref Tok(Kdimension, "px", 0.0, 0, nil, nil)};
 		if((w := ident(a)) == "normal" || w == "baseline")
 			a = zero;
 		if((w = ident(b)) == "normal" || w == "baseline")
@@ -6430,9 +6575,9 @@ interpropn(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 		(x, y) = (origin3(pn, x), origin3(pn, y));
 		r = interplist(spaced(x), spaced(y), q);
 	"translate" or "scale" =>
-		zero := ref Tok(Kdimension, "px", 0.0, 0, nil);
+		zero := ref Tok(Kdimension, "px", 0.0, 0, nil, nil);
 		if(pn == "scale") {
-			zero = ref Tok(Knumber, nil, 1.0, 0, nil);
+			zero = ref Tok(Knumber, nil, 1.0, 0, nil, nil);
 			(x, y) = (numbers(x), numbers(y));
 		}
 		n := len x;
@@ -6465,9 +6610,9 @@ interpropn(pn: string, a, b: array of ref Tok, q: real): array of ref Tok
 		# auto goes as the length it is, half the line's thickness, which
 		# is no pixel at a text's ordinary sizes
 		if(ident(a) == "auto")
-			x = a = array[] of {ref Tok(Kdimension, "px", 0.0, 0, nil)};
+			x = a = array[] of {ref Tok(Kdimension, "px", 0.0, 0, nil, nil)};
 		if(ident(b) == "auto")
-			y = b = array[] of {ref Tok(Kdimension, "px", 0.0, 0, nil)};
+			y = b = array[] of {ref Tok(Kdimension, "px", 0.0, 0, nil, nil)};
 		if(len x == 1 && len y == 2)
 			a = spaced(array[] of {x[0], x[0]});
 		if(len y == 1 && len x == 2)
@@ -6583,7 +6728,7 @@ spaced(v: array of ref Tok): array of ref Tok
 	r := array[2*len v - 1] of ref Tok;
 	for(i := 0; i < len r; i++)
 		if(i & 1)
-			r[i] = ref Tok(Kws, " ", 0.0, 0, nil);
+			r[i] = ref Tok(Kws, " ", 0.0, 0, nil, nil);
 		else
 			r[i] = v[i/2];
 	return r;
@@ -6653,14 +6798,14 @@ piledfn(x, y: ref Tok): ref Tok
 	if(f == "skew" && (g == "skewx" || g == "skewy")) {	# (a style's skewX is said as skew(x, 0): tftext)
 		k := nows(axes(x, "0deg"));
 		if(g == "skewx" && k[2].n == 0.0 && k[2].kind == Kdimension)
-			x = ref Tok(Kfunction, g, 0.0, 0, k[0:1]);
+			x = ref Tok(Kfunction, g, 0.0, 0, k[0:1], nil);
 		else if(g == "skewy" && k[0].n == 0.0 && k[0].kind == Kdimension)
-			x = ref Tok(Kfunction, g, 0.0, 0, k[2:3]);
+			x = ref Tok(Kfunction, g, 0.0, 0, k[2:3], nil);
 		f = lower(x.s);
 	}
 	if(prefix(f, "translate") && prefix(g, "translate")) {
 		if((k := addlist(axes(x, "0px"), axes(y, "0px"))) != nil)
-			return ref Tok(Kfunction, "translate3d", 0.0, 0, k);
+			return ref Tok(Kfunction, "translate3d", 0.0, 0, k, nil);
 	} else if(prefix(f, "scale") && prefix(g, "scale")) {
 		(u, v) := (nows(axes(x, "1")), nows(axes(y, "1")));
 		s := "scale3d(";
@@ -6843,15 +6988,15 @@ mixfilters(a, b: array of ref Tok, q: real): array of ref Tok
 			else if(k[j].kind == Knumber && k[j].n < 0.0)
 				k[j] = num1(0.0);
 			else if(nm == "blur" && k[j].kind == Kdimension && k[j].n < 0.0)
-				k[j] = ref Tok(Kdimension, k[j].s, 0.0, 0, nil);
-		r[i] = ref Tok(Kfunction, nm, 0.0, 0, k);
+				k[j] = ref Tok(Kdimension, k[j].s, 0.0, 0, nil, nil);
+		r[i] = ref Tok(Kfunction, nm, 0.0, 0, k, nil);
 	}
 	return r;
 }
 
 num1(v: real): ref Tok
 {
-	return ref Tok(Knumber, nil, v, 0, nil);
+	return ref Tok(Knumber, nil, v, 0, nil, nil);
 }
 
 # a filter function's arguments, each there and in one form; for no
@@ -6868,12 +7013,12 @@ filterargs(t: ref Tok, nm: string): array of ref Tok
 		u := "px";
 		if(nm == "hue-rotate")
 			u = "deg";
-		return array[] of {ref Tok(Kdimension, u, 0.0, 0, nil)};
+		return array[] of {ref Tok(Kdimension, u, 0.0, 0, nil, nil)};
 	"drop-shadow" =>
-		zero := ref Tok(Kdimension, "px", 0.0, 0, nil);
-		c := ref Tok(Kident, "currentcolor", 0.0, 0, nil);
+		zero := ref Tok(Kdimension, "px", 0.0, 0, nil, nil);
+		c := ref Tok(Kident, "currentcolor", 0.0, 0, nil, nil);
 		if(t == nil)
-			c = ref Tok(Kident, "transparent", 0.0, 0, nil);
+			c = ref Tok(Kident, "transparent", 0.0, 0, nil, nil);
 		l := array[3] of {* => zero};
 		n := 0;
 		for(i := 0; i < len k; i++)
@@ -6936,7 +7081,7 @@ degrees(v: array of ref Tok): array of ref Tok
 			continue;
 		(ok, a) := angle(v[i:i+1], nil);
 		if(ok)
-			r[i] = ref Tok(Kdimension, "deg", math->rint(a * 180.0 / Math->Pi * 1e10) / 1e10, 0, nil);
+			r[i] = ref Tok(Kdimension, "deg", math->rint(a * 180.0 / Math->Pi * 1e10) / 1e10, 0, nil, nil);
 	}
 	return r;
 }
@@ -6963,18 +7108,18 @@ ofaxes(f, g, nm: string, k: array of ref Tok): ref Tok
 {
 	if(f == g)
 		case f[len f - 1] {
-		'x' =>	return ref Tok(Kfunction, f, 0.0, 0, nows(k)[0:1]);
-		'y' =>	return ref Tok(Kfunction, f, 0.0, 0, nows(k)[2:3]);
-		'z' =>	return ref Tok(Kfunction, f, 0.0, 0, nows(k)[4:5]);
+		'x' =>	return ref Tok(Kfunction, f, 0.0, 0, nows(k)[0:1], nil);
+		'y' =>	return ref Tok(Kfunction, f, 0.0, 0, nows(k)[2:3], nil);
+		'z' =>	return ref Tok(Kfunction, f, 0.0, 0, nows(k)[4:5], nil);
 		}
 	if(!inplane(f) || !inplane(g))
-		return ref Tok(Kfunction, nm + "3d", 0.0, 0, k);
+		return ref Tok(Kfunction, nm + "3d", 0.0, 0, k, nil);
 	k = firsttwo(k);
 	w := nows(k);
 	if(len w == 3 && (nm == "translate" && (w[2].kind == Kdimension || w[2].kind == Kpercent) && w[2].n == 0.0 ||
 	   nm == "scale" && w[0].kind == Knumber && w[2].kind == Knumber && w[0].n == w[2].n))
 		k = w[0:1];
-	return ref Tok(Kfunction, nm, 0.0, 0, k);
+	return ref Tok(Kfunction, nm, 0.0, 0, k, nil);
 }
 
 mixfn(x, y: ref Tok, q: real): ref Tok
@@ -7020,7 +7165,7 @@ mixfn(x, y: ref Tok, q: real): ref Tok
 			k = k[2:3];
 		else
 			k = k[0:3];
-		return ref Tok(Kfunction, f, 0.0, 0, k);
+		return ref Tok(Kfunction, f, 0.0, 0, k, nil);
 	} else if(f == "perspective" && g == f) {
 		# as their matrices go: by 1/d, none 0 and no d under 1px
 		# (Transforms 2 §12.1)
@@ -7060,7 +7205,7 @@ axes(t: ref Tok, d: string): array of ref Tok
 {
 	dt := trim(css->tokenize(d))[0];
 	r := array[5] of {* => dt};
-	r[1] = r[3] = ref Tok(Kcomma, ",", 0.0, 0, nil);
+	r[1] = r[3] = ref Tok(Kcomma, ",", 0.0, 0, nil, nil);
 	nm := lower(t.s);
 	k := 0;
 	case nm[len nm - 1] {
@@ -7255,7 +7400,7 @@ allsaid(c: array of ref Tok): array of ref Tok
 sidesof(v: array of ref Tok): array of ref Tok
 {
 	if(len v == 0 || len v > 4)
-		v = array[] of {ref Tok(Kdimension, "px", 0.0, 0, nil)};
+		v = array[] of {ref Tok(Kdimension, "px", 0.0, 0, nil, nil)};
 	f := array[] of {v[0], v[0], v[0], v[0]};
 	if(len v > 1)
 		f[1] = f[3] = v[1];
@@ -7457,13 +7602,13 @@ interp1(x, y: ref Tok, q: real): ref Tok
 	case x.kind {
 	Knumber =>
 		if(y.kind == Knumber)
-			return ref Tok(Knumber, nil, x.n + (y.n - x.n) * q, 0, nil);
+			return ref Tok(Knumber, nil, x.n + (y.n - x.n) * q, 0, nil, nil);
 	Kpercent =>
 		if(y.kind == Kpercent)
-			return ref Tok(Kpercent, nil, x.n + (y.n - x.n) * q, 0, nil);
+			return ref Tok(Kpercent, nil, x.n + (y.n - x.n) * q, 0, nil, nil);
 	Kdimension =>
 		if(y.kind == Kdimension && lower(x.s) == lower(y.s))
-			return ref Tok(Kdimension, x.s, x.n + (y.n - x.n) * q, 0, nil);
+			return ref Tok(Kdimension, x.s, x.n + (y.n - x.n) * q, 0, nil, nil);
 	Kfunction =>
 		if(ispath(x) && ispath(y))
 			return mixpath(x, y, q);
@@ -7473,13 +7618,13 @@ interp1(x, y: ref Tok, q: real): ref Tok
 			(p, l) := (p0 + (p1 - p0) * q, l0 + (l1 - l0) * q);
 			if(h0 || h1)
 				return sumlen(p, l);
-			return ref Tok(Kdimension, "px", l, 0, nil);
+			return ref Tok(Kdimension, "px", l, 0, nil, nil);
 		}
 		if(y.kind == Kfunction && x.s == y.s && x.s != "var" && x.s != "url") {
 			k := interplist(x.kids, y.kids, q);
 			if(k == nil)
 				break;
-			return ref Tok(Kfunction, x.s, 0.0, 0, k);
+			return ref Tok(Kfunction, x.s, 0.0, 0, k, nil);
 		}
 	Kident =>
 		# an arc's flags (Shapes 2 §3.4)
@@ -7491,17 +7636,17 @@ interp1(x, y: ref Tok, q: real): ref Tok
 				if(q >= 1.0)
 					return y;
 				if(lower(x.s) == "large" || lower(x.s) == "small")
-					return ref Tok(Kident, "large", 0.0, 0, nil);
-				return ref Tok(Kident, "cw", 0.0, 0, nil);
+					return ref Tok(Kident, "large", 0.0, 0, nil, nil);
+				return ref Tok(Kident, "cw", 0.0, 0, nil, nil);
 			}
 	Kcomma or Kdelim =>
 		;
 	}
 	if(lengthish(x) && lengthish(y)) {
 		if(x.kind == Knumber)
-			x = ref Tok(y.kind, y.s, 0.0, 0, y.kids);
+			x = ref Tok(y.kind, y.s, 0.0, 0, y.kids, nil);
 		if(y.kind == Knumber)
-			y = ref Tok(x.kind, x.s, 0.0, 0, x.kids);
+			y = ref Tok(x.kind, x.s, 0.0, 0, x.kids, nil);
 		(ok0, p0, l0, h0) := linear1(x);
 		(ok1, p1, l1, h1) := linear1(y);
 		if(ok0 && ok1 && (h0 || h1))
@@ -7511,7 +7656,7 @@ interp1(x, y: ref Tok, q: real): ref Tok
 		if(y.kind == Kpercent && x.kind == Kdimension && lower(x.s) == "px")
 			return sumlen(y.n * q, x.n * (1.0 - q));
 		if(x.kind == y.kind && x.kind != Kfunction && x.s == y.s)
-			return ref Tok(x.kind, x.s, x.n + (y.n - x.n) * q, 0, nil);
+			return ref Tok(x.kind, x.s, x.n + (y.n - x.n) * q, 0, nil, nil);
 		v := css->tokenize(sys->sprint("calc(%s * %g + %s * %g)", css->tostring(xa), 1.0 - q, css->tostring(ya), q));
 		v = trim(v);
 		if(len v == 1)
@@ -7523,7 +7668,7 @@ interp1(x, y: ref Tok, q: real): ref Tok
 sumlen(pct, px: real): ref Tok
 {
 	if(pct == 0.0 && px == 0.0)
-		return ref Tok(Kpercent, nil, 0.0, 0, nil);
+		return ref Tok(Kpercent, nil, 0.0, 0, nil, nil);
 	op := "+";
 	if(px < 0.0)
 		(op, px) = ("-", -px);
@@ -7899,6 +8044,7 @@ cqneeds(v: array of ref Tok): int
 			case t.s {
 			"scroll-state" =>	r |= 16;
 			"anchored" =>	r |= 32;
+			"style" =>	;	# (of any)
 			* =>	return -1;
 			}
 			continue;
@@ -7909,7 +8055,7 @@ cqneeds(v: array of ref Tok): int
 		x := 0;
 		if(len k == 0)
 			return -1;
-		if(k[0].kind == Kblock || k[0].kind == Kfunction && (k[0].s == "scroll-state" || k[0].s == "anchored") || k[0].kind == Kident && lower(k[0].s) == "not")
+		if(k[0].kind == Kblock || k[0].kind == Kfunction && (k[0].s == "scroll-state" || k[0].s == "anchored" || k[0].s == "style") || k[0].kind == Kident && lower(k[0].s) == "not")
 			x = cqneeds(k);
 		else {
 			nm := "";
@@ -7963,13 +8109,34 @@ cqbox(d: ref Doc, n: int, st: ref St): int
 	return nd.ns != Dom->SVG || nd.name == "svg";
 }
 
+# q with what it asks of a container's size made what nobody knows
+unsized(q: array of ref Tok): array of ref Tok
+{
+	r := array[len q] of ref Tok;
+	for(i := 0; i < len q; i++) {
+		r[i] = t := q[i];
+		if(t.kind != Kblock)
+			continue;
+		k := nows(t.kids);
+		if(len k > 0 && (k[0].kind == Kblock || k[0].kind == Kfunction || k[0].kind == Kident && lower(k[0].s) == "not"))
+			r[i] = ref Tok(t.kind, t.s, t.n, t.flag, unsized(t.kids), t.raw);
+		else
+			r[i] = ref Tok(t.kind, t.s, t.n, t.flag, array[] of {ref Tok(Kident, "-charon-unknown", 0.0, 0, nil, nil)}, nil);
+	}
+	return r;
+}
+
 cqone1(m: ref M, n: int, name: string, q: array of ref Tok): int
 {
 	d := m.d;
 	first := n;
 	if(!cqself)
 		first = cqparent(d, n);
-	if(hasstylefn(q)) {
+	needs := 0;
+	styled := hasstylefn(q);
+	if(styled)
+		needs = cqneeds(q);
+	if(styled && needs <= 0) {
 		# style(): any element is a container for it (Conditional 5 §4.2)
 		for(a := first; a != 0; a = cqparent(d, a)) {
 			if(cqcomp == nil || a >= len cqcomp.st || (st := cqcomp.st[a]) == nil)
@@ -7984,7 +8151,8 @@ cqone1(m: ref M, n: int, name: string, q: array of ref Tok): int
 		}
 		return 0;
 	}
-	needs := cqneeds(q);
+	if(!styled)
+		needs = cqneeds(q);
 	if(needs < 0)
 		return 0;
 	if(needs & 15)
@@ -8005,8 +8173,11 @@ cqone1(m: ref M, n: int, name: string, q: array of ref Tok): int
 		return 0;	# no such container: the condition is unknown, so false
 	if(needs == 0)
 		return 1;
-	if(needs & 15 && !cqbox(d, c, st))
-		return 0;
+	if(needs & 15 && !cqbox(d, c, st)) {
+		if(!styled)
+			return 0;
+		q = unsized(q);	# (what is asked of its size is not known, and the rest is)
+	}
 	for(hid := c; hid != 0; hid = cqparent(d, hid))
 		if(hid < len cqcomp.st && (hs := cqcomp.st[hid]) != nil) {
 			if(hs.display == Dnone)
@@ -8037,7 +8208,15 @@ cqone1(m: ref M, n: int, name: string, q: array of ref Tok): int
 	ok := 1;
 	if(hasvar(q))
 		(ok, q) = subvars(q, nil, st.vars, nil);
+	olk := looking;
+	if(styled) {	# (style() among them, of the same container)
+		inh: ref Vars;
+		if((up := cqup(d, c)) != nil)
+			inh = up.vars;
+		looking = ref Look(nil, st.vars, inh, nil);
+	}
 	r := ok && condition(q, env, 1) == 1;
+	looking = olk;
 	(docsib, sibnode, cqself) = (od, os, ocs);
 	(cqnode, cqst) = (ocn, ocs1);
 	(cqfeat, cqctx) = (ocf, octx);
@@ -8443,7 +8622,7 @@ stylefeature(v: array of ref Tok): int
 		if(ta != 0 && ta == tb)
 			return a == b;
 	}
-	return css->tostring(nows(have)) == css->tostring(nows(want));
+	return css->aswritten(trim(have)) == css->aswritten(trim(want));	# (as they were written, and no other number or blank: Conditional 5 4.2)
 }
 
 stylerange(v: array of ref Tok): int
@@ -8478,6 +8657,7 @@ stylerange(v: array of ref Tok): int
 			(ok, x) = subvars(x, k.raw, k.vars, k.busy);
 			if(!ok)
 				return 0;
+			x = sibnumbers(x);
 			if(tainted(x))
 				asktaint = 1;
 			if(fontphase && inphase(x))
@@ -8666,7 +8846,7 @@ fixurls(v: array of ref Tok, base: string): array of ref Tok
 		t := v[i];
 		if(t.kind == Kurl) {
 			if(t.s == nil || t.s[0] != '#')
-				t = ref Tok(Kurl, resolveurl(base, t.s), 0.0, 0, nil);
+				t = ref Tok(Kurl, resolveurl(base, t.s), 0.0, 0, nil, nil);
 		}
 		else if(t.kind == Kfunction && t.s == "url" && len (uk := nows(t.kids)) > 0 && uk[0].kind == Kstring) {
 			u := uk[0].s;
@@ -8674,15 +8854,15 @@ fixurls(v: array of ref Tok, base: string): array of ref Tok
 				u = resolveurl(base, u);
 			if((m := css->reqmods(uk[1:])) != "")
 				u += m + "\u0001base=" + base;	# (the referrer: the sheet's URL)
-			t = ref Tok(Kurl, u, 0.0, 0, nil);
+			t = ref Tok(Kurl, u, 0.0, 0, nil, nil);
 		}
 		else if(t.kids != nil) {
 			k := fixurls(t.kids, base);
 			if(t.kind == Kfunction && isimageset(t.s))
 				for(j := 0; j < len k; j++)	# its strings are URLs
 					if(k[j].kind == Kstring)
-						k[j] = ref Tok(Kurl, resolveurl(base, k[j].s), 0.0, 0, nil);
-			t = ref Tok(t.kind, t.s, t.n, t.flag, k);
+						k[j] = ref Tok(Kurl, resolveurl(base, k[j].s), 0.0, 0, nil, nil);
+			t = ref Tok(t.kind, t.s, t.n, t.flag, k, t.raw);
 		}
 		r[i] = t;
 	}
@@ -9530,10 +9710,16 @@ elang(m: ref M, n: int): string
 		return l;
 	d := m.d;
 	l = xmllang(d, n);	# XHTML's, before lang (HTML §3.2.6.2; lang-pseudo-class-in-has-xhtml)
-	if(l == nil)
+	ns := d.nodes[n].ns;
+	nolang := l == nil && (d.xml || ns != Dom->HTML) && d.hasattr(n, "xml:lang");	# (in HTML as it is read it is an attribute of that name and no more: lang-xmllang-01)
+	if(l == nil && (ns == Dom->HTML || ns == Dom->SVG)) {	# (an element of no such language's own "lang" is its own affair)
 		l = d.attr(n, "lang");
+		nolang |= l == nil && d.hasattr(n, "lang");
+	}
 	if(l != nil)
 		l = lower(l);
+	else if(nolang)
+		l = Nolang;	# (lang="": not known, whatever it is in)
 	else if((p := langparent(m, n)) != 0)
 		l = elang(m, p);
 	else if(d.lang != nil)
@@ -9550,10 +9736,10 @@ elang(m: ref M, n: int): string
 langparent(m: ref M, n: int): int
 {
 	d := m.d;
-	if((p := parentel(d, n)) != 0 || m.flat == nil)
+	if((p := parentel(d, n)) != 0 || d.shadows == nil)
 		return p;
 	r := d.nodes[n].parent;
-	for(rl := m.flat.roots; rl != nil; rl = tl rl)
+	for(rl := d.shadows; rl != nil; rl = tl rl)
 		if(r != 0 && (hd rl).t1 == r)
 			return (hd rl).t0;
 	return 0;
@@ -10498,7 +10684,7 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 		return editable(d, n);
 	"placeholder-shown" =>
 		return (nd.tag == Dom->Tinput && inputhas(d, n, "placeholder") || nd.tag == Dom->Ttextarea) &&
-			d.hasattr(n, "placeholder") && d.attr(n, "value") == "";
+			d.hasattr(n, "placeholder") && (nd.tag == Dom->Ttextarea && d.textof(n) == "" || nd.tag == Dom->Tinput && d.attr(n, "value") == "");
 	"-cuein" =>
 		# ::cue(B): what B matches in a caption, whose own box is
 		# the root of what B sees (WebVTT 1 8.2.1)
@@ -10661,7 +10847,9 @@ isrtl(d: ref Doc, n: int): int
 # a select shown as a list box, not one that drops down
 listsel(d: ref Doc, n: int): int
 {
-	return d.hasattr(n, "multiple") || int d.attr(n, "size") > 1;
+	# (one row to choose several in drops down: Layout->listrows)
+	size := int d.attr(n, "size");
+	return size > 1 || size != 1 && d.hasattr(n, "multiple");
 }
 
 # whether select n, or what is in one, has the look appearance:
@@ -10686,7 +10874,7 @@ shownoption(d: ref Doc, n: int): int
 {
 	for(s := d.nodes[n].parent; s != 0 && d.nodes[s].tag != Dom->Tselect; s = d.nodes[s].parent)
 		;
-	if(s == 0 || listsel(d, s))
+	if(s == 0 || listsel(d, s) || d.hasattr(s, "multiple"))
 		return 0;
 	r := 0;
 	for(o := d.nodes[s].first; o != 0; o = nextinside(d, o, s))
@@ -11182,7 +11370,7 @@ editable(d: ref Doc, n: int): int
 {
 	nd := d.nodes[n];
 	if(nd.tag == Dom->Ttextarea || nd.tag == Dom->Tinput && inputhas(d, n, "readonly"))
-		return !d.hasattr(n, "readonly") && !d.hasattr(n, "disabled");
+		return !d.hasattr(n, "readonly") && !d.hasattr(n, "disabled") && !groupdisabled(d, n);
 	if(nd.tag == Dom->Tinput)
 		return 0;
 	# an editing host or what is in one (HTML 4.16.3)
@@ -11485,7 +11673,7 @@ term(t: ref Tok, env: ref Env, media: int): int
 		return inparens(t.kids, env, media);
 	if(t.kind != Kfunction)
 		return Cbad;
-	if(t.s == "style" && (media == Mif || media == Mstyle && looking.raw == nil && looking.busy == nil)) {
+	if(t.s == "style" && (media == Mif || media == 1 && cqnode != 0 && looking != nil || media == Mstyle && looking.raw == nil && looking.busy == nil)) {
 		if(instyle && media == Mstyle)
 			return Cbad;	# (one in another)
 		was := instyle;
@@ -11577,7 +11765,7 @@ inparens(v0: array of ref Tok, env: ref Env, media: int): int
 		return stylefeature(v0);
 	}
 	if(v[0].kind == Kblock || v[0].kind == Kident && lower(v[0].s) == "not" && (len v < 2 || v[1].kind != Kcolon) ||
-	   (!media || cqnode != 0 && (v[0].s == "scroll-state" || v[0].s == "anchored")) && v[0].kind == Kfunction) {
+	   (!media || cqnode != 0 && (v[0].s == "scroll-state" || v[0].s == "anchored" || v[0].s == "style")) && v[0].kind == Kfunction) {
 		c := condition(v, env, media);
 		if(c != Cbad)
 			return c;
@@ -11933,7 +12121,7 @@ dppxof(t: ref Tok): (int, real)
 			e := lastenv;
 			if(e == nil)
 				e = ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil, 0, 0);
-			(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, t.kids)}, ref Ctx(16.0, 16.0, 19.2, e, 0, nil, 400, 0, 1.0, 0, nil));
+			(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, t.kids, nil)}, ref Ctx(16.0, 16.0, 19.2, e, 0, nil, 400, 0, 1.0, 0, nil));
 			if(!ok || l.kind != Lpx || l.pct != 0.0)
 				return (0, 0.0);	# (a percentage is of nothing here)
 			if(l.px > 0.0)
@@ -12769,12 +12957,12 @@ evened(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
 					t = k[2];
 			}
 			if(ok && l.kind == Lpx && math->fabs(l.px) < 1.0e-4)
-				t = ref Tok(Kpercent, "", l.pct, 0, nil);
+				t = ref Tok(Kpercent, "", l.pct, 0, nil, nil);
 			else if(ok && l.kind == Lpx && l.pct == 0.0)
-				t = ref Tok(Kdimension, "px", l.px, 0, nil);
+				t = ref Tok(Kdimension, "px", l.px, 0, nil, nil);
 		}
 		if((t.kind == Knumber || t.kind == Kpercent || t.kind == Kdimension) && (n := math->rint(t.n * 1.0e4) / 1.0e4) != t.n)
-			t = ref Tok(t.kind, t.s, n, 0, nil);
+			t = ref Tok(t.kind, t.s, n, 0, nil, nil);
 		r[i] = t;
 	}
 	return r;
@@ -14452,6 +14640,7 @@ applies(m: ref M, e: ref Entry, n, start: int): ref Entry
 	}
 	os := m.scope;
 	hops := 0;
+	rootsknown = nil;
 	for(r := start; r != 0; r = parentelm(m, r)) {
 		if(scoperoot(m, e.scope, r) && !scopelimit(m, e.scope, r, start)) {
 			m.scope = r;
@@ -14468,8 +14657,29 @@ applies(m: ref M, e: ref Entry, n, start: int): ref Entry
 	return nil;
 }
 
-# whether r is a root of the @scope sc
+# whether r is a root of the @scope sc.  For one in two others it is kept
+# while one element is asked about: each place its outer's root may be was
+# tried for each its own may (ninety deep: for ever)
+rootsknown: array of list of (ref Scope, int, int);
+
 scoperoot(m: ref M, sc: ref Scope, r: int): int
+{
+	if(sc.outer == nil || sc.outer.outer == nil)
+		return scoperoot1(m, sc, r);
+	if(rootsknown == nil)
+		rootsknown = array[256] of list of (ref Scope, int, int);
+	h := r & 16rff;
+	for(l := rootsknown[h]; l != nil; l = tl l)
+		if((hd l).t1 == r && (hd l).t0 == sc)
+			return (hd l).t2;
+	ok := scoperoot1(m, sc, r);
+	if(rootsknown == nil)
+		rootsknown = array[256] of list of (ref Scope, int, int);
+	rootsknown[h] = (sc, r, ok) :: rootsknown[h];
+	return ok;
+}
+
+scoperoot1(m: ref M, sc: ref Scope, r: int): int
 {
 	if(sc.outer == nil) {
 		m.scope = 0;
@@ -14534,7 +14744,7 @@ scoped: list of ref Scoped;
 treesheet(d: ref Doc, c: int, env: ref Env): string
 {
 	nd := d.nodes[c];
-	if(nd.kind != Dom->Element || nd.name != "style" && nd.name != "link" || d.hasattr(c, "disabled"))
+	if(nd.kind != Dom->Element || nd.name != "style" && nd.name != "link" || d.hasattr(c, "\u0000off") || nd.name == "link" && d.hasattr(c, "disabled"))
 		return nil;
 	if((m := d.attr(c, "media")) != nil && !mediamatch(css->tokenize(m), env))
 		return nil;
@@ -14542,12 +14752,16 @@ treesheet(d: ref Doc, c: int, env: ref Env): string
 		t := d.textof(c);
 		if(d.policies != nil && !csp->inline(d, "style-src-elem", c, t))
 			return nil;
+		if(d.hasattr(c, "\u0000css"))	# (as a script has made it: cssrules.js)
+			return d.attr(c, "\u0000css");
 		return t;
 	}
 	rel := " " + lower(d.attr(c, "rel")) + " ";
 	href := trimstr(d.attr(c, "href"));
 	if(href == "" || index(rel, " stylesheet ", 0) < 0 || index(rel, " alternate ", 0) >= 0)
 		return nil;
+	if((t := d.attr(c, "\u0000css")) != nil)	# (as a script has made it: cssrules.js)
+		return t;
 	q := "";
 	for(i := 0; i < len href; i++) {
 		if(href[i] == '"' || href[i] == '\\')
@@ -15832,7 +16046,7 @@ unruled(a: array of ref Md): array of ref Md
 
 unsettok(): array of ref Tok
 {
-	return array[] of {ref Tok(Kident, "unset", 0.0, 0, nil)};
+	return array[] of {ref Tok(Kident, "unset", 0.0, 0, nil, nil)};
 }
 
 unruledval(a: array of ref Md, i: int, nm: string): array of ref Tok
@@ -16117,7 +16331,10 @@ answer(mds: array of ref Md, st: ref St, ctx: ref Ctx)
 		"" =>
 			if(nm == "all")
 				continue;
-			askval = (nm, plainlens(wholesof(nm, worked(v, ctx)), ctx));
+			w1 := worked(sibnumbers(v), ctx);
+			if(neverneg(nm))
+				w1 = clamped(nm, v, w1, ctx);
+			askval = (nm, plainlens(wholesof(nm, w1), ctx));
 		"inherit" =>
 			askval = askwas;
 		"initial" =>
@@ -16155,11 +16372,11 @@ plainlens(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
 		if(t.kind == Kdimension && t.s != "px" && lenunit(lower(t.s)) || t.kind == Kfunction && ismath(t.s)) {
 			(ok, l) := length(array[] of {t}, ctx);
 			if(ok && l.kind == Lpx && l.pct == 0.0)
-				t = ref Tok(Kdimension, "px", l.px / dpr, 0, nil);
+				t = ref Tok(Kdimension, "px", l.px / dpr, 0, nil, nil);
 		} else if(t.kind == Kdimension && lower(t.s) == "ms")
-			t = ref Tok(Kdimension, "s", t.n / 1000.0, 0, nil);
+			t = ref Tok(Kdimension, "s", t.n / 1000.0, 0, nil, nil);
 		else if(t.kids != nil)
-			t = ref Tok(t.kind, t.s, t.n, t.flag, plainlens(t.kids, ctx));
+			t = ref Tok(t.kind, t.s, t.n, t.flag, plainlens(t.kids, ctx), t.raw);
 		r[i] = t;
 	}
 	return r;
@@ -16385,7 +16602,7 @@ zbg(a: array of ref Bg, k: real): array of ref Bg
 		b.posx = zl(b.posx, k); b.posy = zl(b.posy, k);
 		b.sizex = zl(b.sizex, k); b.sizey = zl(b.sizey, k);
 		if(b.img != nil && b.img.kind == Kfunction)
-			b.img = ref Tok(b.img.kind, b.img.s, b.img.n, b.img.flag, ztoks(b.img.kids, k));
+			b.img = ref Tok(b.img.kind, b.img.s, b.img.n, b.img.flag, ztoks(b.img.kids, k), b.img.raw);
 		r[i] = b;
 	}
 	return r;
@@ -16400,9 +16617,9 @@ ztoks(a: array of ref Tok, k: real): array of ref Tok
 	for(i := 0; i < len a; i++) {
 		t := a[i];
 		if(t.kind == Kdimension && t.s == "px")
-			t = ref Tok(t.kind, t.s, t.n * k, t.flag, nil);
+			t = ref Tok(t.kind, t.s, t.n * k, t.flag, nil, nil);
 		else if(t.kids != nil)
-			t = ref Tok(t.kind, t.s, t.n, t.flag, ztoks(t.kids, k));
+			t = ref Tok(t.kind, t.s, t.n, t.flag, ztoks(t.kids, k), t.raw);
 		r[i] = t;
 	}
 	return r;
@@ -16634,6 +16851,8 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		plh = zoomlh;
 	zoomlh = 0.0;
 	ctx.lh = plh;
+	if(parent == nil)	# the root: rem and rlh in its font-size are of the initial values, and after it of its own (Values 4 6.1.2)
+		(ctx.rootfs, ctx.root) = (initial.fontsize, nil);
 	for(i = 0; i < len mds; i++)
 		if(mds[i].decl.name == "math-depth")	# (font-size: math goes by it)
 			applydecl(st, mds[i].decl, parent, ctx);
@@ -16650,6 +16869,8 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 	if(st.wspct != 0.0)
 		st.wordspacing = st.wsabs + st.wspct * st.fontsize;	# (a percentage inherits as one: word-spacing-percent-001)
 	ctx.fs = st.fontsize;
+	if(parent == nil)
+		ctx.rootfs = st.fontsize;
 	ctx.fam = st.family;
 	ctx.weight = st.weight;
 	ctx.italic = st.fontstyle != FSnormal;
@@ -16688,6 +16909,8 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 			badlh = fontcyc != fcyc;
 		}
 	ctx.lh = lineheightpx(st);
+	if(parent == nil)
+		ctx.root = st;
 	if(unsettled || fontcyc != nil) {
 		unsettled = 0;
 		for(fl := fontcyc; fl != nil; fl = tl fl)
@@ -16709,8 +16932,12 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 			if(badlh)
 				continue;
 			ctx.lh = plh;
+			if(parent == nil)
+				ctx.root = nil;
 			applydecl(st, mds[i].decl, parent, ctx);
 			ctx.lh = lineheightpx(st);
+			if(parent == nil)
+				ctx.root = st;
 		} else if(nm == "all") {
 			# the font is settled, by what came after it too
 			# (textarea { all: unset; font-size: 3em })
@@ -16910,7 +17137,7 @@ setvars(parent: ref Vars, custom: list of (string, array of ref Tok), inh: ref V
 			if(set && sv == nil)
 				sv = pr.init;
 			else if(!set && fontphase && pr.syntax != "*" && (inphase(sv) || marked(sv))) {
-				sv = array[] of {ref Tok(Kdelim, Unsettled, 0.0, 0, nil)};
+				sv = array[] of {ref Tok(Kdelim, Unsettled, 0.0, 0, nil, nil)};
 				unsettled = 1;
 			} else if(!set) {
 				# not of its syntax: as unset (Properties and Values 1 §2.4)
@@ -17069,7 +17296,7 @@ typedvar(pr: ref Prop, raw: ref Raw, parent: ref Vars, busy: list of string): (i
 	}
 	if(fontphase && (inphase(sv) || marked(sv))) {
 		unsettled = 1;
-		return (1, array[] of {ref Tok(Kdelim, Unsettled, 0.0, 0, nil)});
+		return (1, array[] of {ref Tok(Kdelim, Unsettled, 0.0, 0, nil, nil)});
 	}
 	(ok, sv) = regvalue(pr, css->rekey(pr.name, sv, 0));
 	if(!ok)
@@ -17225,7 +17452,7 @@ subvars(v: array of ref Tok, raw: ref Raw, vars: ref Vars, busy: list of string)
 				(ok, nm) = identof(args);
 			if(!ok)
 				return (0, nil);
-			idt := array[] of {ref Tok(Kident, nm, 0.0, 0, nil)};
+			idt := array[] of {ref Tok(Kident, nm, 0.0, 0, nil, nil)};
 			if(tainted(args))
 				idt = tainting(idt);
 			out = idt[0] :: out;
@@ -17242,7 +17469,7 @@ subvars(v: array of ref Tok, raw: ref Raw, vars: ref Vars, busy: list of string)
 			val: array of ref Tok;
 			nm := lower(args[0].s);
 			if(prefix(nm, "safe-area-") || prefix(nm, "titlebar-area-") || prefix(nm, "keyboard-inset-"))
-				val = array[] of {ref Tok(Kdimension, "px", 0.0, 0, nil)};
+				val = array[] of {ref Tok(Kdimension, "px", 0.0, 0, nil, nil)};
 			else {
 				k := 1;
 				while(k < len args && args[k].kind != Kcomma)
@@ -17262,7 +17489,7 @@ subvars(v: array of ref Tok, raw: ref Raw, vars: ref Vars, busy: list of string)
 			(ok, kids) := subvars(t.kids, raw, vars, busy);
 			if(!ok)
 				return (0, nil);
-			t = ref Tok(t.kind, t.s, t.n, t.flag, kids);
+			t = ref Tok(t.kind, t.s, t.n, t.flag, kids, t.raw);
 		}
 		out = t :: out;
 	}
@@ -17516,7 +17743,7 @@ attrsubst(t: ref Tok, raw: ref Raw, vars: ref Vars, busy: list of string): (int,
 	}
 	if(k >= len args) {
 		if(typ == nil)
-			return (1, array[] of {ref Tok(Kstring, "", 0.0, 0, nil)});
+			return (1, array[] of {ref Tok(Kstring, "", 0.0, 0, nil, nil)});
 		return (0, nil);
 	}
 	return subvars(trim(args[k+1:]), raw, vars, busy);
@@ -17525,9 +17752,9 @@ attrsubst(t: ref Tok, raw: ref Raw, vars: ref Vars, busy: list of string): (int,
 attrtyped(v: string, typ: ref Tok): (int, array of ref Tok)
 {
 	if(typ == nil)
-		return (1, array[] of {ref Tok(Kstring, v, 0.0, 0, nil)});
+		return (1, array[] of {ref Tok(Kstring, v, 0.0, 0, nil, nil)});
 	if(typ.kind == Kident && lower(typ.s) == "raw-string")
-		return (1, array[] of {ref Tok(Kstring, v, 0.0, 0, nil)});
+		return (1, array[] of {ref Tok(Kstring, v, 0.0, 0, nil, nil)});
 	for(i := 0; i < len v; i++)
 		if(v[i] == ';' || v[i] == '{' || v[i] == '}' || v[i] == '!')
 			return (0, nil);
@@ -17545,8 +17772,8 @@ attrtyped(v: string, typ: ref Tok): (int, array of ref Tok)
 		if(u == "number")
 			return (1, val);	# the keyword: a number as it is (attr-number-invalidation)
 		if(u == "%")
-			return (1, array[] of {ref Tok(Kpercent, nil, val[0].n, 0, nil)});
-		return (1, array[] of {ref Tok(Kdimension, u, val[0].n, 0, nil)});
+			return (1, array[] of {ref Tok(Kpercent, nil, val[0].n, 0, nil, nil)});
+		return (1, array[] of {ref Tok(Kdimension, u, val[0].n, 0, nil, nil)});
 	}
 	if(typ.kind != Kfunction || lower(typ.s) != "type")
 		return (0, nil);
@@ -18529,7 +18756,7 @@ unitless(t: array of ref Tok): array of ref Tok
 			for(k := 0; k < len f.kids; k++) {
 				f.kids[k] = t[i].kids[k];
 				if(f.kids[k].kind == Knumber)
-					f.kids[k] = ref Tok(Kdimension, "px", f.kids[k].n, 0, nil);
+					f.kids[k] = ref Tok(Kdimension, "px", f.kids[k].n, 0, nil, nil);
 			}
 			r[i] = f;
 		}
@@ -19421,7 +19648,9 @@ unit(n: real, u: string, ctx: ref Ctx): (int, real)
 	"rlh" =>
 		if(ctx.root != nil)
 			return (1, n*lineheightpx(ctx.root));
-		return (1, n*ctx.rootfs*1.2);
+		if(initial == nil)
+			return (1, n*ctx.rootfs*1.2);
+		return (1, n*lineheightpx(initial));
 	"vi" or "svi" or "lvi" or "dvi" or "vb" or "svb" or "lvb" or "dvb" =>
 		# the inline axis or the block axis, vertical or not
 		if((u[len u - 1] == 'i') == ((ctx.pct & 2) == 0))
@@ -19544,7 +19773,7 @@ randomfn(args: list of array of ref Tok, ctx: ref Ctx): ref Expr
 		if(lower(k[0].s) == "fixed") {
 			if(len k != 2)
 				return nil;
-			b := calcexpr1(ref Tok(Kfunction, "calc", 0.0, 0, k[1:]), ctx);
+			b := calcexpr1(ref Tok(Kfunction, "calc", 0.0, 0, k[1:], nil), ctx);
 			if(b == nil || !isnum(b))
 				return nil;
 			base = evalexpr(b, 0.0);
@@ -19644,8 +19873,8 @@ calcexpr1(t: ref Tok, ctx: ref Ctx): ref Expr
 		if(len t.kids != 0 || docsib == nil || sibnode == 0)
 			return nil;
 		(idx, cnt) := (1, 0);
-		p := parentel(docsib, sibnode);
-		if(p == 0)
+		p := docsib.nodes[sibnode].parent;	# (a shadow root, of those at the top of its tree)
+		if(p <= 1 || tlmark == "\u0003")	# (an outer tree's ::part() is told nothing of this one)
 			return ref Expr('k', 1.0, 0.0, nil, nil);
 		for(c := docsib.nodes[p].first; c != 0; c = docsib.nodes[c].next)
 			if(docsib.nodes[c].kind == Dom->Element) {
@@ -20616,9 +20845,9 @@ plainimage(t: ref Tok): ref Tok
 	n := len k;
 	d := array[2*n + 1] of ref Tok;
 	d[0:] = k;
-	d[n] = ref Tok(Kcomma, ",", 0.0, 0, nil);
+	d[n] = ref Tok(Kcomma, ",", 0.0, 0, nil, nil);
 	d[n+1:] = k;
-	return ref Tok(Kfunction, "linear-gradient", Plainimage, 0, d);
+	return ref Tok(Kfunction, "linear-gradient", Plainimage, 0, d, nil);
 }
 
 gradok(t: ref Tok): int
@@ -20682,7 +20911,7 @@ perone(v: array of ref Tok): array of ref Tok
 	for(i := 0; i < len v; i++)
 		case v[i].kind {
 		Kpercent =>	r[i] = num1(v[i].n / 100.0);
-		Kfunction or Kblock =>	r[i] = ref Tok(v[i].kind, v[i].s, v[i].n, v[i].flag, perone(v[i].kids));
+		Kfunction or Kblock =>	r[i] = ref Tok(v[i].kind, v[i].s, v[i].n, v[i].flag, perone(v[i].kids), v[i].raw);
 		* =>	r[i] = v[i];
 		}
 	return r;
@@ -20796,9 +21025,9 @@ wholes(v: array of ref Tok): array of ref Tok
 		t := v[i];
 		r[i] = t;
 		if(t.kind == Knumber && t.s == "calc")
-			r[i] = ref Tok(Knumber, nil, math->floor(t.n + 0.5), 1, nil);
+			r[i] = ref Tok(Knumber, nil, math->floor(t.n + 0.5), 1, nil, nil);
 		else if(t.kind == Kfunction && t.kids != nil && lower(t.s) != "cubic-bezier" && lower(t.s) != "linear")
-			r[i] = ref Tok(t.kind, t.s, t.n, t.flag, wholes(t.kids));
+			r[i] = ref Tok(t.kind, t.s, t.n, t.flag, wholes(t.kids), t.raw);
 	}
 	return r;
 }
@@ -20961,7 +21190,7 @@ calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 	if(len b != 1)
 		return (0, kw(Lauto));
 	if(b[0].kind != Kident)
-		return length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizeby(e, b))}, ctx);
+		return length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizeby(e, b), nil)}, ctx);
 	k: int;
 	case lower(b[0].s) {
 	"auto" => k = Lauto;
@@ -20970,13 +21199,13 @@ calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 	"fit-content" or "contain" => k = Lfit;
 	"stretch" or "-webkit-fill-available" => k = Lstretch;
 	"content" => k = Lcontent;	# (flex-basis's)
-	"any" => return length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, e)}, ctx);
+	"any" => return length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, e, nil)}, ctx);
 	* => return (0, kw(Lauto));
 	}
 	if(haspct(e)) {
 		# size only so many times nothing: what is left is of any basis
-		(ok0, l0) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizesub(e, 0.0))}, ctx);
-		(ok1, l1) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizesub(e, 1000.0))}, ctx);
+		(ok0, l0) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizesub(e, 0.0), nil)}, ctx);
+		(ok1, l1) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizesub(e, 1000.0), nil)}, ctx);
 		if(ok0 && ok1 && l0.kind == Lpx && l1.kind == Lpx && l0.px == l1.px && l0.pct == l1.pct)
 			return (1, l0);
 	}
@@ -20985,7 +21214,7 @@ calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 	at := array[] of {0.0, 100.0, 300.0};
 	for(i := 0; i < 3; i++) {
 		x := sizesub(e, at[i]);
-		(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, x)}, ctx);
+		(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, x, nil)}, ctx);
 		if(ok && l.kind == Lcalc) {
 			(lin, p, pc) := fold(l.e);	# (0% is kept as a calculation)
 			if(lin)
@@ -21008,7 +21237,7 @@ calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 		# its own is not taken
 		if(haspct(e))
 			return (0, kw(Lauto));
-		(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizepct(e))}, ctx);
+		(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizepct(e), nil)}, ctx);
 		if(!ok || l.kind != Lpx && l.kind != Lcalc)
 			return (0, kw(Lauto));
 		ce := l.e;
@@ -21061,7 +21290,7 @@ linsize(e: array of ref Tok, ctx: ref Ctx): array of ref Tok
 	p := 0.0;
 	at := array[] of {0.0, 100.0, 300.0};
 	for(i := 0; i < 3; i++) {
-		(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizesub(e, at[i]))}, ctx);
+		(ok, l) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizesub(e, at[i]), nil)}, ctx);
 		if(!ok || l.kind != Lpx || i > 0 && l.pct != p)
 			return e;
 		(v[i], p) = (l.px, l.pct);
@@ -21082,9 +21311,9 @@ sizeby(v, w: array of ref Tok): array of ref Tok
 	for(i := 0; i < len v; i++) {
 		t := v[i];
 		if(t.kind == Kident && lower(t.s) == "size")
-			t = ref Tok(Kfunction, "calc", 0.0, 0, w);
+			t = ref Tok(Kfunction, "calc", 0.0, 0, w, nil);
 		else if(t.kids != nil)
-			t = ref Tok(t.kind, t.s, t.n, t.flag, sizeby(t.kids, w));
+			t = ref Tok(t.kind, t.s, t.n, t.flag, sizeby(t.kids, w), t.raw);
 		r[i] = t;
 	}
 	return r;
@@ -21097,9 +21326,9 @@ sizepct(v: array of ref Tok): array of ref Tok
 	for(i := 0; i < len v; i++) {
 		t := v[i];
 		if(t.kind == Kident && lower(t.s) == "size")
-			t = ref Tok(Kpercent, "", 100.0, 0, nil);
+			t = ref Tok(Kpercent, "", 100.0, 0, nil, nil);
 		else if(t.kids != nil)
-			t = ref Tok(t.kind, t.s, t.n, t.flag, sizepct(t.kids));
+			t = ref Tok(t.kind, t.s, t.n, t.flag, sizepct(t.kids), t.raw);
 		r[i] = t;
 	}
 	return r;
@@ -21125,12 +21354,18 @@ custom(s: ref Styles, st: ref St, nm: string, what: int): string
 		return nil;
 	'n' =>
 		r := "";
+		rest := "";
 		if(st != nil && st.vars != nil)
 			for(i := 0; i < len st.vars.tab; i++)
 				for(l := st.vars.tab[i]; l != nil; l = tl l)
-					if((hd l).t1 != nil && propof((hd l).t0) != nil)
-						r += " " + (hd l).t0;
-		return r;
+					if((hd l).t1 == nil)
+						;
+					else if(propof((hd l).t0) != nil) {
+						if(customtext(st, (hd l).t0) != "")	# (one that is not inherited and has no first value has none)
+							r += " " + (hd l).t0;
+					} else
+						rest += " " + (hd l).t0;
+		return r + rest;
 	}
 	return customtext(st, nm);
 }
@@ -21161,7 +21396,7 @@ customtext(st: ref St, nm: string): string
 		}
 		return out;
 	}
-	return css->tostring(v);
+	return css->aswritten(v);
 }
 
 haspct(v: array of ref Tok): int
@@ -21179,9 +21414,9 @@ sizesub(v: array of ref Tok, px: real): array of ref Tok
 	for(i := 0; i < len v; i++) {
 		t := v[i];
 		if(t.kind == Kident && lower(t.s) == "size")
-			t = ref Tok(Kdimension, "px", px, 0, nil);
+			t = ref Tok(Kdimension, "px", px, 0, nil, nil);
 		else if(t.kids != nil)
-			t = ref Tok(t.kind, t.s, t.n, t.flag, sizesub(t.kids, px));
+			t = ref Tok(t.kind, t.s, t.n, t.flag, sizesub(t.kids, px), t.raw);
 		r[i] = t;
 	}
 	return r;
@@ -21643,13 +21878,13 @@ anglenums(v: array of ref Tok): array of ref Tok
 		t := v[i];
 		if(t.kind == Kdimension)
 			case lower(t.s) {
-			"deg" => t = ref Tok(Knumber, nil, t.n, 0, nil);
-			"rad" => t = ref Tok(Knumber, nil, t.n * 180.0 / Math->Pi, 0, nil);
-			"grad" => t = ref Tok(Knumber, nil, t.n * 0.9, 0, nil);
-			"turn" => t = ref Tok(Knumber, nil, t.n * 360.0, 0, nil);
+			"deg" => t = ref Tok(Knumber, nil, t.n, 0, nil, nil);
+			"rad" => t = ref Tok(Knumber, nil, t.n * 180.0 / Math->Pi, 0, nil, nil);
+			"grad" => t = ref Tok(Knumber, nil, t.n * 0.9, 0, nil, nil);
+			"turn" => t = ref Tok(Knumber, nil, t.n * 360.0, 0, nil, nil);
 			}
 		else if(t.kids != nil)
-			t = ref Tok(t.kind, t.s, t.n, t.flag, anglenums(t.kids));
+			t = ref Tok(t.kind, t.s, t.n, t.flag, anglenums(t.kids), t.raw);
 		r[i] = t;
 	}
 	return r;
@@ -21706,7 +21941,7 @@ channels(t: ref Tok): (int, array of (int, real), (int, real))
 			c = (Kident, 0.0);
 		Kfunction =>
 			# (an angle in it as its degrees: a hue)
-			x = ref Tok(x.kind, x.s, x.n, x.flag, anglenums(x.kids));
+			x = ref Tok(x.kind, x.s, x.n, x.flag, anglenums(x.kids), x.raw);
 			e := calcexpr(x, ref Ctx(16.0, 16.0, 19.2, ref Env(1024, 768, 1.0, 0, 0, 0, 0, 0, 0, 0, nil, 0, 0), 0, nil, 400, 0, 1.0, 0, nil));
 			if(e == nil)
 				return (0, nil, alpha);
@@ -21892,9 +22127,8 @@ colorfn(t: ref Tok): (int, int)
 		return (1, rgba(round(chval(ch[0], 255.0)), round(chval(ch[1], 255.0)), round(chval(ch[2], 255.0)), al));
 	"hsl" or "hsla" =>
 		(r, g, b) := hsl2rgb(chval(ch[0], 360.0), fmax(0.0, chval(ch[1], 100.0)/100.0), chval(ch[2], 100.0)/100.0);
-		if(!ingamut(r, g, b))
-			return (1, topixel(srgblin(r), srgblin(g), srgblin(b), al));
-		return (1, rgba(round(r*255.0), round(g*255.0), round(b*255.0), al));
+		# (out of range each is clipped, as Chromium has them: more saturated than 100% is that)
+		return (1, rgba(clamp(round(r*255.0)), clamp(round(g*255.0)), clamp(round(b*255.0)), al));
 	"hwb" =>
 		h := chval(ch[0], 360.0);
 		w := chval(ch[1], 100.0)/100.0;
@@ -21980,8 +22214,11 @@ relcolor(t: ref Tok, v: array of ref Tok): (int, int)
 		if((c[i] = p.c[i]) == Missing)
 			c[i] = 0.0;
 	(r, g, b) := linof(c, p.space);
-	if(!ingamut(r, g, b))
+	if(!ingamut(r, g, b)) {
+		if(p.space == CSlab || p.space == CSlch || p.space == CSoklab || p.space == CSoklch)
+			return (1, labpixel(r, g, b, round(c[3] * 255.0)));
 		return (1, topixel(r, g, b, round(c[3] * 255.0)));
+	}
 	return (1, pixelcolour(p));
 }
 
@@ -22029,8 +22266,8 @@ relexact(t: ref Tok, v: array of ref Tok): ref Pcol
 		if(len rest != 2 || rest[0].kind != Kdelim || rest[0].s != "/")
 			return nil;
 		x := relsub(rest[1:], nil, nil, o.c[3]);
-		zero := ref Tok(Knumber, nil, 0.0, 0, nil);
-		(ok, nil, a) := channels(ref Tok(Kfunction, "color", 0.0, 0, array[] of {zero, zero, zero, rest[0], x[0]}));
+		zero := ref Tok(Knumber, nil, 0.0, 0, nil, nil);
+		(ok, nil, a) := channels(ref Tok(Kfunction, "color", 0.0, 0, array[] of {zero, zero, zero, rest[0], x[0]}, nil));
 		if(!ok)
 			return nil;
 		p.c[3] = chexact(a, 1.0);
@@ -22055,12 +22292,12 @@ relexact(t: ref Tok, v: array of ref Tok): ref Pcol
 	if(!slash) {
 		n := array[len k + 2] of ref Tok;
 		n[0:] = k;
-		n[len k] = ref Tok(Kdelim, "/", 0.0, 0, nil);
+		n[len k] = ref Tok(Kdelim, "/", 0.0, 0, nil, nil);
 		n[len k + 1] = reltok(p.c[3], 0);
 		k = n;
 	}
-	(ok, ch, al) := channels(ref Tok(Kfunction, fname, 0.0, 0, k));
-	if(!ok || !legacyok(ref Tok(Kfunction, fname, 0.0, 0, k), ch))
+	(ok, ch, al) := channels(ref Tok(Kfunction, fname, 0.0, 0, k, nil));
+	if(!ok || !legacyok(ref Tok(Kfunction, fname, 0.0, 0, k, nil), ch))
 		return nil;
 	return chcolour(fname, sp, ch, al);
 }
@@ -22069,10 +22306,10 @@ reltok(v: real, nested: int): ref Tok
 {
 	if(v == Missing) {
 		if(!nested)
-			return ref Tok(Kident, "none", 0.0, 0, nil);
+			return ref Tok(Kident, "none", 0.0, 0, nil, nil);
 		v = 0.0;
 	}
-	return ref Tok(Knumber, nil, v, 0, nil);
+	return ref Tok(Knumber, nil, v, 0, nil, nil);
 }
 
 # the colour of a function's channels, as they are
@@ -22139,7 +22376,7 @@ relsubs(v: array of ref Tok, names: array of string, vals: array of real, al: re
 			if(nm == "alpha")
 				x = reltok(al, nested);
 		} else if(x.kids != nil)
-			x = ref Tok(x.kind, x.s, x.n, x.flag, relsubs(x.kids, names, vals, al, 1));
+			x = ref Tok(x.kind, x.s, x.n, x.flag, relsubs(x.kids, names, vals, al, 1), x.raw);
 		r[i] = x;
 	}
 	return r;
@@ -22200,7 +22437,8 @@ lab2rgb(l, a, b: real, al: int): int
 	y := labf(fy);
 	z := labf(fz) * (1.0 - 0.3457 - 0.3585)/0.3585;
 	(x65, y65, z65) := d50to65(x, y, z);
-	return xyz2rgb(x65, y65, z65, al);
+	(r, g, bb) := xyz2srgb(x65, y65, z65);
+	return labpixel(r, g, bb, al);
 }
 
 # CIE XYZ under D50 adapted to D65 (Bradford)
@@ -22211,13 +22449,13 @@ d50to65(x, y, z: real): (real, real, real)
 		0.012314001688319899*x - 0.020507696433477912*y + 1.3303659366080753*z);
 }
 
-# CIE XYZ (D65) to an sRGB pixel
-xyz2rgb(x65, y65, z65: real, al: int): int
+# CIE XYZ (D65) to linear sRGB
+xyz2srgb(x65, y65, z65: real): (real, real, real)
 {
 	r := 3.2409699419045226*x65 - 1.537383177570094*y65 - 0.4986107602930034*z65;
 	g := -0.9692436362808796*x65 + 1.8759675015077202*y65 + 0.04155505740717559*z65;
 	bb := 0.05563007969699366*x65 - 0.20397695888897652*y65 + 1.0569715142428786*z65;
-	return topixel(r, g, bb, al);
+	return (r, g, bb);
 }
 
 # color(<space> c1 c2 c3 [/ alpha]) (Color 4 §10): the predefined RGB
@@ -22229,7 +22467,7 @@ colorspace(t: ref Tok): (int, int)
 	if(len v < 1 || v[0].kind != Kident)
 		return (0, 0);
 	space := lower(v[0].s);
-	(ok, ch, a) := channels(ref Tok(Kfunction, "color", 0.0, 0, v[1:]));
+	(ok, ch, a) := channels(ref Tok(Kfunction, "color", 0.0, 0, v[1:], nil));
 	if(!ok)
 		return (0, 0);
 	al := alphaof(a);
@@ -22238,9 +22476,7 @@ colorspace(t: ref Tok): (int, int)
 	c2 := chval(ch[2], 1.0);
 	case space {
 	"srgb" =>
-		if(ingamut(c0, c1, c2))
-			return (1, rgba(round(c0*255.0), round(c1*255.0), round(c2*255.0), al));
-		return (1, topixel(srgblin(c0), srgblin(c1), srgblin(c2), al));
+		return (1, rgba(clamp(round(c0*255.0)), clamp(round(c1*255.0)), clamp(round(c2*255.0)), al));
 	"srgb-linear" =>
 		return (1, topixel(c0, c1, c2, al));
 	"xyz" or "xyz-d65" or "xyz-d50" =>
@@ -22250,7 +22486,8 @@ colorspace(t: ref Tok): (int, int)
 			return (0, 0);
 	}
 	(x, y, z) := lin2xyz(space, translin(space, c0), translin(space, c1), translin(space, c2));
-	return (1, xyz2rgb(x, y, z, al));
+	(r, g, b) := xyz2srgb(x, y, z);
+	return (1, topixel(r, g, b, al));
 }
 
 rgbspace(space: string): int
@@ -22455,55 +22692,26 @@ clip01(x: real): real
 	return x;
 }
 
-# Linear sRGB to the pixel.  A colour outside the gamut is mapped into
-# it as Color 4 §13.2 says: white or black at the ends of lightness,
-# else its Oklch chroma is reduced until it fits, or until it is
-# within a just noticeable difference of its clipped self
-# (oklab-l-almost-1, lch-009).
+# Linear sRGB to the pixel: of a colour outside the gamut each channel
+# is clipped, as Chromium has it (Color 4's mapping by chroma made the
+# same green white in srgb and green in hsl())
 topixel(r, g, b: real, al: int): int
 {
+	return (srgb(r) << 24) | (srgb(g) << 16) | (srgb(b) << 8) | clamp(al);
+}
+
+# a Lab or Oklab colour's: outside the gamut it is white or black at the
+# ends of lightness, whatever its chroma (oklab-l-almost-1, lch-009)
+labpixel(r, g, b: real, al: int): int
+{
 	if(!ingamut(r, g, b)) {
-		(l, a, bb) := lin2oklab(r, g, b);
+		(l, nil, nil) := lin2oklab(r, g, b);
 		if(l >= 1.0)
 			(r, g, b) = (1.0, 1.0, 1.0);
 		else if(l <= 0.0)
 			(r, g, b) = (0.0, 0.0, 0.0);
-		else {
-			# the chroma is bisected to the point where the clipped
-			# colour is just a noticeable difference from the wanted
-			# one, as §13.2.1 says: a search that stops at the first
-			# near-enough step lands differently for inputs that
-			# differ in the sixth figure (xyz-d50-004)
-			c := math->sqrt(a*a + bb*bb);
-			h := math->atan2(bb, a);
-			lo := 0.0;
-			hi := c;
-			loin := 1;
-			(r, g, b) = oklab2lin(l, 0.0, 0.0);
-			for(i := 0; i < 48; i++) {
-				mid := (lo + hi)/2.0;
-				(mr, mg, mb) := oklab2lin(l, mid*math->cos(h), mid*math->sin(h));
-				if(loin && ingamut(mr, mg, mb)) {
-					lo = mid;
-					(r, g, b) = (mr, mg, mb);
-					continue;
-				}
-				(cr, cg, cb) := (clip01(mr), clip01(mg), clip01(mb));
-				(cl, ca, cbb) := lin2oklab(cr, cg, cb);
-				dl := cl - l;
-				da := ca - mid*math->cos(h);
-				db := cbb - mid*math->sin(h);
-				e := math->sqrt(dl*dl + da*da + db*db);
-				if(e < 0.02) {
-					(r, g, b) = (cr, cg, cb);
-					loin = 0;
-					lo = mid;
-				} else
-					hi = mid;
-			}
-		}
 	}
-	return (srgb(r) << 24) | (srgb(g) << 16) | (srgb(b) << 8) | clamp(al);
+	return topixel(r, g, b, al);
 }
 
 # color-mix(in <space>, c1 [p1], c2 [p2]): mixed in sRGB whatever the space
@@ -22523,7 +22731,7 @@ colormixr(t: ref Tok): (int, ref Pcol)
 		return (0, nil);
 	if((x := nows(hd args)) == nil || x[0].kind != Kident || lower(x[0].s) != "in") {
 		# with no space, in oklab (Color 5 §3)
-		oklab := array[] of {ref Tok(Kident, "in", 0.0, 0, nil), ref Tok(Kident, "oklab", 0.0, 0, nil)};
+		oklab := array[] of {ref Tok(Kident, "in", 0.0, 0, nil, nil), ref Tok(Kident, "oklab", 0.0, 0, nil, nil)};
 		args = oklab :: args;
 	}
 	if(len args < 2)
@@ -22760,7 +22968,7 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 				wa[k] = hd wl;
 				wl = tl wl;
 				if(k > 0)
-					wa[k-1] = ref Tok(Kws, " ", 0.0, 0, nil);
+					wa[k-1] = ref Tok(Kws, " ", 0.0, 0, nil, nil);
 			}
 			r = ("flex-wrap", wa) :: r;
 		}
@@ -22795,7 +23003,7 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 	"position-try" =>
 		if(len x > 0 && x[0].kind == Kident && prefix(lower(x[0].s), "most-") || len x > 1 && x[0].kind == Kident && lower(x[0].s) == "normal")
 			return (hd sub, x[0:1]) :: (hd tl sub, x[1:]) :: nil;
-		return (hd sub, array[] of {ref Tok(Kident, "normal", 0.0, 0, nil)}) :: (hd tl sub, x) :: nil;
+		return (hd sub, array[] of {ref Tok(Kident, "normal", 0.0, 0, nil, nil)}) :: (hd tl sub, x) :: nil;
 	"place-items" or "place-content" or "place-self" =>
 		a := x;
 		b := x;
@@ -22846,7 +23054,7 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		if(nones + haslh(r, "list-style-type") + haslh(r, "list-style-image") > 2)
 			return nil;	# a none with nothing left for it to be
 		if(nones > 0) {
-			nonev := array[] of {ref Tok(Kident, "none", 0.0, 0, nil)};
+			nonev := array[] of {ref Tok(Kident, "none", 0.0, 0, nil, nil)};
 			if(!haslh(r, "list-style-type"))
 				r = ("list-style-type", nonev) :: r;
 			if(!haslh(r, "list-style-image"))
@@ -22970,7 +23178,7 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 	"scroll-timeline" or "view-timeline" =>
 		# <name> <axis>? (<inset>, for a view timeline), and more of them
 		nl, al, il: list of ref Tok;
-		comma := ref Tok(Kcomma, ",", 0.0, 0, nil);
+		comma := ref Tok(Kcomma, ",", 0.0, 0, nil, nil);
 		for(cl := commas(v); cl != nil; cl = tl cl) {
 			it := nows(hd cl);
 			if(len it == 0)
@@ -22987,9 +23195,9 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 				else
 					il = it[k] :: il;
 			if(!axis)
-				al = ref Tok(Kident, "block", 0.0, 0, nil) :: al;
+				al = ref Tok(Kident, "block", 0.0, 0, nil, nil) :: al;
 			if(!ins)
-				il = ref Tok(Kident, "auto", 0.0, 0, nil) :: il;
+				il = ref Tok(Kident, "auto", 0.0, 0, nil, nil) :: il;
 		}
 		r := (nm + "-name", listed(nl)) :: (nm + "-axis", listed(al)) :: nil;
 		if(nm == "view-timeline")
@@ -23000,7 +23208,7 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 		parts := slashes(x);
 		if(len parts == 0 || len parts > 2)
 			return nil;
-		ty := array[] of {ref Tok(Kident, "normal", 0.0, 0, nil)};
+		ty := array[] of {ref Tok(Kident, "normal", 0.0, 0, nil, nil)};
 		if(len parts == 2)
 			ty = nows(parts[1]);
 		return ("container-name", nows(parts[0])) :: ("container-type", ty) :: nil;
@@ -23012,16 +23220,16 @@ longhands(nm: string, v: array of ref Tok): list of (string, array of ref Tok)
 			"normal" =>
 				if(len x != 1)
 					return nil;
-				return ("text-box-trim", array[] of {ref Tok(Kident, "none", 0.0, 0, nil)}) :: ("text-box-edge", array[] of {ref Tok(Kident, "auto", 0.0, 0, nil)}) :: nil;
+				return ("text-box-trim", array[] of {ref Tok(Kident, "none", 0.0, 0, nil, nil)}) :: ("text-box-edge", array[] of {ref Tok(Kident, "auto", 0.0, 0, nil, nil)}) :: nil;
 			"none" or "trim-start" or "trim-end" or "trim-both" =>
 				trim = x[k] :: trim;
 			* =>
 				edge = x[k] :: edge;
 			}
 		if(trim == nil)
-			trim = ref Tok(Kident, "trim-both", 0.0, 0, nil) :: nil;
+			trim = ref Tok(Kident, "trim-both", 0.0, 0, nil, nil) :: nil;
 		if(edge == nil)
-			edge = ref Tok(Kident, "auto", 0.0, 0, nil) :: nil;
+			edge = ref Tok(Kident, "auto", 0.0, 0, nil, nil) :: nil;
 		return ("text-box-trim", tokarray(trim)) :: ("text-box-edge", tokarray(edge)) :: nil;
 	"text-emphasis" =>
 		r: list of (string, array of ref Tok);
@@ -23782,12 +23990,12 @@ birepeat(t: ref Tok): int
 # taking its initial value
 borderimage(x: array of ref Tok): list of (string, array of ref Tok)
 {
-	none := array[] of {ref Tok(Kident, "none", 0.0, 0, nil)};
+	none := array[] of {ref Tok(Kident, "none", 0.0, 0, nil, nil)};
 	src := none;
-	slice := array[] of {ref Tok(Kpercent, "", 100.0, 0, nil)};
-	width := array[] of {ref Tok(Knumber, "", 1.0, 0, nil)};
-	outset := array[] of {ref Tok(Knumber, "", 0.0, 0, nil)};
-	rep := array[] of {ref Tok(Kident, "stretch", 0.0, 0, nil)};
+	slice := array[] of {ref Tok(Kpercent, "", 100.0, 0, nil, nil)};
+	width := array[] of {ref Tok(Knumber, "", 1.0, 0, nil, nil)};
+	outset := array[] of {ref Tok(Knumber, "", 0.0, 0, nil, nil)};
+	rep := array[] of {ref Tok(Kident, "stretch", 0.0, 0, nil, nil)};
 	gotsrc := 0;
 	gotslice := 0;
 	gotrep := 0;
@@ -23869,7 +24077,7 @@ wrapstyle(w: string): int
 
 autov(): array of ref Tok
 {
-	return array[] of {ref Tok(Kident, "auto", 0.0, 0, nil)};
+	return array[] of {ref Tok(Kident, "auto", 0.0, 0, nil, nil)};
 }
 
 toarray(l: list of ref Tok): array of ref Tok
@@ -23929,7 +24137,7 @@ gridshort(nm: string, x: array of ref Tok): list of (string, array of ref Tok)
 		return ("grid-template-rows", parts[0]) :: ("grid-template-columns", parts[1]) :: nil;
 	# each string is a row, auto where no size follows it
 	rows: list of ref Tok;
-	auto := ref Tok(Kident, "auto", 0.0, 0, nil);
+	auto := ref Tok(Kident, "auto", 0.0, 0, nil, nil);
 	open := 0;	# (a string whose size has not come)
 	for(k = 0; k < len parts[0]; k++) {
 		t := parts[0][k];
@@ -23945,7 +24153,7 @@ gridshort(nm: string, x: array of ref Tok): list of (string, array of ref Tok)
 			if(rows != nil && (hd rows).kind == Kblock) {
 				# (the names after a row and those before the next are one line's)
 				b := hd rows;
-				rows = ref Tok(b.kind, b.s, b.n, b.flag, join2(b.kids, join2(css->tokenize(" "), t.kids))) :: tl rows;
+				rows = ref Tok(b.kind, b.s, b.n, b.flag, join2(b.kids, join2(css->tokenize(" "), t.kids)), b.raw) :: tl rows;
 			} else
 				rows = t :: rows;
 		* =>
@@ -23991,7 +24199,7 @@ haslh(r: list of (string, array of ref Tok), nm: string): int
 # longhands the shorthand did not mention are reset to initial
 fill(sub: list of string, r: list of (string, array of ref Tok)): list of (string, array of ref Tok)
 {
-	init := array[] of {ref Tok(Kident, "initial", 0.0, 0, nil)};
+	init := array[] of {ref Tok(Kident, "initial", 0.0, 0, nil, nil)};
 	for(; sub != nil; sub = tl sub)
 		if(!haslh(r, hd sub))
 			r = (hd sub, init) :: r;
@@ -24382,7 +24590,7 @@ ruletriple(v: array of ref Tok): (array of ref Tok, array of ref Tok, array of r
 	none: array of ref Tok;
 	l := splitcommas(v);
 	o := array[3] of list of ref Tok;
-	comma := ref Tok(Kcomma, ",", 0.0, 0, nil);
+	comma := ref Tok(Kcomma, ",", 0.0, 0, nil, nil);
 	for(first := 1; l != nil; l = tl l) {
 		x := nows(hd l);
 		if(len x == 0)
@@ -24406,7 +24614,7 @@ ruletriple(v: array of ref Tok): (array of ref Tok, array of ref Tok, array of r
 					args[k] = t[k] :: comma :: args[k];
 			}
 			for(k = 0; k < 3; k++)
-				o[k] = ref Tok(Kfunction, "repeat", 0.0, 0, backwards(args[k])) :: o[k];
+				o[k] = ref Tok(Kfunction, "repeat", 0.0, 0, backwards(args[k]), nil) :: o[k];
 			continue;
 		}
 		t := onerule(x);
@@ -24523,7 +24731,7 @@ mixlists(a, b: array of array of ref Tok, q: real): array of array of ref Tok
 
 rulejoin(lead, auto, trail: array of array of ref Tok): array of ref Tok
 {
-	comma := ref Tok(Kcomma, ",", 0.0, 0, nil);
+	comma := ref Tok(Kcomma, ",", 0.0, 0, nil, nil);
 	o: list of ref Tok;
 	for(i := 0; i < len lead; i++) {
 		if(o != nil)
@@ -24532,7 +24740,7 @@ rulejoin(lead, auto, trail: array of array of ref Tok): array of ref Tok
 			o = lead[i][j] :: o;
 	}
 	if(auto != nil) {
-		f := ref Tok(Kident, "auto", 0.0, 0, nil) :: nil;
+		f := ref Tok(Kident, "auto", 0.0, 0, nil, nil) :: nil;
 		for(i = 0; i < len auto; i++) {
 			f = comma :: f;
 			for(j := 0; j < len auto[i]; j++)
@@ -24540,7 +24748,7 @@ rulejoin(lead, auto, trail: array of array of ref Tok): array of ref Tok
 		}
 		if(o != nil)
 			o = comma :: o;
-		o = ref Tok(Kfunction, "repeat", 0.0, 0, backwards(f)) :: o;
+		o = ref Tok(Kfunction, "repeat", 0.0, 0, backwards(f), nil) :: o;
 	}
 	for(i = 0; i < len trail; i++) {
 		if(o != nil)
@@ -24574,11 +24782,11 @@ borderparts(sub: list of string, x: array of ref Tok): list of (string, array of
 		}
 	}
 	if(w == nil)
-		w = array[] of {ref Tok(Kident, "medium", 0.0, 0, nil)};
+		w = array[] of {ref Tok(Kident, "medium", 0.0, 0, nil, nil)};
 	if(s == nil)
-		s = array[] of {ref Tok(Kident, "none", 0.0, 0, nil)};
+		s = array[] of {ref Tok(Kident, "none", 0.0, 0, nil, nil)};
 	if(c == nil)
-		c = array[] of {ref Tok(Kident, "currentcolor", 0.0, 0, nil)};
+		c = array[] of {ref Tok(Kident, "currentcolor", 0.0, 0, nil, nil)};
 	r: list of (string, array of ref Tok);
 	for(; sub != nil; sub = tl sub) {
 		nm := hd sub;
@@ -24587,7 +24795,7 @@ borderparts(sub: list of string, x: array of ref Tok): list of (string, array of
 		else if(suffix(nm, "-style"))
 			r = (nm, s) :: r;
 		else if(nm == "border-image-source")
-			r = (nm, array[] of {ref Tok(Kident, "none", 0.0, 0, nil)}) :: r;	# reset, never set (Backgrounds 3 §4.4): a function colour was taken for an image
+			r = (nm, array[] of {ref Tok(Kident, "none", 0.0, 0, nil, nil)}) :: r;	# reset, never set (Backgrounds 3 §4.4): a function colour was taken for an image
 		else
 			r = (nm, c) :: r;
 	}
@@ -24616,8 +24824,8 @@ background(v: array of ref Tok): list of (string, array of ref Tok)
 	layers := splitcommas(v);
 	nl := len layers;
 	img, rep, pos, size, att, org, clip: list of ref Tok;
-	col := array[] of {ref Tok(Kident, "transparent", 0.0, 0, nil)};
-	comma := ref Tok(Kcomma, ",", 0.0, 0, nil);
+	col := array[] of {ref Tok(Kident, "transparent", 0.0, 0, nil, nil)};
+	comma := ref Tok(Kcomma, ",", 0.0, 0, nil, nil);
 	li := 0;
 	colset := 0;
 	for(; layers != nil; layers = tl layers) {
@@ -24693,8 +24901,8 @@ background(v: array of ref Tok): list of (string, array of ref Tok)
 		att = joinl(latt, "scroll", att);
 		bl := rev(boxes);
 		if(bl == nil) {
-			org = ref Tok(Kident, "padding-box", 0.0, 0, nil) :: org;
-			clip = ref Tok(Kident, "border-box", 0.0, 0, nil) :: clip;
+			org = ref Tok(Kident, "padding-box", 0.0, 0, nil, nil) :: org;
+			clip = ref Tok(Kident, "border-box", 0.0, 0, nil, nil) :: clip;
 		} else {
 			org = hd bl :: org;
 			if(tl bl != nil)
@@ -24724,11 +24932,11 @@ joinl(l: list of ref Tok, dflt: string, acc: list of ref Tok): list of ref Tok
 {
 	if(l == nil) {
 		if(dflt == "0%")	# a position: both axes, as one value would centre the other
-			return ref Tok(Kpercent, nil, 0.0, 0, nil) :: ref Tok(Kws, " ", 0.0, 0, nil) ::
-				ref Tok(Kpercent, nil, 0.0, 0, nil) :: acc;
-		return ref Tok(Kident, dflt, 0.0, 0, nil) :: acc;
+			return ref Tok(Kpercent, nil, 0.0, 0, nil, nil) :: ref Tok(Kws, " ", 0.0, 0, nil, nil) ::
+				ref Tok(Kpercent, nil, 0.0, 0, nil, nil) :: acc;
+		return ref Tok(Kident, dflt, 0.0, 0, nil, nil) :: acc;
 	}
-	ws := ref Tok(Kws, " ", 0.0, 0, nil);
+	ws := ref Tok(Kws, " ", 0.0, 0, nil, nil);
 	first := 1;
 	for(r := rev(l); r != nil; r = tl r) {
 		if(!first)
@@ -24844,7 +25052,7 @@ font(x: array of ref Tok): list of (string, array of ref Tok)
 
 flex(x: array of ref Tok): list of (string, array of ref Tok)
 {
-	num := array[] of {ref Tok(Knumber, nil, 1.0, 1, nil)};
+	num := array[] of {ref Tok(Knumber, nil, 1.0, 1, nil, nil)};
 	if(len x == 1 && x[0].kind == Kident) {
 		case lower(x[0].s) {
 		"none" =>
@@ -24869,7 +25077,7 @@ flex(x: array of ref Tok): list of (string, array of ref Tok)
 	if(shrink == nil)
 		shrink = num;
 	if(basis == nil)
-		basis = array[] of {ref Tok(Kpercent, nil, 0.0, 0, nil)};
+		basis = array[] of {ref Tok(Kpercent, nil, 0.0, 0, nil, nil)};
 	return ("flex-grow", grow) :: ("flex-shrink", shrink) :: ("flex-basis", basis) :: nil;
 }
 
@@ -25075,6 +25283,11 @@ neverneg(nm: string): int
 	"animation-duration" or "transition-duration" or "animation-iteration-count" or
 	"outline-width" or "perspective" or "tab-size" or "widows" or "orphans" or "stroke-width" or "aspect-ratio" or
 	"font-weight" or "font-stretch" or "stroke-miterlimit" or "font-style" or
+	"column-height" or "rx" or "ry" or "r" or "stroke-dasharray" or "contain-intrinsic-width" or "contain-intrinsic-height" or
+	"contain-intrinsic-inline-size" or "contain-intrinsic-block-size" or "background-size" or "mask-size" or
+	"border-image-width" or "border-image-outset" or "border-image-slice" or "mask-border-width" or "mask-border-outset" or "mask-border-slice" or
+	"font-size-adjust" or "text-size-adjust" or "row-gap" or "column-gap" or "shape-margin" or
+	"scroll-padding-top" or "scroll-padding-right" or "scroll-padding-bottom" or "scroll-padding-left" or
 	"border-top-left-radius" or "border-top-right-radius" or "border-bottom-left-radius" or "border-bottom-right-radius" =>
 		return 1;
 	}
@@ -25087,7 +25300,7 @@ clamped(nm: string, v, w: array of ref Tok, ctx: ref Ctx): array of ref Tok
 	if(len v != len w)
 		return w;
 	lo := 0.0;
-	if(nm == "column-count" || nm == "widows" || nm == "orphans" || nm == "font-weight" || nm == "stroke-miterlimit")
+	if(nm == "column-count" || nm == "widows" || nm == "orphans" || nm == "font-weight")
 		lo = 1.0;
 	hi := math->Infinity;
 	if(nm == "font-weight")
@@ -25103,6 +25316,7 @@ clamped(nm: string, v, w: array of ref Tok, ctx: ref Ctx): array of ref Tok
 				if(t.n >= lo && t.n <= hi || nm == "font-style" && t.s != "deg")
 					continue;
 				t = ref *t;
+				t.raw = nil;
 				if(t.n < lo)
 					t.n = lo;
 				else
@@ -25113,9 +25327,9 @@ clamped(nm: string, v, w: array of ref Tok, ctx: ref Ctx): array of ref Tok
 				(lin, p, pc) := fold(e);
 				if(!lin || !(p <= 0.0 && pc < 0.0 || p < 0.0 && pc <= 0.0))
 					continue;
-				t = ref Tok(Kdimension, "px", 0.0, 0, nil);
+				t = ref Tok(Kdimension, "px", 0.0, 0, nil, nil);
 				if(pc != 0.0)
-					t = ref Tok(Kpercent, nil, 0.0, 0, nil);
+					t = ref Tok(Kpercent, nil, 0.0, 0, nil, nil);
 			* =>
 				continue;
 			}
@@ -25193,7 +25407,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			if(v[wl].kind == Kident && lower(v[wl].s) == "-webkit-legacy") {
 				w := array[len v] of ref Tok;
 				w[0:] = v;
-				w[wl] = ref Tok(Kws, " ", 0.0, 0, nil);
+				w[wl] = ref Tok(Kws, " ", 0.0, 0, nil, nil);
 				v = w;
 			}
 		# none, or a count (or auto) and a block-ellipsis, in either
@@ -26671,8 +26885,11 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			if(!ok)
 				return 0;
 			sz = l.resolve(pfs);
-			if(sz < 0.0)
-				return 0;
+			if(sz < 0.0) {
+				if(len v != 1 || v[0].kind != Kfunction)
+					return 0;
+				sz = 0.0;	# (one worked out is the nearest there is)
+			}
 		}
 		st.fontsize = sz;
 		# keyword sizes, and em and % of them, are medium's multiples,
@@ -26974,9 +27191,12 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		r: list of (string, real);
 		x := nows(v);
 		for(i := 0; i < len x; ) {
-			if(x[i].kind != Kstring || len x[i].s != 4 || i + 1 >= len x || x[i+1].kind != Knumber)
+			if(x[i].kind != Kstring || len x[i].s != 4 || i + 1 >= len x)
 				return 0;
-			r = (x[i].s, x[i+1].n) :: r;
+			(nok, axis) := number(x[i+1:i+2], ctx);
+			if(!nok)
+				return 0;
+			r = (x[i].s, axis) :: r;
 			i += 2;
 			if(i < len x) {
 				if(x[i].kind != Kcomma)
@@ -28187,6 +28407,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"fill" =>	st.pointer = PEfill;
 		"stroke" =>	st.pointer = PEstroke;
 		"all" =>	st.pointer = PEall;
+		"visiblepainted" =>	st.pointer = PEvpainted;
 		"bounding-box" =>	st.pointer = PEbox;
 		* =>	st.pointer = PEauto;
 		}
@@ -28593,6 +28814,13 @@ gridline(x: array of ref Tok): (int, Gline)
 					g.span = 1;
 			} else
 				g.n = int t.n;
+		Kfunction =>	# (one of the element's: sibling-index())
+			if(ctxnow == nil || g.n != 0)
+				return (0, g);
+			(ok, n) := integer(x[k:k+1], ctxnow);
+			if(!ok || n == 0)
+				return (0, g);
+			g.n = n;
 		* =>
 			return (0, g);
 		}
@@ -28625,7 +28853,7 @@ counters(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
 				c = array[len v] of ref Tok;
 				c[0:] = v;
 			}
-			c[i] = ref Tok(Knumber, "", real n, 1, nil);
+			c[i] = ref Tok(Knumber, "", real n, 1, nil, nil);
 		}
 	if(c != nil)
 		return c;
@@ -28678,11 +28906,11 @@ lentoks(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
 		if(t.kind == Kdimension) {
 			(ok, p) := unit(t.n, t.s, ctx);
 			if(ok)
-				t = ref Tok(Kdimension, "px", p, 0, nil);
+				t = ref Tok(Kdimension, "px", p, 0, nil, nil);
 		} else if(t.kind == Kfunction && (t.s == "sibling-index" || t.s == "sibling-count")) {
 			# the element's, now: the image is drawn without it
 			if((e := calcexpr(t, ctx)) != nil)
-				t = ref Tok(Knumber, nil, e.px, 1, nil);
+				t = ref Tok(Knumber, nil, e.px, 1, nil, nil);
 		} else if(t.kind == Kfunction && ismath(t.s)) {
 			e := calcexpr(t, ctx);
 			if(e != nil) {
@@ -28692,17 +28920,17 @@ lentoks(v: array of ref Tok, ctx: ref Ctx): array of ref Tok
 				if(pc != pc)
 					pc = 0.0;
 				if(lin && pc == 0.0 && haspct(t.kids))
-					t = ref Tok(Kpercent, nil, 0.0, 0, nil);
+					t = ref Tok(Kpercent, nil, 0.0, 0, nil, nil);
 				else if(lin && pc == 0.0)
-					t = ref Tok(Kdimension, "px", p, 0, nil);
+					t = ref Tok(Kdimension, "px", p, 0, nil, nil);
 				else if(lin && p == 0.0)
-					t = ref Tok(Kpercent, nil, pc, 0, nil);
+					t = ref Tok(Kpercent, nil, pc, 0, nil, nil);
 				else	# px and %: its lengths px now, for tracklen at layout
-					t = ref Tok(t.kind, t.s, t.n, t.flag, lentoks(t.kids, ctx));
+					t = ref Tok(t.kind, t.s, t.n, t.flag, lentoks(t.kids, ctx), t.raw);
 			} else
-				t = ref Tok(t.kind, t.s, t.n, t.flag, lentoks(t.kids, ctx));	# (an angle's, say: what is in it, now)
+				t = ref Tok(t.kind, t.s, t.n, t.flag, lentoks(t.kids, ctx), t.raw);	# (an angle's, say: what is in it, now)
 		} else if(t.kids != nil)
-			t = ref Tok(t.kind, t.s, t.n, t.flag, lentoks(t.kids, ctx));
+			t = ref Tok(t.kind, t.s, t.n, t.flag, lentoks(t.kids, ctx), t.raw);
 		r[k] = t;
 	}
 	return r;
@@ -28825,12 +29053,12 @@ resnums(v: array of ref Tok): array of ref Tok
 		t := v[i];
 		if(t.kind == Kdimension)
 			case lower(t.s) {
-			"x" or "dppx" => t = ref Tok(Knumber, nil, t.n, 0, nil);
-			"dpi" => t = ref Tok(Knumber, nil, t.n / 96.0, 0, nil);
-			"dpcm" => t = ref Tok(Knumber, nil, t.n * 2.54 / 96.0, 0, nil);
+			"x" or "dppx" => t = ref Tok(Knumber, nil, t.n, 0, nil, nil);
+			"dpi" => t = ref Tok(Knumber, nil, t.n / 96.0, 0, nil, nil);
+			"dpcm" => t = ref Tok(Knumber, nil, t.n * 2.54 / 96.0, 0, nil, nil);
 			}
 		else if(t.kids != nil)
-			t = ref Tok(t.kind, t.s, t.n, t.flag, resnums(t.kids));
+			t = ref Tok(t.kind, t.s, t.n, t.flag, resnums(t.kids), t.raw);
 		r[i] = t;
 	}
 	return r;
@@ -28882,7 +29110,7 @@ pickimages(v: array of ref Tok, ctx: ref Ctx): (int, array of ref Tok)
 		* =>
 			if(!haslightdark(t.kids))
 				continue;
-			t = ref Tok(t.kind, t.s, t.n, t.flag, schemecolours(t.kids));	# a gradient's colours
+			t = ref Tok(t.kind, t.s, t.n, t.flag, schemecolours(t.kids), t.raw);	# a gradient's colours
 		}
 		if(r == v) {
 			r = array[len v] of ref Tok;
@@ -28924,7 +29152,7 @@ schemecolours(v: array of ref Tok): array of ref Tok
 		if(t.kids == nil)
 			continue;
 		k := schemecolours(t.kids);
-		r[i] = ref Tok(t.kind, t.s, t.n, t.flag, k);
+		r[i] = ref Tok(t.kind, t.s, t.n, t.flag, k, t.raw);
 		if(t.kind == Kfunction && lower(t.s) == "light-dark") {
 			args := splitcommas(k);
 			dark := schemedark;
@@ -29019,7 +29247,7 @@ imageset(t: ref Tok, ctx: ref Ctx): (int, ref Tok)
 		im := o[0];
 		case im.kind {
 		Kstring =>
-			im = ref Tok(Kurl, im.s, 0.0, 0, nil);
+			im = ref Tok(Kurl, im.s, 0.0, 0, nil, nil);
 		Kurl =>
 			;
 		Kfunction =>
@@ -29033,7 +29261,7 @@ imageset(t: ref Tok, ctx: ref Ctx): (int, ref Tok)
 				(okl, x) := pickimages(im.kids, ctx);
 				if(!okl)
 					return (0, nil);
-				im = ref Tok(im.kind, im.s, im.n, im.flag, x);
+				im = ref Tok(im.kind, im.s, im.n, im.flag, x, im.raw);
 			"url" =>
 				;
 			* =>
@@ -29050,7 +29278,7 @@ imageset(t: ref Tok, ctx: ref Ctx): (int, ref Tok)
 			x := o[k];
 			if(x.kind == Kfunction && ismathfn(lower(x.s))) {
 				# a resolution worked out: x and dppx are one
-				e := calcexpr(ref Tok(x.kind, x.s, x.n, x.flag, resnums(x.kids)), ctx);
+				e := calcexpr(ref Tok(x.kind, x.s, x.n, x.flag, resnums(x.kids), x.raw), ctx);
 				if(e == nil)
 					return (0, nil);
 				(lin, v, nil) := fold(e);
@@ -29079,8 +29307,8 @@ imageset(t: ref Tok, ctx: ref Ctx): (int, ref Tok)
 		if(res < 0.0)
 			return (0, nil);	# (image-set-negative-resolution-rendering)
 		if(typed == nil)
-			typed = ref Tok(Kws, " ", 0.0, 0, nil);
-		said = typed :: ref Tok(Knumber, nil, res, 0, nil) :: im :: said;
+			typed = ref Tok(Kws, " ", 0.0, 0, nil, nil);
+		said = typed :: ref Tok(Knumber, nil, res, 0, nil, nil) :: im :: said;
 		if(!ok || res == 0.0)
 			continue;	# (no image is drawn at no resolution)
 		want := ctx.env.dpr;
@@ -29088,16 +29316,16 @@ imageset(t: ref Tok, ctx: ref Ctx): (int, ref Tok)
 			(best, bestres) = (im, res);
 	}
 	if(best == nil)
-		best = ref Tok(Kurl, "data:,", 0.0, 0, nil);	# an image that is none
+		best = ref Tok(Kurl, "data:,", 0.0, 0, nil, nil);	# an image that is none
 	if(best.kind == Kurl && bestres != 1.0 && bestres != 0.0)
-		best = ref Tok(Kurl, best.s, bestres, best.flag, best.kids);	# (n: the image's pixels to a px: layout's imgres)
+		best = ref Tok(Kurl, best.s, bestres, best.flag, best.kids, nil);	# (n: the image's pixels to a px: layout's imgres)
 	if(best.kind == Kurl) {
 		all := array[len said] of ref Tok;
 		for(i := len all - 1; i >= 0; i--) {
 			all[i] = hd said;
 			said = tl said;
 		}
-		best = ref Tok(Kurl, best.s, best.n, best.flag, array[] of {ref Tok(Kfunction, "image-set", 0.0, 0, all)});	# (what scripts are told: Cssom)
+		best = ref Tok(Kurl, best.s, best.n, best.flag, array[] of {ref Tok(Kfunction, "image-set", 0.0, 0, all, nil)}, nil);	# (what scripts are told: Cssom)
 	}
 	return (1, best);
 }
@@ -29130,7 +29358,7 @@ deforigin(): int
 mask(v: array of ref Tok): list of (string, array of ref Tok)
 {
 	all, modes, comps, clips: list of ref Tok;
-	comma := ref Tok(Kcomma, ",", 0.0, 0, nil);
+	comma := ref Tok(Kcomma, ",", 0.0, 0, nil, nil);
 	for(layers := splitcommas(v); layers != nil; layers = tl layers) {
 		x := hd layers;
 		mode := "match-source";
@@ -29167,7 +29395,7 @@ mask(v: array of ref Tok): list of (string, array of ref Tok)
 			return nil;
 		for(b := boxes; b != nil; b = tl b)
 			if(tl b == nil)
-				all = ref Tok(Kident, hd b, 0.0, 0, nil) :: all;
+				all = ref Tok(Kident, hd b, 0.0, 0, nil, nil) :: all;
 		cb := hd boxes;	# the last said is the clip
 		if(noclip)
 			cb = "no-clip";
@@ -29176,9 +29404,9 @@ mask(v: array of ref Tok): list of (string, array of ref Tok)
 			comps = comma :: comps;
 			clips = comma :: clips;
 		}
-		modes = ref Tok(Kident, mode, 0.0, 0, nil) :: modes;
-		comps = ref Tok(Kident, comp, 0.0, 0, nil) :: comps;
-		clips = ref Tok(Kident, cb, 0.0, 0, nil) :: clips;
+		modes = ref Tok(Kident, mode, 0.0, 0, nil, nil) :: modes;
+		comps = ref Tok(Kident, comp, 0.0, 0, nil, nil) :: comps;
+		clips = ref Tok(Kident, cb, 0.0, 0, nil, nil) :: clips;
 	}
 	r := background(toarray(all));
 	if(r == nil)
@@ -29341,10 +29569,10 @@ bglonghand0(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 				if(nm == "background-position-x" && e != "left" && e != "right" ||
 				   nm == "background-position-y" && e != "top" && e != "bottom")
 					return 0;
-				y = array[] of {x[0], x[1], ref Tok(Kident, "center", 0.0, 0, nil)};
+				y = array[] of {x[0], x[1], ref Tok(Kident, "center", 0.0, 0, nil, nil)};
 			}
 			if(nm == "background-position-y" && len x == 1)
-				y = array[] of {ref Tok(Kident, "center", 0.0, 0, nil), x[0]};
+				y = array[] of {ref Tok(Kident, "center", 0.0, 0, nil, nil), x[0]};
 			(ok, px, py) := position(y, ctx);
 			if(!ok)
 				return 0;
@@ -29367,13 +29595,13 @@ bglonghand0(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 				(ok, l) := lenauto(x[0:1], ctx);
 				if(!ok || negsize(l) && x[0].kind != Kfunction || len x > 2)
 					return 0;	# a negative size is invalid (background-size-with-negative-value)
-				b.sizex = l;
+				b.sizex = zeropct(x[0:1], l);
 				b.sizey = kw(Lauto);
 				if(len x > 1) {
 					(ok, l) = lenauto(x[1:2], ctx);
 					if(!ok || negsize(l) && x[1].kind != Kfunction)
 						return 0;
-					b.sizey = l;
+					b.sizey = zeropct(x[1:2], l);
 				}
 			}
 		"background-mode" =>
@@ -30459,7 +30687,7 @@ legacyhint(v: string): string
 	if(v == "" || l == "transparent")
 		return "";
 	if(l != "currentcolor") {
-		(ok, nil) := color(array[] of {ref Tok(Kident, l, 0.0, 0, nil)});
+		(ok, nil) := color(array[] of {ref Tok(Kident, l, 0.0, 0, nil, nil)});
 		if(ok)
 			return l;
 	}
@@ -30915,7 +31143,7 @@ exactfn(t: ref Tok, k: array of ref Tok, c: int): ref Pcol
 	* =>
 		return pcolint(c);
 	}
-	(cok, ch, al) := channels(ref Tok(Kfunction, nm, 0.0, 0, k));
+	(cok, ch, al) := channels(ref Tok(Kfunction, nm, 0.0, 0, k, nil));
 	if(!cok)
 		return pcolint(c);
 	p := chcolour(nm, space, ch, al);

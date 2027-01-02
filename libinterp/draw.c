@@ -1141,7 +1141,7 @@ static void
 drawpath(Draw_Image *dst, Draw_Path *p, int stroke, int wind, REAL width, int cap, int join, Draw_Image *src, Draw_Point sp, int op)
 {
 	Image *d, *s;
-	int locked, w;
+	int locked, w, miter;
 
 	d = checkimage(dst);
 	s = checkimage(src);
@@ -1158,9 +1158,14 @@ drawpath(Draw_Image *dst, Draw_Path *p, int stroke, int wind, REAL width, int ca
 	w = 0;
 	if(stroke)
 		w = fixcoord(width);
+	/* the limit of mitres, in Pathunits, is above join's low byte: none is 4 widths */
+	miter = (uint)join >> 8;
+	if(miter == 0)
+		miter = 4*Pathunit;
+	join &= 0xff;
 	locked = lockdisplay(d->display);
 	if(stroke)
-		_strokepath(d, p->data->data, p->n, w, cap, join, 4*Pathunit, s, IPOINT(sp), op);
+		_strokepath(d, p->data->data, p->n, w, cap, join, miter, s, IPOINT(sp), op);
 	else
 		_fillpath(d, p->data->data, p->n, wind, s, IPOINT(sp), op);
 	checkflush(dst);

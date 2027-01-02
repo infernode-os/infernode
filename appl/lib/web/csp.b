@@ -44,7 +44,7 @@ add(d: ref Doc, text: string, report, from: int, own: string)
 				dirs = (k, tl w) :: dirs;
 		}
 		if(dirs != nil)
-			l = ref Policy(report, from, own, trim(hd pl), dirs) :: l;
+			l = ref Policy(report, from, own, trim(hd pl), dirs, 0) :: l;
 	}
 	# (l is the last first: after those there are)
 	n := l;
@@ -56,6 +56,30 @@ add(d: ref Doc, text: string, report, from: int, own: string)
 	for(; r != nil; r = tl r)
 		l = hd r :: l;
 	d.policies = l;
+}
+
+give(d, from: ref Doc, top: int)
+{
+	r, l: list of ref Policy;
+	for(l = from.policies; l != nil; l = tl l) {
+		p := ref *hd l;
+		p.given = top || p.given;
+		p.from = 0;
+		r = p :: r;
+	}
+	l = d.policies;
+	for(; r != nil; r = tl r)
+		l = hd r :: l;
+	d.policies = l;
+}
+
+# whether all d has were given it
+allgiven(d: ref Doc): int
+{
+	for(l := d.policies; l != nil; l = tl l)
+		if(!(hd l).given)
+			return 0;
+	return 1;
 }
 
 meta(d: ref Doc, n: int, own: string)

@@ -255,7 +255,7 @@ OTHERHOST = ['127.0.0.1']
 
 # wptserve's {{...}} templates in a .sub. file: the request's location,
 # the hosts and ports, the query's values
-def substitute(body, handler):
+def substitute(body, handler, escape=True):
     host = '127.0.0.1'
     port = handler.server.server_address[1]
     path, _, query = handler.path.partition('?')
@@ -264,6 +264,9 @@ def substitute(body, handler):
     loc = {'server': server, 'host': '%s:%d' % (host, port), 'hostname': host,
            'port': str(port), 'scheme': 'http', 'path': path, 'pathname': path,
            'query': '?' + query if query else '', 'href': server + handler.path}
+
+    # (wptserve's: what a request says is escaped in a page, not in a header)
+    said = html.escape if escape and path.endswith(('.html', '.htm', '.xht', '.xhtml', '.xml', '.svg')) else str
 
     def one(m):
         k, a1, a2 = m.group(1), m.group(2), m.group(3)
@@ -275,13 +278,17 @@ def substitute(body, handler):
         if k == 'ports' and a1 in ('http', 'ws', 'https', 'wss') and a2 is not None and a2.isdigit() and int(a2) < len(PORTS):
             return str(PORTS[int(a2)])
         if k == 'GET' and a1 is not None:
-            return get.get(a1, '')
+            return said(get.get(a1, ''))
+        if k == 'headers' and a1 is not None and handler.headers.get(a1) is not None:
+            return said(handler.headers[a1])
         if k == 'uuid()':
             return str(uuid.uuid4())
         return m.group(0)
     t = body.decode('utf-8', 'surrogateescape')
     t = t.replace('https://{{', 'http://{{')    # (nothing here speaks TLS)
     t = re.sub(r'\{\{\s*(uuid\(\)|\w+)(?:\[([^\]]*)\])?(?:\[([^\]]*)\])?\s*\}\}', one, t)
+    t = re.sub(r'\{\{\s*header_or_default\(([^,)]*),([^)]*)\)\s*\}\}',
+               lambda m: said(handler.headers.get(m.group(1).strip()) or m.group(2).strip()), t)
     named = {}	# {{$name:what}}, and {{$name}} after it
 
     def call(m):
@@ -396,7 +403,7 @@ def wptserve():
 
             def sub(req, resp, escape_type='html'):
                 resp.content = substitute(b''.join(p if isinstance(p, bytes) else p.encode('utf-8')
-                                                   for p in resp.iter_content(read_file=True)), req.h)
+                                                   for p in resp.iter_content(read_file=True)), req.h, escape_type == 'html')
                 return resp
             pipes.Pipeline.pipes['sub'] = sub
             WPTSERVE[:] = [handlers, request, response]
@@ -443,7 +450,7 @@ def sidecar(path, handler):
                 with open(p + e, 'rb') as f:
                     t = f.read()
                 if e == '.sub.headers':
-                    t = substitute(t, handler)
+                    t = substitute(t, handler, False)
                 r += [l.split(':', 1) for l in t.decode('latin-1').splitlines() if ':' in l]
                 break
     return r

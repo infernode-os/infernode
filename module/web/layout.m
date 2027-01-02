@@ -52,6 +52,7 @@ Layout: module
 	textwidth:	fn(st: ref Style->St, s: string): real;
 	textpath:	fn(st: ref Style->St, s: string, m: array of real, rtl: int): string;
 	textmetrics:	fn(st: ref Style->St): (real, real, real);
+	baselines:	fn(st: ref Style->St): (real, real);	# where the hanging and ideographic ones are above the alphabetic
 	canvasdim:	fn(d: ref Dom->Doc, n: int, a: string, dflt: int): int;	# a canvas's width or height attribute
 	drawnbuild:	fn(d: ref Dom->Doc, c: ref Style->Computed, canvas, w, h: int): ref Box;	# a canvas's children, to be drawn on it by a script; foreignlay lays them out
 	drawnbox:	fn(root: ref Box, n: int): (int, Draw->Rect);	# where element n of it is
@@ -205,6 +206,7 @@ Layout: module
 		zw, zh:	real;	# the border box calc-size() last came to, unrounded
 		ogen:	int;	# a shell's inner box: which layout laid it out (layout.b's own)
 		tried:	int;	# which of its position-try-fallbacks it was placed by, from 1; 0, none
+		cbarea:	ref Draw->Rect;	# an absolutely positioned box's containing block that is no box's: a grid area or an inline box's fragments, in parent's coordinates
 	};
 
 	# what a formula's box is besides its children

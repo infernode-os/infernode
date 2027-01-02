@@ -135,9 +135,12 @@ The dis file contains an exception handler section.
 .BR  HASSIGS " (1<<7)"
 A signature digest section follows the source path.
 .TP
-.BR  HASVARS " (1<<8)"
+.BR  HASVARS " (1<<10)"
 The names and places of the module's variables and functions follow the
 digests.
+.TP
+.BR  HASFNS " (1<<11)"
+The types of those functions, and what the module calls of others, follow them.
 .RE
 .PP
 .IR Stack-extent ,
@@ -569,7 +572,9 @@ to tell what two versions of a module have in common:
 variable-section:
 	count variable ...
 variable:
-	name offset size digest
+	name offset size type-text adts
+adts:
+	count adt-number ...
 function-section:
 	count function ...
 function:
@@ -588,10 +593,64 @@ and
 .I pc
 are operands, the offset and size in bytes of the module's data.
 The
-.I digest
-is the first 16 bytes of the SHA-256 of a text that describes the
-variable's type.
+.I type-text
+describes the variable's type, and is ended by a zero byte.
+An adt in it is given by name, and
+.I adts
+has the place of each in the
+.IR adt-section ,
+twice that, and one more if it is there itself and not by a
+.BR ref .
 Loaders do not read this.
+.PP
+When
+.B HASFNS
+is set too, this follows, for the same purpose:
+.IP
+.EX
+.ft I
+functions-section:
+	count types ...
+types:
+	type-digest adts frame-digest adts frame-type
+calls-section:
+	count name ...
+	count whole ...
+	count call ...
+whole:
+	name digest adts
+call:
+	pc list
+adt-section:
+	\f51\fP adt adt-count adt ... \f50\fP
+adt:
+	name type size field-count field ...
+field:
+	name offset size type-text adts
+.ft R
+.EE
+.PP
+There are
+.I types
+for each function of the
+.IR function-section ,
+in its order:
+the digest of the function's type, that of the names' places and types in its frame,
+and the number of its frame's type descriptor, -1 if it has none.
+Then the name of the module type each table of the import section is for;
+the module types whose modules are given to or had from other modules, which are called by
+their place in the whole type, and the digest of that;
+and each instruction that calls by a module that is not in a variable, and
+its import table, counted from 1, or 0 if it goes by the whole type.
+A digest is the first 16 bytes of the SHA-256 of such a text.
+.PP
+The
+.I adt-section
+has every adt those are of, a one before each and a zero after the last:
+its name, the number of the type descriptor of what a
+.B ref
+to it is to, or -1 if the module makes none, its size and its fields,
+and then the same of each of its tags.
 .PP
 The digests make the type check between modules a check of the types.
 They do not make a module file safe to load: Dis has no verifier, and

@@ -275,6 +275,27 @@ All notable changes to InferNode are documented in this file.
 
 ### Added
 
+- **More of a release's modules go into running programs, and what cannot is
+  said.** relink(1) refused a module with a new variable, one whose old
+  version had yet to set a variable, and one that called something new of a
+  module it had loaded, `lucitheme` and `speechcmd` among them. Now a call
+  left in the old version and the new code have one set of variables, lists
+  of imports are made one, and a module may say how to set what is new
+  (`Relinked`, `module/relink.m`). What is still refused, mostly a variable
+  of another type (of 545 modules changed since 0.12.1, 146 are), is named
+  by the console and `dist status`, which say that InferNode has to be
+  restarted to have all of the release. A release is tested by replacing the
+  last one's modules as they run (`relink_history_test.sh`). The first
+  release with this needs one restart: what older ones run cannot be
+  replaced (docs/RELINK.md).
+- **An update that gives an adt new fields goes into running programs.**
+  relink(1) refused it: what a program held was of the old shape. Each that
+  a program holds is now made as long, where it is, and the new version's
+  `relinked` says what is in the new fields, which go after the others. An
+  adt another module makes is made longer by that one's update, which goes
+  first. `docs/RELINK.md` has the rules, `tests/host/relink_grow_test.sh`
+  and `tools/relinkfuzz` hold them. The compiler writes each adt's fields
+  and types in the file (dis(6)).
 - **The sites an agent's browser may reach can be changed while it runs.**
   `csfilter -s`, mounted, serves the filtered connection server beside a
   `ctl` that takes `allow` and `remove`; the browser's name space is given
@@ -354,6 +375,12 @@ All notable changes to InferNode are documented in this file.
   at a host's symbolic link to nothing, which stopped every snapshot of
   `/usr`. Such a file is left out and named; one
   that is there and cannot be read is still an error.
+- **A module of two interfaces crashed when it called its own functions by
+  reference.** Both compilers put such a function in each interface's list
+  and its frame in neither: "invalid mframe" at the call. One that is in an
+  interface was called by its place in that list, not the module's: the
+  wrong function.
+  `tests/limbo_implements_test.b`.
 - **A Pi's Wi-Fi interface is not held for good by a frame its radio
   would not take.** After a failed write the driver waited, without limit
   and with the interface locked, for the radio's count to reach nothing;

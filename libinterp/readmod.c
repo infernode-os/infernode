@@ -5,9 +5,6 @@
 #include "mp.h"
 #include "libsec.h"
 
-/* the kernel's (discall.c): parsemod under an error label */
-extern	Module*	libparsemod(char*, uchar*, ulong, Dir*);
-
 /*
  * m is the module already loaded from path (lookmod), if any: it is
  * given back if the file is the one it was made from.  That is so if
@@ -90,7 +87,7 @@ done1:
 		unload(m);
 	if(code != nil) {
 		/* (if it raises, code and d are freed there) */
-		ans = libparsemod(path, code, length, d);
+		ans = libparsemod(path, code, length, d, nil, nil);
 		if(ans != nil)
 			memmove(ans->hash, hash, SHA384dlen);
 		free(code);

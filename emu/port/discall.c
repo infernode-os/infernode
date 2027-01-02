@@ -107,7 +107,7 @@ libcompile(void *l, Module *m, int size)
  * cannot hold the module's data, and when the code generator does.
  */
 Module*
-libparsemod(char *path, uchar *code, ulong length, Dir *dir)
+libparsemod(char *path, uchar *code, ulong length, Dir *dir, char *(*fit)(Module*, void*), void *a)
 {
 	Module *volatile building;
 	Module *m;
@@ -120,7 +120,7 @@ libparsemod(char *path, uchar *code, ulong length, Dir *dir)
 		free(dir);
 		nexterror();
 	}
-	m = parsemod(path, code, length, dir, &building);
+	m = parsemod(path, code, length, dir, &building, fit, a);
 	poperror();
 	return m;
 }

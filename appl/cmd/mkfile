@@ -376,6 +376,7 @@ SYSMODULES=\
 	mickey.m\
 	legacy.m\
 	lenddev.m\
+	relink.m\
 
 DISBIN=$ROOT/dis
 

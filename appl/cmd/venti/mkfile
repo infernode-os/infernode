@@ -13,4 +13,6 @@ SYSMODULES=\
 
 DISBIN=$ROOT/dis/venti
 
+MODULES=
+
 <$ROOT/mkfiles/mkdis

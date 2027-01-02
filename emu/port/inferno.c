@@ -319,11 +319,13 @@ void
 Sys_dup(void *fp)
 {
 	F_Sys_dup *f;
+	int r;
 
 	f = fp;
 	release();
-	*f->ret = kdup(f->old, f->new);	
+	r = kdup(f->old, f->new);	
 	acquire();
+	*f->ret = r;
 }
 
 void
@@ -347,33 +349,39 @@ void
 Sys_remove(void *fp)
 {
 	F_Sys_remove *f;
+	int r;
 
 	f = fp;
 	release();
-	*f->ret = kremove(string2c(f->s));
+	r = kremove(string2c(f->s));
 	acquire();
+	*f->ret = r;
 }
 
 void
 Sys_seek(void *fp)
 {
 	F_Sys_seek *f;
+	vlong r;
 
 	f = fp;
 	release();
-	*f->ret = kseek(fdchk(f->fd), f->off, f->start);
+	r = kseek(fdchk(f->fd), f->off, f->start);
 	acquire();
+	*f->ret = r;
 }
 
 void
 Sys_unmount(void *fp)
 {
 	F_Sys_unmount *f;
+	int r;
 
 	f = fp;
 	release();
-	*f->ret = kunmount(string2c(f->s1), string2c(f->s2));
+	r = kunmount(string2c(f->s1), string2c(f->s2));
 	acquire();
+	*f->ret = r;
 }
 
 void
@@ -381,6 +389,7 @@ Sys_read(void *fp)
 {
 	int n;
 	F_Sys_read *f;
+	int r;
 
 	f = fp;
 	n = f->n;
@@ -392,8 +401,9 @@ Sys_read(void *fp)
 		n = f->buf->len;
 
 	release();
-	*f->ret = kread(fdchk(f->fd), f->buf->data, n);
+	r = kread(fdchk(f->fd), f->buf->data, n);
 	acquire();
+	*f->ret = r;
 }
 
 void
@@ -401,6 +411,7 @@ Sys_readn(void *fp)
 {
 	int fd, m, n, t;
 	F_Sys_readn *f;
+	int r;
 
 	f = fp;
 	n = f->n;
@@ -421,8 +432,9 @@ Sys_readn(void *fp)
 			break;
 		}
 	}
-	*f->ret = t;
+	r = t;
 	acquire();
+	*f->ret = r;
 }
 
 void
@@ -430,6 +442,7 @@ Sys_pread(void *fp)
 {
 	int n;
 	F_Sys_pread *f;
+	int r;
 
 	f = fp;
 	n = f->n;
@@ -441,19 +454,22 @@ Sys_pread(void *fp)
 		n = f->buf->len;
 
 	release();
-	*f->ret = kpread(fdchk(f->fd), f->buf->data, n, f->off);
+	r = kpread(fdchk(f->fd), f->buf->data, n, f->off);
 	acquire();
+	*f->ret = r;
 }
 
 void
 Sys_chdir(void *fp)
 {
 	F_Sys_chdir *f;
+	int r;
 
 	f = fp;
 	release();
-	*f->ret = kchdir(string2c(f->path));
+	r = kchdir(string2c(f->path));
 	acquire();
+	*f->ret = r;
 }
 
 void
@@ -461,6 +477,7 @@ Sys_write(void *fp)
 {
 	int n;
 	F_Sys_write *f;
+	int r;
 
 	f = fp;
 	n = f->n;
@@ -472,8 +489,9 @@ Sys_write(void *fp)
 		n = f->buf->len;
 
 	release();
-	*f->ret = kwrite(fdchk(f->fd), f->buf->data, n);
+	r = kwrite(fdchk(f->fd), f->buf->data, n);
 	acquire();
+	*f->ret = r;
 }
 
 void
@@ -481,6 +499,7 @@ Sys_pwrite(void *fp)
 {
 	int n;
 	F_Sys_pwrite *f;
+	int r;
 
 	f = fp;
 	n = f->n;
@@ -492,8 +511,9 @@ Sys_pwrite(void *fp)
 		n = f->buf->len;
 
 	release();
-	*f->ret = kpwrite(fdchk(f->fd), f->buf->data, n, f->off);
+	r = kpwrite(fdchk(f->fd), f->buf->data, n, f->off);
 	acquire();
+	*f->ret = r;
 }
 
 static void
@@ -631,22 +651,26 @@ void
 Sys_mount(void *fp)
 {
 	F_Sys_mount *f;
+	int r;
 
 	f = fp;
 	release();
-	*f->ret = kmount(fdchk(f->fd), fdchk(f->afd), string2c(f->on), f->flags, string2c(f->spec));
+	r = kmount(fdchk(f->fd), fdchk(f->afd), string2c(f->on), f->flags, string2c(f->spec));
 	acquire();
+	*f->ret = r;
 }
 
 void
 Sys_bind(void *fp)
 {
 	F_Sys_bind *f;
+	int r;
 
 	f = fp;
 	release();
-	*f->ret = kbind(string2c(f->s), string2c(f->on), f->flags);
+	r = kbind(string2c(f->s), string2c(f->on), f->flags);
 	acquire();
+	*f->ret = r;
 }
 
 void
@@ -654,6 +678,7 @@ Sys_wstat(void *fp)
 {
 	Dir *d;
 	F_Sys_wstat *f;
+	int r;
 
 	f = fp;
 	d = packdir(&f->d);
@@ -663,8 +688,9 @@ Sys_wstat(void *fp)
 		return;
 	}
 	release();
-	*f->ret = kdirwstat(string2c(f->s), d);
+	r = kdirwstat(string2c(f->s), d);
 	acquire();
+	*f->ret = r;
 	free(d);
 }
 
@@ -673,6 +699,7 @@ Sys_fwstat(void *fp)
 {
 	Dir *d;
 	F_Sys_fwstat *f;
+	int r;
 
 	f = fp;
 	d = packdir(&f->d);
@@ -682,8 +709,9 @@ Sys_fwstat(void *fp)
 		return;
 	}
 	release();
-	*f->ret = kdirfwstat(fdchk(f->fd), d);
+	r = kdirfwstat(fdchk(f->fd), d);
 	acquire();
+	*f->ret = r;
 	free(d);
 }
 
@@ -695,6 +723,7 @@ Sys_print(void *fp)
 	Chan *c;
 	char buf[1024], *b = buf;
 	F_Sys_print *f;
+	int r;
 	f = fp;
 	/* under the group's lock: the table is replaced, and the old freed, when it grows */
 	lock(&up->env->fgrp->l);
@@ -708,10 +737,11 @@ Sys_print(void *fp)
 	n = xprint(p, f, &f->vargs, f->s, buf, sizeof(buf));
 	if (n >= sizeof(buf)-UTFmax-2)
 		n = bigxprint(p, f, &f->vargs, f->s, &b, sizeof(buf));
-	*f->ret = kwrite(1, b, n);
+	r = kwrite(1, b, n);
 	if (b != buf)
 		free(b);
 	acquire();
+	*f->ret = r;
 }
 
 void
@@ -721,6 +751,7 @@ Sys_fprint(void *fp)
 	Prog *p;
 	char buf[1024], *b = buf;
 	F_Sys_fprint *f;
+	int r;
 
 	f = fp;
 	p = currun();
@@ -728,10 +759,11 @@ Sys_fprint(void *fp)
 	n = xprint(p, f, &f->vargs, f->s, buf, sizeof(buf));
 	if (n >= sizeof(buf)-UTFmax-2)
 		n = bigxprint(p, f, &f->vargs, f->s, &b, sizeof(buf));
-	*f->ret = kwrite(fdchk(f->fd), b, n);
+	r = kwrite(fdchk(f->fd), b, n);
 	if (b != buf)
 		free(b);
 	acquire();
+	*f->ret = r;
 }
 
 void
@@ -750,13 +782,15 @@ Sys_dial(void *fp)
 	int cfd;
 	char dir[NETPATHLEN], *a, *l;
 	F_Sys_dial *f;
+	int r;
 
 	f = fp;
 	a = string2c(f->addr);
 	l = string2c(f->local);
 	release();
-	f->ret->t0 = kdial(a, l, dir, &cfd);
+	r = kdial(a, l, dir, &cfd);
 	acquire();
+	f->ret->t0 = r;
 	setret((void**)&f->ret->t1.dfd, H);
 	setret((void**)&f->ret->t1.cfd, H);
 	if(f->ret->t0 == -1)
@@ -773,12 +807,14 @@ Sys_announce(void *fp)
 {
 	char dir[NETPATHLEN], *a;
 	F_Sys_announce *f;
+	int r;
 
 	f = fp;
 	a = string2c(f->addr);
 	release();
-	f->ret->t0 = kannounce(a, dir);
+	r = kannounce(a, dir);
 	acquire();
+	f->ret->t0 = r;
 	setret((void**)&f->ret->t1.dfd, H);
 	setret((void**)&f->ret->t1.cfd, H);
 	if(f->ret->t0 == -1)
@@ -793,13 +829,15 @@ void
 Sys_listen(void *fp)
 {
 	F_Sys_listen *f;
+	int r;
 	char dir[NETPATHLEN], *d;
 
 	f = fp;
 	d = string2c(f->c.dir);
 	release();
-	f->ret->t0 = klisten(d, dir);
+	r = klisten(d, dir);
 	acquire();
+	f->ret->t0 = r;
 
 	setret((void**)&f->ret->t1.dfd, H);
 	setret((void**)&f->ret->t1.cfd, H);
@@ -906,6 +944,7 @@ void
 Sys_export(void *fp)
 {
 	F_Sys_export *f;
+	int r;
 	int flag;
 
 	f = fp;
@@ -914,10 +953,11 @@ Sys_export(void *fp)
 	if(flag & ~(Sys_EXPASYNC|Sys_EXPREADONLY)){
 		/* a flag that is none was taken for EXPWAIT or EXPASYNC by its low bit */
 		kwerrstr("%s", Ebadarg);
-		*f->ret = -1;
+		r = -1;
 	}else
-		*f->ret = export(fdchk(f->c), string2c(f->dir), flag&Sys_EXPASYNC, flag&Sys_EXPREADONLY);
+		r = export(fdchk(f->c), string2c(f->dir), flag&Sys_EXPASYNC, flag&Sys_EXPREADONLY);
 	acquire();
+	*f->ret = r;
 }
 
 void
@@ -1241,11 +1281,13 @@ void
 Sys_iounit(void *fp)
 {
 	F_Sys_iounit *f;
+	int r;
 
 	f = fp;
 	release();
-	*f->ret = kiounit(fdchk(f->fd));
+	r = kiounit(fdchk(f->fd));
 	acquire();
+	*f->ret = r;
 }
 
 void

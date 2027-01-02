@@ -12,7 +12,8 @@ Dis: module
 	HASEXCEPT:	con	1<<5;
 	HASLDT:	con	1<<6;
 	HASSIGS:	con	1<<7;	# type digests follow the source path
-	HASVARS:	con	1<<8;	# and then the variables and functions
+	HASVARS:	con	1<<10;	# and then the variables and functions
+	HASFNS:	con	1<<11;	# and then the functions' types, and their frames', and the adts in those
 
 	SIGDLEN:	con	32;	# bytes in a type digest (SHA-256)
 	VDIGLEN:	con	16;	# and in a variable's
@@ -104,13 +105,35 @@ Dis: module
 		name:	string;
 		off:	int;		# in the module's data
 		size:	int;
-		dig:	array of byte;	# VDIGLEN bytes, a digest of its type
+		typ:	string;		# its type: what limbo(1)'s digests of types are of, an adt its name,
+		adts:	array of int;	# and those adts: 2*place in Mod.adts, and 1 if it has one in it, not a ref to one
 	};
 
 	Func: adt
 	{
 		name:	string;
 		pc:	int;
+		dig:	array of byte;	# of its type, and
+		fdig:	array of byte;	# of its frame's: both nil if the file does not say (HASFNS)
+		adts:	array of int;	# the adts in the first, and
+		fadts:	array of int;	# in the other, as Var's
+		desc:	int;	# the type of that, by number; -1 none
+	};
+
+	Mtype: adt
+	{
+		name:	string;
+		dig:	array of byte;	# VDIGLEN bytes, a digest of what is in it, in order
+		adts:	array of int;	# as Var's
+	};
+
+	Adt: adt
+	{
+		name:	string;
+		desc:	int;		# the type of what a ref to one is to, by number; -1 none is made
+		size:	int;
+		fields:	array of ref Var;
+		tags:	array of ref Adt;	# a pick's: the fields are those after the adt's own
 	};
 
 	Except: adt
@@ -152,6 +175,11 @@ Dis: module
 		handlers:	array of ref Handler;
 		vars:	array of ref Var;	# nil if the file has none
 		funcs:	array of ref Func;
+		ilists:	array of string;	# the module type each list of imports is of; nil if the file does not say (HASFNS)
+		mtypes:	array of ref Mtype;	# those whose modules may be had from others or given to them (HASFNS)
+		calls:	array of (int, int);	# where a call is by a module not in a variable, and its imports, from 1; 0 none (HASFNS)
+
+		adts:	array of ref Adt;	# those there are in the types of the variables and functions (HASFNS)
 
 		sign:	array of byte;
 	};

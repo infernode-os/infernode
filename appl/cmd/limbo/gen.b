@@ -606,7 +606,7 @@ genaddr(n: ref Node): Addr
 		else
 			a = genaddr(n.left);
 	int Rdesc =>
-		a.decl = n.ty.decl;
+		a.decl = n.decl;	# its type's, or what a ref to that is to
 	int Roff or
 	int Rnoff =>
 		a.decl = n.decl;

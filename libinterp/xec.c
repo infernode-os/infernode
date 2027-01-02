@@ -464,6 +464,8 @@ OP(mframe)
 	}
 	else
 		t = ml->m->ext[-o-1].frame;
+	if(t == nil)
+		error(exModule);	/* a function that version has not (Import.opt) */
 	if(cflag > 1)
 		print("mframe: t=%p about to access t->size\n", t);
 	nsp = R.SP + t->size;
@@ -1032,8 +1034,11 @@ OP(iload)
 		error("obsolete dis");
 	}
 
-	by = m->id;
+	by = m->lid[list];
 	if(strcmp(n, "$self") == 0) {
+		/* a call finishing in a version that was replaced: what it calls is the new (relink.c) */
+		while(m->newer != nil)
+			m = m->newer;
 		m->ref++;
 		ml = linkmod(m, ldt, 0);
 		if(ml != H) {
@@ -1053,7 +1058,6 @@ OP(iload)
 	/* whose list it is called by, for relink */
 	if(ml != H){
 		ml->by = by;
-		ml->list = list;
 	}
 	mp = R.d;
 	t = *mp;

@@ -909,19 +909,12 @@ addiface(Decl *m, Decl *d)
 {
 	Type *t;
 	Decl *id, *last, *dd, *lastorig;
-	Dlist *dl;
 
 	if(d == nil || !local(d))
 		return;
 	modrefable(d->ty);
-	if(m == nil){
-		if(impdecls->next != nil)
-			for(dl = impdecls; dl != nil; dl = dl->next)
-				if(dl->d->ty->tof != impdecl->ty->tof)	/* impdecl last */
-					addiface(dl->d, d);
-		addiface(impdecl, d);
-		return;
-	}
+	if(m == nil)	/* of several implemented, impdecl is the union: the one $self is of */
+		m = impdecl;
 	t = m->ty->tof;
 	last = nil;
 	lastorig = nil;
@@ -947,6 +940,23 @@ if(debug['v']) print("addiface %p %p\n", d, dd);
 		t->ids = namesort(t->ids);
 	else
 		lastorig->next = namesort(lastorig->next);
+}
+
+/*
+ * the declaration whose iface is d's entry in the list $self is called by:
+ * of several modules implemented, d has the entry of its own, and the union
+ * another, with another offset
+ */
+Decl*
+ofself(Decl *d)
+{
+	Decl *id;
+
+	if(impdecls != nil && impdecls->next != nil && d->sym->decl == d)
+		for(id = impdecl->ty->ids; id != nil; id = id->next)
+			if(id->store == Dfn && id->sym == d->sym)
+				return id;
+	return d;
 }
 
 /*
@@ -2469,7 +2479,7 @@ enterdesc(uchar *map, long size, long nmap)
 	for(d = descriptors; d != nil; d = d->next){
 		if(d->size > size || d->size == size && d->nmap > nmap)
 			break;
-		if(d->size == size && d->nmap == nmap){
+		if(d->size == size && d->nmap == nmap && !d->own){
 			c = memcmp(d->map, map, nmap);
 			if(c == 0){
 				free(map);
@@ -2494,6 +2504,33 @@ enterdesc(uchar *map, long size, long nmap)
 		last->next = d;
 	}
 	return d;
+}
+
+/*
+ * What a ref to the adt t is to has a descriptor that nothing else has,
+ * whatever has the same shape: relink(1) finds all there are by it.
+ */
+Desc*
+mkrefdesc(Type *t)
+{
+	Desc *d, *o;
+	Decl *r;
+
+	r = t->decl->refto;
+	if(r != nil)
+		return r->desc;
+	d = mktdesc(t);
+	o = allocmem(sizeof *o);
+	*o = *d;
+	o->id = -1;
+	o->used = 0;
+	o->own = 1;
+	d->next = o;
+	r = mkdecl(&t->decl->src, Dtype, t);
+	r->sym = t->decl->sym;
+	r->desc = o;
+	t->decl->refto = r;
+	return o;
 }
 
 Desc*

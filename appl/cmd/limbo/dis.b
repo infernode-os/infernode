@@ -131,7 +131,9 @@ dissigs(m: ref Decl, ds: ref Decl)
 # loaded module is used for is in the import tables.
 #
 vbuf: list of string;
-vadts: list of ref Decl;	# the last first
+vadts: array of ref Decl;
+nvadts := 0;
+vment: list of int;	# the adts the text put is of: 2*place in the table, and 1 if it has one in it, not a ref to one
 
 vput(s: string)
 {
@@ -198,7 +200,13 @@ vtype(t: ref Type)
 		vtype(t.tof);
 	Tref =>
 		vput("R");
-		vtype(t.tof);
+		t = t.tof;
+		if(t != nil && t.kind == Tadtpick && t.decl != nil && t.decl.dot != nil)
+			t = t.decl.dot.ty;
+		if(t != nil && t.kind == Tadt)
+			vadt(t.decl, 1);
+		else
+			vtype(t);
 	Ttuple or
 	Texception =>
 		vput("t");
@@ -208,24 +216,140 @@ vtype(t: ref Type)
 		if(d != nil)
 			vput(d.sym.name);
 	Tadt =>
-		n := len vadts;
-		for(l := vadts; l != nil; l = tl l){
-			n--;
-			if(hd l == d){
-				vput("@" + string n);
-				return;
-			}
-		}
-		vadts = d :: vadts;
-		vput("a");
-		vput(d.sym.name);
-		vfields(t.ids, Dfield);
-		for(tg := t.tags; tg != nil; tg = tg.next){
-			vput("|");
-			vput(tg.sym.name);
-			vfields(tg.ty.ids, Dfield);
-		}
+		vadt(d, 0);
 	}
+}
+
+# the digest of what has been put, which is then gone
+vsum(): array of byte
+{
+	dig := array[Keyring->SHA256dlen] of byte;
+	st: ref Keyring->DigestState;
+	fwd: list of string;
+	for(; vbuf != nil; vbuf = tl vbuf)
+		fwd = hd vbuf :: fwd;
+	for(; fwd != nil; fwd = tl fwd){
+		b := array of byte hd fwd;
+		st = sha256(b, len b, nil, st);
+	}
+	sha256(nil, 0, dig, st);
+	return dig[0:VDIGLEN];
+}
+
+# an adt is put by its name, and is in the table of them: what it is now is said there
+vadt(d: ref Decl, isref: int)
+{
+	if(d.vnum == 0){
+		if(nvadts == len vadts)
+			vadts = (array[2*nvadts+16] of ref Decl)[0:] = vadts;
+		vadts[nvadts++] = d;
+		d.vnum = nvadts;
+	}
+	n := 2*(d.vnum-1);
+	if(!isref)
+		n++;
+	i := len vment;
+	for(l := vment; l != nil; l = tl l){
+		i--;
+		if(hd l == n)
+			break;
+	}
+	if(l == nil){
+		i = len vment;
+		vment = n :: vment;
+	}
+	# two of a name in one text are told apart
+	vput("a" + d.sym.name + "@" + string i);
+}
+
+vbegin()
+{
+	vbuf = nil;
+	vment = nil;
+}
+
+# what has been put, or its digest, and the adts that is of
+vend(brief: int)
+{
+	if(brief)
+		bout.write(vsum(), VDIGLEN);
+	else{
+		s: list of string;
+		for(; vbuf != nil; vbuf = tl vbuf)
+			s = hd vbuf :: s;
+		for(; s != nil; s = tl s){
+			b := array of byte hd s;
+			bout.write(b, len b);
+		}
+		bout.putb(byte 0);
+	}
+	discon(len vment);
+	fwd: list of int;
+	for(; vment != nil; vment = tl vment)
+		fwd = hd vment :: fwd;
+	for(; fwd != nil; fwd = tl fwd)
+		discon(hd fwd);
+}
+
+# the fields of an adt, or of one of its tags: where each is and its type
+vadtfields(ids: ref Decl)
+{
+	n := 0;
+	for(id := ids; id != nil; id = id.next)
+		if(id.store == Dfield)
+			n++;
+	discon(n);
+	for(id = ids; id != nil; id = id.next){
+		if(id.store != Dfield)
+			continue;
+		s := "";
+		if(id.sym != nil)
+			s = id.sym.name;
+		vname(s);
+		discon(id.offset);
+		discon(id.ty.size);
+		vbegin();
+		vtype(id.ty);
+		vend(0);
+	}
+}
+
+vadtone(d: ref Decl, t: ref Type)
+{
+	vname(d.sym.name);
+	n := -1;
+	if(t.decl.refto != nil && t.decl.refto.desc.used)
+		n = t.decl.refto.desc.id;
+	discon(n);
+	discon(t.size);
+	vadtfields(t.ids);
+}
+
+#
+# Every adt there was in those texts, and in these: its name, the
+# descriptor of what a ref to it is to, its size, its fields, and the
+# same of each of its tags.  There are more as they are put: a zero byte
+# is after the last, and a one before each.
+#
+disadts()
+{
+	for(i := 0; i < nvadts; i++){
+		d := vadts[i];
+		discon(1);
+		vadtone(d, d.ty);
+		n := 0;
+		for(tg := d.ty.tags; tg != nil; tg = tg.next)
+			n++;
+		discon(n);
+		for(tg = d.ty.tags; tg != nil; tg = tg.next)
+			if(tg.ty.kind == Tref)
+				vadtone(tg, tg.ty.tof);
+			else
+				vadtone(tg, tg.ty);
+	}
+	discon(0);
+	vadts = nil;
+	nvadts = 0;
 }
 
 vname(s: string)
@@ -237,7 +361,7 @@ vname(s: string)
 
 #
 # The module's variables, each a name, its offset and size in the data
-# and the start of the SHA-256 of its type's text; and its functions,
+# and its type's text; and its functions,
 # each a name and where it begins.  A count goes before each.
 #
 disvars(ids: ref Decl, fns: array of ref Decl, nfns: int)
@@ -247,26 +371,15 @@ disvars(ids: ref Decl, fns: array of ref Decl, nfns: int)
 		if(id.store == Dglobal && isvis(id))
 			n++;
 	discon(n);
-	dig := array[Keyring->SHA256dlen] of byte;
 	for(id = ids; id != nil; id = id.next){
 		if(id.store != Dglobal || !isvis(id))
 			continue;
-		vbuf = nil;
-		vadts = nil;
-		vtype(id.ty);
-		st: ref Keyring->DigestState;
-		fwd: list of string;
-		for(; vbuf != nil; vbuf = tl vbuf)
-			fwd = hd vbuf :: fwd;
-		for(; fwd != nil; fwd = tl fwd){
-			b := array of byte hd fwd;
-			st = sha256(b, len b, nil, st);
-		}
-		sha256(nil, 0, dig, st);
 		vname(id.sym.name);
 		discon(id.offset);
 		discon(id.ty.size);
-		bout.write(dig, VDIGLEN);
+		vbegin();
+		vtype(id.ty);
+		vend(0);
 	}
 	discon(nfns);
 	for(i := 0; i < nfns; i++){
@@ -277,6 +390,112 @@ disvars(ids: ref Decl, fns: array of ref Decl, nfns: int)
 		vname(s);
 		discon(id.pc.pc);
 	}
+}
+
+#
+# For each of those functions the digest of its type and of its frame's:
+# where each argument, local and temporary is, and of what type.  A call
+# can go on in another version only if what it holds is what that takes it for.
+#
+unsaid(in: ref Inst): int
+{
+	if(in.mod == nil || in.mod.kind != Tmodule)	# a function by reference: no call by place
+		return 0;
+	case in.op {
+	IMFRAME =>
+		return in.sm != Amp;
+	IMCALL or
+	IMSPAWN =>
+		return in.dm != Amp;
+	}
+	return 0;
+}
+
+disfns(fns: array of ref Decl, nfns: int, ldts: ref Decl, inst: ref Inst)
+{
+	discon(nfns);
+	for(i := 0; i < nfns; i++){
+		vbegin();
+		vtype(fns[i].ty);
+		vend(1);
+		vbegin();
+		ids := fns[i].ty.ids;
+		for(j := 0; j < 2; j++){
+			for(id := ids; id != nil; id = id.next){
+				vput(string id.offset + ":");
+				vtype(id.ty);
+				vput(",");
+			}
+			ids = fns[i].locals;
+		}
+		vend(1);
+		d := -1;	# the type of that
+		if(fns[i].desc != nil)
+			d = fns[i].desc.id;
+		discon(d);
+	}
+
+	# and what each import list is of: the module type's name
+	n := 0;
+	for(l := ldts; l != nil; l = l.next)
+		if(l.store == Dglobal && l.init != nil)
+			n++;
+	discon(n);
+	for(l = ldts; l != nil; l = l.next){
+		if(l.store != Dglobal || l.init == nil)
+			continue;
+		vname(l.init.decl.sym.name);
+	}
+
+	# and the module types whose modules may be had from another module,
+	# or given to one: they are called by their place in the whole of
+	# the type, which is then the same for both.  Of each, its name, and
+	# the digest of that
+	n = 0;
+	for(eq := modclass(); eq != nil; eq = eq.eq)
+		if(eq.ty.tof.linkall != byte 0)
+			n++;
+	discon(n);
+	for(eq = modclass(); eq != nil; eq = eq.eq){
+		if(eq.ty.tof.linkall == byte 0)
+			continue;
+		vname(eq.ty.tof.decl.sym.name);
+		vbegin();
+		for(m := eq.ty.tof.ids; m != nil; m = m.next){
+			vput(m.sym.name);
+			vput(":");
+			vtype(m.ty);
+			vput(",");
+		}
+		vend(1);
+	}
+
+	# and each instruction of a call by a module that is not in a
+	# variable, which says: where it is, and its import list, counted
+	# from 1; 0 if nothing loads its type here
+	n = 0;
+	for(in := inst; in != nil; in = in.next)
+		if(unsaid(in))
+			n++;
+	discon(n);
+	for(in = inst; in != nil; in = in.next){
+		if(!unsaid(in))
+			continue;
+		discon(in.pc);
+		k := 1;
+		for(l = ldts; l != nil; l = l.next){
+			if(l.store != Dglobal || l.init == nil)
+				continue;
+			if(l.init.decl == in.mod.tof.decl)
+				break;
+			k++;
+		}
+		if(l == nil)
+			k = 0;
+		discon(k);
+	}
+
+	disadts();
 }
 
 disentry(e: ref Decl)

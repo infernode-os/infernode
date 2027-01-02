@@ -320,7 +320,7 @@ parsefail(Module *m)
  * ordinary module by a program that had filled the heap first.
  */
 Module*
-parsemod(char *path, uchar *code, ulong length, Dir *dir, Module *volatile *building)
+parsemod(char *path, uchar *code, ulong length, Dir *dir, Module *volatile *building, char *(*fit)(Module*, void*), void *fita)
 {
 	Heap *h;
 	Inst *ip;
@@ -373,7 +373,7 @@ parsemod(char *path, uchar *code, ulong length, Dir *dir, Module *volatile *buil
 		*isp += siglen;
 		break;		
 	case XMAGIC:
-		if(mustbesigned(path, code, length, dir)){
+		if((fit == nil || !relinkold(fita)) && mustbesigned(path, code, length, dir)){
 			kwerrstr("security violation: not signed");
 			goto bad;
 		}
@@ -900,6 +900,27 @@ parsemod(char *path, uchar *code, ulong length, Dir *dir, Module *volatile *buil
 		m->entryt = m->type[entryt];
 	}
 
+	if(m->ldt != nil){
+		for(n = 0; m->ldt[n] != nil; n++)
+			;
+		m->lid = malloc((n+1)*sizeof(ulong));
+		if(m->lid == nil){
+			kwerrstr(exNomem);
+			goto bad;
+		}
+		while(--n >= 0)
+			m->lid[n] = ++VM->nlists;
+	}
+	if(fit != nil){
+		char *e;
+
+		e = fit(m, fita);
+		if(e != nil){
+			kwerrstr("%s", e);
+			goto bad;
+		}
+	}
+
 	/*
 	 * The code generator keeps its state in globals (comp-*.c), and two
 	 * VMs may load a module at once (#944): one compile at a time.
@@ -921,7 +942,6 @@ parsemod(char *path, uchar *code, ulong length, Dir *dir, Module *volatile *buil
 		kwerrstr(exNomem);
 		goto bad;
 	}
-	m->id = ++VM->nmodules;
 	m->link = modules;
 	modules = m;
 
@@ -960,12 +980,65 @@ lookmod(char *s)
 {
 	Module *m;
 
+	/* one replaced is only for the calls left in it (relink) */
 	for(m = modules; m != nil; m = m->link)
-		if(strcmp(s, m->path) == 0) {
+		if(m->newer == nil && !m->taken && strcmp(s, m->path) == 0) {
 			m->ref++;
 			return m;
 		}
 	return nil;
+}
+
+void
+freeimports(Import *l)
+{
+	Import *i;
+
+	for(i = l; i != nil && i->name != nil; i++)
+		free(i->name);
+	free(l);
+}
+
+/* n of them, with the digests of their types, all of its own; nil if there is no memory for it */
+Import*
+dupimports(Import *l, int n)
+{
+	Import *d;
+	uchar *dig;
+	int i;
+
+	d = mallocz((n+1)*sizeof(Import)+n*SIGDLEN, 1);
+	if(d == nil)
+		return nil;
+	dig = (uchar*)(d+n+1);
+	for(i = 0; i < n; i++, dig += SIGDLEN){
+		d[i].sig = l[i].sig;
+		d[i].opt = l[i].opt;
+		if(l[i].dig != nil){
+			memmove(dig, l[i].dig, SIGDLEN);
+			d[i].dig = dig;
+		}
+		d[i].name = strdup(l[i].name);
+		if(d[i].name == nil){
+			freeimports(d);
+			return nil;
+		}
+	}
+	return d;
+}
+
+/* nil is everything where it is */
+Places*
+dupplaces(Places *pl)
+{
+	Places *d;
+	int n;
+
+	n = pl != nil ? pl->n : 0;
+	d = mallocz(sizeof(Places)+n*sizeof(Place), 1);
+	if(d != nil && pl != nil)
+		memmove(d, pl, sizeof(Places)+(n > 0 ? n-1 : 0)*sizeof(Place));
+	return d;
 }
 
 void
@@ -974,7 +1047,7 @@ freemod(Module *m)
 	int i;
 	Handler *h;
 	Except *e;
-	Import *i1, **i2;
+	Import **i2;
 
 	if(m->type != nil) {
 		for(i = 0; i < m->ntype; i++)
@@ -1001,13 +1074,15 @@ freemod(Module *m)
 	free(m->pctab);
 	free(m->sigs);
 	if(m->ldt != nil){
-		for(i2 = m->ldt; *i2 != nil; i2++){
-			for(i1 = *i2; i1->name != nil; i1++)
-				free(i1->name);
-			free(*i2);
-		}
+		for(i2 = m->ldt; *i2 != nil; i2++)
+			freeimports(*i2);
 		free(m->ldt);
 	}
+	free(m->lid);
+	free(m->places);
+	free(m->addrs);
+	if(m->newer != nil)
+		unload(m->newer);
 	if(m->htab != nil){
 		for(h = m->htab; h->etab != nil; h++){
 			for(e = h->etab; e->s != nil; e++)
@@ -1017,6 +1092,19 @@ freemod(Module *m)
 		free(m->htab);
 	}
 	free(m);
+}
+
+/* what its relinked was given, used or not to be */
+void
+dropmade(Module *m)
+{
+	while(m->nmade > 0){
+		m->nmade--;
+		destroy(m->made[m->nmade].from);
+		destroy(m->made[m->nmade].to);
+	}
+	free(m->made);
+	m->made = nil;
 }
 
 void
@@ -1040,6 +1128,7 @@ unload(Module *m)
 	}
 
 	destroy(m->origmp);
+	dropmade(m);
 
 	destroylinks(m);
 

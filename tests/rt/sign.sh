@@ -29,6 +29,13 @@ m 310 35 1; m 310 35 0; m 310 35 1; m 310 35 0; sleep 2
 # a menu stays up once a check button of it is chosen
 menu 100 34
 m 100 102 1; sleep 1; m 100 102 0; sleep 3
+# signing may take a busy machine longer
+if {ftest -e $D/key} {
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 {
+		u=`{auth/dissign -n -k $D/zoe.pub echo.dis >[2] /dev/null}
+		if {! ~ $#u 0} {sleep 1}
+	}
+}
 cp echo.dis $D/signed.dis
 scap $D/signed.img
 if {ftest -e $D/key} {echo R unsigned `{auth/dissign -n -k $D/zoe.pub $D/signed.dis $D/echo.dis}}

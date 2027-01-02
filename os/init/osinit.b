@@ -273,8 +273,11 @@ init()
 				sys->print("init: bind loopback failed: %r\n");
 			else if(sys->fprint(ifc, "add 127.0.0.1 255.0.0.0") < 0)
 				sys->print("init: add 127.0.0.1 failed: %r\n");
-			else
+			else {
 				sys->print("init: 127.0.0.1/8 configured on ipifc %s\n", ifcno);
+				if(sys->fprint(ifc, "add ::1 /128") < 0)
+					sys->print("init: add ::1 failed: %r\n");
+			}
 		}
 	}
 

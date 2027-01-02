@@ -1369,8 +1369,10 @@ enum {
 	unknownv6,
 	multicastv6,
 	unspecifiedv6,
+	loopbackv6,
 	linklocalv6,
 	sitelocalv6,
+	uniquelocalv6,
 	globalv6,
 };
 
@@ -1385,6 +1387,14 @@ v6addrtype(uchar *addr)
 		return multicastv6;
 	if(issitelocal(addr))
 		return sitelocalv6;
+	/*
+	 * Each was unknown, so never a source: a call to ::1, or on a
+	 * network of fd00::/8, went out from :: and was never answered.
+	 */
+	if(isuniquelocal(addr))
+		return uniquelocalv6;
+	if(ipcmp(addr, v6loopback) == 0)
+		return loopbackv6;
 	return unknownv6;
 }
 
@@ -1408,7 +1418,8 @@ findprimaryipv6(Fs *f, uchar *local)
 	ipmove(local, v6Unspecified);
 	atype = unspecifiedv6;
 
-	/* find "best" (global > sitelocal > link local > unspecified)
+	/* find "best" (global > unique local > sitelocal > link local >
+	 * loopback > unspecified)
 	 * local address; address must be current */
 
 	e = &f->ipifc->conv[f->ipifc->nc];

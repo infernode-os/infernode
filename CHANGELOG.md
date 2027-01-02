@@ -342,7 +342,9 @@ All notable changes to InferNode are documented in this file.
   with a reset as its next data came (#1238).
 - **On the native kernel, a machine can connect to its own address.** A
   packet to an address of its own, other than the loopback one, went out on
-  the wire and was answered by nobody (#736). And `/net/arp` gave out a few
+  the wire and was answered by nobody (#736). Calls to `::1`, and to and
+  from a private IPv6 network's addresses (`fd00::/8`), had no source
+  address and never completed; the loopback now has `::1` from boot. And `/net/arp` gave out a few
   bytes of the kernel's stack at the end of each line.
 - **An agent's `exec` can send a command's output to a file.** `cmd > file`
   failed with "cannot open wait file", wherever the file was: the process

@@ -5380,6 +5380,10 @@ try:
     typed("dial -A tcp!10.0.2.15!17031 {cat > /dev/cons}; echo SELF4-END", 4)
     typed("echo add 2001:db8::5 /64 > /net/ipifc/1/ctl")
     typed("dial -A tcp!2001:db8::5!17031 {cat > /dev/cons}; echo SELF6-END", 4)
+    # ::1, and an address of a private network (fd00::/8), called from there
+    typed("dial -A tcp!::1!17031 {cat > /dev/cons}; echo SELF6LOOP-END", 4)
+    typed("echo add fd00:1::5 /64 > /net/ipifc/1/ctl")
+    typed("dial -A tcp!fd00:1::5!17031 {cat > /dev/cons}; echo SELF6ULA-END", 4)
     typed("cat /net/arp")
     typed("iplocktest", 6)
     typed("niltest", 2)
@@ -5456,10 +5460,10 @@ vcheck "os/ip + keyring: an authenticated 9P mount works on the kernel (#725)" "
 vcheck "os/ip: the interface lock is balanced after an unanswerable IPv6 datagram (#721)" "iplocktest: PASS: "
 vcheck "os/ip: an address is changed while routes are looked up, and both go on" "iplocktest: PASS-ROUTES"
 n=$(grep -ac '^self-answered' <<<"$OUT")
-if [[ "$n" -eq 2 ]]; then
-    pass "virt: os/ip: a connection to the machine's own address is made, IPv4 and IPv6 (#736)"
+if [[ "$n" -eq 4 ]]; then
+    pass "virt: os/ip: a connection to the machine's own address is made: IPv4, IPv6, ::1, fd00::/8 (#736)"
 else
-    fail "virt: os/ip: a connection to the machine's own address -- $n of 2 answered"
+    fail "virt: os/ip: a connection to the machine's own address -- $n of 4 answered"
 fi
 # a line of /net/arp is of one length: short, its end was the kernel's stack
 if grep -aqE '^ether +OK +10\.0\.2\.2 {33}[0-9a-f]{12} {20}.?$' <<<"$OUT"; then

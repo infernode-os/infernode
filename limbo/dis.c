@@ -178,6 +178,11 @@ vput(char *s)
 
 static	void	vtype(Type*);
 
+/* the adts the text put is of: 2*place in the table, and 1 if it has one in it, not a ref to one */
+static	int*	vment;
+static	int	nvment;
+static	int	avment;
+
 static void
 vfields(Decl *id, int store)
 {
@@ -194,12 +199,130 @@ vfields(Decl *id, int store)
 	vput(")");
 }
 
+/* an adt is put by its name, and is in the table of them: what it is now is said there */
+static void
+vadt(Decl *d, int isref)
+{
+	char buf[32];
+	int i, n;
+
+	if(d->vnum == 0){
+		if(nvadts == avadts){
+			avadts = 2*avadts+16;
+			vadts = reallocmem(vadts, avadts*sizeof(Decl*));
+		}
+		vadts[nvadts++] = d;
+		d->vnum = nvadts;
+	}
+	vput("a");
+	vput(d->sym->name);
+	n = 2*(d->vnum-1) + !isref;
+	for(i = 0; i < nvment; i++)
+		if(vment[i] == n)
+			break;
+	if(i == nvment){
+		if(nvment == avment){
+			avment = 2*avment+16;
+			vment = reallocmem(vment, avment*sizeof(int));
+		}
+		vment[nvment++] = n;
+	}
+	/* two of a name in one text are told apart */
+	seprint(buf, buf+sizeof(buf), "@%d", i);
+	vput(buf);
+}
+
+static void
+vbegin(void)
+{
+	nvbuf = 0;
+	nvment = 0;
+}
+
+/* what has been put, or its digest, and the adts that is of */
+static void
+vend(int brief)
+{
+	uchar dig[SHA256dlen];
+	int i;
+
+	if(brief){
+		sha256((uchar*)vbuf, nvbuf, dig, nil);
+		Bwrite(bout, dig, VDIGLEN);
+	}else
+		Bwrite(bout, vbuf, nvbuf+1);
+	discon(nvment);
+	for(i = 0; i < nvment; i++)
+		discon(vment[i]);
+}
+
+/* the fields of an adt, or of one of its tags: where each is and its type */
+static void
+vadtfields(Decl *ids)
+{
+	Decl *id;
+	int n;
+
+	n = 0;
+	for(id = ids; id != nil; id = id->next)
+		if(id->store == Dfield)
+			n++;
+	discon(n);
+	for(id = ids; id != nil; id = id->next){
+		if(id->store != Dfield)
+			continue;
+		if(id->sym != nil && id->sym->name != nil)
+			Bwrite(bout, id->sym->name, strlen(id->sym->name));
+		Bputc(bout, 0);
+		discon(id->offset);
+		discon(id->ty->size);
+		vbegin();
+		vtype(id->ty);
+		vend(0);
+	}
+}
+
+static void
+vadtone(Decl *d, Type *t)
+{
+	Bwrite(bout, d->sym->name, strlen(d->sym->name)+1);
+	discon(t->decl->refto != nil && t->decl->refto->desc->used? t->decl->refto->desc->id: -1);
+	discon(t->size);
+	vadtfields(t->ids);
+}
+
+/*
+ * Every adt there was in those texts, and in these: its name, the
+ * descriptor of what a ref to it is to, its size, its fields, and the
+ * same of each of its tags.  There are more as they are put: a zero byte
+ * is after the last, and a one before each.
+ */
+static void
+disadts(void)
+{
+	Decl *d, *tg;
+	int i, n;
+
+	for(i = 0; i < nvadts; i++){
+		d = vadts[i];
+		discon(1);
+		vadtone(d, d->ty);
+		n = 0;
+		for(tg = d->ty->tags; tg != nil; tg = tg->next)
+			n++;
+		discon(n);
+		for(tg = d->ty->tags; tg != nil; tg = tg->next)
+			vadtone(tg, tg->ty->kind == Tref? tg->ty->tof: tg->ty);
+	}
+	discon(0);
+	nvadts = 0;
+}
+
 static void
 vtype(Type *t)
 {
 	char buf[32];
-	Decl *d, *tg;
-	int i;
+	Decl *d;
 
 	if(t == nil){
 		vput("0");
@@ -259,7 +382,13 @@ vtype(Type *t)
 		break;
 	case Tref:
 		vput("R");
-		vtype(t->tof);
+		t = t->tof;
+		if(t != nil && t->kind == Tadtpick && t->decl != nil && t->decl->dot != nil)
+			t = t->decl->dot->ty;
+		if(t != nil && t->kind == Tadt)
+			vadt(t->decl, 1);
+		else
+			vtype(t);
 		break;
 	case Ttuple:
 	case Texception:
@@ -272,38 +401,19 @@ vtype(Type *t)
 			vput(d->sym->name);
 		break;
 	case Tadt:
-		for(i = 0; i < nvadts; i++)
-			if(vadts[i] == d){
-				seprint(buf, buf+sizeof(buf), "@%d", i);
-				vput(buf);
-				return;
-			}
-		if(nvadts == avadts){
-			avadts = 2*avadts+16;
-			vadts = reallocmem(vadts, avadts*sizeof(Decl*));
-		}
-		vadts[nvadts++] = d;
-		vput("a");
-		vput(d->sym->name);
-		vfields(t->ids, Dfield);
-		for(tg = t->tags; tg != nil; tg = tg->next){
-			vput("|");
-			vput(tg->sym->name);
-			vfields(tg->ty->ids, Dfield);
-		}
+		vadt(d, 0);
 		break;
 	}
 }
 
 /*
  * The module's variables, each a name, its offset and size in the data
- * and the start of the SHA-256 of its type's text; and its functions,
+ * and its type's text; and its functions,
  * each a name and where it begins.  A count goes before each.
  */
 void
 disvars(Decl *ids, Decl **fns, int nfns)
 {
-	uchar dig[SHA256dlen];
 	Decl *id;
 	int i, n;
 
@@ -315,14 +425,12 @@ disvars(Decl *ids, Decl **fns, int nfns)
 	for(id = ids; id != nil; id = id->next){
 		if(id->store != Dglobal || !isvis(id))
 			continue;
-		nvbuf = 0;
-		nvadts = 0;
-		vtype(id->ty);
-		sha256((uchar*)vbuf, nvbuf, dig, nil);
 		Bwrite(bout, id->sym->name, strlen(id->sym->name)+1);
 		discon(id->offset);
 		discon(id->ty->size);
-		Bwrite(bout, dig, VDIGLEN);
+		vbegin();
+		vtype(id->ty);
+		vend(0);
 	}
 	discon(nfns);
 	for(i = 0; i < nfns; i++){
@@ -334,6 +442,122 @@ disvars(Decl *ids, Decl **fns, int nfns)
 		Bwrite(bout, id->sym->name, strlen(id->sym->name)+1);
 		discon(id->pc->pc);
 	}
+}
+
+static int
+unsaid(Inst *in)
+{
+	if(in->mod == nil || in->mod->kind != Tmodule)	/* a function by reference: no call by place */
+		return 0;
+	switch(in->op){
+	case IMFRAME:
+		return in->sm != Amp;
+	case IMCALL:
+	case IMSPAWN:
+		return in->dm != Amp;
+	}
+	return 0;
+}
+
+/*
+ * For each of those functions the digest of its type and of its frame's:
+ * where each argument, local and temporary is, and of what type.  A call
+ * can go on in another version only if what it holds is what that takes it for.
+ */
+void
+disfns(Decl **fns, int nfns, Decl *ldts, Inst *inst)
+{
+	char buf[32];
+	Decl *id, *ids;
+	Teq *eq;
+	Inst *in;
+	int i, j, n;
+
+	discon(nfns);
+	for(i = 0; i < nfns; i++){
+		vbegin();
+		vtype(fns[i]->ty);
+		vend(1);
+		vbegin();
+		ids = fns[i]->ty->ids;
+		for(j = 0; j < 2; j++){
+			for(id = ids; id != nil; id = id->next){
+				seprint(buf, buf+sizeof(buf), "%ld:", id->offset);
+				vput(buf);
+				vtype(id->ty);
+				vput(",");
+			}
+			ids = fns[i]->locals;
+		}
+		vend(1);
+		discon(fns[i]->desc != nil ? fns[i]->desc->id : -1);	/* the type of that */
+	}
+
+	/* and what each import list is of: the module type's name */
+	n = 0;
+	for(id = ldts; id != nil; id = id->next)
+		if(id->store == Dglobal && id->init != nil)
+			n++;
+	discon(n);
+	for(id = ldts; id != nil; id = id->next){
+		if(id->store != Dglobal || id->init == nil)
+			continue;
+		ids = id->init->decl;
+		Bwrite(bout, ids->sym->name, strlen(ids->sym->name)+1);
+	}
+
+	/*
+	 * and the module types whose modules may be had from another module,
+	 * or given to one: they are called by their place in the whole of
+	 * the type, which is then the same for both.  Of each, its name, and
+	 * the digest of that
+	 */
+	n = 0;
+	for(eq = modclass(); eq != nil; eq = eq->eq)
+		if(eq->ty->tof->linkall)
+			n++;
+	discon(n);
+	for(eq = modclass(); eq != nil; eq = eq->eq){
+		if(!eq->ty->tof->linkall)
+			continue;
+		id = eq->ty->tof->decl;
+		Bwrite(bout, id->sym->name, strlen(id->sym->name)+1);
+		vbegin();
+		for(id = eq->ty->tof->ids; id != nil; id = id->next){
+			vput(id->sym->name);
+			vput(":");
+			vtype(id->ty);
+			vput(",");
+		}
+		vend(1);
+	}
+
+	/*
+	 * and each instruction of a call by a module that is not in a
+	 * variable, which says: where it is, and its import list, counted
+	 * from 1; 0 if nothing loads its type here
+	 */
+	n = 0;
+	for(in = inst; in != nil; in = in->next)
+		if(unsaid(in))
+			n++;
+	discon(n);
+	for(in = inst; in != nil; in = in->next){
+		if(!unsaid(in))
+			continue;
+		discon(in->pc);
+		i = 1;
+		for(id = ldts; id != nil; id = id->next){
+			if(id->store != Dglobal || id->init == nil)
+				continue;
+			if(id->init->decl == in->mod->tof->decl)
+				break;
+			i++;
+		}
+		discon(id != nil ? i : 0);
+	}
+
+	disadts();
 }
 
 void

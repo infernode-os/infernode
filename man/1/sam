@@ -16,7 +16,7 @@ As on Plan 9 it is two programs joined by a byte pipe speaking the sam
 terminal protocol: the terminal
 .RB ( /dis/wm/sam.dis )
 draws the windows and handles the mouse and keyboard, and the host
-.RB ( /dis/wm/samengine.dis )
+.RB ( /dis/lib/sam/samengine.dis )
 holds the files and runs the command language.
 The terminal loads the host as a module and spawns it; no host
 operating system binary is involved.
@@ -328,13 +328,13 @@ the shared snarf buffer
 .SH SOURCE
 .B /appl/wm/sam.b
 .br
-.B /appl/wm/samtk.b
+.B /appl/lib/sam/samtk.b
 .br
-.B /appl/wm/samstub.b
+.B /appl/lib/sam/samstub.b
 .br
-.B /appl/wm/samengine.b
+.B /appl/lib/sam/samengine.b
 .br
-.B /appl/wm/samrx.b
+.B /appl/lib/sam/samrx.b
 .SH SEE ALSO
 .IR acme (1),
 .IR sh (1)

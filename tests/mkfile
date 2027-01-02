@@ -8,6 +8,7 @@ DIRS=\
 TARG=\
 	authnode.dis\
 	diswrite_test.dis\
+	limbo_implements_test.dis\
 	font_hostile_test.dis\
 	gefs_hash_test.dis\
 	inflate_test.dis\
@@ -338,6 +339,7 @@ TARG=\
 	webfs_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\
+	mod_samefile_test.dis\
 	jit_retslice_test.dis\
 	kill_escape_test.dis\
 	jit_small_test.dis\
@@ -755,6 +757,7 @@ SYSMODULES=\
 	styxservers.m\
 	tool.m\
 	twofaslot.m\
+	developers.m\
 	url.m\
 	venti.m\
 	keyslot.m\
@@ -815,6 +818,7 @@ SYSMODULES=\
 	dialog.m\
 	tkclient.m\
 	web/csp.m\
+	relink.m\
 
 DISBIN=$ROOT/dis/tests
 

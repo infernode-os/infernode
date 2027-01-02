@@ -57,6 +57,25 @@ if {ftest -f $distdir/on} {
 						for _i in `{sed 's,\./,,g' $distdir/$_dt/parts} {
 							if {! ~ $_i dis lib mnt && ftest -d /$_i} {bind /mnt/dist/$_i /$_i}
 						}
+						# from here on a module is loaded only if it is signed (sign(3)),
+						# unless the machine's owner has turned that off.  The keys go in
+						# together: after the first, a command it did not sign would not run
+						if {ftest -d $distdir/$_dt/signers} {
+							if {ftest -e $distdir/unsigned} {
+								echo dist: strict mode is off: modules are loaded whoever made them >[1=2]
+							} {
+								# by name: the directory's own has a * in it on a host
+								_dp=(); for _i in `{ls $distdir/$_dt/signers | sed 's,.*/,,'} {_dp=($_dp $distdir/$_dt/signers/$_i)}
+								# developers the owner trusts as well: their keys are in secstore, and the
+								# login puts them in.  The set is locked here but for those, by SHA-384
+								if {ftest -s $distdir/developers} {
+									echo dist: programs signed by these are trusted too, once you log in: `{sed 's/ .*//' $distdir/developers} >[1=2]
+								}
+								if {~ $#_dp 0 || ! cat $_dp > '#Σ/signerkey' || ! {_ds=`{sed 's/.* //' $distdir/developers >[2] /dev/null}; for _i in $_ds {echo allow $_i > '#Σ/signerctl'}; echo lock > '#Σ/signerctl'}} {
+									echo dist: modules are not held to their signatures: the keys could not be set >[1=2]
+								}
+							}
+						}
 						status ''
 					}
 				}

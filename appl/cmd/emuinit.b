@@ -15,6 +15,9 @@ init()
 {
 	sys = load Sys Sys->PATH;
 	sys->bind("#e", "/env", sys->MREPL|sys->MCREATE);	# if #e not configured, that's fine
+	# the set of keys that modules are held to (sign(3)), with none in it:
+	# made here, it is that of everything started
+	sys->open("#Σ/signerkey", sys->OWRITE);
 	args := getenv("emuargs");
 	arg = load Arg Arg->PATH;
 	if (arg == nil)

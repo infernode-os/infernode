@@ -7,6 +7,8 @@
 #   - the file has the flag, and nothing else of it is changed: it was
 #     opened to read only, the write failed unseen and the window said
 #     the module was MustCompile
+#   - Sign module signs it with the key factotum has, as sign(3) wants it; a
+#     change written after takes the signature off
 #   - a module with no type descriptors has its data shown: it ended wm/rt
 #
 # Skips (exit 77) with no SDL emulator, or the programs not built.
@@ -28,7 +30,7 @@ fi
 T=tmp/wm_rt_test.$$
 D="$ROOT/$T"
 mkdir -p "$D/echo" "$D/none" "$D/bad"
-trap 'rm -rf "$D"' EXIT
+trap '[ -n "${KEEP:-}" ] || rm -rf "$D"' EXIT
 cd "$ROOT"
 failed=0
 
@@ -68,6 +70,36 @@ fi
 if grep -q 'module	Echo' "$D/bad/echo.s" 2>/dev/null; then echo "PASS: the module before it is there still, to write"
 else echo "FAIL: the module opened before the failure was not written"; failed=1
 fi
+
+# Sign module: dissign(8)'s signature, which sign(3) takes
+mkdir -p "$D/sign" "$D/nokey"
+cp dis/echo.dis "$D/sign/echo.dis"; cp dis/echo.dis "$D/nokey/echo.dis"; : >"$D/sign/key"
+drive sign "a module signed, and changed after" sign &
+drive nokey "one not signed, for want of a key" sign &
+wait
+for i in sign nokey; do grep -q '^R done' "$D/$i.log" && ! grep -q Broken "$D/$i.log" || failed=1; done
+check() { what=$1; shift; if "$@"; then echo "PASS: $what"; else echo "FAIL: $what"; cat "$D/sign.log"; failed=1; fi; }
+# the flags, in one byte or two, come after the magic number
+same() {
+	python3 -I - dis/echo.dis "$@" <<'PY'
+import sys
+a, s, c = (open(f, 'rb').read() for f in sys.argv[1:4])
+i = 4 if a[4] & 0xC0 == 0 else 5
+must = a[:i] + bytes([a[i] ^ 1]) + a[i+1:]
+if sys.argv[4] == 'signed':
+	n = int.from_bytes(s[4:8], 'big') & 0x3fffffff
+	ok = s[:4] != a[:4] and s[8+n:] == must[4:]
+else:
+	ok = s == must
+sys.exit(not (ok and c == a))
+PY
+}
+check "with a key: signed by it" grep -qx "R unsigned /$T/sign/echo.dis" "$D/sign.log"
+check "  with the change not written yet, and nothing else; not signed once changed" same "$D/sign/signed.dis" "$D/sign/changed.dis" signed
+check "with none: not signed" same "$D/nokey/signed.dis" "$D/nokey/changed.dis" not
+"$EMU" -c0 -r"$ROOT" /dis/sh.dis -c "load std; cat /$T/sign/zoe.pub > '#Σ/signerkey'; for i in signed echo changed {/$T/sign/\$i.dis R \$i loaded}" </dev/null >"$D/sign.log" 2>&1 || true
+check "sign(3) loads the one signed" grep -qx 'R signed loaded' "$D/sign.log"
+check "  and not the others" sh -c '[ "$(grep -c "^R " "$1")" = 1 ] && grep -q "echo.dis: security violation" "$1" && grep -q "changed.dis: security violation" "$1"' - "$D/sign.log"
 
 [ $failed = 0 ] && echo "ALL PASS"
 exit $failed

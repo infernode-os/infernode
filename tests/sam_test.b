@@ -1,7 +1,7 @@
 implement SamTest;
 
 #
-# The native sam engine (appl/wm/samengine.b), driven over its pipe by
+# The native sam engine (appl/lib/sam/samengine.b), driven over its pipe by
 # a scripted terminal.  The fake terminal keeps a rasp mirror of every
 # file the way samterm does — holes filled by Trequest, changes applied
 # from Hcut/Hgrow/Hgrowdata/Hdata — and balances the terminal's locks,
@@ -18,14 +18,14 @@ include "testing.m";
 	testing: Testing;
 	T: import testing;
 
-# appl/wm/samengine.m, which is not under module/
+# appl/lib/sam/samengine.m, which is not under module/
 Samengine: module
 {
-	PATH:	con "/dis/wm/samengine.dis";
+	PATH:	con "/dis/lib/sam/samengine.dis";
 	run:	fn(io: ref Sys->FD, args: list of string);
 };
 
-# The sam terminal protocol, as appl/wm/samstub.m numbers it (the
+# The sam terminal protocol, as appl/lib/sam/samstub.m numbers it (the
 # message numbers are Plan 9 sam's and do not change).
 Tversion, Tstartcmdfile, Tcheck, Trequest, Torigin, Tstartfile,
 Tworkfile, Ttype, Tcut, Tpaste, Tsnarf, Tstartnewfile, Twrite, Tclose,

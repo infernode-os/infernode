@@ -8,7 +8,7 @@
 
 Samrx: module
 {
-	PATH:	con "/dis/wm/samrx.dis";
+	PATH:	con "/dis/lib/sam/samrx.dis";
 
 	NRange:	con 10;		# whole match + \1..\9
 	Infinity:	con 16r7fffffff;

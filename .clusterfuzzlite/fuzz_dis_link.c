@@ -188,12 +188,20 @@ parse(const uint8_t *data, size_t size, char *path)
 	building = nil;
 	parsing = 1;
 	if(setjmp(parseerror) == 0)
-		m = parsemod(path, copy, size, &dir, &building);
+		m = parsemod(path, copy, size, &dir, &building, nil, nil);
 	else if(building != nil)
 		parsefail(building);
 	parsing = 0;
 	free(copy);
 	return m;
+}
+
+/* relink.c's, which is not here: nothing is being replaced */
+int
+relinkold(void *a)
+{
+	USED(a);
+	return 0;
 }
 
 int

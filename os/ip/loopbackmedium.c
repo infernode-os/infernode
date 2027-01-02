@@ -138,6 +138,7 @@ Medium loopbackmedium =
 .bind=		loopbackbind,
 .unbind=	loopbackunbind,
 .bwrite=	loopbackbwrite,
+.loop=		1,
 };
 
 void

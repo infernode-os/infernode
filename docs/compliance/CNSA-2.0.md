@@ -408,8 +408,11 @@ Beyond the record, the system is checked end to end:
 - **Fixed in C.** The random generator (HMAC_DRBG with SHA-512) and devssl's record
   algorithms (`aes_256_gcm`, `hmac_sha384`, and `clear`, ssl(3)) are not pieces;
   each has one form.
-- **Which code runs.** Module signing (devsign, sign(3)) would govern it; it is not
-  in this release. A program a user can run can load any module it can read, and
+- **Which code runs, where modules are not held to signatures.** A machine that has
+  installed a release of signed modules loads no others (strict mode: sign(3), with
+  SHA-384 and ML-DSA-87; docs/UPDATES.md, section 6c), unless its owner has turned
+  that off. Everywhere else, the tree an application is shipped with among them,
+  a program a user can run can load any module it can read, and
   on a hosted machine a program of the user's own login can write the tree its
   modules come from: `/dis` is the host's directory, the emulator runs as the host
   user, and nothing in the name space makes it read-only. So the core holds every

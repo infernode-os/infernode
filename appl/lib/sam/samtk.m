@@ -1,7 +1,7 @@
 Samtk: module
 {
 
-	PATH:		con "/dis/wm/samtk.dis";
+	PATH:		con "/dis/lib/sam/samtk.dis";
 
 	# button 2, as in samterm/menu.c less plumb and exch (see sam(1))
 	Cut,

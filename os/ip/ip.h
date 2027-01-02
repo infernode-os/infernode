@@ -186,6 +186,7 @@ struct Medium
 	void	(*pref2addr)(uchar *pref, uchar *ea);
 
 	int	unbindonclose;	/* if non-zero, unbind on last close */
+	int	loop;		/* if non-zero, what is written comes back to this machine */
 };
 
 /* logical interface associated with a physical one */
@@ -662,6 +663,7 @@ extern int	iptentative(Fs*, uchar *addr);
 extern int	ipisbm(uchar *);
 extern int	ipismulticast(uchar *);
 extern Ipifc*	findipifc(Fs*, uchar *remote, int type);
+extern Ipifc*	selfifc(Fs*, Ipifc*);
 extern void	findprimaryip(Fs*, uchar*);
 extern void	findlocalip(Fs*, uchar *local, uchar *remote);
 extern int	ipv4local(Ipifc *ifc, uchar *addr);

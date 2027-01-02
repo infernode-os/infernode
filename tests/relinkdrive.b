@@ -1,7 +1,7 @@
 implement Relinkdrive;
 
 # relinkdrive dir: tests/host/relink_test.sh's half inside.  dir has
-# v1 ... v5, each a version of tests/relink/mod.b.
+# v1 ... v7, each a version of tests/relink/mod.b.
 
 include "sys.m"; sys: Sys; print: import sys;
 include "draw.m";
@@ -101,6 +101,7 @@ stop := 0;
 calls := 0;
 got1 := 0;
 got2 := 0;
+got67 := 0;
 wrong := 0;
 
 worker(mm: Relinkmod, d: chan of int)
@@ -111,6 +112,8 @@ worker(mm: Relinkmod, d: chan of int)
 			got1++;
 		else if(s == "v2 inited 1 names 1 helper 8 str abc")
 			got2++;
+		else if(s == "v6 inited 1 names 1 helper 8 str abc" || s == "v7 inited 1 names 1 helper 8 str abc")
+			got67++;
 		else {
 			wrong++;
 			print("got %s\n", s);
@@ -166,25 +169,24 @@ init(nil: ref Draw->Context, args: list of string)
 	# relink(1) has answered, so it has the control file
 	ck(sys->open("/dev/relink", Sys->OWRITE) == nil, sys->sprint("the control file opens to write once: %r"));
 	ck(sys->open("/dev/relink", Sys->OREAD) != nil, "and to read still");
-	# a variable of another type, and a new one
+	# a variable of another type, and a new one that only init sets
 	e = relink("1", "4", "1");
 	ck(has(e, "not replaced") && has(e, "spare is of another type"), "a variable of another type refused: " + e);
 	e = relink("1", "5", "1");
-	ck(has(e, "not replaced") && has(e, "extra is a new variable"), "a new variable refused: " + e);
+	ck(has(e, "not replaced") && has(e, "extra is a new variable"), "a new variable that only the start of the program sets refused: " + e);
 	ck(m->version() == "v1 inited 1 names 6 helper 8 str abc", "the old module still");
 
-	# a call in a changed function that has yet to set a variable
+	# a call in a changed function that has yet to set a variable: it
+	# finishes in the old, and what it sets the new has
 	lc := chan of int;
 	spawn la(m, lc, r);
 	sys->sleep(100);
 	e = relink("1", "2", "1");
-	ck(has(e, "not replaced") && has(e, "may still set its variables") && has(e, "restart"), "a call that would lose what it sets is waited for, and then the new refused: " + e);
-	ck(m->version() == "v1 inited 1 names 6 helper 8 str abc", "the old module still");
+	ck(has(e, "replaced 1,") && !has(e, "left in the old 0;") && has(e, "of another version 0"), "replaced, beside calls that wait in the old: " + e);
+	ck(m->lates() == 0, "one of those has yet to set a variable");
 	lc <-= 1;
 	<-r;
-	e = relink("1", "2", "1");
-	ck(m->lates() == 2, "once it is over the new is put in, with what the call set");
-	ck(has(e, "replaced 1,") && has(e, "of another version 0"), "replaced: " + e);
+	ck(m->lates() == 2, "and when it does, in the old, the new has it");
 	ck(m->version() == "v2 inited 1 names 6 helper 8 str abc", "the next call is the new code, its data kept: " + m->version());
 	ck(m->count() == 6, "its count goes on");
 	{
@@ -208,6 +210,15 @@ init(nil: ref Draw->Context, args: list of string)
 	spawn sl(m, c, r);
 	c <-= 1;
 	ck(<-r == "v2 slow", "the next in the new");
+
+	# new variables that are as the file begins them, and that relinked sets
+	e = relink("2", "6", "2");
+	ck(has(e, "replaced 1,") && m->parse("short") == 3, "a new variable the file begins: " + e);
+	relink("6", "2", "6");
+	e = relink("2", "7", "2");
+	ck(has(e, "replaced 1,") && m->parse("short") == 3 && other->parse("short") == 3, "and one that relinked sets, in each program that has the module: " + e);
+	e = relink("7", "2", "7");
+	ck(has(e, "replaced 1,") && m->version() == "v2 inited 1 names 7 helper 8 str abc", "and back: " + e);
 
 	v := "2";
 	k := 0;
@@ -239,7 +250,7 @@ init(nil: ref Draw->Context, args: list of string)
 	stop = 1;
 	for(i = 0; i < 4; i++)
 		<-d;
-	print("%d calls beside it: %d old, %d new, %d wrong\n", calls, got1, got2, wrong);
+	print("%d calls beside it: %d old, %d new, %d of the two others, %d wrong\n", calls, got1, got2, got67, wrong);
 	ck(wrong == 0 && got1 > 0 && got2 > 0, "four processes calling it throughout, none wrong");
 	tocmd = nil;
 	print("done\n");

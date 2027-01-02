@@ -73,7 +73,9 @@ Webclient: module {
 
 	# A connection is kept after its response for the next request to
 	# the same place, for IDLEMS milliseconds; then it is closed, by
-	# a Prog that is there only while a connection is kept.  setidle
+	# a Prog that is there only while a connection is kept.  A GET or
+	# a HEAD alone is sent on a kept one: the server may be closing it,
+	# and only those may be sent again.  setidle
 	# changes the time for this load of the module (0: none is kept
 	# past its response's use).
 	IDLEMS: con 30*1000;

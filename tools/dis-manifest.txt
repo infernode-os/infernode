@@ -173,6 +173,7 @@ dis/auth/convpasswd.dis
 dis/auth/countersigner.dis
 dis/auth/createsignerkey.dis
 dis/auth/createuser.dis
+dis/auth/dissign.dis
 dis/auth/dsagen.dis
 dis/auth/factotum.dis
 dis/auth/getpk.dis
@@ -465,6 +466,7 @@ dis/lib/debdata.dis
 dis/lib/debsrc.dis
 dis/lib/debug.dis
 dis/lib/deflate.dis
+dis/lib/developers.dis
 dis/lib/devpointer.dis
 dis/lib/dhcpclient.dis
 dis/lib/dial.dis
@@ -584,6 +586,10 @@ dis/lib/registries.dis
 dis/lib/rfc3339.dis
 dis/lib/rfc822.dis
 dis/lib/rfcomm.dis
+dis/lib/sam/samengine.dis
+dis/lib/sam/samrx.dis
+dis/lib/sam/samstub.dis
+dis/lib/sam/samtk.dis
 dis/lib/scene.dis
 dis/lib/scoretable.dis
 dis/lib/sdp.dis
@@ -1135,6 +1141,7 @@ dis/tests/limbo_arrayinit_test.dis
 dis/tests/limbo_asgcall_test.dis
 dis/tests/limbo_fold_test.dis
 dis/tests/limbo_globalcall_test.dis
+dis/tests/limbo_implements_test.dis
 dis/tests/limbo_inline_test.dis
 dis/tests/limbo_ldt_test.dis
 dis/tests/limbo_stale_test.dis
@@ -1196,6 +1203,7 @@ dis/tests/mlkem_stress_test.dis
 dis/tests/mlkem_test.dis
 dis/tests/mnt_smallmsize_test.dis
 dis/tests/mnt_unexpected.dis
+dis/tests/mod_samefile_test.dis
 dis/tests/mounts_test.dis
 dis/tests/msg9p_stream_test.dis
 dis/tests/msg_approval_test.dis
@@ -1548,6 +1556,7 @@ dis/veltro/veltro.dis
 dis/veltro/veltrosrv.dis
 dis/veltro/wallet9p.dis
 dis/veltro/wiki9p.dis
+dis/venti/copy.dis
 dis/ventiblocks.dis
 dis/ventikeys.dis
 dis/ventisrv.dis
@@ -1596,10 +1605,6 @@ dis/wm/presrender.dis
 dis/wm/road.dis
 dis/wm/rt.dis
 dis/wm/sam.dis
-dis/wm/samengine.dis
-dis/wm/samrx.dis
-dis/wm/samstub.dis
-dis/wm/samtk.dis
 dis/wm/scene.dis
 dis/wm/settings.dis
 dis/wm/sh.dis

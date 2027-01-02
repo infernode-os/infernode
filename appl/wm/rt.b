@@ -20,6 +20,8 @@ include "tkclient.m";
 include "dialog.m";
 	dialog: Dialog;
 
+include "sh.m";
+
 include "selectfile.m";
 	selectfile: Selectfile;
 
@@ -46,6 +48,9 @@ TK:	con 1;
 m: ref Mod;
 rt := 0;
 ss := -1;
+signing := 0;
+
+DISSIGN:	con "/dis/auth/dissign.dis";
 
 rt_cfg := array[] of {
 	"frame .m",
@@ -113,6 +118,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 
 	cmd := chan of string;
 
+	signc := chan of string;
 	tk->namechan(t, cmd, "cmd");
 	tkcmds(t, rt_cfg);
 	tkclient->onscreen(t, nil);
@@ -168,8 +174,11 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		"stack" =>
 			spawn stack(ctxt);
 		"sign" =>
-			dialog->notice(ctxt, t, "error -fg red", "Signed Modules", "not implemented");
+			sign(signc);
 		}
+	e := <-signc =>
+		signing = 0;
+		signedas(e);
 	}
 }
 
@@ -232,6 +241,82 @@ openfile(ctxt: ref Draw->Context)
 	das(TK);
 }
 
+# The module's file signed by the key factotum has, by dissign(8), with what was
+# changed here written first: a signature is of the file.
+sign(c: chan of string)
+{
+	if(m == nil || m.magic == 0) {
+		dialog->notice(gctxt, t, "error -fg red", "Sign module", "no module loaded");
+		return;
+	}
+	if(signing)
+		return;
+	signing = 1;
+	writedis();
+	if(rt != m.rt || ss != m.ssize) {
+		signing = 0;	# it said why
+		return;
+	}
+	spawn dissign(disfile, c);
+}
+
+dissign(f: string, c: chan of string)
+{
+	sys->pctl(Sys->FORKFD, nil);
+	p := array[2] of ref Sys->FD;
+	d := load Command DISSIGN;
+	if(d == nil || sys->pipe(p) < 0) {
+		c <-= sprint("%s: %r", DISSIGN);
+		return;
+	}
+	sys->dup(p[1].fd, 2);
+	p[1] = nil;
+	e := "";
+	{
+		d->init(nil, "dissign" :: f :: nil);
+	} exception x {
+	"*" =>
+		e = x;
+	}
+	# what it said, if it failed
+	null := sys->open("/dev/null", Sys->OWRITE);
+	if(null == nil || sys->dup(null.fd, 2) < 0) {
+		c <-= e;
+		return;
+	}
+	if(e != "") {
+		b := array[1024] of byte;
+		n := sys->readn(p[0], b, len b);
+		if(n > 0)
+			e = string b[0:n];
+	}
+	c <-= e;
+}
+
+signedas(e: string)
+{
+	if(e != "") {
+		dialog->notice(gctxt, t, "error -fg red", "Sign module", "not signed: " + e);
+		return;
+	}
+	(nm, s) := dis->loadobj(disfile);
+	if(s != nil) {
+		dialog->notice(gctxt, t, "error -fg red", "Sign module", s);
+		return;
+	}
+	m = nm;
+	hdr();
+	dialog->notice(gctxt, t, "info", "Sign module", disfile + " is signed by " + signer(m.sign));
+}
+
+# whose a signature says it is (dis(6)): sign(3) finds out, as it loads the module
+signer(b: array of byte): string
+{
+	if(len b < 12 || 12 + int b[11] > len b)
+		return "?";
+	return string b[12:12+int b[11]];
+}
+
 writedis()
 {
 	if(m == nil || m.magic == 0) {
@@ -249,7 +334,7 @@ writedis()
 		ioerror("Rewriting "+disfile, "open failed: "+sprint("%r"));
 		return;
 	}
-	# (a signed module has its signature before them)
+	# (a signed module has its signature before them, and loses it)
 	if(m.sign == nil &&
 	   len discona(rt) == len discona(m.rt) && len discona(ss) == len discona(m.ssize)){
 		# skip magic
@@ -279,15 +364,12 @@ writedis()
 	}
 	outbuf := array[length+2*4] of byte;	# could avoid this buffer if required, by writing portions of disbuf
 	(magic, i) := operand(disbuf, 0);
-	o := putoperand(outbuf, magic);
+	# a signature is of the module as it was: changed, no system would load it
+	o := putoperand(outbuf, XMAGIC);
 	if(magic == Dis->SMAGIC){
 		ns: int;
 		(ns, i) = operand(disbuf, i);
-		o += putoperand(outbuf[o:], ns);
-		sign := disbuf[i:i+ns];
 		i += ns;
-		outbuf[o:] = sign;
-		o += ns;
 	}
 	(nil, i) = operand(disbuf, i);
 	(nil, i) = operand(disbuf, i);
@@ -310,6 +392,14 @@ writedis()
 	}
 	m.rt = rt;
 	m.ssize = ss;
+	if(m.sign != nil){
+		m.sign = nil;
+		m.magic = XMAGIC;
+		if(!signing) {
+			hdr();
+			dialog->notice(gctxt, t, "info", "Write .dis", "its signature was of the module as it was, and is gone: sign it again");
+		}
+	}
 }
 
 ioerror(title: string, err: string)
@@ -531,7 +621,10 @@ hdr()
 
 	tk->cmd(t, ".b.t delete 1.0 end");
 
-	s := sprint("%.8ux Version %d Dis VM\n", m.magic, m.magic - XMAGIC + 1);
+	v := m.magic - XMAGIC + 1;
+	if(m.magic == Dis->SMAGIC)
+		v = 1;		# the same, but signed
+	s := sprint("%.8ux Version %d Dis VM\n", m.magic, v);
 	s += sprint("%.8ux Runtime flags %s\n", m.rt, rtflag(m.rt));
 	s += sprint("%8d bytes per stack extent\n\n", m.ssize);
 
@@ -544,7 +637,9 @@ hdr()
 	s += sprint("%8d entry type descriptor\n\n", m.entryt);
 
 	if(m.sign == nil)
-		s += "Module is Insecure\n";
+		s += "Not signed\n";
+	else
+		s += "Signed, it says, by " + signer(m.sign) + "\n";
 
 	tk->cmd(t, ".b.t insert end '"+s);
 	tk->cmd(t, ".b.t see 1.0; update");

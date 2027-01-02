@@ -1,7 +1,7 @@
 implement Samprobe;
 
 #
-# Run wm/sam's engine (appl/wm/samengine.b) on cases made by
+# Run wm/sam's engine (appl/lib/sam/samengine.b) on cases made by
 # tools/cmdfuzz/sam.py, with no window: a terminal that answers just
 # enough of the protocol to have commands run.  Not a test by itself.
 #
@@ -18,7 +18,7 @@ include "draw.m";
 
 Samengine: module
 {
-	PATH:	con "/dis/wm/samengine.dis";
+	PATH:	con "/dis/lib/sam/samengine.dis";
 	run:	fn(io: ref Sys->FD, args: list of string);
 };
 
@@ -27,7 +27,7 @@ Samprobe: module
 	init:	fn(nil: ref Draw->Context, args: list of string);
 };
 
-# message numbers of appl/wm/samstub.m
+# message numbers of appl/lib/sam/samstub.m
 Tversion: con 0;
 Tstartcmdfile: con 1;
 Tstartfile: con 5;

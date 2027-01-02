@@ -472,10 +472,16 @@ lookimport(u: string): ref Sheet
 	return nil;
 }
 
-# Supply the sheet fetched for an @import URL.
+# Supply the sheet fetched for an @import URL.  A shadow tree's rules
+# made without it, as it had not come, are made again.
 addimport(u: string, sh: ref Sheet)
 {
 	imported = (u, sh) :: imported;
+	keep: list of ref Scoped;
+	for(l := scoped; l != nil; l = tl l)
+		if(index(lower((hd l).text), "@import", 0) < 0)
+			keep = hd l :: keep;
+	scoped = keep;
 }
 
 Nbucket: con 8191;	# (a bucket holds every key that hashes there: candidates take only their own key's, by Entry.key)

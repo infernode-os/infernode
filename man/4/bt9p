@@ -566,7 +566,10 @@ makes it stingy with command credits, refunding them on the tick;
 sets the tick in milliseconds (default 200), one inquiry result per
 tick. Every nearby device answers L2CAP connections to PSM 0x1001 by
 echoing what it is sent, offers a serial port on RFCOMM channel 1 that
-echoes too, and says so in an SDP record. A second file,
+echoes too, and says so in an SDP record; RFCOMM channel 2 takes what
+it is sent and, when that port closes, lists
+.BI "sunk " "addr " "rfcomm2 " n
+among what the peers received. A second file,
 .IB path ctl\fR,
 is the far side's telephone: writing
 .BI "call " "addr port text"

@@ -10,6 +10,10 @@
 # forked sub-shell before it synced with its parent, hanging the exec worker
 # until its 5s timeout killed the process group.
 #
+# A redirect has since worked there (the forked process runs its command
+# itself and needs no wait file: #1806); what still cannot is a command that
+# must start another and wait for it.
+#
 # Fix: waitfd() raises a catchable "fail:" instead of panic(), and runasync
 # performs its context copy inside the guarded block, so the failure is
 # reported to the parent as a clean command error. Normal (unrestricted)
@@ -34,7 +38,8 @@ DRIVE="$ROOT/tmp/exec_fork_no_panic_drive.sh"
 LOG="$(mktemp)"
 trap 'rm -f "$DRIVE" "$LOG"' EXIT HUP INT TERM
 
-# 1. exec: a redirect (forks a sub-shell) must not panic.
+# 1. exec: a redirect (forks a sub-shell), and two commands in a redirected
+#    block (which needs a wait file it cannot have), must not panic.
 # 2. normal shell (unrestricted): redirect, pipe and backquote still work.
 cat >"$DRIVE" <<'EOF'
 path=(/dis/veltro /dis/cmd /dis .)
@@ -43,6 +48,8 @@ mkdir -p /tmp/veltro/probe-sdk
 tools9p -a 1 -p /tmp/veltro/probe-sdk:rw write list exec & sleep 2
 echo '@@EXECREDIR'
 echo 'echo hi > /tmp/veltro/probe-sdk/out.txt' > /tool/exec/ctl
+cat /tool/exec/ctl
+echo 'run {/dis/echo.dis a; /dis/echo.dis b} > /tmp/veltro/probe-sdk/out2.txt' > /tool/exec/ctl
 cat /tool/exec/ctl
 echo ''
 echo '@@NORMALSHELL'

@@ -275,6 +275,58 @@ All notable changes to InferNode are documented in this file.
 
 ### Added
 
+- **Disks can be encrypted.** `disk/crypt` (diskcrypt(4)) keeps a disk, a
+  partition or a file under XTS-AES-256, and `disk/gefs` opens one itself.
+  A volume is opened by a security key, by either of two recovery keys made
+  with it, by a password where its owner adds one, or at login by a key
+  that factotum keeps, where its owner asks. `volumes` (volumes(8)) lists a
+  user's volumes and opens them at login, and Settings has a Disks panel.
+  A board whose disk is a volume asks for its password at the console as it
+  starts. The boot card itself is still in clear, and XTS hides what is
+  stored but does not show that it was changed. A hosted machine's files are
+  left to its host's disk encryption, which the security check now asks
+  about. `docs/DISK-ENCRYPTION.md`.
+- **Backups can be encrypted, and expire.** `vacput -k class` seals each
+  block with AES-256-GCM before a Venti server has it. Each class of data
+  has a key for each period, and the data ends when `ventikeys` destroys
+  that key, on copies that cannot be erased too, if no copy of the key is
+  left. A hold keeps a key. The machine keeps the current period's key
+  alone: older archives need a security key or a recovery key. Snapshots
+  turned on in Settings are encrypted; ones turned on before are as they
+  were until a class is named (`snapd -k`). `docs/VENTI-RETENTION.md`.
+- **Copies of a backup that their keeper cannot read.** `offsite`
+  (offsite(8)) copies a sealed store, and the ring of its keys, to
+  directories of the name space, and says which copies are behind.
+  `ventiblocks` (ventiblocks(8)) lists a store's blocks and checks each,
+  with no key.
+
+- **More of a release's modules go into running programs, and what cannot is
+  said.** relink(1) refused a module with a new variable, one whose old
+  version had yet to set a variable, and one that called something new of a
+  module it had loaded, `lucitheme` and `speechcmd` among them. Now a call
+  left in the old version and the new code have one set of variables, lists
+  of imports are made one, and a module may say how to set what is new
+  (`Relinked`, `module/relink.m`). What is still refused, mostly a variable
+  of another type (of 545 modules changed since 0.12.1, 146 are), is named
+  by the console and `dist status`, which say that InferNode has to be
+  restarted to have all of the release. A release is tested by replacing the
+  last one's modules as they run (`relink_history_test.sh`). The first
+  release with this needs one restart: what older ones run cannot be
+  replaced (docs/RELINK.md).
+- **An update that gives an adt new fields goes into running programs.**
+  relink(1) refused it: what a program held was of the old shape. Each that
+  a program holds is now made as long, where it is, and the new version's
+  `relinked` says what is in the new fields, which go after the others. An
+  adt another module makes is made longer by that one's update, which goes
+  first. `docs/RELINK.md` has the rules, `tests/host/relink_grow_test.sh`
+  and `tools/relinkfuzz` hold them. The compiler writes each adt's fields
+  and types in the file (dis(6)).
+- **The sites an agent's browser may reach can be changed while it runs.**
+  `csfilter -s`, mounted, serves the filtered connection server beside a
+  `ctl` that takes `allow` and `remove`; the browser's name space is given
+  the first and has no name for the second. A site removed is refused by
+  its name and by the address it had, and each change is an audit record
+  (csfilter(8), #1810).
 - **The CLI gateways keep conversations, so the prompt cache serves them.**
   claude-gate replayed each conversation into a new CLI session as one
   block of text, so the history was written to Anthropic's prompt cache
@@ -332,6 +384,77 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **A password typed at a board's serial console was shown.** The UART
+  drivers echoed what was typed even while a program had turned echo off,
+  for `login`, `getauthinfo` and anything else that read a secret there.
+- **A command substitution in a pipeline's later command hung the shell**:
+  ``echo one | cat `{echo /dev/null}``.
+- **File servers in Limbo answer sooner on a hosted machine.** A system
+  call with nothing else to run changed host threads three times; a request
+  to a server that does nothing took 253 us and takes 135.
+
+- **A module of two interfaces crashed when it called its own functions by
+  reference.** Both compilers put such a function in each interface's list
+  and its frame in neither: "invalid mframe" at the call. One that is in an
+  interface was called by its place in that list, not the module's: the
+  wrong function.
+  `tests/limbo_implements_test.b`.
+- **A Pi's Wi-Fi interface is not held for good by a frame its radio
+  would not take.** After a failed write the driver waited, without limit
+  and with the interface locked, for the radio's count to reach nothing;
+  it now gives up after a few tens of milliseconds (#1120, in part).
+- **On the native kernel, a USB Ethernet adapter sometimes got no address
+  at boot.** The shell kept a copy of whatever file a driver had open at
+  the moment it started: the adapter's control endpoint, so that its
+  driver could not open it, or the DHCP port, so that the adapter waited
+  for it. The shell and the Wi-Fi supplicant are now given the console's
+  descriptors alone.
+- **On the native kernel, half of the TCP connections made to it ignored
+  the other end's window.** Where the caller's first sequence number was in
+  the upper half of its range, every window it told of after its first was
+  taken for an old one: data was sent when it had said to stop, and never
+  more at once than its first window.
+- **The native kernel reset some of the connections made to it when many
+  came at once.** One whose first data was lost in the crowd was answered
+  with a reset as its next data came (#1238).
+- **On the native kernel, a machine can connect to its own address.** A
+  packet to an address of its own, other than the loopback one, went out on
+  the wire and was answered by nobody (#736). Calls to `::1`, and to and
+  from a private IPv6 network's addresses (`fd00::/8`), had no source
+  address and never completed; the loopback now has `::1` from boot. And `/net/arp` gave out a few
+  bytes of the kernel's stack at the end of each line.
+- **An agent's `exec` can send a command's output to a file.** `cmd > file`
+  failed with "cannot open wait file", wherever the file was: the process
+  the shell starts for a redirection has no wait file in a confined name
+  space. It now runs its command itself. `>`, `>>`, `<` and `>[2=1]` work
+  on what the call may write or read, and elsewhere are refused as before.
+  Several commands in one redirected `{}` still are not run (#1806).
+- **On the native kernel a UDP connect could wait for ever.** Closing a UDP
+  conversation let go of its lock before the close was done, so another
+  process could be given it, and then be set back to idle as it connected
+  (#1808).
+- **A POST could fail because an earlier connection had just closed.**
+  webclient keeps a connection for the next request to the same server. A
+  server that closes it as the next request is sent loses that request, and
+  one that is not a GET or HEAD may not be sent again, so the caller got
+  `write failed`. Only a GET or HEAD is now sent on a kept connection; a
+  POST costs a handshake of its own.
+- **Replacing a connection server whose name space has csfilter(8) in it
+  ended both.** `ndb/cs` looked for its replacement at `/net/cs`, where the
+  filter's file was. It now looks at its own service, `#scs`. And csfilter
+  warns of a webfs(4) started before it, which it does not confine.
+- **An agent's tool calls are quicker.** Every module a call loads was
+  parsed and compiled again, as a confined name space has `/dis` by another
+  way: a module is now known by its contents too. And a thread of the
+  hosted emulator that waited for a lock held a moment slept 10 ms, then 20,
+  and on to a second; it now begins at 1 and stops at 10. Together some 5 ms
+  of 50 a call on one Linux machine, and more of the slowest.
+- **MCP servers keep the order they are given in.** They were reversed, so
+  when their tools did not all fit it was the first server's that were left
+  out.
+- **`mk` inside InferNode keeps a variable set to nothing** after a
+  backquote or a recipe has run. Its value was wiped, and a later
+  `${A:x%=y%}` ended `mk` with "array bounds error".
 - **Upgrading from 0.12.1 is tested, and three things that went wrong are
   mended.** The keys, settings and audit log of a 0.12.1 home open as they
   are, and go back to 0.12.1 (`docs/UPGRADING.md`).

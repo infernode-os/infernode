@@ -1,0 +1,18 @@
+<$ROOT/mkconfig
+
+TARG=\
+	copy.dis\
+
+SYSMODULES=\
+	arg.m\
+	dial.m\
+	draw.m\
+	string.m\
+	sys.m\
+	venti.m\
+
+DISBIN=$ROOT/dis/venti
+
+MODULES=
+
+<$ROOT/mkfiles/mkdis

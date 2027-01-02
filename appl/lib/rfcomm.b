@@ -220,7 +220,7 @@ Mux.connect(m: self ref Mux, channel: int): (ref Dlc, list of ref Ev)
 	dlci := ourdlci(m, channel);
 	if(m.find(dlci) != nil)
 		return (nil, nil);
-	d := ref Dlc(dlci, channel, Waitpn, Defframe, 0, Initcredits, 1, 0, 0, nil);
+	d := ref Dlc(dlci, channel, Waitpn, Defframe, 0, Initcredits, 1, 0, 0, nil, 0);
 	m.dlcs = d :: m.dlcs;
 	if(!m.up){
 		m.pending = d :: m.pending;
@@ -338,7 +338,7 @@ sabm(m: ref Mux, dlci: int): list of ref Ev
 		if(!peerdlci(m, dlci) || !accepts(m, channel))
 			return ctlframe(m, dlci, DM, 0) :: ref Ev.Refused(dlci, "channel not offered") :: nil;
 		# no PN first: TS 07.10 defaults, credits as the spec says (RFCOMM 6.5.2)
-		d = ref Dlc(dlci, channel, Waitua, Defframe, 0, Initcredits, 0, 0, 0, nil);
+		d = ref Dlc(dlci, channel, Waitua, Defframe, 0, Initcredits, 0, 0, 0, nil, 0);
 		m.dlcs = d :: m.dlcs;
 	}
 	if(d.initiator)
@@ -487,7 +487,7 @@ control(m: ref Mux, data: array of byte): list of ref Ev
 			if(d == nil){
 				if(!peerdlci(m, dlci) || !accepts(m, dlci >> 1))
 					return ctlframe(m, dlci, DM, 0) :: ref Ev.Refused(dlci, "channel not offered") :: nil;
-				d = ref Dlc(dlci, dlci >> 1, Waitua, Defframe, 0, Initcredits, 0, 0, 0, nil);
+				d = ref Dlc(dlci, dlci >> 1, Waitua, Defframe, 0, Initcredits, 0, 0, 0, nil, 0);
 				m.dlcs = d :: m.dlcs;
 			}else if(d.initiator || d.state != Waitua)
 				return nil;	# RFCOMM 5.5.3: not after the port is open, and not for a port of ours
@@ -559,6 +559,10 @@ Mux.send(m: self ref Mux, d: ref Dlc, data: array of byte): list of ref Ev
 flush(m: ref Mux, d: ref Dlc): list of ref Ev
 {
 	evs: list of ref Ev;
+	# only an open port sends: data after our DISC reached a DLC the
+	# peer had closed, and each frame was answered with a DM
+	if(d.state != Open)
+		return nil;
 	while(len d.txq > 0 && d.txcredits > 0){
 		n := len d.txq;
 		if(n > d.framesize)
@@ -572,6 +576,11 @@ flush(m: ref Mux, d: ref Dlc): list of ref Ev
 		evs = appendev(evs, uih(m, d.dlci, grant, d.txq[0:n]));
 		d.txq = d.txq[n:];
 		d.txcredits--;
+	}
+	if(d.closing && len d.txq == 0){
+		d.closing = 0;
+		d.state = Waitdisc;
+		evs = appendev(evs, ctlframe(m, d.dlci, DISC, 1));
 	}
 	return evs;
 }
@@ -592,7 +601,17 @@ Mux.consumed(m: self ref Mux, d: ref Dlc): list of ref Ev
 Mux.disconnect(m: self ref Mux, d: ref Dlc): list of ref Ev
 {
 	case d.state {
-	Open or Waitua =>
+	Open =>
+		# what the writer queued goes first: a port closed the moment
+		# its last write returned (cat of a file) sent DISC with the
+		# file still queued, then the queue after it
+		if(len d.txq > 0){
+			d.closing = 1;
+			return nil;
+		}
+		d.state = Waitdisc;
+		return ctlframe(m, d.dlci, DISC, 1) :: nil;
+	Waitua =>
 		d.state = Waitdisc;
 		return ctlframe(m, d.dlci, DISC, 1) :: nil;
 	Waitpn =>

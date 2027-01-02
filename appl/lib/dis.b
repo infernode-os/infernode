@@ -244,11 +244,13 @@ readobj(disfile: string): (ref Mod, string)
 	m.magic = operand();
 	if(m.magic == SMAGIC) {
 		n := operand();
+		if(n < 0 || n > objlen-disptr){
+			disobj = nil;
+			return (nil, "corrupt signature");
+		}
 		m.sign = disobj[disptr:disptr+n];
 		disptr += n;
-		m.magic = operand();
-	}
-	if(m.magic != XMAGIC){
+	} else if(m.magic != XMAGIC){
 		disobj = nil;
 		return (nil, "bad magic number");
 	}
@@ -447,21 +449,57 @@ readobj(disfile: string): (ref Mod, string)
 	}
 
 	if(m.rt & Dis->HASVARS){
-		m.vars = array[count(operand())] of ref Var;
-		for(i = 0; i < len m.vars; i++){
-			v := m.vars[i] = ref Var;
-			v.name = gets();
-			v.off = operand();
-			v.size = operand();
-			v.dig = array[VDIGLEN] of byte;
-			v.dig[0:] = disobj[disptr:disptr+VDIGLEN];
-			disptr += VDIGLEN;
-		}
+		m.vars = getvars();
 		m.funcs = array[count(operand())] of ref Func;
 		for(i = 0; i < len m.funcs; i++){
 			f := m.funcs[i] = ref Func;
 			f.name = gets();
 			f.pc = operand();
+		}
+		if(m.rt & Dis->HASFNS){
+			if(operand() != len m.funcs){
+				disobj = nil;
+				return (nil, "bad function types");
+			}
+			for(i = 0; i < len m.funcs; i++){
+				f := m.funcs[i];
+				(f.dig, f.adts) = gettype();
+				(f.fdig, f.fadts) = gettype();
+				f.desc = operand();
+			}
+			m.ilists = array[count(operand())] of string;
+			for(i = 0; i < len m.ilists; i++)
+				m.ilists[i] = gets();
+			m.mtypes = array[count(operand())] of ref Mtype;
+			for(i = 0; i < len m.mtypes; i++){
+				t := m.mtypes[i] = ref Mtype;
+				t.name = gets();
+				(t.dig, t.adts) = gettype();
+			}
+			m.calls = array[count(operand())] of (int, int);
+			for(i = 0; i < len m.calls; i++){
+				pc := operand();
+				m.calls[i] = (pc, operand());
+			}
+			if(len m.ilists != len m.imports){
+				disobj = nil;
+				return (nil, "bad names of imports");
+			}
+			l: list of ref Adt;
+			while((i = operand()) == 1){
+				a := getadt();
+				a.tags = array[count(operand())] of ref Adt;
+				for(i = 0; i < len a.tags; i++)
+					a.tags[i] = getadt();
+				l = a :: l;
+			}
+			if(i != 0){
+				disobj = nil;
+				return (nil, "bad adts");
+			}
+			m.adts = array[len l] of ref Adt;
+			for(i = len l; --i >= 0; l = tl l)
+				m.adts[i] = hd l;
 		}
 	}
 
@@ -542,6 +580,48 @@ getl(): big
 
 	disptr += 8;
 	return i;
+}
+
+# the digest of a type, and the adts in it
+gettype(): (array of byte, array of int)
+{
+	if(disptr + VDIGLEN > len disobj)
+		raise "short";
+	d := disobj[disptr:disptr+VDIGLEN];
+	disptr += VDIGLEN;
+	return (d, getadts());
+}
+
+getadts(): array of int
+{
+	a := array[count(operand())] of int;
+	for(i := 0; i < len a; i++)
+		a[i] = operand();
+	return a;
+}
+
+getvars(): array of ref Var
+{
+	a := array[count(operand())] of ref Var;
+	for(i := 0; i < len a; i++){
+		v := a[i] = ref Var;
+		v.name = gets();
+		v.off = operand();
+		v.size = operand();
+		v.typ = gets();
+		v.adts = getadts();
+	}
+	return a;
+}
+
+getadt(): ref Adt
+{
+	a := ref Adt;
+	a.name = gets();
+	a.desc = operand();
+	a.size = operand();
+	a.fields = getvars();
+	return a;
 }
 
 gets(): string
@@ -732,9 +812,9 @@ writeobj(m: ref Mod): array of byte
 		oop(o, SMAGIC);
 		oop(o, len m.sign);
 		obytes(o, m.sign);
-	}
-	oop(o, XMAGIC);
-	rt := m.rt & ~(HASLDT|HASEXCEPT|HASSIGS|HASVARS);
+	} else
+		oop(o, XMAGIC);
+	rt := m.rt & ~(HASLDT|HASEXCEPT|HASSIGS|HASVARS|HASFNS);
 	if(m.imports != nil)
 		rt |= HASLDT;
 	if(m.handlers != nil)
@@ -759,6 +839,11 @@ writeobj(m: ref Mod): array of byte
 	vars := sigs && m.vars != nil;	# they follow the digests
 	if(vars)
 		rt |= HASVARS;
+	fns := vars && m.ilists != nil && len m.ilists == len m.imports;
+	for(i = 0; fns && i < len m.funcs; i++)
+		fns = len m.funcs[i].dig == VDIGLEN && len m.funcs[i].fdig == VDIGLEN;
+	if(fns)
+		rt |= HASFNS;
 	oop(o, rt);
 	oop(o, m.ssize);
 	oop(o, len m.inst);
@@ -871,18 +956,75 @@ writeobj(m: ref Mod): array of byte
 		}
 	}
 	if(vars) {
-		oop(o, len m.vars);
-		for(i = 0; i < len m.vars; i++) {
-			ostr(o, m.vars[i].name);
-			oop(o, m.vars[i].off);
-			oop(o, m.vars[i].size);
-			obytes(o, m.vars[i].dig);
-		}
+		ovars(o, m.vars);
 		oop(o, len m.funcs);
 		for(i = 0; i < len m.funcs; i++) {
 			ostr(o, m.funcs[i].name);
 			oop(o, m.funcs[i].pc);
 		}
+		if(fns) {
+			oop(o, len m.funcs);
+			for(i = 0; i < len m.funcs; i++) {
+				otype(o, m.funcs[i].dig, m.funcs[i].adts);
+				otype(o, m.funcs[i].fdig, m.funcs[i].fadts);
+				oop(o, m.funcs[i].desc);
+			}
+			oop(o, len m.ilists);
+			for(i = 0; i < len m.ilists; i++)
+				ostr(o, m.ilists[i]);
+			oop(o, len m.mtypes);
+			for(i = 0; i < len m.mtypes; i++){
+				ostr(o, m.mtypes[i].name);
+				otype(o, m.mtypes[i].dig, m.mtypes[i].adts);
+			}
+			oop(o, len m.calls);
+			for(i = 0; i < len m.calls; i++){
+				(pc, k) := m.calls[i];
+				oop(o, pc);
+				oop(o, k);
+			}
+			for(i = 0; i < len m.adts; i++){
+				oop(o, 1);
+				oadt(o, m.adts[i]);
+				oop(o, len m.adts[i].tags);
+				for(j := 0; j < len m.adts[i].tags; j++)
+					oadt(o, m.adts[i].tags[j]);
+			}
+			oop(o, 0);
+		}
 	}
 	return o.b[0:o.n];
+}
+
+otype(o: ref Obuf, dig: array of byte, adts: array of int)
+{
+	obytes(o, dig);
+	oadts(o, adts);
+}
+
+oadts(o: ref Obuf, adts: array of int)
+{
+	oop(o, len adts);
+	for(i := 0; i < len adts; i++)
+		oop(o, adts[i]);
+}
+
+ovars(o: ref Obuf, v: array of ref Var)
+{
+	oop(o, len v);
+	for(i := 0; i < len v; i++) {
+		ostr(o, v[i].name);
+		oop(o, v[i].off);
+		oop(o, v[i].size);
+		ostr(o, v[i].typ);
+		oadts(o, v[i].adts);
+	}
+}
+
+oadt(o: ref Obuf, a: ref Adt)
+{
+	ostr(o, a.name);
+	oop(o, a.desc);
+	oop(o, a.size);
+	ovars(o, a.fields);
 }

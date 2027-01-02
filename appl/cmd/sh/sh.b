@@ -372,6 +372,7 @@ walk(ctxt: ref Context, n: ref Node, last: int): string
 		return nil;
 	case (n.ntype) {
 	n_PIPE =>
+		canwait(ctxt);
 		return waitfor(ctxt, walkpipeline(ctxt, n, nil, -1));
 	n_ASSIGN or n_LOCAL =>
 		assign(ctxt, n);
@@ -662,6 +663,7 @@ getbq(nil: ref Context, fd: ref Sys->FD, seps: string): list of ref Listnode
 
 bq(ctxt: ref Context, cmd: list of ref Listnode, seps: string): (list of ref Listnode, string)
 {
+	canwait(ctxt);
 	fds := array[2] of ref Sys->FD;
 	if (sys->pipe(fds) == -1)
 		ctxt.fail("no pipe", sys->sprint("sh: cannot make pipe: %r"));
@@ -669,11 +671,13 @@ bq(ctxt: ref Context, cmd: list of ref Listnode, seps: string): (list of ref Lis
 	r := rdir(fds[1]);
 	fds[1] = nil;
 	startchan := chan of (int, ref Expropagate);
+	scope := ctxt.env.localenv;
 	spawn runasync(ctxt, 0, cmd, r, startchan);
 	(exepid, exprop) := <-startchan;
 	r = nil;
 	bqlist := getbq(ctxt, fds[0], seps);
 	waitfor(ctxt, exepid :: nil);
+	ctxt.env.localenv = scope;
 	if (exprop.name != nil)
 		raise exprop.name;
 	return (bqlist, nil);
@@ -731,10 +735,9 @@ runasync(ctxt: ref Context, copyenv: int, argv: list of ref Listnode, redirs: re
 	if (DEBUG) debug(sprint("in async (len redirs: %d)", len redirs.r));
 	exprop := ref Expropagate;
 	{
-		# copy() reopens the wait file, which can fail under a restricted
-		# namespace (INFR-436).  Keep it inside the guarded block so the
-		# failure is reported to the parent through startchan below rather
-		# than killing this process before it ever syncs.
+		# A redirection can fail: inside the guarded block the parent is
+		# told through startchan, and does not wait for a process that
+		# never syncs.
 		ctxt = ctxt.copy(copyenv);
 		newfdl := doredirs(ctxt, redirs);
 		redirs = nil;
@@ -742,13 +745,17 @@ runasync(ctxt: ref Context, copyenv: int, argv: list of ref Listnode, redirs: re
 			sys->pctl(Sys->NEWFD, newfdl);
 		# stop the old waitfd from holding the intermediate
 		# file descriptor group open.
-		ctxt.waitfd = waitfd();
+		ctxt.waitfd = openwait();
 		# N.B. it's important that the sync is done here, not
 		# before doredirs, as otherwise there's some sort of
 		# race condition that leads to pipe non-completion.
 		startchan <-= (pid, exprop);
 		startchan = nil;
-		status = ctxt.run(argv, copyenv);
+		# With no wait file, as where the process file system is hidden
+		# (INFR-436), this process can start no other and wait for it.
+		# A command that is the last thing it does needs neither: it is
+		# run in this one.
+		status = ctxt.run(argv, copyenv || ctxt.waitfd == nil);
 	} exception e {
 	"fail:*" =>
 		exprop.name = e;
@@ -768,11 +775,16 @@ runsync(ctxt: ref Context, argv: list of ref Listnode,
 	if (DEBUG) debug(sys->sprint("in sync (len redirs: %d; last: %d)", len redirs.r, last));
 	if (redirs.r != nil && !last) {
 		# a new process is required to shield redirection side effects
+		canwait(ctxt);
 		startchan := chan of (int, ref Expropagate);
+		# (the process has this one's variables, and may end inside a
+		# block: in a command that is the last thing it does)
+		scope := ctxt.env.localenv;
 		spawn runasync(ctxt, 0, argv, redirs, startchan);
 		(pid, exprop) := <-startchan;
 		redirs = nil;
 		r := waitfor(ctxt, pid :: nil);
+		ctxt.env.localenv = scope;
 		if (exprop.name != nil)
 			raise exprop.name;
 		return r;
@@ -888,6 +900,7 @@ runexternal(ctxt: ref Context, args: list of ref Listnode, last: int): string
 					return failurestatus(e);
 				}
 			}
+			canwait(ctxt);
 			extstart := chan of int;
 			spawn externalexec(mod, ctxt.drawcontext, argv, extstart, ctxt.keepfds);
 			pid := <-extstart;
@@ -1028,9 +1041,9 @@ externalexec(mod: Command,
 dup(ctxt: ref Context, fd1, fd2: int): int
 {
 	# shuffle waitfd out of the way if it's being attacked
-	if (ctxt.waitfd.fd == fd2) {
-		ctxt.waitfd = waitfd();
-		if (ctxt.waitfd.fd == fd2)
+	if (ctxt.waitfd != nil && ctxt.waitfd.fd == fd2) {
+		ctxt.waitfd = openwait();
+		if (ctxt.waitfd != nil && ctxt.waitfd.fd == fd2)
 			panic(sys->sprint("reopen of waitfd gave same fd (%d)", ctxt.waitfd.fd));
 	}
 	return sys->dup(fd1, fd2);
@@ -1101,17 +1114,32 @@ doredirs(ctxt: ref Context, redirs: ref Redirlist): list of int
 		keepfds = fd1 :: keepfds;
 	}
 	ctxt.keepfds = keepfds;
+	if (ctxt.waitfd == nil)
+		return keepfds;
 	return ctxt.waitfd.fd :: keepfds;
 }
 
+# this process's wait file, or nil where there is none to be had
+openwait(): ref Sys->FD
+{
+	wf := string sys->pctl(0, nil) + "/wait";
+	fd := sys->open("#p/"+wf, Sys->OREAD);
+	if (fd == nil)
+		fd = sys->open("/prog/"+wf, Sys->OREAD);
+	return fd;
+}
+
+# before a process is started that is to be waited for
+canwait(ctxt: ref Context)
+{
+	if (ctxt.waitfd == nil)
+		ctxt.waitfd = waitfd();
+}
 
 waitfd(): ref Sys->FD
 {
-	wf := string sys->pctl(0, nil) + "/wait";
-	waitfd := sys->open("#p/"+wf, Sys->OREAD);
-	if (waitfd == nil)
-		waitfd = sys->open("/prog/"+wf, Sys->OREAD);
-	if (waitfd == nil)
+	fd := openwait();
+	if (fd == nil)
 		# A process that cannot open its own wait file cannot reap
 		# children.  In normal operation this never happens; it does when
 		# a command runs in a namespace with the process filesystem hidden
@@ -1120,7 +1148,7 @@ waitfd(): ref Sys->FD
 		# rather than panic() the interpreter (INFR-436): the caller turns
 		# it into a clean command error instead of a broken shell.
 		raise "fail:cannot open wait file (process filesystem not available): " + sys->sprint("%r");
-	return waitfd;
+	return fd;
 }
 
 # A wait record for a process this waitfor is not waiting for is kept
@@ -1294,7 +1322,7 @@ Context.copy(ctxt: self ref Context, copyenv: int): ref Context
 	# XXX could check to see that we are definitely in a
 	# new process, because there'll be problems if not (two processes
 	# simultaneously reading the same wait file)
-	nctxt := ref Context(ctxt.env, waitfd(), ctxt.drawcontext, ctxt.keepfds);
+	nctxt := ref Context(ctxt.env, openwait(), ctxt.drawcontext, ctxt.keepfds);
 			
 	if (copyenv) {
 		if (env != nil)
@@ -2033,10 +2061,13 @@ builtin_subsh(ctxt: ref Context, args: list of ref Listnode, nil: int): string
 {
 	if (tl args == nil)
 		return nil;
+	canwait(ctxt);
 	startchan := chan of (int, ref Expropagate);
+	scope := ctxt.env.localenv;
 	spawn runasync(ctxt, 0, tl args, ref Redirlist, startchan);
 	(exepid, exprop) := <-startchan;
 	status := waitfor(ctxt, exepid :: nil);
+	ctxt.env.localenv = scope;
 	if (exprop.name != nil)
 		raise exprop.name;
 	return status;

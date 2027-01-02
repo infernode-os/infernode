@@ -93,6 +93,12 @@ include "factotum.m";
 
 include "twofaslot.m";
 
+include "developers.m";
+
+include "string.m";
+
+include "env.m";
+
 include "sh.m";
 
 include "arg.m";
@@ -1374,6 +1380,7 @@ connectfactotum1(user, recoverypass, fidopin: string, c: ref Secstore->Creds): s
 	# added was saved over the file that had not been read.  It is a
 	# failed unlock, and nothing is saved over what was not read.
 	if(absent) {
+		developers(conn, c.root6);
 		secstore->bye(conn);
 		sys->fprint(stderr, "logon: secstore has no factotum file for %s (a new account)\n", user);
 		return nil;
@@ -1517,11 +1524,38 @@ connectfactotum1(user, recoverypass, fidopin: string, c: ref Secstore->Creds): s
 		}
 	}
 	secstore->erasekey(refused);
+	droot := c.root6;
+	if(vaultdk != nil)
+		droot = vaultdk;
+	developers(conn, droot);
 	secstore->bye(conn);
 
 	sys->fprint(stderr, "logon: loaded %d keys from secstore\n", nloaded);
 
 	return nil;
+}
+
+# the developers the owner trusts besides InferNode's releases (sign(3)): their
+# keys go in the kernel now
+developers(conn: ref Dial->Connection, root: array of byte)
+{
+	d := load Developers Developers->PATH;
+	if(d == nil)
+		return;
+	d->init();
+	dir := "/usr/inferno/dist";
+	env := load Env Env->PATH;
+	str := load String String->PATH;
+	if(env != nil && str != nil){
+		l := str->unquoted(env->getenv("distdir"));
+		if(l != nil && hd l != "")
+			dir = hd l;
+	}
+	(who, err) := d->grant(dir, conn, root);
+	for(; who != nil; who = tl who)
+		sys->fprint(stderr, "logon: programs signed by %s are trusted too\n", hd who);
+	if(err != nil)
+		sys->fprint(stderr, "logon: trusted developers: %s\n", err);
 }
 
 createsecstoreacct(pass: string): string

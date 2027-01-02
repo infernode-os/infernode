@@ -212,7 +212,7 @@ derive_includes() {
 	local extra=""
 	while IFS= read -r inc; do
 		# Search known module subdirs; add to -I if the include exists there.
-		for sub in appl/veltro appl/xenith appl/charon; do
+		for sub in appl/veltro appl/xenith appl/charon appl/lib/sam; do
 			if [[ -f "$ROOT/$sub/$inc" ]]; then
 				case " $extra " in
 					*" -I$ROOT/$sub "*) ;;

@@ -344,6 +344,14 @@ freejitcode(void *p, ulong size)
 }
 
 #ifndef DISLINK
+/* relink.c's, which is not here: nothing is being replaced */
+int
+relinkold(void *a)
+{
+	USED(a);
+	return 0;
+}
+
 int
 LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
@@ -366,7 +374,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 #endif
 	building = nil;
 	if(setjmp(parseerror) == 0){
-		m = parsemod("/fuzz.dis", copy, size, &dir, &building);
+		m = parsemod("/fuzz.dis", copy, size, &dir, &building, nil, nil);
 		if(m != nil){
 #ifdef STANDALONE_FUZZ_TARGET
 			parsedmodule = 1;

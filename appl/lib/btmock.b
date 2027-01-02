@@ -234,7 +234,7 @@ handle(c: ref Ctlr, op: int, params: array of byte): array of byte
 		if(findpeer(c, addr) != nil)
 			return cmdstatus(c, op, Bthci->Sconnexists);
 		kind := authkind(c, addr);
-		pr := ref Peer(addr, 0, 0, nil, 0, 0, nil, 0, nil, nil, 0, 1, hidtable(kind == "lereport"), 0, nil, nil, nil, nil, nil, nil, 0, 0, nil);
+		pr := ref Peer(addr, 0, 0, nil, 0, 0, nil, 0, nil, nil, 0, 1, hidtable(kind == "lereport"), 0, nil, nil, nil, nil, nil, nil, 0, 0, nil, 0);
 		if(lookup(c, addr) != nil && (kind == "le" || kind == "lereport"))
 			pr.handle = c.nexthandle++;
 		w := wakeof(c, addr);
@@ -282,7 +282,7 @@ handle(c: ref Ctlr, op: int, params: array of byte): array of byte
 		if(len params < 13)
 			return cmdstatus(c, op, Bthci->Sinvalidparams);
 		addr := bthci->bdaddr(params, 0);
-		pr := ref Peer(addr, 0, 0, nil, 0, 0, nil, 0, nil, nil, 0, 0, nil, 0, nil, nil, nil, nil, nil, nil, 0, 0, nil);
+		pr := ref Peer(addr, 0, 0, nil, 0, 0, nil, 0, nil, nil, 0, 0, nil, 0, nil, nil, nil, nil, nil, nil, 0, 0, nil, 0);
 		if(lookup(c, addr) != nil)
 			pr.handle = c.nexthandle++;
 		# unknown devices page out: Connection Complete with page timeout, on the tick
@@ -637,7 +637,7 @@ peerevents(c: ref Ctlr, pr: ref Peer, evs: list of ref Ev): array of byte
 				# channel, the host's otherwise; it echoes on Echochan
 				pr.rfch = e.c;
 				pr.rf = Mux.new(e.c.initiator, e.c.mtu);
-				pr.rf.accept = Echochan :: nil;
+				pr.rf.accept = Echochan :: Sinkchan :: nil;
 				if(e.c.initiator && pr.calling && pr.callchan != 0){
 					pr.calling = 0;
 					(nil, revs) := pr.rf.connect(pr.callchan);
@@ -711,10 +711,17 @@ rfevents(c: ref Ctlr, pr: ref Peer, evs: list of ref Rfcomm->Ev): array of byte
 		Data =>
 			if(e.d.channel == Echochan && !e.d.initiator)
 				out = cat(out, rfevents(c, pr, pr.rf.send(e.d, e.data)));
+			else if(e.d.channel == Sinkchan && !e.d.initiator)
+				pr.sunk += len e.data;
 			else
 				c.received = sys->sprint("recv %s rfcomm%d %s", pr.addr, e.d.channel, string e.data) :: c.received;
 			out = cat(out, rfevents(c, pr, pr.rf.consumed(e.d)));
 		Closed =>
+			# what the sink took, once its DLC is closed: what reached it before the DISC
+			if(e.d.channel == Sinkchan && !e.d.initiator){
+				c.received = sys->sprint("sunk %s rfcomm%d %d", pr.addr, Sinkchan, pr.sunk) :: c.received;
+				pr.sunk = 0;
+			}
 			# a caller whose channel is gone hangs its link up
 			if(pr.callchan != 0 && pr.rf != nil && pr.rf.dlcs == nil){
 				out = cat(out, rfevents(c, pr, pr.rf.shutdown()));
@@ -1053,7 +1060,7 @@ Ctlr.call(c: self ref Ctlr, addr: string, psm: int, text: string): string
 		return "no such device nearby: " + addr;
 	if(findpeer(c, addr) != nil)
 		return "already connected: " + addr;
-	pr := ref Peer(addr, 0, 2, nil, 1, psm, text, 0, nil, nil, 0, 0, nil, 0, nil, nil, nil, nil, nil, nil, 0, 0, nil);
+	pr := ref Peer(addr, 0, 2, nil, 1, psm, text, 0, nil, nil, 0, 0, nil, 0, nil, nil, nil, nil, nil, nil, 0, 0, nil, 0);
 	c.pendconn = appendpeer(c.pendconn, pr);
 	return nil;
 }
@@ -1117,7 +1124,7 @@ Ctlr.callrf(c: self ref Ctlr, addr: string, channel: int, text: string): string
 		return "no such device nearby: " + addr;
 	if(findpeer(c, addr) != nil)
 		return "already connected: " + addr;
-	pr := ref Peer(addr, 0, 2, nil, 1, L2cap->Psmrfcomm, text, 0, nil, nil, channel, 0, nil, 0, nil, nil, nil, nil, nil, nil, 0, 0, nil);
+	pr := ref Peer(addr, 0, 2, nil, 1, L2cap->Psmrfcomm, text, 0, nil, nil, channel, 0, nil, 0, nil, nil, nil, nil, nil, nil, 0, 0, nil, 0);
 	c.pendconn = appendpeer(c.pendconn, pr);
 	return nil;
 }

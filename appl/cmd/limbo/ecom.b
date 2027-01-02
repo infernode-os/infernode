@@ -451,6 +451,7 @@ rewrite(n: ref Node): ref Node
 				fatal("not Oname for addiface");
 			if(left == nil){
 				addiface(nil, d);
+				n.decl = ofself(d);
 				if(newfnptr)
 					n.flags |= byte FNPTRN;
 			}
@@ -649,6 +650,17 @@ mktn(t: ref Type): ref Node
 		fatal("mktn nil decl t "+typeconv(t));
 	n.decl = t.decl;
 	n.addable = Rdesc;
+	return n;
+}
+
+# that of what a ref to t is to
+mktnref(t: ref Type): ref Node
+{
+	n := mktn(t);
+	if(t.kind == Tadt || t.kind == Tadtpick){
+		usedesc(mkrefdesc(t));
+		n.decl = t.decl.refto;
+	}
 	return n;
 }
 
@@ -1194,6 +1206,7 @@ ecom(src: Src, nto, n: ref Node): ref Node
 			else{
 				mod = rewrite(mkn(Oself, nil, nil));
 				addiface(nil, d);
+				d = ofself(d);
 			}
 			sumark(mod);
 			tto = talloc(n.ty, nto);
@@ -1227,7 +1240,7 @@ ecom(src: Src, nto, n: ref Node): ref Node
 			# ref T with no initializer: nothing follows to store
 			# into the members, so the allocation itself must zero
 			# them.  INEW only sets the pointer slots to H.
-			genrawop(src, INEWZ, mktn(t), nil, nto);
+			genrawop(src, INEWZ, mktnref(t), nil, nto);
 			break;
 		}
 		if(t.kind == Tadt && t.tags != nil){
@@ -1244,7 +1257,7 @@ ecom(src: Src, nto, n: ref Node): ref Node
 		# in tuple initializer
 		#
 		tto = talloc(n.ty, nto);
-		genrawop(src, INEW, mktn(t), nil, tto);
+		genrawop(src, INEW, mktnref(t), nil, tto);
 		tright = ref znode;
 		tright.op = Oind;
 		tright.left = tto;
@@ -1753,7 +1766,8 @@ callcom(src: Src, op: int, n, ret: ref Node)
 	# allocate the frame
 	#
 	if(nfn.addable == Rmpc && nfn.ty.varargs == byte 0){
-		genrawop(src, IMFRAME, mod, ind, frame);
+		in := genrawop(src, IMFRAME, mod, ind, frame);
+		in.mod = mod.ty;
 	}else if(nfn.op == Odot){
 		genrawop(src, IFRAME, nfn.left, nil, frame);
 	}else{
@@ -1819,7 +1833,8 @@ callcom(src: Src, op: int, n, ret: ref Node)
 		iop = IMCALL;
 		if(op == Ospawn)
 			iop = IMSPAWN;
-		genrawop(src, iop, frame, ind, mod);
+		in := genrawop(src, iop, frame, ind, mod);
+		in.mod = mod.ty;
 		tfree(tmod);
 		tfree(tind);
 	}else if(nfn.op == Odot){
@@ -2380,7 +2395,7 @@ pickdupcom(src: Src, nto, n: ref Node)
 		labs[i].node = node;
 		labs[i++].inst = nextinst();
 
-		genrawop(src, INEW, mktn(tg.ty.tof), nil, nto);
+		genrawop(src, INEW, mktnref(tg.ty.tof), nil, nto);
 		genmove(src, Mas, tg.ty.tof, orig, dest);
 
 		j := genrawop(src, IJMP, nil, nil, nil);

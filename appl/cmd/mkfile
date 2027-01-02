@@ -14,6 +14,7 @@ DIRS=\
 	ndb\
 	nn\
 	sdr\
+	venti\
 	vision\
 	sh\
 	wikifs\
@@ -380,6 +381,7 @@ SYSMODULES=\
 	mickey.m\
 	legacy.m\
 	lenddev.m\
+	relink.m\
 
 DISBIN=$ROOT/dis
 

@@ -182,7 +182,7 @@ naming the head and the sequence number just before it.
 The file is read as one stream of bytes; a read error is a failure.
 .SH EXAMPLE
 .EX
-sh /lib/sh/audit-setup              # enable + factotum mints the signer key
+run /lib/sh/audit-setup             # enable + factotum mints the signer key
 echo 'login unlock user=alice aal=3' >/mnt/audit/log
 echo checkpoint >/mnt/audit/ctl
 cat /mnt/audit/pubkey >/tmp/auditpub

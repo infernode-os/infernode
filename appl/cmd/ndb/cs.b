@@ -64,6 +64,7 @@ rlist: list of ref Reply;
 ndbfile := "/lib/ndb/local";
 ndb: ref Db;
 mntpt := "/net";
+svcname := "#scs";
 myname: string;
 
 stderr: ref Sys->FD;
@@ -88,7 +89,6 @@ init(ctxt: ref Draw->Context, args: list of string)
 		cantload(IPattr->PATH);
 	ipattr->init(attrdb, ip);
 
-	svcname := "#scs";
 	arg := load Arg Arg->PATH;
 	if (arg == nil)
 		cantload(Arg->PATH);
@@ -270,7 +270,9 @@ rf(name: string): string
 # own: nothing more would ever come to the old one's loop, which waited
 # for it for good, with its database and its name space.  The loop now
 # looks every few seconds whether the file it serves is still the one
-# there, and ends when it is not.
+# there, and ends when it is not.  It looks in its own service
+# directory, not in /net: what is first at /net/cs may be a server put
+# in front of this one (csfilter(8)), which asks this one still.
 #
 Lookevery: con 5000;
 myfile := big -1;
@@ -288,7 +290,7 @@ replaced(): int
 {
 	if(myfile == big -1)
 		return 0;
-	(ok, d) := sys->stat(mntpt+"/cs");
+	(ok, d) := sys->stat(svcname+"/cs");
 	return ok < 0 || d.qid.path != myfile;
 }
 

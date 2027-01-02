@@ -533,6 +533,7 @@ if(debug['U']) print("call %n\n", left);
 				fatal("not Oname for addiface");
 			if(left == nil){
 				addiface(nil, d);
+				n->decl = ofself(d);
 				if(newfnptr)
 					n->flags |= FNPTRN;
 			}
@@ -772,6 +773,20 @@ mktn(Type *t)
 	if(n->decl == nil)
 		fatal("mktn t %T nil decl", t);
 	n->addable = Rdesc;
+	return n;
+}
+
+/* that of what a ref to t is to */
+Node*
+mktnref(Type *t)
+{
+	Node *n;
+
+	n = mktn(t);
+	if(t->kind == Tadt || t->kind == Tadtpick){
+		usedesc(mkrefdesc(t));
+		n->decl = t->decl->refto;
+	}
 	return n;
 }
 
@@ -1350,6 +1365,7 @@ ecom(Src *src, Node *nto, Node *n)
 			else{
 				mod = rewrite(mkn(Oself, nil, nil));
 				addiface(nil, d);
+				d = ofself(d);
 			}
 			sumark(mod);
 			talloc(&tto, n->ty, nto);
@@ -1382,7 +1398,7 @@ ecom(Src *src, Node *nto, Node *n)
 			 * them.  INEW only sets the pointer slots to H and leaves
 			 * the scalars holding whatever the recycled block held.
 			 */
-			genrawop(src, INEWZ, mktn(t), nil, nto);
+			genrawop(src, INEWZ, mktnref(t), nil, nto);
 			break;
 		}
 		if(t->kind == Tadt && t->tags != nil){
@@ -1398,7 +1414,7 @@ ecom(Src *src, Node *nto, Node *n)
 		 * in tuple initializer
 		 */
 		talloc(&tto, n->ty, nto);
-		genrawop(src, INEW, mktn(t), nil, &tto);
+		genrawop(src, INEW, mktnref(t), nil, &tto);
 		tr.op = Oind;
 		tr.left = &tto;
 		tr.right = nil;
@@ -1946,7 +1962,8 @@ callcom(Src *src, int op, Node *n, Node *ret)
 	 * allocate the frame
 	 */
 	if(nfn->addable == Rmpc && !nfn->ty->varargs){
-		genrawop(src, IMFRAME, mod, ind, &frame);
+		in = genrawop(src, IMFRAME, mod, ind, &frame);
+		in->mod = mod->ty;
 	}else if(nfn->op == Odot){
 		genrawop(src, IFRAME, nfn->left, nil, &frame);
 	}else{
@@ -2010,7 +2027,8 @@ callcom(Src *src, int op, Node *n, Node *ret)
 		iop = IMCALL;
 		if(op == Ospawn)
 			iop = IMSPAWN;
-		genrawop(src, iop, &frame, ind, mod);
+		in = genrawop(src, iop, &frame, ind, mod);
+		in->mod = mod->ty;
 		tfree(&tmod);
 		tfree(&tind);
 	}else if(nfn->op == Odot){
@@ -2601,7 +2619,7 @@ pickdupcom(Src *src, Node *nto, Node *n)
 		labs[i].node = node;
 		labs[i++].inst = nextinst();
 
-		genrawop(src, INEW, mktn(tg->ty->tof), nil, nto);
+		genrawop(src, INEW, mktnref(tg->ty->tof), nil, nto);
 		genmove(src, Mas, tg->ty->tof, orig, dest);
 
 		j = genrawop(src, IJMP, nil, nil, nil);

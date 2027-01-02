@@ -6,6 +6,7 @@ DIRS=\
 TARG=\
 	changelogin.dis\
 	countersigner.dis\
+	dissign.dis\
 	convpasswd.dis\
 	createsignerkey.dis\
 	keyfs.dis\
@@ -50,6 +51,8 @@ SYSMODULES=\
 	oauth.m\
 	plumbmsg.m\
 	legacy.m\
+	dis.m\
+	factotum.m\
 
 DISBIN=$ROOT/dis/auth
 

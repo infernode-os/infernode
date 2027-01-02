@@ -11,7 +11,8 @@
 # without freeing its block (a short length once did, after a
 # conversation had matched); udpadvise checks the quoted packet's
 # length for the version it claims before reading addresses and
-# ports; a write too long for the 16-bit length is not sent.
+# ports; a write too long for the 16-bit length is not sent; no protocol's
+# close lets go of the conversation's lock, which closeconv holds.
 
 ROOT=${ROOT:-$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)}
 SRCFILE=$ROOT/os/ip/udp.c
@@ -135,6 +136,31 @@ if [ -n "$k" ] && [ -n "$u" ] && [ "$k" -lt "$u" ]; then
 	pass "a write too long for the 16-bit length is dropped, not sent as another length"
 else
 	fail "udpkick puts a length over 65535 in a 16-bit field"
+fi
+
+# closeconv holds the conversation's lock across the protocol's close and
+# goes on using the conversation: a close that let it go gave the
+# conversation to another process's clone, whose connect then waited for ever
+# (closeconv set it Idle).
+awk '/^closeconv\(/,/^}/' "$ROOT/os/ip/devip.c" > "$BUILD/closeconv.c"
+pc=$(grep -n 'cv->p->close(cv);' "$BUILD/closeconv.c" | head -1 | cut -d: -f1)
+pu=$(grep -n 'qunlock(&cv->ql);' "$BUILD/closeconv.c" | tail -1 | cut -d: -f1)
+bad=
+closes=0
+for f in "$ROOT"/os/ip/*.c; do
+	for fn in $(sed -n 's/.*->close = \([a-z0-9]*close\);.*/\1/p' "$f"); do
+		closes=$((closes+1))
+		for g in "$ROOT"/os/ip/*.c; do
+			if awk "/^$fn\\(Conv/,/^}/" "$g" | grep -q 'qunlock(&c->ql)'; then
+				bad="$bad $fn"
+			fi
+		done
+	done
+done
+if [ -n "$pc" ] && [ -n "$pu" ] && [ "$pc" -lt "$pu" ] && [ "$closes" -ge 5 ] && [ -z "$bad" ]; then
+	pass "a protocol's close leaves the conversation's lock to closeconv"
+else
+	fail "a protocol's close lets go of closeconv's lock (close ${pc:-none}, unlock ${pu:-none}, $closes closes;$bad)"
 fi
 
 echo "Passed: $PASSED  Failed: $FAILED"

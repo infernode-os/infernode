@@ -243,6 +243,7 @@ Browser: module
 		# how wide the page is, for a view to scroll across it: the
 		# session's own width where nothing is past that, or the page
 		# keeps the user from it (overflow-x: hidden)
+		pagetop:	fn(s: self ref Session): int;	# how far above where it starts one goes whose lines begin at the bottom (0 or less)
 		pageleft:	fn(s: self ref Session): int;	# how far left of where it starts a right-to-left page goes (0 or less)
 		pagewidth:	fn(s: self ref Session): int;
 		pinned:	fn(s: self ref Session): int;	# a box of the page stays put in the window as it scrolls

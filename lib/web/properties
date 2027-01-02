@@ -76,7 +76,7 @@
 <ap> = <angle-percentage0>
 
 <alpha> = <number-or-percentage>
-<shadow> = <color>? && <length>{2} <length[0]>? <length>? && inset?
+<shadow> = <color>? && <length>{2} [ <length[0]> <length>? ]? && inset?
 <shadow-t> = <color>? && <length>{2} <length[0]>?
 <filter-list> = <filter-function>+
 <filter-function> = <url> | blur( <length[0]>? ) | brightness( <npct[0]>? ) | contrast( <npct[0]>? ) | drop-shadow( <shadow-t> ) | grayscale( <npct1>? ) | hue-rotate( <angle0>? ) | invert( <npct1>? ) | opacity( <npct1>? ) | saturate( <npct[0]>? ) | sepia( <npct1>? )

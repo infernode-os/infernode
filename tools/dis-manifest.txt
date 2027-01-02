@@ -649,6 +649,7 @@ dis/lib/web/declared.dis
 dis/lib/web/dom.dis
 dis/lib/web/fonts.dis
 dis/lib/web/html.dis
+dis/lib/web/httpcache.dis
 dis/lib/web/hyphen.dis
 dis/lib/web/innertext.dis
 dis/lib/web/layout.dis
@@ -1035,6 +1036,7 @@ dis/tests/hid_test.dis
 dis/tests/hostplumb_test.dis
 dis/tests/hotpatch_test.dis
 dis/tests/html_test.dis
+dis/tests/httpcache_test.dis
 dis/tests/httpd_confine_test.dis
 dis/tests/icc_test.dis
 dis/tests/icon_test.dis

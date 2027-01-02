@@ -104,7 +104,7 @@ expr(e: ref Style->Expr): string
 			sides = array[] of {"", "width", "height", "block", "inline", "self-block", "self-inline"};
 		}
 		if(e.s != nil)
-			f += e.s;
+			f += untreed(e.s);
 		w := "";
 		if(e.pct >= 500.0)
 			w = num(e.pct - 1000.0) + "%";
@@ -336,11 +336,29 @@ toks(v: array of ref Css->Tok, none: string): string
 {
 	if(len v == 0)
 		return none;
+	v = csspx(v);
 	s := "";
 	for(i := 0; i < len v; i++)
 		if(v[i].kind != Css->Kws)
 			s += " " + tight(css->tostring(v[i:i+1]));	# (a name and its number apart, whether the blank was kept or not)
 	return s[1:];
+}
+
+# what style's lentoks has made pixels of the screen, as the page's
+csspx(v: array of ref Css->Tok): array of ref Css->Tok
+{
+	if(dpr == 1.0)
+		return v;
+	r := array[len v] of ref Css->Tok;
+	for(i := 0; i < len v; i++) {
+		t := v[i];
+		if(t.kind == Css->Kdimension && t.s == "px")
+			t = ref Css->Tok(t.kind, t.s, t.n / dpr, t.flag, nil, nil);
+		else if(t.kids != nil)
+			t = ref Css->Tok(t.kind, t.s, t.n, t.flag, csspx(t.kids), t.raw);
+		r[i] = t;
+	}
+	return r;
 }
 
 # with no blank before a comma, unless there are strings in it
@@ -480,6 +498,8 @@ image(st: ref St, t: ref Css->Tok): string
 			}
 			if(k.s == "deg")
 				s += num(k.n) + "deg";
+			else if(k.s == "px")
+				s += length(k.n);	# (of the screen's, as style made it)
 			else
 				s += css->tostring(array[] of {k});
 		* =>
@@ -610,7 +630,7 @@ layers(st: ref St, bg: array of ref Bg, prop: string): string
 {
 	if(len bg == 0)
 		bg = array[] of {ref Bg(nil, Style->Rrepeat, Style->Rrepeat, Len(Style->Lpx, 0.0, 0.0, nil), Len(Style->Lpx, 0.0, 0.0, nil),
-			Len(Style->Lauto, 0.0, 0.0, nil), Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0, 0, 0, 0)};
+			Len(Style->Lauto, 0.0, 0.0, nil), Len(Style->Lauto, 0.0, 0.0, nil), Style->BOXborder, Style->BOXpadding, 0, 0, 0, 0, 0, 0)};
 	s := "";
 	for(i := 0; i < len bg; i++) {
 		b := bg[i];
@@ -656,9 +676,9 @@ layers(st: ref St, bg: array of ref Bg, prop: string): string
 			else
 				s += "scroll";
 		"origin" =>
-			s += pick1(bgboxes, b.origin);
+			s += boxname(b.origin, b.boxsaid & 15);
 		"clip" =>
-			s += pick1(bgboxes, b.clip);
+			s += boxname(b.clip, b.boxsaid>>4);
 		"blend-mode" =>
 			s += pick1(blends, b.blend);
 		"mode" =>
@@ -670,6 +690,16 @@ layers(st: ref St, bg: array of ref Bg, prop: string): string
 		}
 	}
 	return s;
+}
+
+boxname(box, said: int): string
+{
+	case said {
+	1 =>	return "fill-box";
+	2 =>	return "stroke-box";
+	3 =>	return "view-box";
+	}
+	return pick1(bgboxes, box);
 }
 
 bgpos(l: Len): string
@@ -953,7 +983,7 @@ shapestr(st: ref St, sh: ref Style->Bshape, def: int): string
 		}
 		s += ")";
 	Style->SHpath =>
-		s = "path(" + f + "\"" + sh.d + "\")";
+		s = "path(" + f + "\"" + style->abspath(sh.d) + "\")";
 	Style->SHimage or Style->SHurl =>
 		if(sh.img.kind == Css->Kurl)
 			s = "url(\"" + sh.img.s + "\")";
@@ -1131,7 +1161,7 @@ flowname(p: string): int
 		   c == 'i' && p[i+1] == 'n' && p[i+2] == 'l' && p[i+3] == 'i')
 			return 1;
 	}
-	return n > 7 && p[0] == 'b' && p[6] == '-' && (p[7] == 's' || p[7] == 'e');
+	return n > 7 && (p[0] == 'b' || p[0] == 'c') && p[6] == '-' && (p[7] == 's' || p[7] == 'e');
 }
 
 # a flow-relative property's physical one, or the name itself
@@ -1172,6 +1202,12 @@ physical(st: ref St, p: string): string
 		if(a & 1)
 			(a, b) = (b, a);
 		return "border-" + sidenames[a] + "-" + sidenames[b] + "-radius";
+	}
+	if(prefix(p, "corner-") && suffix(p, "-shape") && (prefix(p, "corner-start-") || prefix(p, "corner-end-"))) {
+		(a, b) := (side(st, 1, prefix(p, "corner-end-")), side(st, 0, suffix(p, "-end-shape")));
+		if(a & 1)
+			(a, b) = (b, a);
+		return "corner-" + sidenames[a] + "-" + sidenames[b] + "-shape";
 	}
 	return p;
 }
@@ -1341,9 +1377,18 @@ namelist(l: list of string): string
 {
 	if(l == nil)
 		return "none";
-	s := hd l;
+	s := untreed(hd l);
 	for(l = tl l; l != nil; l = tl l)
-		s += ", " + hd l;
+		s += ", " + untreed(hd l);
+	return s;
+}
+
+# a name without the tree it is of (Style's anctree)
+untreed(s: string): string
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == '\u0001')
+			return s[0:i];
 	return s;
 }
 
@@ -1935,7 +1980,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 	"order" =>	return string st.order;
 	"content-visibility" =>
 		cvs := array[] of {"visible", "auto", "hidden"};
-		return cvs[st.cvis];
+		return cvs[st.cvis % 3 + st.cvis / 3];
 	"scroll-snap-type" =>
 		axis := "none";
 		case st.snaptype & ~Style->SNmandatory {
@@ -1951,13 +1996,13 @@ value(st: ref St, prop: string, w, h, ps: int): string
 		return axis;
 	"anchor-name" =>	return namelist(st.ancname);
 	"anchor-scope" =>
-		if(st.ancscope != nil && hd st.ancscope == "*")
+		if(st.ancscope != nil && untreed(hd st.ancscope) == "*")
 			return "all";
 		return namelist(st.ancscope);
 	"position-anchor" =>
 		if(st.posanchor == nil)
 			return "normal";
-		return st.posanchor;
+		return untreed(st.posanchor);
 	"position-area" =>	return posarea(st.posarea);
 	"position-visibility" =>
 		if(st.posvis == 0)
@@ -2256,7 +2301,7 @@ value(st: ref St, prop: string, w, h, ps: int): string
 			return "none";
 		if(st.motion.path != nil)
 			case st.motion.path.kind {
-			Style->SHinset or Style->SHrect or Style->SHxywh or Style->SHcmds or Style->SHellipse or Style->SHpolygon =>
+			Style->SHinset or Style->SHrect or Style->SHxywh or Style->SHcmds or Style->SHellipse or Style->SHpolygon or Style->SHpath =>
 				return bshapestr(st, st.motion.path, Style->SBborder);
 			}
 		if(st.motion.ray != Style->MRnone && len st.motion.src > 4 && st.motion.src[0:4] == "ray(")

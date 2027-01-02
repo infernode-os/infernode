@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html><head><title>loading</title>
+<style>
+body { margin: 0; width: 600px; font: 16px/20px monospace }
+#skip { content-visibility: hidden; contain-intrinsic-size: 50px 70px }
+#far { content-visibility: auto; contain-intrinsic-size: auto 40px }
+.z { zoom: 3 }
+#grad, #grad2 { background-image: linear-gradient(red 10px, blue); grid-auto-columns: 10px }
+#grad .z { background-image: inherit; grid-auto-columns: inherit }
+table.i { display: inline-table; border: 15px solid; border-spacing: 0; width: 0 }
+.b { position: relative; height: 100px; font: 50px/1 Ahem, monospace }
+</style></head><body>
+<!-- what is shown and what is not: content-visibility, hidden fields, what is copied; and the DOM's smaller answers, each Chromium's; js_dom_test.sh -->
+<p>a paragraph, for there to be something painted</p>
+<div id="skip"><button id="inside">b</button><p id="deep">deep</p></div>
+<div id="two">one<br id="br">two<br id="end"></div>
+<div id="hide"><input id="f" value="kept"><textarea id="a">kept</textarea></div>
+<div id="sel"> one <b id="b">two</b>
+ three<br>four <p>para <span style="display: none">no</span></p><p>last</p><table><tr><td>1<td>2<tr><td>3<td>4</table><i style="user-select: none">x</i> tail</div>
+<div id="grad"><div class="z" id="inherits"></div></div><div id="grad2" class="z"></div>
+<div id="auto"><div id="pct" style="height: calc-size(any, 31% + 12px)"><div style="height: 10px"></div></div></div>
+<div class="b"><table class="i" id="t"><tbody><tr></tr><tr><td>1</td></tr></tbody></table></div>
+<video id="v" muted></video>
+<svg id="svg" width="100" height="100"><defs><circle id="c" r="5"/></defs><g id="g"><rect width="20" height="20"/><rect x="50" width="20" height="20"/></g><rect id="none" width="9" height="9" pointer-events="none"/></svg>
+<div style="height: 3000px"></div><div id="far"><p id="farp">far</p></div>
+<script>
+const results = []; let fails = 0;
+const show = (v) => JSON.stringify(v);
+function check(name, got, want) {
+	const ok = show(got) === show(want);
+	results.push(ok);
+	if (!ok) { fails++; console.log('FAIL ' + name + ': ' + show(got) + ', not ' + show(want)); }
+}
+const $ = (i) => document.getElementById(i), cs = (e, p) => getComputedStyle(e)[p];
+const thrown = (f) => { try { f(); return 'none'; } catch (x) { return x.constructor.name; } };
+addEventListener('load', async () => {
+	// what content-visibility: hidden skips is there, and is not shown
+	check('skipped', [$('skip').offsetHeight, $('inside').checkVisibility({contentVisibilityAuto: true}), $('skip').checkVisibility(), $('deep').getBoundingClientRect().height > 0], [70, false, true, true]);
+	$('inside').focus();
+	check('not focused', document.activeElement === document.body, true);
+	$('deep').scrollIntoView();
+	check('nor scrolled to', scrollY, 0);
+	$('skip').style.contentVisibility = 'visible';
+	$('inside').focus();
+	check('shown again', [document.activeElement.id, $('skip').offsetHeight > 20], ['inside', true]);
+	$('inside').blur();
+	// far from view with auto: its last size, or the one said; here once it is near
+	await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)));
+	check('far', $('far').offsetHeight, 40);
+	$('farp').scrollIntoView();
+	await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))));
+	check('near', [scrollY > 2000, $('far').offsetHeight > 40], [true, true]);
+	scrollTo(0, 0);
+	// where a <br> is
+	const br = $('br').getBoundingClientRect(), at = $('two').getBoundingClientRect();
+	check('a <br>', [br.width, br.left > at.left, br.top >= at.top && br.bottom <= at.top + 20, $('br').getClientRects().length], [0, true, true, 1]);
+	// a hidden field takes nothing, though it has the focus
+	for (const i of ['f', 'a']) {
+		$(i).focus();
+		$('hide').style.display = 'none';
+		document.execCommand('insertText', false, 'typed');
+		document.execCommand('delete');
+		check('hidden ' + i, $(i).value, 'kept');
+		$('hide').style.display = '';
+		await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+	}
+	// a selection's text is what is seen of it
+	const s = getSelection(), t = $('b').firstChild, d = $('sel');
+	const text = (a, ao, b, bo) => { s.setBaseAndExtent(a, ao, b, bo); return s.toString(); };
+	check('selected', [text(d, 0, d, d.childNodes.length), text(d.firstChild, 2, t, 2), text(d.firstChild, 1, t, 0), text(t, 3, d.childNodes[2], 4), text(d.childNodes[4], 0, d.querySelector('p').firstChild, 2)],
+		['one two three\nfour\npara\n\nlast\n\n1\t2\n3\t4\n tail', 'ne tw', 'one ', ' th', 'four\npa']);
+	check('of the range as it stands', s.getRangeAt(0).toString(), 'four pa');
+	s.removeAllRanges();
+	// lengths in an image and in tracks, through zoom
+	check('zoomed', [$('inherits'), $('grad2')].map((e) => [cs(e, 'backgroundImage'), cs(e, 'gridAutoColumns')]), Array(2).fill(['linear-gradient(rgb(255, 0, 0) 10px, rgb(0, 0, 255))', '10px']));
+	$('hide').style.font = 'menu';
+	check('a system font', [cs($('hide'), 'fontKerning'), cs($('hide'), 'fontVariantLigatures'), $('hide').style.fontSize], ['auto', 'normal', '']);
+	check('a percentage of nothing', cs($('pct'), 'height'), '12px');
+	$('auto').style.height = '100px';
+	check('and of something', cs($('pct'), 'height'), '43px');
+	const one = document.createElement('table'); one.className = 'i';
+	one.innerHTML = '<tbody><tr></tr></tbody>';
+	$('t').after(one);
+	check('a first row with no cells is a table\'s baseline', one.offsetTop - $('t').offsetTop, 0);
+	// a media element's state, as selectors ask it
+	check('media', [$('v').matches(':muted'), $('v').matches(':paused'), $('v').matches(':playing'), $('v').matches(':seeking'), document.body.matches(':paused'), CSS.supports('selector(:stalled)')], [true, true, false, false, false, true]);
+	$('v').muted = false; $('v').play().catch(() => {});
+	check('playing', [$('v').matches(':muted'), $('v').matches(':playing'), $('v').hasAttribute('muted')], [false, true, true]);
+	$('v').load();
+	check('paused', [$('v').paused, $('v').matches(':playing')], [true, false]);
+	// SVG: what a rectangle meets, and a <use> of what is not there
+	const r = $('svg').createSVGRect();
+	Object.assign(r, {x: 1, y: 1, width: 5, height: 5});
+	check('met', [$('svg').checkIntersection($('g'), r), $('svg').getIntersectionList(r, null).length], [false, 1]);
+	r.width = 60;
+	check('a group met', $('svg').checkIntersection($('g'), r), true);
+	const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+	const told = new Promise((r) => { use.onload = use.onerror = (e) => r(e.type); });
+	use.setAttribute('href', 'data:image/svg+xml,<svg/>#x');
+	$('svg').append(use);
+	check('use', await told, 'error');
+	// an event's isTrusted is the browser's to say
+	const e = new Event('x'), is = Object.getOwnPropertyDescriptor(e, 'isTrusted');
+	check('isTrusted', [e.isTrusted, typeof is.get, is.configurable, is.get === Object.getOwnPropertyDescriptor(new Event('y'), 'isTrusted').get, thrown(() => is.get.call({})), thrown(() => { 'use strict'; e.isTrusted = true; })], [false, 'function', false, true, 'TypeError', 'TypeError']);
+	const at1 = document.createAttribute('q');
+	check('an attribute\'s arguments', [thrown(() => at1.contains()), thrown(() => at1.isEqualNode()), thrown(() => at1.insertBefore(at1)), thrown(() => document.createTreeWalker.call({}, document))], Array(4).fill('TypeError'));
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+});
+</script></body></html>

@@ -23,8 +23,6 @@ html/semantics/forms/the-select-element/customizable-select/select-inside-top-la
 html/semantics/interactive-elements/the-dialog-element/dialog-form-submission.html
 # 2026-12-25: timed out under the full run's load, passed alone 3x on the gated build (9 s alone)
 css/selectors/invalidation/has-complexity.html
-# 2026-12-25: failed under the full run's load, passed alone 3x on the gated build
-css/css-cascade/layer-font-face-override.html
 # 2026-12-25: 580 subtests of transitions 200 ms apart, 75 to 95 s alone, past the time a page is given: how many are told is the machine's load
 css/css-transitions/properties-value-inherit-002.html
 # 2026-12-26: 580 subtests of transitions, 73 s alone (3x, none lost), past the time a page is given: how many are told is the machine's load

@@ -13,6 +13,7 @@ TARG=\
 	inflate_test.dis\
 	gentmpl.dis\
 	originfs_test.dis\
+	httpcache_test.dis\
 	9p_export_test.dis\
 	nmea_test.dis\
 	dns_answer_test.dis\
@@ -805,6 +806,7 @@ SYSMODULES=\
 	dialog.m\
 	tkclient.m\
 	web/csp.m\
+	web/httpcache.m\
 
 DISBIN=$ROOT/dis/tests
 

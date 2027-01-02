@@ -23,7 +23,10 @@ implement Originfs;
 #			Cache-Control, Pragma and Last-Event-ID); live on, the
 #			answer is to be had as it comes: N/status once the
 #			header has, and a read of N/body waits for more; stop,
-#			at any time, the request is given up
+#			at any time, the request is given up; cache, how the
+#			answers kept of earlier ones are used (Fetch's cache
+#			modes: default, no-store, reload, no-cache, force-cache
+#			or only-if-cached)
 #	N/postbody	the request body
 #	N/body, status, url, contenttype, header
 #			the response, as webfs's, once this has let it
@@ -56,6 +59,8 @@ include "styxservers.m";
 	Styxserver, Navigator, Fid: import styxservers;
 	nametree: Nametree;
 	Tree: import nametree;
+include "web/httpcache.m";
+	httpcache: Httpcache;
 include "web/originfs.m";
 
 # paths: 0 root, 1 clone, 2 cookies; a request's are (N << 4) | its kind
@@ -88,6 +93,14 @@ Req: adt {
 	cut:	string;	# or why it will not
 	stop:	int;	# it is given up
 	ctl:	ref Sys->FD;	# of webfs's request, while there is one
+	cache:	string;	# the Fetch standard's cache mode
+	kept:	ref Kept;	# what its answer is to be kept as, once it has all come
+};
+
+Kept: adt {
+	key:	string;
+	asked:	list of string;
+	resp:	ref Resp;
 };
 
 pageorigin: string;
@@ -110,6 +123,9 @@ serve(fd: ref Sys->FD, o: string, w: string, ready: chan of string)
 	styx->init();
 	styxservers->init(styx);
 	nametree->init();
+	httpcache = load Httpcache Httpcache->PATH;	# (without it nothing is kept)
+	if(httpcache != nil && httpcache->init() != nil)
+		httpcache = nil;
 	# the realm changes its name space next: this keeps its own, and
 	# none of the realm's descriptors
 	sys->pctl(Sys->FORKNS, nil);
@@ -351,7 +367,7 @@ newreq(tree: ref Tree): ref Req
 		tree.create(big (q | Kdir), dir(Knames[k], perm, q | k));
 	}
 	nreq = n;
-	r := ref Req(n, nil, "GET", nil, nil, "cors", "same-origin", "follow", nil, 0, 0, 0, nil, nil, nil, nil, nil, nil, 0, 0, nil, 0, nil);
+	r := ref Req(n, nil, "GET", nil, nil, "cors", "same-origin", "follow", nil, 0, 0, 0, nil, nil, nil, nil, nil, nil, 0, 0, nil, 0, nil, "default", nil);
 	reqs[n] = r;
 	return r;
 }
@@ -468,6 +484,13 @@ ctl(r: ref Req, s: string): string
 			* =>
 				return "originfs: bad credentials";
 			}
+		"cache" =>
+			case arg {
+			"default" or "no-store" or "reload" or "no-cache" or "force-cache" or "only-if-cached" =>
+				r.cache = arg;
+			* =>
+				return "originfs: bad cache";
+			}
 		"live" =>
 			r.live = arg == "on";
 		"cookies" =>
@@ -520,6 +543,8 @@ perform(r: ref Req, donec: chan of ref Req)
 		if((fd := perform1(r)) != nil) {
 			donec <-= r;	# (the header; now the body, as it comes)
 			follow(r, fd, donec);
+			if(r.cut == nil && !r.stop && (k := r.kept) != nil)
+				httpcache->keep(k.key, k.asked, k.resp.status, k.resp.ctype, k.resp.header, r.body);
 		}
 	} exception e {
 	"*" =>
@@ -613,7 +638,7 @@ perform1(r: ref Req): ref Sys->FD
 			hl = "Origin: " + org :: hl;
 		for(ol := r.own; ol != nil; ol = tl ol)
 			hl = hd ol :: hl;
-		resp = fetch(url, method, hl, cookies, post, r);
+		resp = cached(url, method, hl, cookies, post, r, org);
 		if(prefix(resp.status, "error:")) {
 			r.status = resp.status;
 			return nil;
@@ -629,7 +654,7 @@ perform1(r: ref Req): ref Sys->FD
 			return nil;
 		}
 		c := statuscode(resp.status);
-		next := headerval(resp.header, "location");
+		next := ascii(headerval(resp.header, "location"));
 		if(!(c == 301 || c == 302 || c == 303 || c == 307 || c == 308))
 			break;
 		case r.redirect {
@@ -689,6 +714,21 @@ perform1(r: ref Req): ref Sys->FD
 
 Maxhops: con 20;	# Fetch 4.4: redirects followed
 
+# a Location's characters beyond ASCII as a URL has them
+ascii(s: string): string
+{
+	r := "";
+	for(i := 0; i < len s; i++)
+		if(s[i] < 16r80)
+			r[len r] = s[i];
+		else {
+			b := array of byte s[i:i+1];
+			for(j := 0; j < len b; j++)
+				r += sys->sprint("%%%.2X", int b[j]);
+		}
+	return r;
+}
+
 # whether a URL has a user or password in it
 userinfo(u: string): int
 {
@@ -721,6 +761,66 @@ fail(r: ref Req, why: string)
 	r.ctype = "";
 	r.header = "";
 	r.body = nil;
+}
+
+# One request, answered from what has been kept where its cache mode and
+# HTTP let it be (Fetch 4.6).  What is kept is this page's own, for as
+# long as it is there.
+cached(url, method: string, headers: list of string, cookies: int, post: array of byte, r: ref Req, org: string): ref Resp
+{
+	r.kept = nil;
+	if(httpcache == nil || r.cache == "no-store")
+		return fetch(url, method, headers, cookies, post, r);
+	(key, nil) := splitat(url, '#');
+	key = sys->sprint("%d %s %s", cookies, org, key);
+	if(method != "GET") {
+		if(method != "HEAD" && method != "OPTIONS")	# (it may be another now)
+			httpcache->forget(key);
+		return fetch(url, method, headers, cookies, post, r);
+	}
+	for(l := r.headers; l != nil; l = tl l)
+		case lower(splitheader(hd l).t0) {
+		"range" or "if-none-match" or "if-modified-since" or "if-match" or "if-unmodified-since" or "if-range" or "authorization" =>
+			return fetch(url, method, headers, cookies, post, r);	# (the page's own business)
+		}
+	e: ref Httpcache->Entry;
+	if(r.cache != "reload")
+		e = httpcache->find(key, headers);
+	ask := headers;
+	if(e != nil) {
+		if(r.cache == "force-cache" || r.cache == "only-if-cached" || r.cache == "default" && httpcache->fresh(e))
+			return ref Resp(e.status, url, e.ctype, e.header, e.body, nil);
+		for(v := httpcache->validators(e); v != nil; v = tl v)
+			ask = hd v :: ask;
+	} else if(r.cache == "only-if-cached")
+		return ref Resp("error: it is not in the cache", url, "", "", nil, nil);
+	resp := fetch(url, method, ask, cookies, post, r);
+	c := statuscode(resp.status);
+	if(e != nil && c == 304) {
+		httpcache->renew(e, resp.header);
+		return ref Resp(e.status, url, e.ctype, e.header, e.body, nil);
+	}
+	case c {
+	200 or 203 or 404 or 410 =>
+		if(resp.fd == nil)
+			httpcache->keep(key, headers, resp.status, resp.ctype, resp.header, resp.body);
+		else
+			r.kept = ref Kept(key, headers, ref *resp);
+	301 or 302 or 307 or 308 =>
+		httpcache->keep(key, headers, resp.status, resp.ctype, resp.header, nil);
+	* =>
+		if(e != nil && c >= 200 && c < 500)
+			httpcache->forget(key);
+	}
+	return resp;
+}
+
+splitat(s: string, c: int): (string, string)
+{
+	for(i := 0; i < len s; i++)
+		if(s[i] == c)
+			return (s[0:i], s[i:]);
+	return (s, nil);
 }
 
 # One request through webfs; for a live one (r's), its body is only opened
@@ -808,15 +908,43 @@ safeheader(n, v: string): int
 	if(len v > 128)
 		return 0;
 	case n {
-	"accept" or "accept-language" or "content-language" or "range" =>
+	"accept" =>
+		return safebytes(v);
+	"accept-language" or "content-language" =>
+		for(i := 0; i < len v; i++)
+			if(!(v[i] >= '0' && v[i] <= '9' || v[i] >= 'A' && v[i] <= 'Z' || v[i] >= 'a' && v[i] <= 'z' || contains(" *,-.;=", v[i])))
+				return 0;
+		return 1;
+	"range" =>	# bytes=from-[to]
+		if(!prefix(v, "bytes="))
+			return 0;
+		i := 6;
+		while(i < len v && v[i] >= '0' && v[i] <= '9')
+			i++;
+		if(i == 6 || i == len v || v[i] != '-')
+			return 0;
+		for(i++; i < len v; i++)
+			if(v[i] < '0' || v[i] > '9')
+				return 0;
 		return 1;
 	"content-type" =>
+		if(!safebytes(v))
+			return 0;
 		case essence(v) {
 		"application/x-www-form-urlencoded" or "multipart/form-data" or "text/plain" =>
 			return 1;
 		}
 	}
 	return 0;
+}
+
+# none of a CORS-unsafe request-header byte (Fetch 2.2.2)
+safebytes(v: string): int
+{
+	for(i := 0; i < len v; i++)
+		if(v[i] < ' ' && v[i] != '\t' || v[i] == 16r7F || contains("\"():<>?@[\\]{}", v[i]))
+			return 0;
+	return 1;
 }
 
 corsok(header: string, creds: int, org: string): int

@@ -1630,7 +1630,24 @@ expand(q: ref Prop, r: ref R, v: array of ref Tok): (string, list of (string, st
 					s += ", ";
 				if(((t := part(r, "animation-duration", i)) == nil || t == "auto") && !prefix(a[i], "auto ") && (t = part(r, "animation-delay", i)) != nil && t != "0s")
 					s += "auto ";
-				s += a[i];
+				nm := part(r, "animation-name", i);
+				t = "";
+				clash := 0;
+				for(l = q.long; l != nil && nm != nil; l = tl l) {
+					if(prefix(hd l, "animation-range") || hd l == "animation-timeline")
+						continue;
+					x := part(r, hd l, i);
+					if(animclash(hd l, nm)) {
+						clash = 1;
+						x = dflt(x, init1(hd l));
+					}
+					if(x != nil && (x != init1(hd l) || animclash(hd l, nm)))
+						t = sp(t) + x;
+				}
+				if(clash)
+					s += t;	# (what its name would be taken for is said before it)
+				else
+					s += a[i];
 			}
 		}
 	"range" =>
@@ -1751,6 +1768,47 @@ ranges(q: ref Prop, r: ref R): (string, list of (string, string))
 		s += p;
 	}
 	return (s, (a, x) :: (b, y) :: nil);
+}
+
+# would an animation's name be read as property p of it?
+animclash(p, name: string): int
+{
+	case p {
+	"animation-duration" =>
+		return name == "auto";
+	"animation-timing-function" =>
+		case name {
+		"ease" or "ease-in" or "ease-out" or "ease-in-out" or "linear" or "step-start" or "step-end" =>
+			return 1;
+		}
+	"animation-iteration-count" =>
+		return name == "infinite";
+	"animation-direction" =>
+		case name {
+		"normal" or "reverse" or "alternate" or "alternate-reverse" =>
+			return 1;
+		}
+	"animation-fill-mode" =>
+		case name {
+		"forwards" or "backwards" or "both" =>
+			return 1;
+		}
+	"animation-play-state" =>
+		return name == "running" || name == "paused";
+	}
+	return 0;
+}
+
+# the i'th name of an animation with these values
+animname(vals: array of string, q: ref Prop, i: int): string
+{
+	k := 0;
+	for(l := q.long; l != nil; l = tl l) {
+		if(hd l == "animation-name" && i < len (a := commas(vals[k])))
+			return a[i];
+		k++;
+	}
+	return "none";
 }
 
 # a range from t to u (nil: not said), as written, and its end
@@ -2520,6 +2578,39 @@ assemble(p: string, vals: array of string): string
 			t := "";
 			k = 0;
 			pos := "";
+			if(p == "background") {
+				# all of it said: declare has the least that says the same
+				bx := "";
+				for(l = q.long; l != nil; l = tl l) {
+					j := k++;
+					case hd l {
+					"background-color" =>
+						if(i == n-1)
+							t = sp(t) + vals[j];
+					"background-position-x" =>
+						bx = a[j][i];
+					"background-position-y" =>
+						pos = bothedges(bx, a[j][i]);
+					"background-size" =>
+						t = sp(t) + pos + " / " + a[j][i];
+					"background-clip" =>
+						;
+					"background-origin" =>
+						t = sp(t) + a[j][i];
+						for((ck, cl) := (0, q.long); cl != nil; cl = tl cl) {
+							if(hd cl == "background-clip")
+								t += " " + a[ck][i];
+							ck++;
+						}
+					* =>
+						t = sp(t) + a[j][i];
+					}
+				}
+				if(i > 0)
+					s += ", ";
+				s += t;
+				continue;
+			}
 			for(l = q.long; l != nil; l = tl l) {
 				j := k++;
 				if(hd l == "background-color") {
@@ -2550,9 +2641,20 @@ assemble(p: string, vals: array of string): string
 				"animation-timeline" =>
 					if(x != "auto")
 						return nil;
+				"mask-origin" =>	# (said before a clip that is not it)
+					cb := "";
+					for((ck, cl) := (0, q.long); cl != nil; cl = tl cl) {
+						if(hd cl == "mask-clip")
+							cb = a[ck][i];
+						ck++;
+					}
+					if(x != "border-box" || cb != "border-box" && cb != "no-clip")
+						t = sp(t) + x;
 				* =>
 					if(x != init1(hd l) || q.how == "range")
 						t = sp(t) + x;
+					else if(p == "animation" && animclash(hd l, animname(vals, q, i)))
+						t = sp(t) + x;	# (said, or the name would be taken for it)
 					else if(hd l == "animation-duration") {
 						# (said where the delay is, or that would be read as it)
 						dj := 0;
@@ -2593,11 +2695,30 @@ assemble(p: string, vals: array of string): string
 		return nil;
 	for(i = 0; l != nil; l = tl l) {
 		(n, v) := hd l;
-		if(v != vals[i] && (n != "font-stretch" || v != stretchword(vals[i])))
+		if(v != vals[i] && (n != "font-stretch" || v != stretchword(vals[i])) && (p != "background" || unedged(n, v) != unedged(n, vals[i])))
 			return nil;
 		i++;
 	}
 	return t;
+}
+
+# layers' places v along n's axis, those from its own edge with no edge said
+unedged(n, v: string): string
+{
+	e: string;
+	case n {
+	"background-position-x" =>	e = "left ";
+	"background-position-y" =>	e = "top ";
+	* =>	return v;
+	}
+	s := "";
+	for(l := commas(v); len l > 0; l = l[1:]) {
+		x := l[0];
+		if(prefix(x, e) && !keyedge(x[len e:]))
+			x = x[len e:];
+		s += x + ",";
+	}
+	return s;
 }
 
 value1(q: ref Prop, vals: array of string): list of (string, string)
@@ -3857,6 +3978,9 @@ colourchans(f, space, out: string, k: array of ref Tok, rel: int, t: ref Tok): s
 			s := c[i].s;
 			if(!rel && !c[i].calc && c[i].kind != 0 && c[i].kind != OPEN)
 				case f {	# (as numbers, in range)
+				"lch" or "oklch" =>
+					if(i == 2)
+						s = num(c[i].n);
 				"rgb" =>
 					n := c[i].n;
 					if(c[i].kind == PCT)
@@ -5042,13 +5166,13 @@ rotate(v: array of ref Tok, i: int): list of ref M
 		return one(j, said + a);
 	if(c == 3) {
 		(x, y, z) := (n[0], n[1], n[2]);
-		if(y == 0.0 && z == 0.0 && x > 0.0)
-			ax = "x";
-		else if(x == 0.0 && z == 0.0 && y > 0.0)
-			ax = "y";
-		else if(x == 0.0 && y == 0.0 && z != 0.0) {
+		if((x != 0.0) + (y != 0.0) + (z != 0.0) == 1) {
 			ax = "z";
-			if(z < 0.0) {
+			if(x != 0.0)
+				ax = "x";
+			else if(y != 0.0)
+				ax = "y";
+			if(x + y + z < 0.0) {
 				if(a[0] == '-')
 					a = a[1:];
 				else

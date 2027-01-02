@@ -19,6 +19,8 @@ Style: module
 	PATH:	con "/dis/lib/web/style.dis";
 	UACSS:	con "/lib/web/html.css";
 
+	# SVG path data as a computed value has it: every command from the origin
+	abspath:	fn(d: string): string;
 	init:	fn(): string;
 	# how ex and ch are measured: (x-height, width of "0") in px
 	setmetrics:	fn(f: ref fn(family: list of string, weight, italic: int, size: real): (real, real));
@@ -176,6 +178,7 @@ Style: module
 		blend:	int;	# background-blend-mode (BMnormal ...)
 		mode:	int;	# mask-mode (MMmatch ...)
 		comp:	int;	# mask-composite: how it goes with the layers under it (MCadd ...)
+		boxsaid:	int;	# a mask's origin and clip (<<4) as said where they are SVG's: 1 fill-box, 2 stroke-box, 3 view-box
 	};
 	MMmatch, MMalpha, MMluminance: con iota;
 	MCadd, MCsubtract, MCintersect, MCexclude: con iota;
@@ -481,7 +484,7 @@ Style: module
 		snapalign:	int;	# scroll-snap-align: in the block axis, | in the inline axis << 2: 0 none, 1 start, 2 end, 3 center
 		smargin:	array of int;	# scroll-margin: top, right, bottom, left; nil all 0
 		spadding:	array of Len;	# scroll-padding, the same; nil all auto
-		cvis:	int;	# content-visibility: 0 visible, 1 auto, 2 hidden (not inherited)
+		cvis:	int;	# content-visibility: 0 visible, 1 auto, 2 hidden, 3 auto and far from the view (not inherited)
 		colsnap:	int;	# its ::column's scroll-snap-align (snapalign's form)
 
 		new:	fn(): ref St;		# initial values
@@ -678,6 +681,7 @@ Style: module
 		dark:	int;	# the page's own colour scheme (<meta name=color-scheme>) when last computed
 		new:	fn(): ref Styles;
 		add:	fn(s: self ref Styles, sh: ref Css->Sheet, origin: int, base: string, owner: int);
+		faces:	fn(s: self ref Styles, env: ref Env): (int, list of (array of ref Css->Decl, string));	# whether any is in a layer, and then Index.faces
 		imports:	fn(s: self ref Styles, env: ref Env): list of string;	# @import URLs not yet loaded
 	};
 	Index: adt {
@@ -701,6 +705,7 @@ Style: module
 		counters:	ref Counters;
 		tryrules:	list of (string, array of ref Css->Decl);	# @position-try's, the last first
 		pages:	list of ref Pagerule;	# the last first
+		faces:	list of (array of ref Css->Decl, string);	# @font-face's and their sheets' URLs, the one that counts first first
 	};
 	# an @page rule (Paged Media 3 §4.3): the page it names, the
 	# :pseudo-classes it asks of it, its declarations and its margin boxes'
@@ -878,7 +883,7 @@ Style: module
 	# @container conditions are of these (the viewport's until known)
 	setcontainers:	fn(sizes: array of (int, int));
 	setcqasked:	fn();	# as if one was (the pass before did not answer it)
-	cisautos:	fn(): int;	# whether any style made has had contain-intrinsic-size: auto (1) or content-visibility: auto (2)
+	cisautos:	fn(): int;	# whether any style made has had contain-intrinsic-size: auto (1) or content-visibility: auto (2) or hidden (4)
 	transformtext:	fn(st: ref St): string;	# transform's functions, lengths in px, "" where they are mixed as a matrix
 	keptof:	fn(st: ref St, prop: string): string;	# one of St.kept, or its initial value
 	containersasked:	fn(): int;	# whether a condition was evaluated since the last call

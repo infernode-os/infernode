@@ -1942,8 +1942,15 @@ dn_attrs(nil: V, a, n: int, nil: V, nil: int): V
 	r := array[2 * len l] of V;
 	i := 0;
 	for(; l != nil; l = tl l) {
-		r[i++] = strv(tojs((hd l).t0));
-		r[i++] = strv(tojs((hd l).t1));
+		(nm, v) := hd l;
+		if(pgd.under != nil) {	# (its own, not as an animation has them)
+			has: int;
+			(has, v) = pgd.own(x, nm);
+			if(!has)
+				continue;
+		}
+		r[i++] = strv(tojs(nm));
+		r[i++] = strv(tojs(v));
 	}
 	return objv(arrayof(r[0:i]));
 }
@@ -2538,6 +2545,9 @@ dn_textrects(nil: V, a, n: int, nil: V, nil: int): V
 		return objv(arrayof(array[0] of V));
 	(id, sel) := hosttext(jsarg(a, n, 0), nodearg0(a, n, 2));
 	r := pgh.textrects(id, sel, truthy(arg(a, n, 1)));
+	if(len sel > 1 && sel[0] == 0 && (at := nodearg0(a, n, 2)) != 0 && (m := mirrorof(at)) != nil)
+		for(k := 0; k < len r; k++)	# (nodes, of its page)
+			r[k] = m.ours(r[k]);
 	v := array[len r] of V;
 	for(i := 0; i < len r; i++)
 		v[i] = inum(r[i]);
@@ -2549,7 +2559,14 @@ dn_computed(nil: V, a, n: int, nil: V, nil: int): V
 	x := nodearg(a, n, 0);
 	ct0 := sys->millisec();
 	(id, hx) := hostnode(x);
-	cv := pgh.computed(id, hx, jsarg(a, n, 1));
+	prop := jsarg(a, n, 1);
+	if(len prop > 11 && prop[0:11] == "\u0000rangetext ") {	# (the nodes it names, as the host has them)
+		(nil, w) := sys->tokenize(prop[11:], " ");
+		prop = prop[0:11];
+		for(; len w >= 3; w = tl tl tl w)
+			prop += sys->sprint("%d %s %s ", hostnode(int hd w).t1, hd tl w, hd tl tl w);
+	}
+	cv := pgh.computed(id, hx, prop);
 	ncomputed++;
 	tcomputed += sys->millisec() - ct0;
 	return strv(tojs(cv));
@@ -3982,6 +3999,7 @@ webfsget(f: ref Fetched, method, hdr: string, body: array of byte, l: ref Livefe
 	for(; hl != nil; hl = tl hl)
 		if(hd hl == "cookies off" || len hd hl > 5 && (hd hl)[0:5] == "mode " ||
 		   len hd hl > 4 && (hd hl)[0:4] == "own " ||
+		   len hd hl > 6 && (hd hl)[0:6] == "cache " ||
 		   len hd hl > 9 && (hd hl)[0:9] == "redirect " ||
 		   len hd hl > 12 && (hd hl)[0:12] == "credentials ") {
 			if(sys->fprint(ctl, "%s", hd hl) < 0) {

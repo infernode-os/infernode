@@ -39,12 +39,14 @@
 		if (!elem.contains(document.activeElement) && !(elem.shadowRoot && elem.shadowRoot.activeElement))
 			elem.focus();
 		held = 0;
-		for (const c of keys) {
-			const k = c.codePointAt(0);
-			if (HELD[k])	// (held for the rest of them)
-				await key(k, 16);
-			else
-				await key(k, 0);
+		const all = [...keys].map((c) => c.codePointAt(0));
+		while (all.length) {
+			if (HELD[all[0]]) {	// (held for the rest of them)
+				await key(all.shift(), 16);
+				continue;
+			}
+			const k = all.findIndex((c) => HELD[c]), run = all.splice(0, k < 0 ? all.length : k);
+			await hand('key', run.join(','), held);	// (one after another, as WebDriver types them)
 		}
 		held = 0;
 	};

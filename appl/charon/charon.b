@@ -611,8 +611,9 @@ pageheight(): int
 
 setscrollbar()
 {
-	h := real pageheight();
-	tk->cmd(top, sys->sprint(".view.sb set %g %g", real scroll / h, real (scroll + vh) / h));
+	y0 := sess.pagetop();
+	h := real (pageheight() - y0);
+	tk->cmd(top, sys->sprint(".view.sb set %g %g", real (scroll - y0) / h, real (scroll - y0 + vh) / h));
 	# across, only while the page is wider than the view: over the
 	# page's foot, not beside it, so that the page is not laid out again
 	x0 := sess.pageleft();
@@ -650,8 +651,8 @@ scrollto(y: int)
 		max += HBAR;	# the page's foot clear of the bar
 	if(y > max)
 		y = max;
-	if(y < 0)
-		y = 0;
+	if(y < 0 && y < (y0 := sess.pagetop()))
+		y = y0;	# (one whose lines begin at the bottom goes on up)
 	if(y == scroll)
 		return;
 	scroll = y;
@@ -849,7 +850,8 @@ action(a: string)
 		(sv, sa) := split(rest);
 		case sv {
 		"moveto" =>
-			scrollto(int (real sa * real pageheight()));
+			y0 := sess.pagetop();
+			scrollto(y0 + int (real sa * real (pageheight() - y0)));
 		"scroll" =>
 			(n, unit) := split(sa);
 			d := int n * LINE;

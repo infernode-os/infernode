@@ -468,7 +468,7 @@ lookup(text: string, form: int): ref Op
 	c := -1;
 	if(len text == 1)
 		c = text[0];
-	else if(len text == 2 && text[1] >= 16r300 && text[1] <= 16r338)
+	else if(len text == 2 && (text[1] >= 16r300 && text[1] <= 16r338 || text[1] == 16r20D2))
 		c = text[0];	# (a character with a stroke or the like over it)
 	for(i := 0; i < len dict; i++) {
 		e := dict[i];

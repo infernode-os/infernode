@@ -15,4 +15,9 @@ Innertext: module
 	# gives all its text as it stands
 	lang:	fn(d: ref Dom->Doc, n: int): string;	# the language of n's text, "" where none is said
 	text:	fn(d: ref Dom->Doc, cs: ref Style->Computed, n: int): string;
+
+	# of a part of what is in n, as it is copied: the nodes of it that
+	# have nothing in them, and of a text node from which character to
+	# which; less what may not be selected (user-select: none)
+	part:	fn(d: ref Dom->Doc, cs: ref Style->Computed, n: int, l: list of (int, int, int)): string;
 };

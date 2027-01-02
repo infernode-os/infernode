@@ -98,6 +98,10 @@ Page: module
 		later:	int;	# its scripts run: a sheet they put in is owed, not waited for with the page held
 		had:	list of string;	# the sheets its scripts have had: fetched as they are wanted all the same
 		linktexts:	list of (string, array of byte, string);	# its own linked sheets, by the key of sheetcache, as they came, and the charset said
+		whole:	ref Layout->Box;	# as root, with what content-visibility: hidden skips, as last asked about (unskip)
+		skipped:	ref Layout->Box;	# root, while whole is in its place
+		wholegen:	int;	# the document's gen whole is of
+		coming:	list of string;	# sheets a script of its is fetching: not sent for again (here)
 
 		relayout:	fn(p: self ref Pg, width, height: int);
 		close:	fn(p: self ref Pg);	# done with: what it alone holds (its web fonts) is let go
@@ -119,6 +123,9 @@ Page: module
 		smilvalue:	fn(p: self ref Pg, n: int, attr: string, now: real): (int, string);	# n's attribute as its SVG animations have it at now, if any does
 		transformof:	fn(p: self ref Pg, n: int): string;	# n's transform as its functions, "" for a matrix alone
 		unshown:	fn(p: self ref Pg, n: int): ref Style->St;	# stylefor's, of what is in something not shown too
+		unskip:	fn(p: self ref Pg, n: int): int;	# node n's place is asked for: root is whole till reskip, if n is skipped
+		reskip:	fn(p: self ref Pg);
+		skips:	fn(p: self ref Pg, n: int): int;	# whether it is: 1 in what is hidden, 2 in what is far from the view
 		cisautos:	fn(p: self ref Pg): int;	# Style->cisautos
 		density:	fn(p: self ref Pg, n: int): real;	# an img's image's pixels to the px
 		sized:	fn(p: self ref Pg): int;	# whether the styles just asked for are by a container's size, which a layout is to say
@@ -127,6 +134,7 @@ Page: module
 		press:	fn(p: self ref Pg, n: int): int;	# as hover, a button held down on it (:active)
 		hover:	fn(p: self ref Pg, n: int): int;	# the pointer is over node n (0: none); whether the page is to be laid out again (update) for it
 		bring:	fn(p: self ref Pg): int;	# the sheets owed, fetched by who may; whether there were any
+		here:	fn(p: self ref Pg, g: ref Got);	# one of them has come, or will not
 		target:	fn(p: self ref Pg, fragment: string): int;	# make the element a #fragment names the :target; its y, -1 where it is nowhere
 		paint:	fn(p: self ref Pg, dst: ref Draw->Image, scroll: Draw->Point);
 		# its pictures that move: the elements showing one (0: as a
@@ -137,10 +145,12 @@ Page: module
 		moving:	fn(p: self ref Pg): list of int;
 		animate:	fn(p: self ref Pg, on: list of int, now: int): (list of int, int);
 		svgbox:	fn(p: self ref Pg, n: int): array of real;	# getBBox's x, y, width, height; nil: not drawn
+		svgrefbox:	fn(p: self ref Pg, n: int, st: ref Style->St): array of real;
 		nodesat:	fn(p: self ref Pg, x, y: int): list of int;	# all of them there, the topmost first
 		nodeat:	fn(p: self ref Pg, x, y: int): int;	# the node under a point of the page: a shape, in an inline svg
 		pageheight:	fn(p: self ref Pg): int;
-		pageleft:	fn(p: self ref Pg): int;	# Layout->left
+		pageleft:	fn(p: self ref Pg): int;	# Layout->leftof
+		pagetop:	fn(p: self ref Pg): int;	# Layout->topof
 		pagewidth:	fn(p: self ref Pg): (int, int);	# Layout->width
 		pinned:	fn(p: self ref Pg): int;	# a box in it stays put in the window as it scrolls
 		# what layout finds in the page, under the lock its layouts take

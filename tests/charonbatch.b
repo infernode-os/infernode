@@ -393,8 +393,9 @@ hand(s: ref Session, url: string, n: int): int
 			s.press(-1, -1);
 		"click" =>
 			s.clickat(x, y);
-		"key" =>	# (x: the key, y: how)
-			s.key(int hd tl tl hd todo, int hd tl tl tl hd todo);
+		"key" =>	# (x: the key, or several, y: how)
+			for((nil, kl) := sys->tokenize(hd tl tl hd todo, ","); kl != nil; kl = tl kl)
+				s.key(int hd kl, int hd tl tl tl hd todo);
 		"button" =>	# (how, and which)
 			if(len f == 2)
 				s.button(int hd f, int hd tl f, x, y);

@@ -1916,6 +1916,12 @@ positions0(f: ref Typeface, a: array of ref Slot): (array of real, array of real
 				continue;
 			}
 		}
+		if(base >= 0 && c >= 16r300 && bidi != nil && bidi->joining(c) == Bidi->JT && (w := advanceg(f, o, g, c)) > 0.0) {
+			# a mark its font gives a width and no place: over what is
+			# before it, and as wide as nothing (operator-dictionary-combining)
+			(xs[i], adv[i], on[i]) = (x - w, 0.0, base);
+			continue;
+		}
 		if(o != nil && o == po && !f.nokern && kernc(pc, c))
 			x += real o.kern(pg, g) * gsize(f, o) / real o.upem;
 		(po, pg, pc) = (o, g, c);
@@ -2780,9 +2786,11 @@ webparts1(faces: list of ref Web, best, weight, style: int, slant, stretch, opsz
 		if((w.desc == nil || w.desc.wmax <= 0) && hasaxis(ofont->axes(w.part.outline), "wght"))
 			sw = weight;
 	}
+	# (the rule that came last first: of two that have a character, it is
+	# the last's, Fonts 4 4.5)
 	a := array[len r] of ref Part;
-	for(i := 0; r != nil; r = tl r)
-		a[i++] = hd r;
+	for(i := len r - 1; r != nil; r = tl r)
+		a[i--] = hd r;
 	return (a, sw);
 }
 

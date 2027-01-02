@@ -116,6 +116,17 @@ devices(s: ref Session, pg: ref Pg): int
 	return 1;
 }
 
+# the colour scheme frame n of pg has, which what it shows, c, takes for
+# the one the user prefers (Color Adjustment 1 2.2): 1, it is another now
+prefers(pg: ref Pg, n: int, c: ref Pg): int
+{
+	st: ref Style->St;
+	if(pg.computed == nil || n >= len pg.computed.st || (st = pg.computed.st[n]) == nil || c.env.dark == st.dark)
+		return 0;
+	c.env.dark = st.dark;
+	return 1;
+}
+
 # the margins frame n of d gives the body of what it shows: 1, they are others now
 margins(d: ref Doc, n: int, fd: ref Doc): int
 {
@@ -742,7 +753,7 @@ hframe(id, n: int, op, arg: string): (int, ref Doc, string)
 		return (1, p.doc, sys->sprint("%s\n%s\n%s\n%d\n%d", u, p.ctype, p.doc.charset, p.doc.quirks, p.doc.xml));
 	}
 	framesize(r, f);
-	if(margins(d, n, c.pg.doc) + devices(s, c.pg)) {
+	if(margins(d, n, c.pg.doc) + devices(s, c.pg) + prefers(s.pg, n, c.pg)) {
 		c.pg.computed = nil;
 		pr.styled = pr.laidout = -1;
 	}
@@ -853,6 +864,11 @@ paintframes(s: ref Session, view: Rect)
 			c.resize(w, h);
 			f.dirty = 1;
 		}
+		if(c.pg != nil && prefers(pg, b.node, c.pg)) {
+			c.pg.computed = nil;
+			dolay(c, c.pg, Lrestyle, 0, 0);
+			f.dirty = 1;
+		}
 		if(f.img != nil && (f.img.r.dx() != w || f.img.r.dy() != h))
 			f.img = nil;
 		if((f.dirty || f.img == nil) && (r.Xrect(view) || f.img == nil))
@@ -961,8 +977,8 @@ panned(c: ref Session, dx, dy: int): int
 		nx = m;
 	if(ny > (m = c.pageheight() - c.height))
 		ny = m;
-	if(ny < 0)
-		ny = 0;
+	if(ny < 0 && ny < (m = c.pagetop()))
+		ny = m;
 	if(nx == c.scrollx && ny == c.scroll)
 		return 0;
 	c.scrollto(nx, ny);

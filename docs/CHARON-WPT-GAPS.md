@@ -2,13 +2,13 @@
 
 Made by `tests/charon/grind/gaps.py` from the baseline (`tools/ref/baseline/wpt-results.txt.gz`), what Chrome and Edge did (`tests/charon/grind/browsers.txt.gz`: chrome-159.0.8154.59-linux@3d7a5a5ccb, edge-161.0.4451.0-win@c154e12b61) and the causes recorded in `tests/charon/grind/causes.txt`. Do not edit it: edit those and run gaps.py.
 
-Charon passes 29505 of 30885. Of the 1380 it fails, 684 pass in Chrome or Edge (**C** below); the rest fail there too.
+Charon passes 29507 of 30885. Of the 1378 it fails, 682 pass in Chrome or Edge (**C** below); the rest fail there too.
 
 | Why | Tests | Chromium passes |
 |---|---|---|
 | Bugs, known | 140 | 112 |
 | Not looked into yet (Chromium passes) | 175 | 175 |
-| Features Charon lacks | 388 | 273 |
+| Features Charon lacks | 386 | 271 |
 | Needs the user's decision (data, fonts) | 12 | 12 |
 | Needs more of the test harness | 44 | 11 |
 | Sub-pixel placement (held) | 79 | 78 |
@@ -458,8 +458,6 @@ Charon passes 29505 of 30885. Of the 1380 it fails, 684 pass in Chrome or Edge (
   - **C** `svg/embedded/image-preserveaspectratio-none-animated-viewbox.html`
 - SMIL's clock set by script (setCurrentTime) (1)
   - **C** `svg/animations/animate-rewind-freeze-indefinite.svg`
-- A <use> of another file has a load event (1)
-  - **C** `svg/struct/reftests/use-external-resource-with-revalidation.tentative.html`
 - A PDF shown in a frame (1)
   - **C** `html/semantics/embedded-content/the-iframe-element/iframe_sandbox_iframe_pdf_viewer.html`
 - A button input's value laid out in lines (Charon draws it as one), so line-clamp can clamp it (1)
@@ -535,8 +533,6 @@ Charon passes 29505 of 30885. Of the 1380 it fails, 684 pass in Chrome or Edge (
   - `css/css-inline/alignment-baseline/alignment-baseline-vertical-rl-003.html?class=text-top`
 - An SVG serialised by script drawn as an image (1)
   - **C** `css/filter-effects/fecolormatrix-special-value.html`
-- Anchor names scoped to a shadow tree (1)
-  - **C** `css/css-anchor-position/position-anchor-002.html`
 - Animation events: a page's animations are drawn at one moment (1)
   - **C** `css/css-animations/animation-delay-011.html`
 - Animation of an SVG shape, SMIL, and the Web Animations API (2)

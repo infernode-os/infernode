@@ -19,6 +19,7 @@ TARG=\
 	smil.dis\
 	print.dis\
 	originfs.dis\
+	httpcache.dis\
 	canvas.dis\
 	mathml.dis\
 	declared.dis\
@@ -51,6 +52,7 @@ SYSMODULES=\
 	web/smil.m\
 	web/print.m\
 	web/originfs.m\
+	web/httpcache.m\
 	web/canvas.m\
 	jpeg.m\
 	web/mathml.m\
@@ -80,6 +82,7 @@ SYSMODULES=\
 	svgfilter.m\
 	idna.m\
 	string.m\
+	daytime.m\
 
 DISBIN=$ROOT/dis/lib/web
 

@@ -112,7 +112,7 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 	eq(f.contentDocument.scrollingElement.scrollTop, 50, '... and its root says so');
 	f.contentDocument.getElementById('p').scrollIntoView();
 	eq(w.scrollY, 500, '... and to what is in it');
-	eq(scrollY, 0, '... the page staying');
+	eq(scrollY > 0, true, '... the page to the frame too, as Chromium has it');
 	out.textContent = lines.join('\n') + '\nEND';
 })().catch((e) => { out.textContent = lines.join('\n') + '\nFAIL: ' + e + ' ' + e.stack + '\nEND'; });
 </script>

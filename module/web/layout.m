@@ -207,6 +207,7 @@ Layout: module
 		ogen:	int;	# a shell's inner box: which layout laid it out (layout.b's own)
 		tried:	int;	# which of its position-try-fallbacks it was placed by, from 1; 0, none
 		cbarea:	ref Draw->Rect;	# an absolutely positioned box's containing block that is no box's: a grid area or an inline box's fragments, in parent's coordinates
+		insplit:	list of int;	# the inline elements it was split out of, or is a piece of, innermost first
 	};
 
 	# what a formula's box is besides its children
@@ -294,6 +295,7 @@ Layout: module
 	paint:	fn(root: ref Box, dst: ref Draw->Image, origin: Draw->Point, clip: Draw->Rect);
 	height:	fn(root: ref Box): int;		# the page's height, for scrolling
 	leftof:	fn(root: ref Box): int;	# and how far to the left of where it starts (0 or less): a right-to-left page's
+	topof:	fn(root: ref Box): int;	# and up, where its lines begin at the bottom
 	width:	fn(root: ref Box): (int, int);	# how far it reaches across, and whether the user may scroll there (overflow-x: hidden on the root: only its scripts)
 	pinned:	fn(root: ref Box): int;		# 1 if a box stays where it is in the window as the page scrolls (fixed, sticky)
 	# the viewport's sticky boxes where the page scrolled to x, y shows them,
@@ -306,6 +308,7 @@ Layout: module
 	slideto:	fn(b: ref Box, x: int): string;	# the value of the slider b at x in its border box
 	listrows:	fn(d: ref Dom->Doc, n: int): int;	# the rows of a select shown as a list box, 0 for one that drops down
 	transform:	fn(s: string, t: int, first: int, lang: string): string;	# text-transform t of s, first: its first letter begins a word
+	brrect:	fn(b: ref Box): (int, Draw->Rect);	# where a <br> is in its line, 0 where it ends none
 	textrects:	fn(root: ref Box, d: ref Dom->Doc, l: array of (int, int, int)): list of Draw->Rect;
 	caretat:	fn(root: ref Box, d: ref Dom->Doc, st: ref Style->St, n, o: int): (int, Draw->Rect);	# where the caret of what is edited is drawn, before offset o of text node n (or before or in element n): 0 nowhere; 1 the character there highlighted ("caret"); 2 the rectangle, in caretcolour
 	caretpaint:	fn(dst: ref Draw->Image, r: Draw->Rect, st: ref Style->St);
@@ -349,6 +352,7 @@ Layout: module
 	areaof:	fn(b: ref Box): (int, int, int, int);	# any box's client size (its padding box) and scroll size (that and what overflows it)
 	pagematrix:	fn(b: ref Box): array of real;	# from b's border box to the page as the transforms on it and around it have it: a b c d e f, or nil
 	interrect:	fn(b: ref Box, given: ref Draw->Rect, root: ref Box, m, sm: array of real): (int, Draw->Rect, Draw->Rect, Draw->Rect);	# what an intersection observer sees of b's border box (or of given, in it) from root's (nil: the page): 1, it is not clipped away, and 2, root is round it; the box; what is not clipped; root's rectangle.  m and sm: root's margins and its scrollers' inside, pixels and percent of each side, from the top round
+	splits:	fn(root: ref Box, n: int): list of ref Box;	# an inline element with blocks in it: its pieces and those blocks, in order; nil for any other
 	seenrect:	fn(b: ref Box): (int, Draw->Rect);	# b's border box on the page as the transforms on it and around it show it; 0: there are none
 	clockwise:	fn(b: ref Box): int;	# whether b, a vertical flow's own box (orth), is painted turned clockwise (all but sideways-lr's)
 	toframe:	fn(b: ref Box, x, y, back: int): (int, int);	# a scroll offset on the page as b's frame has it (a vertical flow's is turned); back: the other way
@@ -380,5 +384,6 @@ Layout: module
 	gridlisting:	fn(b: ref Box, cols: int, dpr: real): string;
 	# whether build gives back boxes kept from the last build of the same
 	# document where nothing under them changed (on unless set off)
+	setunskip:	fn(on: int);	# whether build makes the boxes content-visibility: hidden skips too, for a script that asks where they would be
 	setreuse:	fn(on: int);	# "kind node x y w h" per box, indented
 };

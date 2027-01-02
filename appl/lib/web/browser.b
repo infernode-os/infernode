@@ -3621,8 +3621,8 @@ formencode(s: string): string
 
 Session.scrollto(s: self ref Session, x, y: int)
 {
-	if(y < 0)
-		y = 0;
+	if(y < 0 && y < (ty := s.pagetop()))
+		y = ty;
 	if(x < 0 && x < (lx := s.pageleft()))
 		x = lx;
 	lock(s);
@@ -4287,6 +4287,52 @@ inlinerects(b: ref Box): list of Draw->Rect
 	return r;
 }
 
+# where an inline element with blocks in it is: its pieces' fragments
+# and the blocks, those with nothing between them one, each as wide as
+# what holds it, in order (CSSOM View 6); nil for any other
+inlineparts(root: ref Box, n: int): list of (ref Box, Draw->Rect)
+{
+	l := layout->splits(root, n);
+	if(l == nil)
+		return nil;
+	r: list of (ref Box, Draw->Rect);
+	blk := 0;
+	for(; l != nil; l = tl l) {
+		b := hd l;
+		if(b.kind == Layout->Kinline) {
+			for(fr := inlinerects(b); fr != nil; fr = tl fr)
+				r = (b, hd fr) :: r;
+			blk = 0;
+			continue;
+		}
+		c := b.parent;
+		if(c == nil)
+			continue;
+		x := absx(c) + c.bl + c.pl;
+		y := absy(b);
+		w := c.w - c.bl - c.br - c.pl - c.pr;
+		if(w < 0)
+			w = 0;
+		q := Draw->Rect((x, y), (x + w, y + b.h));
+		if(blk)
+			r = (b, (hd r).t1.combine(q)) :: tl r;
+		else {
+			if(r == nil)
+				r = (b, Draw->Rect((x, y), (x, y))) :: nil;	# (the piece before it, with nothing in it)
+			r = (b, q) :: r;
+		}
+		blk = 1;
+	}
+	if(blk) {
+		(b, q) := hd r;
+		r = (b, Draw->Rect((q.min.x, q.max.y), (q.min.x, q.max.y))) :: r;
+	}
+	o: list of (ref Box, Draw->Rect);
+	for(; r != nil; r = tl r)
+		o = hd r :: o;
+	return o;
+}
+
 Session.linkat(s: self ref Session, x, y: int): string
 {
 	(fr, fx, fy) := inframe(s, x, y);
@@ -4619,6 +4665,14 @@ Session.pageleft(s: self ref Session): int
 	if(!may || x >= -1)
 		return 0;
 	return x;
+}
+
+Session.pagetop(s: self ref Session): int
+{
+	freshen(s);
+	if(s.pg == nil || (y := s.pg.pagetop()) >= -1)
+		return 0;
+	return y;
 }
 
 Session.pinned(s: self ref Session): int
@@ -6284,7 +6338,7 @@ dropealm(r: ref Realm)
 			r.done <-= 1;
 		return;
 	}
-	(r.pg.later, r.pg.owed) = (0, nil);	# (nobody is left to bring them)
+	(r.pg.later, r.pg.owed, r.pg.coming) = (0, nil, nil);	# (nobody is left to bring them)
 	alt {
 	r.reqs <-= ref Req.Quit =>
 		;
@@ -6687,8 +6741,8 @@ holdview(s: ref Session)
 	}
 	if(y > (m := pg.pageheight() - s.height))
 		y = m;
-	if(y < 0)
-		y = 0;
+	if(y < 0 && y < (ty := pg.pagetop()))
+		y = ty;
 	if(y == s.scroll && x == s.scrollx)
 		return;
 	s.scroll = pg.wy = y;
@@ -7037,15 +7091,22 @@ htextrects(id: int, sel: string, show: int): array of int
 	v := array[0] of int;
 	if(r.pg.root != nil) {
 		rl: list of Rect;
+		on := 0;
+		for(i = 0; i < len a && !on && r.pg.cisautos() & 4; i++)
+			on = r.pg.unskip(a[i].t0);
 		r.pg.take();
 		{
 			rl = layout->textrects(r.pg.root, r.pg.doc, a);
 		} exception e {
 		"*" =>
 			r.pg.give();
+			if(on)
+				r.pg.reskip();
 			raise e;
 		}
 		r.pg.give();
+		if(on)
+			r.pg.reskip();
 		v = array[4 * len rl] of int;
 		for(i = 0; rl != nil; rl = tl rl) {
 			t := hd rl;
@@ -7320,6 +7381,10 @@ owing(r: ref Realm): int
 	pg := r.pg;
 	if(pg.owed == nil)
 		return 0;
+	for(l := pg.owed; l != nil && member(hd l, pg.coming); l = tl l)
+		;
+	if(l == nil)
+		return 1;	# (each on its way to a script of its: Pg.here)
 	if(!pg.bringing) {
 		pg.bringing = 1;
 		h := helperof(r);
@@ -7514,6 +7579,13 @@ hseen1(r: ref Realm, n: int): string
 		if((sx != 0 || sy != 0) && !fixedbox(r.pg.root, seenbox))
 			sx = sy = 0;
 		(ok, u) := layout->seenrect(seenbox);
+		for(pl := layout->splits(r.pg.root, n); ok && pl != nil; pl = tl pl) {
+			(nil, q) := layout->seenrect(hd pl);
+			if(u.dx() == 0 || u.dy() == 0)
+				u = q;
+			else if(q.dx() != 0 && q.dy() != 0)
+				u = u.combine(q);
+		}
 		if(ok)
 			s = sys->sprint("%d %d %d %d", cssn(u.min.x + sx), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
 	}
@@ -7566,6 +7638,36 @@ hsizes(id: int, r: ref Realm, n: int): string
 	return s;
 }
 
+# where n, whose box is b, is from b's start, if that is not b's border
+# box: a <br>, an inline element split round the blocks in it
+partsin(root: ref Box, n: int, b: ref Box): ref Rect
+{
+	at := Point(absx(b), absy(b));
+	if(b.kind == Layout->Kbr) {
+		r := boxrect(b);
+		return ref r.subpt(at);
+	}
+	some := 0;
+	u := Rect((0, 0), (0, 0));
+	for(l := inlineparts(root, n); l != nil; l = tl l) {
+		q := (hd l).t1;
+		if(u.dx() == 0 || u.dy() == 0)
+			u = q;
+		else if(q.dx() != 0 && q.dy() != 0)
+			u = u.combine(q);
+		some = 1;
+	}
+	if(!some)
+		return nil;
+	if(b.kind == Layout->Kinline && (fr := inlinerects(b)) != nil) {
+		o := hd fr;
+		for(fr = tl fr; fr != nil; fr = tl fr)
+			o = o.combine(hd fr);
+		at = o.min;
+	}
+	return ref u.subpt(at);
+}
+
 # what an intersection observer sees of element n (observers.js's
 # meeting): w its root, or 0, the root's margins and its scrollers', and
 # a rectangle in n's border box if it is that and not n
@@ -7603,6 +7705,8 @@ hinter(r: ref Realm, n: int, w: string): string
 				(x, y) := (int (m[16] * z), int (m[17] * z));
 				given = ref Rect((x, y), (x + int (m[18] * z), y + int (m[19] * z)));
 			}
+			if(given == nil)
+				given = partsin(r.pg.root, n, b);
 			(how, a, c, q) := layout->interrect(b, given, root, m[0:8], m[8:16]);
 			if(fixedbox(r.pg.root, b))
 				sx = sy = 0;
@@ -7656,6 +7760,26 @@ hctm(r: ref Realm, n: int): string
 hbox(id, n: int): (int, int, int, int, int)
 {
 	r := realmbyid(id);
+	if(r == nil || r.pg.skipped != nil || !(r.pg.cisautos() & 4))
+		return hbox0(id, n);
+	laidout(r);
+	on := r.pg.unskip(n);
+	{
+		a := hbox0(id, n);
+		if(on)
+			r.pg.reskip();
+		return a;
+	} exception e {
+	"*" =>
+		if(on)
+			r.pg.reskip();
+		raise e;
+	}
+}
+
+hbox0(id, n: int): (int, int, int, int, int)
+{
+	r := realmbyid(id);
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return (0, 0, 0, 0, 0);
 	laidout(r);
@@ -7706,6 +7830,26 @@ hnodeat(id, x, y: int): int
 }
 
 hbbox(id, n: int): array of real
+{
+	r := realmbyid(id);
+	if(r == nil || r.pg.skipped != nil || !(r.pg.cisautos() & 4))
+		return hbbox0(id, n);
+	laidout(r);
+	on := r.pg.unskip(n);
+	{
+		a := hbbox0(id, n);
+		if(on)
+			r.pg.reskip();
+		return a;
+	} exception e {
+	"*" =>
+		if(on)
+			r.pg.reskip();
+		raise e;
+	}
+}
+
+hbbox0(id, n: int): array of real
 {
 	r := realmbyid(id);
 	if(r == nil)
@@ -7984,6 +8128,26 @@ canvaspic(pg: ref Pg, can: Canvas, node, w, h, stored: int, u: string): array of
 hrects(id, n: int): array of int
 {
 	r := realmbyid(id);
+	if(r == nil || r.pg.skipped != nil || !(r.pg.cisautos() & 4))
+		return hrects0(id, n);
+	laidout(r);
+	on := r.pg.unskip(n);
+	{
+		a := hrects0(id, n);
+		if(on)
+			r.pg.reskip();
+		return a;
+	} exception e {
+	"*" =>
+		if(on)
+			r.pg.reskip();
+		raise e;
+	}
+}
+
+hrects0(id, n: int): array of int
+{
+	r := realmbyid(id);
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return nil;
 	laidout(r);
@@ -8011,6 +8175,17 @@ hrects1(r: ref Realm, n: int): list of (int, int, int, int)
 	(sx, sy) := (r.s.scrollx, r.s.scroll);
 	layout->stickscroll(sx, sy);
 	l: list of (int, int, int, int);
+	if((pl := inlineparts(r.pg.root, n)) != nil) {
+		for(; pl != nil; pl = tl pl) {
+			(b, q) := hd pl;
+			if((sx != 0 || sy != 0) && !fixedbox(r.pg.root, b))
+				sx = sy = 0;
+			for(pr := physrects(r.pg.root, b, q); pr != nil; pr = tl pr)
+				l = ((hd pr).min.x + sx, (hd pr).min.y + sy, (hd pr).dx(), (hd pr).dy()) :: l;
+		}
+		layout->unstick();
+		return l;
+	}
 	for(bl := layout->boxes(r.pg.root, n); bl != nil; bl = tl bl) {
 		b := hd bl;
 		if(pseudo(r.pg, n, b))
@@ -8023,13 +8198,24 @@ hrects1(r: ref Realm, n: int): list of (int, int, int, int)
 					l = ((hd pr).min.x + sx, (hd pr).min.y + sy, (hd pr).dx(), (hd pr).dy()) :: l;
 			}
 		else {
-			(x, y) := (absx(b), absy(b));
-			for(pr := physrects(r.pg.root, b, ((x, y), (x + b.w, y + b.h))); pr != nil; pr = tl pr)
+			for(pr := physrects(r.pg.root, b, boxrect(b)); pr != nil; pr = tl pr)
 				l = ((hd pr).min.x + sx, (hd pr).min.y + sy, (hd pr).dx(), (hd pr).dy()) :: l;
 		}
 	}
 	layout->unstick();
 	return l;
+}
+
+# b's border box, or where a <br> is
+boxrect(b: ref Box): Draw->Rect
+{
+	if(b.kind == Layout->Kbr) {
+		(ok, q) := layout->brrect(b);
+		if(ok)
+			return q;
+	}
+	(x, y) := (absx(b), absy(b));
+	return ((x, y), (x + b.w, y + b.h));
 }
 
 # (the page's lock held)
@@ -8040,6 +8226,24 @@ hbox1(r: ref Realm, n, sx, sy: int): (int, int, int, int, int)
 	# measured an inline ::after, 0 high, and said there was none, so
 	# python.org hid its icons); an inline box by its fragments in the
 	# lines, as the box file has it (a span was 0 by 0)
+	if((pl := inlineparts(r.pg.root, n)) != nil) {
+		(b, u) := hd pl;
+		if((sx != 0 || sy != 0) && !fixedbox(r.pg.root, b))
+			sx = sy = 0;
+		u = pagerect(r.pg.root, b, u);
+		for(; pl != nil; pl = tl pl) {
+			q := pagerect(r.pg.root, (hd pl).t0, (hd pl).t1);
+			if(u.dx() == 0 || u.dy() == 0)
+				u = q;
+			else if(q.dx() != 0 && q.dy() != 0)
+				u = u.combine(q);
+		}
+		seenbox = b;
+		how := 1;
+		if((ml := layout->boxes(r.pg.root, n)) != nil && (hd ml).st.zoom != 1.0)
+			how += 16;
+		return (how, cssn(u.min.x + sx), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
+	}
 	for(l := layout->boxes(r.pg.root, n); l != nil; l = tl l) {
 		b := hd l;
 		if(pseudo(r.pg, n, b))
@@ -8056,7 +8260,8 @@ hbox1(r: ref Realm, n, sx, sy: int): (int, int, int, int, int)
 				u = u.combine(pagerect(r.pg.root, b, hd fr));
 			return (how, cssn(u.min.x + sx), cssn(u.min.y + sy), cssn(u.dx()), cssn(u.dy()));
 		}
-		(x, y, w, h) := physrect(r.pg.root, b, absx(b), absy(b), b.w, b.h);
+		br := boxrect(b);
+		(x, y, w, h) := physrect(r.pg.root, b, br.min.x, br.min.y, br.dx(), br.dy());
 		if(b.inl && w == b.w && b.orth == nil && (f := layout->widthfrac(b)) != 0.0) {
 			# (4 and 8 more: a pixel less or more by its width alone, as offsetWidth has it)
 			case cssn(int (real w + f)) - cssn(w) {
@@ -8073,9 +8278,14 @@ hbox1(r: ref Realm, n, sx, sy: int): (int, int, int, int, int)
 # page has it but that far down the page as it is scrolled
 fixedbox(root, b: ref Layout->Box): int
 {
-	for(; b != nil && b != root; b = b.parent)
-		if(b.st != nil && b.st.position == Style->Pfixed && b.parent == root)
+	while(b != nil && b != root) {
+		p := b.parent;
+		if(b.st != nil && b.st.position == Style->Pfixed && p != nil && (p == root || root != nil && root.orth == p))	# (a vertical page is laid out in a turned box of its root's)
 			return 1;
+		if(p == nil)
+			p = b.shell;
+		b = p;
+	}
 	return 0;
 }
 
@@ -8332,7 +8542,32 @@ hcomputed(id, n: int, prop: string): string
 				return "1";
 		return "";
 	}
+	if(prefix(prop, "\u0000coming ")) {	# a script's request for a sheet, which is the page's too
+		if(!member(u := prop[8:], r.pg.coming))
+			r.pg.coming = u :: r.pg.coming;
+		return "";
+	}
+	if(prefix(prop, "\u0000had ") && contains(prop, "\n")) {	# and what it gave: url, error, type, where it came from, and its bytes
+		f := array[4] of string;
+		at := 5;
+		for(i := 0; i < len f; i++) {
+			for(j := at; j < len prop && prop[j] != '\n'; j++)
+				;
+			f[i] = prop[at:j];
+			at = j + 1;
+			if(at > len prop)
+				at = len prop;
+		}
+		g := ref Page->Got(f[0], array of byte prop[at:], f[2], f[1], f[3]);
+		if(f[1] != nil)
+			g.data = nil;
+		else if(!member(f[0], r.pg.had))
+			r.pg.had = f[0] :: r.pg.had;
+		r.pg.here(g);
+		return "";
+	}
 	if(prefix(prop, "\u0000had ")) {
+		r.pg.here(ref Page->Got(prop[5:], nil, nil, nil, nil));
 		if(!member(u := prop[5:], r.pg.had))
 			r.pg.had = u :: r.pg.had;
 		return "";
@@ -8601,13 +8836,13 @@ hcomputed(id, n: int, prop: string): string
 		return layout->transform(t, c.st[n].transform, 1, innertext->lang(d, n));
 	}
 	if(prop == "\u0000cisautos") {	# those whose last size is to be remembered (dom.js)
-		if(!(r.pg.cisautos() & 1))
+		if(!(r.pg.cisautos() & 3))
 			return "";
 		styled(r);
 		s := "";
 		if((c := r.pg.computed) != nil)
 			for(i := 1; i < len c.st; i++)
-				if(c.st[i] != nil && c.st[i].cisauto)
+				if(c.st[i] != nil && (c.st[i].cisauto || c.st[i].cvis & 1))
 					s += " " + string i;
 		return s;
 	}
@@ -8636,6 +8871,12 @@ hcomputed(id, n: int, prop: string): string
 		r.pg.give();
 		return s;
 	}
+	if(prop == "\u0000skips") {	# whether content-visibility skips it (dom.js's skipped)
+		if(!(r.pg.cisautos() & 6))
+			return "";
+		styled(r);
+		return string r.pg.skips(n);
+	}
 	if(prop == "\u0000cvautos") {	# those of content-visibility: auto (dom.js's cvauto)
 		if(!(r.pg.cisautos() & 2))
 			return "";
@@ -8643,7 +8884,7 @@ hcomputed(id, n: int, prop: string): string
 		s := "";
 		if((c := r.pg.computed) != nil)
 			for(i := 1; i < len c.st; i++)
-				if(c.st[i] != nil && c.st[i].cvis == 1)
+				if(c.st[i] != nil && (c.st[i].cvis == 1 || c.st[i].cvis == 3))
 					s += " " + string i;
 		return s;
 	}
@@ -8668,6 +8909,14 @@ hcomputed(id, n: int, prop: string): string
 	if(prop == "\u0000innertext") {
 		styled(r);
 		return innertext->text(r.pg.doc, r.pg.computed, n);
+	}
+	if(len prop > 11 && prop[0:11] == "\u0000rangetext ") {	# (of nodes, and from where to where in each)
+		styled(r);
+		l: list of (int, int, int);
+		(nil, w) := sys->tokenize(prop[11:], " ");
+		for(; len w >= 3; w = tl tl tl w)
+			l = (int hd w, int hd tl w, int hd tl tl w) :: l;
+		return innertext->part(r.pg.doc, r.pg.computed, n, l);
 	}
 	if(prop == "\u0000currentsrc") {	# (an img's currentSrc)
 		if(d.nodes[n].tag == Dom->Timg && len (sz := d.attr(n, "sizes")) >= 4 && (sz[0] == 'a' || sz[0] == 'A' || sz[0] == ' ')) {
@@ -8921,6 +9170,11 @@ hcomputed(id, n: int, prop: string): string
 		prop = cssom->physical(st, prop);
 	if((!asis || st != nil && st.anch != 0) && (!ps || st != nil && st.position != Style->Pstatic || prop == "width" || prop == "height") && haslayout(prop) && (u := used(r, n, st, prop, ps)) != nil)
 		return u;
+	if(prop == "display" && (pre == "::first-letter " || pre == "::first-line ") && st != nil && st.display != Style->Dnone) {
+		if(pre == "::first-letter " && st.float != Style->Fnone)	# (display is not for these: Pseudo 4 2)
+			return "block";
+		return "inline";
+	}
 	case prop {
 	"appearance" =>
 		case dom->tagname(d.nodes[n].tag) {
@@ -8964,6 +9218,8 @@ hcomputed(id, n: int, prop: string): string
 	}
 	if(prop == "transform" && st.translated || prop == "transform-origin" || prop == "perspective-origin")
 		(w, h) = borderbox(r, n);
+	if((prop == "transform" && st.translated || prop == "transform-origin") && !ps && d.nodes[n].ns == Dom->SVG && (sb := r.pg.svgrefbox(n, st)) != nil)
+		(w, h) = (int (sb[0] * page->dpr() * st.zoom), int (sb[1] * page->dpr() * st.zoom));
 	if((v := cssom->value(st, prop, w, h, ps)) != "" || ps) {
 		case prop {
 		"clip-path" or "shape-outside" or "offset-path" =>
@@ -9093,7 +9349,7 @@ otherwise(r: ref Realm, id, n: int, st: ref Style->St, pre, prop: string): strin
 		if(nm != nil && (nm = decl->name(nm)) != nil) {
 			(ok, nil, l) := decl->declare(nm, t);
 			for(; ok && l != nil; l = tl l)
-				if((hd l).t0 == p)
+				if((hd l).t0 == p && (hd l).t1 != "")	# (a system font's say nothing of themselves)
 					v = (hd l).t1;
 		} else if(pre == "" && r.pg.doc.nodes[n].ns == Dom->SVG && svggeom(r.pg.doc.nodes[n].name, p))
 			case p {
@@ -9133,6 +9389,24 @@ otherwise(r: ref Realm, id, n: int, st: ref Style->St, pre, prop: string): strin
 		if(len tk == 1 && tk[0].kind == Css->Knumber)
 			return cssom->length(tk[0].n);
 	}
+	if(prefix(p, "animation-range-") && contains(v, "%") && contains(v, "(")) {
+		# a calc() of percentages alone is one (Values 4 10.13)
+		tk := css->tokenize(v);
+		o := "";
+		for(i := 0; i < len tk; i++) {
+			t := css->tostring(tk[i:i+1]);
+			if(tk[i].kind == Css->Kfunction && contains(t, "%") &&
+			   (z := r.pg.lengthof(n, css->tostring(perpx(tk[i:i+1], 0.0)))) != "" && real z == 0.0 &&
+			   (z = r.pg.lengthof(n, css->tostring(perpx(tk[i:i+1], 1.0)))) != "")
+				t = string (real z) + "%";
+			o += t;
+		}
+		v = o;
+		(ok, nil, l) := decl->declare(p, v);	# (entry 0% is entry)
+		for(; ok && l != nil; l = tl l)
+			if((hd l).t0 == p && (hd l).t1 != "")
+				v = (hd l).t1;
+	}
 	if(p == "animation-duration" && hcomputed(id, n, pre + "animation-timeline") == "auto")
 		return swapped(v, "auto", "0s");	# (Animations 2 4.2: as it was before there were timelines)
 	if(p == "stroke-dasharray" && v != "none") {	# (its numbers are px)
@@ -9156,6 +9430,20 @@ otherwise(r: ref Realm, id, n: int, st: ref Style->St, pre, prop: string): strin
 		}
 	}
 	return v;
+}
+
+# v with each percentage k pixels for each of it
+perpx(v: array of ref Css->Tok, k: real): array of ref Css->Tok
+{
+	r := array[len v] of ref Css->Tok;
+	for(i := 0; i < len v; i++) {
+		r[i] = ref *v[i];
+		if(v[i].kind == Css->Kpercent)
+			(r[i].kind, r[i].s, r[i].n, r[i].raw) = (Css->Kdimension, "px", v[i].n * k, nil);
+		else if(v[i].kids != nil)
+			r[i].kids = perpx(v[i].kids, k);
+	}
+	return r;
 }
 
 psec: ref Style->Computed;
@@ -9232,6 +9520,25 @@ absolute(l: Style->Len): int
 # a box (CSSOM 1 §9): its size, its margins and padding, and a
 # positioned box's insets.  nil when the computed value will do.
 used(r: ref Realm, n: int, st: ref Style->St, prop: string, pse: int): string
+{
+	if(r.pg.skipped != nil || !(r.pg.cisautos() & 4))
+		return used0(r, n, st, prop, pse);
+	laidout(r);
+	on := r.pg.unskip(n);
+	{
+		a := used0(r, n, st, prop, pse);
+		if(on)
+			r.pg.reskip();
+		return a;
+	} exception e {
+	"*" =>
+		if(on)
+			r.pg.reskip();
+		raise e;
+	}
+}
+
+used0(r: ref Realm, n: int, st: ref Style->St, prop: string, pse: int): string
 {
 	if(prop == "margin" || prop == "padding" || prop == "inset") {
 		a := array[4] of string;
@@ -9375,9 +9682,15 @@ used(r: ref Realm, n: int, st: ref Style->St, prop: string, pse: int): string
 	}
 	case prop {
 	"margin-top" =>	return cssom->length(real b.mt);
-	"margin-right" =>	return cssom->length(real b.mr);
+	"margin-right" =>
+		if(st.mr.kind == Style->Lauto && (f := besidefloats(b, 0)) > 0 && f > b.mr)
+			return cssom->length(real f);
+		return cssom->length(real b.mr);
 	"margin-bottom" =>	return cssom->length(real b.mb);
-	"margin-left" =>	return cssom->length(real b.ml);
+	"margin-left" =>
+		if(st.ml.kind == Style->Lauto && (f := besidefloats(b, 1)) > 0 && f > b.ml)
+			return cssom->length(real f);
+		return cssom->length(real b.ml);
 	"padding-top" =>	return cssom->length(real b.pt);
 	"padding-right" =>	return cssom->length(real b.pr);
 	"padding-bottom" =>	return cssom->length(real b.pb);
@@ -9514,6 +9827,21 @@ pick2(c: int, a, b: Style->Len): Style->Len
 	if(c)
 		return a;
 	return b;
+}
+
+# from a block beside floats to its containing block's edge, which an auto
+# margin there is as it is told; 0 for any other box
+besidefloats(b: ref Box, left: int): int
+{
+	q := b.parent;
+	if(q == nil || q.kind != Layout->Kblock || q.orth != nil || b.orth != nil || q.st == nil || q.st.wmode != Style->WMhtb || b.st.float != Style->Fnone ||
+	   b.st.position == Style->Pabsolute || b.st.position == Style->Pfixed)
+		return 0;
+	if(b.st.position == Style->Prelative)
+		return 0;
+	if(left)
+		return b.x - q.bl - q.pl;
+	return q.w - q.br - q.pr - b.x - b.w;
 }
 
 usedmargin(l: Style->Len, m: int): int
@@ -9731,6 +10059,26 @@ hviewport(id: int): (int, int, int, int)
 helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 {
 	r := realmbyid(id);
+	if(r == nil || r.pg.skipped != nil || !(r.pg.cisautos() & 4))
+		return helscroll0(id, n, x, y, set);
+	laidout(r);
+	on := r.pg.unskip(n);
+	{
+		a := helscroll0(id, n, x, y, set);
+		if(on)
+			r.pg.reskip();
+		return a;
+	} exception e {
+	"*" =>
+		if(on)
+			r.pg.reskip();
+		raise e;
+	}
+}
+
+helscroll0(id, n, x, y, set: int): (int, int, int, int, int, int)
+{
+	r := realmbyid(id);
 	if(r == nil || n <= 0 || n >= r.pg.doc.n)
 		return (-1, -1, -1, -1, -1, -1);
 	laidout(r);
@@ -9742,6 +10090,7 @@ helscroll(id, n, x, y, set: int): (int, int, int, int, int, int)
 		if(ph < r.s.height)
 			ph = r.s.height;
 		pw -= r.pg.pageleft();
+		ph -= r.pg.pagetop();
 		return (cssn(r.s.scrollx), cssn(r.s.scroll), cssn(r.s.width), cssn(r.s.height), cssn(pw), cssn(ph));
 	}
 	b: ref Layout->Box;
@@ -10381,8 +10730,8 @@ hscroll(id, x, y: int)
 	py := int (real y * page->dpr());
 	if(py > (m := r.pg.pageheight() - r.s.height))
 		py = m;
-	if(py < 0)
-		py = 0;
+	if(py < 0 && py < (ty := r.pg.pagetop()))
+		py = ty;
 	px := int (real x * page->dpr());
 	(w, nil) := r.pg.pagewidth();
 	if(px > w - r.s.width)

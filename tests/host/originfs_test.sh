@@ -5,8 +5,10 @@
 # answers on two ports, which are two origins.  tests/originfs_test.dis
 # drives the filter's files directly (CORS, preflight, Opaque Response
 # Blocking, forbidden headers, cookies); then a page on the first origin,
-# loaded with its scripts on, fetches from the second.  Skipped without
-# python3.
+# loaded with its scripts on, fetches from the second, has what may be
+# kept of its own server's sent once (fetch's cache modes), asks first
+# before a header value that is not a safe one, and is sent a style sheet
+# a script puts in once.  Skipped without python3.
 
 . "$(dirname "$0")/common.sh"
 cd "$ROOT"
@@ -18,6 +20,7 @@ trap 'kill $srv 2>/dev/null; rm -rf "$d" "$ROOT/tmp/originfs_test.sh"; rm -rf "$
 cat >"$d/serve.py" <<'PY'
 import http.server, os, sys, threading, urllib.parse
 os.chdir(sys.argv[1])
+asked = {}	# how often each thing has been sent for, and what was said
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, f, *a):
         pass
@@ -41,6 +44,21 @@ class H(http.server.BaseHTTPRequestHandler):
     def route(self):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
+        n = q.get("n", [""])[0]
+        if u.path == "/asked":
+            return self.reply(200, "text/plain", " ".join(asked.get(n, [])), [("Cache-Control", "no-store")])
+        if n:
+            asked.setdefault(n, []).append("asks" if self.command == "OPTIONS" else "if" if self.headers.get("If-None-Match") else "get")
+        if u.path == "/kept":
+            tag = '"%s"' % n
+            how = [("Cache-Control", q["cc"][0]), ("ETag", tag)]
+            if self.headers.get("If-None-Match") == tag:
+                self.send_response(304)
+                for k, v in how:
+                    self.send_header(k, v)
+                self.end_headers()
+                return
+            return self.reply(200, q.get("type", ["text/plain"])[0], q.get("body", [str(len(asked[n]))])[0], how)
         if self.command == "OPTIONS":
             h = self.cors(q)
             if "pre" in q:
@@ -98,6 +116,28 @@ try {
 } catch (e) {
 	console.log('R sync-xhr blocked');
 }
+const text = (u, o) => fetch(u, o).then((r) => r.text(), () => 'refused'), asked = (n) => text('${a}asked?n=' + n);
+(async () => {
+	const long = '${a}kept?cc=max-age%3D600&n=long', stale = '${a}kept?cc=no-cache&n=stale', never = '${a}kept?cc=no-store&n=never';
+	let l = [];
+	for (const cache of ['default', 'default', 'no-store', 'default', 'reload', 'default', 'no-cache', 'force-cache'])
+		l.push(await text(long, {cache}));
+	console.log('R kept ' + l.join('') + ' ' + await asked('long'));
+	console.log('R stale ' + [await text(stale), await text(stale), await text(stale, {cache: 'force-cache'})].join('') + ' ' + await asked('stale'));
+	console.log('R never ' + [await text(never), await text(never)].join('') + ' ' + await asked('never'));
+	console.log('R only ' + await text(long, {cache: 'only-if-cached', mode: 'same-origin'}) + ' ' + await text('${a}kept?cc=max-age%3D9&n=none', {cache: 'only-if-cached', mode: 'same-origin'}) + ' ' + await asked('none') + '.');
+	await text('${b}echo?n=safe&acao=*', {headers: {accept: 'text/x'}});
+	await text('${b}echo?n=unsafe&acao=*', {headers: {accept: 'a"b'}});
+	console.log('R values ' + await asked('safe') + ', ' + await asked('unsafe'));
+	const k = document.createElement('link');
+	k.rel = 'stylesheet';
+	k.href = '${a}kept?cc=no-store&type=text/css&n=sheet&body=' + encodeURIComponent('body { text-indent: 7px }');
+	const came = new Promise((r) => { k.onload = k.onerror = (e) => r(e.type); });
+	document.head.append(k);
+	const way = await came, got = getComputedStyle(document.body).textIndent;
+	await new Promise((r) => setTimeout(r, 500));
+	console.log('R sheet ' + way + ' ' + got + ' ' + await asked('sheet') + '.');
+})();
 </script></body></html>
 HTML
 
@@ -110,7 +150,7 @@ webfs
 echo R_UNIT_BEGIN
 /dis/tests/originfs_test.dis -v $a $b
 echo R_UNIT_END
-/dis/tests/js/jspage.dis -w 3000 ${a}page.html
+/dis/tests/js/jspage.dis -w 6000 ${a}page.html
 SH
 out=$(with_timeout 120 "$EMU" -c1 -pheap=512m -pmain=512m -r"$ROOT" /dis/sh.dis -c "sh /tmp/originfs_test.sh; echo halt > '#c/sysctl'" 2>&1)
 
@@ -133,6 +173,12 @@ check 'cross-unoffered rejected' "a fetch another origin does not offer fails"
 check 'cross-offered true' "one it offers succeeds, carrying this origin"
 check 'same true' "a same-origin fetch sends no Origin"
 check 'sync-xhr blocked' "a synchronous XMLHttpRequest is held to CORS too"
+check 'kept 11213333 get get get if$' "an answer that may be kept is sent once, and the cache modes do as they say"
+check 'stale 111 get if$' "one that is stale is asked about, and had again if it is as it was"
+check 'never 12 get get$' "one that says no-store is not kept"
+check 'only [0-9] refused \.$' "only-if-cached asks no server"
+check 'values get, asks$' "a header value that is not a safe one is asked about first"
+check 'sheet load 7px get\.$' "a style sheet a script puts in is sent for once"
 [ $failed = 0 ] && { echo "ALL PASS"; exit 0; }
 echo "$out" | grep -v "^R \|^js:.*: R " | tail -20 | sed 's/^/    /'
 exit 1

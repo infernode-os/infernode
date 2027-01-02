@@ -830,6 +830,8 @@ atrule(v: array of ref Tok, i: int, parent: array of ref Sel): (ref Rule, int)
 		return (ref Rule.Container(prelude, sub), i);
 	"layer" =>
 		names := layernames(prelude);
+		if(!hasblk && parent != nil && (scopar == nil || parent[0] != scopar[0]))
+			return (nil, i);	# (a statement is for the top level: nesting-layer)
 		if(!hasblk)
 			sub = nil;
 		else if(names == nil)
@@ -971,6 +973,7 @@ declsandrules(v: array of ref Tok, parent: array of ref Sel): (array of ref Decl
 	nd := 0;
 	nested: list of ref Rule;	# reverse order
 	pend: list of ref Decl;		# declarations after a nested rule
+	after := 0;	# there has been one, though with nothing in it
 	for(i := 0; i < len v; ) {
 		t := v[i];
 		case t.kind {
@@ -987,6 +990,7 @@ declsandrules(v: array of ref Tok, parent: array of ref Sel): (array of ref Decl
 				pend = nil;
 			}
 			ar: ref Rule;
+			after = 1;
 			(ar, i) = atrule(v, i, parent);
 			if(ar != nil && tagof ar != tagof Rule.Import)
 				nested = ar :: nested;
@@ -998,7 +1002,7 @@ declsandrules(v: array of ref Tok, parent: array of ref Sel): (array of ref Decl
 			e++;
 		decl := declaration(v[i:e]);
 		if(decl != nil) {
-			if(nested != nil)
+			if(after)
 				pend = decl :: pend;
 			else {
 				if(nd == len d) {
@@ -1028,6 +1032,7 @@ declsandrules(v: array of ref Tok, parent: array of ref Sel): (array of ref Decl
 				pend = nil;
 			}
 			sels := parsesellist(trim(v[i:e]), parent);
+			after |= sels != nil;
 			if(sels != nil)
 				for(l := blockrules(sels, v[e].kids); l != nil; l = tl l)
 					nested = hd l :: nested;
@@ -1699,7 +1704,7 @@ complex(v: array of ref Tok, parent: array of ref Sel, relative: int): ref Sel
 		for(k = 0; k < n; k++)
 			for(j := 0; j < len s.parts[k]; j++)
 				if(s.parts[k][j].kind == Spseudo && s.parts[k][j].name == "&")
-					s.parts[k][j].name = "scope";
+					s.parts[k][j] = scopeparent()[0].parts[0][0];	# (of no specificity: top-level-parent-pseudo-specificity)
 	}
 	s.spec = specificity(s);
 	return s;
@@ -2021,7 +2026,7 @@ knownpe(nm: string): int
 }
 
 pseudoclasses := array[] of {
-	"-charon-base", "-charon-quirks", "active", "active-view-transition", "any-link", "autofill", "blank", "checked", "closed", "current",
+	"-charon-base", "-charon-quirks", "active", "active-view-transition", "any-link", "autofill", "blank", "buffering", "checked", "closed", "current",
 	"default", "defined", "disabled", "empty", "enabled", "first-child",
 	"first-of-type", "focus", "focus-visible", "focus-within", "fullscreen",
 	"future", "host", "hover", "in-range", "indeterminate", "interest-source",
@@ -2029,8 +2034,8 @@ pseudoclasses := array[] of {
 	"last-child", "last-of-type", "link", "local-link", "modal", "muted",
 	"only-child", "only-of-type", "open", "optional", "out-of-range", "past",
 	"paused", "picture-in-picture", "placeholder-shown", "playing",
-	"popover-open", "read-only", "read-write", "required", "root", "scope",
-	"target", "target-after", "target-before", "target-current", "target-within", "user-invalid", "user-valid", "valid", "visited", "xr-overlay",
+	"popover-open", "read-only", "read-write", "required", "root", "scope", "seeking", "stalled",
+	"target", "target-after", "target-before", "target-current", "target-within", "user-invalid", "user-valid", "valid", "visited", "volume-locked", "xr-overlay",
 };
 
 knownpseudo(nm: string): int
@@ -2182,10 +2187,10 @@ pseudofn1(t: ref Tok, parent: array of ref Sel): ref Simple
 		k := 0;
 		while(k < len args && !(args[k].kind == Kident && lower(args[k].s) == "of"))
 			k++;
-		if(!anbspaced(args[0:k]))
+		if(!anbspaced(ints(args[0:k])))
 			return nil;
 		ok: int;
-		(ok, s.a, s.b) = anb(nows(tostring(args[0:k])));
+		(ok, s.a, s.b) = anb(nows(tostring(ints(args[0:k]))));
 		if(!ok)
 			return nil;
 		if(k < len args) {
@@ -2550,7 +2555,10 @@ atoi(s: string): (int, int)
 	for(; i < len s; i++) {
 		if(!isdigit(s[i]))
 			return (0, 0);
-		v = v*10 + s[i] - '0';
+		if(v > 214748363)
+			v = 16r7fffffff;	# (held there: nth-child-large-anplusb-clamp)
+		else
+			v = v*10 + s[i] - '0';
 	}
 	if(neg)
 		v = -v;
@@ -3185,9 +3193,26 @@ argtext(n: string, v: array of ref Tok): string
 	return tostring(v);
 }
 
+# v with its numbers held to what an int is
+ints(v: array of ref Tok): array of ref Tok
+{
+	r := array[len v] of ref Tok;
+	for(i := 0; i < len v; i++) {
+		r[i] = t := v[i];
+		if((t.kind == Knumber || t.kind == Kdimension) && (t.n > 2147483647.0 || t.n < -2147483647.0)) {
+			n := 2147483647.0;
+			if(t.n < 0.0)
+				n = -n;
+			r[i] = ref Tok(t.kind, t.s, n, t.flag, nil, nil);
+		}
+	}
+	return r;
+}
+
 anbtext(v: array of ref Tok): string
 {
 	t := "";
+	v = ints(v);
 	for(i := 0; i < len v; i++)
 		if(v[i].kind != Kws)
 			t += tostring(v[i:i+1]);
@@ -3538,6 +3563,17 @@ gradienttext(s: string): string
 	found := 0;
 	for(; w != nil; w = tl w) {
 		h := hd w;
+		if(h == "from" && tl w != nil && hd tl w == "0deg") {	# (from the top, and at the centre, unsaid)
+			w = tl w;
+			found = 1;
+			continue;
+		}
+		if(h == "at" && tl w != nil && tl tl w != nil && ((x := hd tl w) == "center" || x == "50%") && ((x = hd tl tl w) == "center" || x == "50%") &&
+		   (tl tl tl w == nil || hd tl tl tl w == "in")) {
+			w = tl tl w;
+			found = 1;
+			continue;
+		}
 		if(was == "in") {
 			found = 1;
 			if(h == "xyz")

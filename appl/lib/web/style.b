@@ -505,7 +505,7 @@ Ix: adt {
 	# the first is the one that counts
 	tiers:	array of list of int;
 };
-Ikeyframes, Itry, Icounter, Iprop, Nix: con iota;
+Ikeyframes, Itry, Icounter, Iprop, Iface, Nix: con iota;
 
 # where a rule in layer goes among those of its kind, which are in the
 # order they count: before those of its own layer, after those of a later
@@ -528,11 +528,22 @@ inrank(ix: ref Ix, kind, origin: int, layer: string): int
 	return k;
 }
 
+# (an index made for it: the sheets may still be coming, and s's is not
+# made again for those that do. None of them in a layer, the rules count
+# in the order they come in, which the caller has)
+Styles.faces(s: self ref Styles, env: ref Env): (int, list of (array of ref Decl, string))
+{
+	for(l := s.sheets; l != nil; l = tl l)
+		if(haslayers((hd l).t0.rules))
+			return (1, buildindex(s, env).faces);
+	return (0, nil);
+}
+
 buildindex(s: ref Styles, env: ref Env): ref Index
 {
 	nsuris = nil;
 	ix := ref Ix(ref Index(array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry,
-		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil), 0, nil, 0, env, nil, array[Nix] of list of int);
+		array[Nbucket] of list of ref Entry, array[Nbucket] of list of ref Entry, nil, 0, nil, nil, 0, nil, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil), 0, nil, 0, env, nil, array[Nix] of list of int);
 	# layer names first, in order of first appearance, so tiers are known
 	sheets: list of (ref Sheet, int, string, int);
 	for(l := s.sheets; l != nil; l = tl l)
@@ -732,6 +743,7 @@ layerpos(ix: ref Ix, nm: string): int
 Tua: con 0;
 Thints: con 99;		# presentational hints: below every author style
 Tauthor: con 100;	# + layer position; unlayered is highest
+Tglide: con 950;	# what a transition moves: over all, !important too (Cascade 5 6.1)
 
 # the rules in the i'th of a list, their unnamed layers named as layersin does
 indexin(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, depth, i: int)
@@ -820,6 +832,18 @@ indexrules(ix: ref Ix, rs: array of ref Rule, origin: int, layer, base: string, 
 			ix.chain = u :: was;
 			indexin(ix, sh.rules, origin, l, u, depth+1, i);
 			ix.chain = was;
+		Fontface =>
+			if(origin == Author) {
+				above: list of (array of ref Decl, string);
+				l := ix.idx.faces;
+				for(k := inrank(ix, Iface, origin, layer); k > 0; k--) {
+					above = hd l :: above;
+					l = tl l;
+				}
+				for(l = (r.decls, base) :: l; above != nil; above = tl above)
+					l = hd above :: l;
+				ix.idx.faces = l;
+			}
 		Other =>
 			if(r.name == "keyframes" || r.name == "-webkit-keyframes")
 				if((kf := keyframes(r.prelude, r.block)).t0 != nil) {
@@ -2515,6 +2539,8 @@ keyframes(prelude, blk: array of ref Tok): (string, list of (real, array of ref 
 	if(len p != 1 || p[0].kind != Kident && p[0].kind != Kstring)
 		return (nil, nil);	# (none in it is still keyframes of the name)
 	nm := p[0].s;
+	if(nm == "")
+		return (nil, nil);	# (keyframes-name-invalid)
 	if(p[0].kind == Kident) {
 		case lower(nm) {
 		"none" or "initial" or "inherit" or "unset" or "default" or "revert" or "revert-layer" =>
@@ -3255,7 +3281,7 @@ motioned(mds: array of ref Md, st: ref St, parent: ref St, ctx: ref Ctx, idx: re
 			from = textof(parent, pn);	# (what it inherited, there)
 		v := mixed(pn, from, nthof(f, 2), real nthof(f, 3));
 		if(v != nil)
-			all = ref Md(398, 0, order++, ref Decl(pn, attrkept(key, pn, v), 0, 1), 0) :: all;
+			all = ref Md(Tglide, 0, order++, ref Decl(pn, attrkept(key, pn, v), 0, 1), 0) :: all;
 	}
 	movacc = all;
 	r := recascade(all);
@@ -3387,6 +3413,16 @@ animtold(anims: list of ref Anim, mds: array of ref Md, idx: ref Index): string
 
 # a property's value as computed, in text that parses back to it: a
 # transform as its functions, not their matrix
+# what follows the string that begins before s[i], and its bracket
+tailof(s: string, i: int): string
+{
+	while(i < len s && s[i] != '"')
+		i++;
+	if(i + 2 >= len s)
+		return "";
+	return s[i+2:];
+}
+
 textof(st: ref St, pn: string): string
 {
 	if(prefix(pn, "--"))
@@ -3467,6 +3503,19 @@ textof(st: ref St, pn: string): string
 		selfstyle = load Style "$self";
 	cssom->init(selfstyle, css, dpr * st.zoom);
 	t := cssom->value(st, pn, 0, 0, 0);
+	sh := st.clip;
+	if(pn == "offset-path") {
+		sh = nil;
+		if(st.motion != nil)
+			sh = st.motion.path;
+	} else if(pn == "shape-outside")
+		sh = st.shapeout;
+	if((pn == "clip-path" || pn == "offset-path" || pn == "shape-outside") && sh != nil && sh.kind == SHpath)
+		# (its commands as said: one by an amount goes with one by an
+		# amount, clip-path-shape-interpolation-003)
+		for(i := 0; i < len t; i++)
+			if(t[i] == '"')
+				return t[0:i+1] + sh.d + "\")" + tailof(t, i+1);
 	if(t == "") {
 		# (what only an svg's drawing reads)
 		for(l := st.svgp; l != nil; l = tl l)
@@ -3530,7 +3579,12 @@ tftext(st: ref St): string
 			else
 				s += sys->sprint("scale(%.17g, %.17g)", t.v[0], t.v[1]);
 		TFskew =>
-			s += sys->sprint("skew(%.17grad, %.17grad)", t.v[0], t.v[1]);
+			if(len t.v == 3 && t.v[2] != 0.0)
+				s += sys->sprint("skewy(%.17grad)", t.v[1]);
+			else if(len t.v == 3)
+				s += sys->sprint("skewx(%.17grad)", t.v[0]);
+			else
+				s += sys->sprint("skew(%.17grad, %.17grad)", t.v[0], t.v[1]);
 		TFrotate3d =>
 			s += sys->sprint("rotate3d(%.17g, %.17g, %.17g, %.17grad)", t.v[0], t.v[1], t.v[2], t.v[3]);
 		TFmatrix =>
@@ -3729,6 +3783,18 @@ mixtrack(x, y: ref Tok, q: real): ref Tok
 }
 
 # size pn as width, height or their bounds; v: in a vertical block
+# a longhand by the flow, as the one it is in st's writing mode
+inflow(pn: string, st: ref St): string
+{
+	if(!flowrelative(pn) || shorthand(pn) != nil)
+		return pn;
+	(wm, rtl) := (aliaswm, aliasrtl);
+	(aliaswm, aliasrtl) = (st.wmode, st.dirrtl);
+	pn = alias(pn);
+	(aliaswm, aliasrtl) = (wm, rtl);
+	return pn;
+}
+
 physsize(pn: string, v: int): string
 {
 	p := "";
@@ -3789,8 +3855,6 @@ mixsizes(a, b: array of ref Tok, q: real): array of ref Tok
 		ba = bb;
 	else if(bb != "any" && bb != ba)
 		return nil;
-	if(ba == "0%")
-		ba = "any";
 	return trim(css->tokenize(sys->sprint("calc-size(%s, (%s) * %.17g + (%s) * %.17g)", ba, ea, 1.0 - q, eb, q)));
 }
 
@@ -4540,17 +4604,16 @@ transitions(mds: array of ref Md, st: ref St): (list of array of ref Tok, list o
 		"transition-delay" =>	delays = commas(v);
 		}
 	}
-	# (a size by the flow is the physical one it is here)
-	tv := st.wmode != WMhtb;
+	# (a longhand by the flow is the physical one it is here)
 	some := 0;
 	nm: string;
 	for(l := props; l != nil && !some; l = tl l)
-		some = (nm = ident(hd l)) != nil && physsize(nm, tv) != nm;
+		some = (nm = ident(hd l)) != nil && inflow(nm, st) != nm;
 	if(some) {
 		pr: list of array of ref Tok;
 		for(l = props; l != nil; l = tl l)
 			if((nm = ident(hd l)) != nil)
-				pr = css->tokenize(physsize(nm, tv)) :: pr;
+				pr = css->tokenize(inflow(nm, st)) :: pr;
 			else
 				pr = hd l :: pr;
 		props = revt(pr);
@@ -4712,6 +4775,10 @@ addto(pn: string, u, v: array of ref Tok): array of ref Tok
 		return trim(css->tokenize(sys->sprint("%s%.17g / 1", autosaid(ax), rx * ry)));	# (as it is mixed: by its logarithm)
 	"grid-template-columns" or "grid-template-rows" =>
 		if((r := mixtracks(x, y, Tracksum, 0)) != nil)
+			return r;
+		return v;
+	"column-rule-width" or "row-rule-width" or "column-rule-color" or "row-rule-color" =>
+		if((r := mixrules(u, v, Tracksum)) != nil)
 			return r;
 		return v;
 	"transform-origin" or "perspective-origin" =>
@@ -5652,6 +5719,21 @@ pathof(t: ref Tok): (string, string)
 	if(l == nil || len (v := nows(hd l)) != 1 || v[0].kind != Kstring || !pathok(v[0].s))
 		return (nil, nil);
 	return (rule, v[0].s);
+}
+
+abspath(d: string): string
+{
+	a := pathabs(d);
+	s := "";
+	for(i := 0; i < len a; i++) {
+		(op, u) := a[i];
+		if(i > 0)
+			s += " ";
+		s[len s] = op;
+		for(k := 0; k < len u; k++)
+			s += sys->sprint(" %.9g", u[k]);
+	}
+	return s;
 }
 
 # path data as its commands, one to each set of numbers, all from the
@@ -6989,6 +7071,10 @@ mixfilters(a, b: array of ref Tok, q: real): array of ref Tok
 				k[j] = num1(0.0);
 			else if(nm == "blur" && k[j].kind == Kdimension && k[j].n < 0.0)
 				k[j] = ref Tok(Kdimension, k[j].s, 0.0, 0, nil, nil);
+		if(nm == "drop-shadow")
+			for((m, h) := (0, 0); h < len k; h++)
+				if(k[h].kind == Kdimension && ++m == 3 && k[h].n < 0.0)	# (its blur)
+					k[h] = ref Tok(Kdimension, k[h].s, 0.0, 0, nil, nil);
 		r[i] = ref Tok(Kfunction, nm, 0.0, 0, k, nil);
 	}
 	return r;
@@ -7689,7 +7775,7 @@ lengthish(t: ref Tok): int
 	Knumber =>
 		return t.n == 0.0;
 	Kfunction =>
-		return t.s == "calc" || t.s == "min" || t.s == "max" || t.s == "clamp";
+		return t.s == "calc" || t.s == "min" || t.s == "max" || t.s == "clamp" || t.s == "anchor" || t.s == "anchor-size";
 	}
 	return 0;
 }
@@ -10707,6 +10793,20 @@ pseudo(m: ref M, x: ref Simple, n: int): int
 	"popover-open" =>
 		# opened by its invoker (browser.b): a mark markup cannot make
 		return d.hasattr(n, "popover") && d.hasattr(n, Dom->POPOPEN);
+	"playing" or "paused" or "seeking" or "muted" =>
+		# a media element's, as its script's side of it says (media.js)
+		if(nd.ns != Dom->HTML || nd.name != "video" && nd.name != "audio")
+			return 0;
+		m := d.attr(n, "\u0000media");
+		case x.name {
+		"playing" =>
+			return index(m, "p", 0) >= 0;
+		"paused" =>
+			return index(m, "p", 0) < 0;
+		"seeking" =>
+			return index(m, "s", 0) >= 0;
+		}
+		return index(m, "m", 0) >= 0 || index(m, "u", 0) < 0 && d.hasattr(n, "muted");
 	"modal" =>
 		return ismodal(d, n) || d.hasattr(n, Dom->FULLSCREEN);
 	"fullscreen" =>
@@ -12903,11 +13003,33 @@ keptby(l: list of (string, string)): list of (string, string)
 }
 
 sawcisauto := 0;
+remseen := 0;	# an element has had a remembered size
+
+# a box with no contain-intrinsic-size: auto is laid out: its last
+# remembered size goes, at once (Sizing 4 5.2).  Nothing else of it
+# changes: the attribute is ours, and read here alone
+forgetrem(d: ref Doc, n: int)
+{
+	nd := d.nodes[n];
+	r: list of (string, string);
+	some := 0;
+	for(l := nd.attrs; l != nil; l = tl l)
+		if((hd l).t0 == "\0rem")
+			some = 1;
+		else
+			r = hd l :: r;
+	if(!some)
+		return;
+	for(nd.attrs = nil; r != nil; r = tl r)
+		nd.attrs = hd r :: nd.attrs;
+}
+
 cisautos(): int
 {
-	return (sawcisauto != 0) | sawcvauto << 1;
+	return (sawcisauto != 0) | sawcvauto << 1 | sawcvhidden << 2;
 }
 sawcvauto := 0;	# content-visibility: auto
+sawcvhidden := 0;	# and hidden
 
 keptof(st: ref St, pn: string): string
 {
@@ -15128,7 +15250,7 @@ styleof(m: ref M, idx: ref Index, n: int, parent: ref St, ctx: ref Ctx, c: ref C
 				}
 		}
 		for(ml := mds; ml != nil; ml = tl ml)
-			if((hd ml).tier == Thints || (hd ml).tier == 399 || (hd ml).tier == 398 || (hd ml).spec == Tstyleattr) {	# (398, 399: what moves)
+			if((hd ml).tier == Thints || (hd ml).tier == 399 || (hd ml).tier == 398 || (hd ml).tier == Tglide || (hd ml).spec == Tstyleattr) {	# (398, 399, Tglide: what moves)
 				vmds = hd ml :: vmds;
 				nv++;
 			}
@@ -16543,6 +16665,8 @@ rezoom(st: ref St, k: real): ref St
 		s.bimage = ref *s.bimage;
 		s.bimage.width = zla(s.bimage.width, k);
 		s.bimage.outset = zla(s.bimage.outset, k);
+		if(s.bimage.src != nil)
+			s.bimage.src = ztoks(array[] of {s.bimage.src}, k)[0];
 	}
 	if(s.td != nil) {
 		s.td = ref *s.td;
@@ -16576,6 +16700,13 @@ rezoom(st: ref St, k: real): ref St
 	s.bg = zbg(s.bg, k);
 	s.mask = zbg(s.mask, k);
 	s.clip = zshape(s.clip, k);
+	s.tolerance = zl(s.tolerance, k);
+	if(s.bshape != nil) {
+		sh := array[len s.bshape] of ref Bshape;
+		for(i := 0; i < len sh; i++)
+			sh[i] = zshape(s.bshape[i], k);
+		s.bshape = sh;
+	}
 	s.motion = zmotion(s.motion, k);
 	s.shapeout = zshape(s.shapeout, k);
 	s.viewbox = zshape(s.viewbox, k);
@@ -16585,6 +16716,9 @@ rezoom(st: ref St, k: real): ref St
 	s.gridrows = ztoks(s.gridrows, k);
 	s.autocols = ztoks(s.autocols, k);
 	s.autorows = ztoks(s.autorows, k);
+	s.content = ztoks(s.content, k);
+	if(s.listimage != nil)
+		s.listimage = ztoks(array[] of {s.listimage}, k)[0];
 	s.tfs = ztfs(s.tfs, k);
 	s.tfown = ztfs(s.tfown, k);
 	if(s.itrans != nil)
@@ -16976,7 +17110,7 @@ cascade1(mds: array of ref Md, parent: ref St, ctx: ref Ctx): ref St
 		bits := 0;
 		if(mds[i].decl.name == "all")
 			st.authored = 0;
-		else if(mds[i].tier != Tua && mds[i].tier != 399 && mds[i].tier != 398 && (prefix(nm := mds[i].decl.name, "background") || prefix(nm, "border")) &&
+		else if(mds[i].tier != Tua && mds[i].tier != 399 && mds[i].tier != 398 && mds[i].tier != Tglide && (prefix(nm := mds[i].decl.name, "background") || prefix(nm, "border")) &&
 		   nm != "border-collapse" && nm != "border-spacing" && nm != "border-shape" && nm != "background-blend-mode" && nm != "background-repeat")
 			st.authored = !(len mds[i].decl.val == 1 && mds[i].decl.val[0].s == "revert");
 		case mds[i].decl.name {
@@ -18214,7 +18348,12 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 		# style and paint, and is always taken as near the view;
 		# hidden skips its contents and is sized without them
 		st.contain |= CTlayout|CTstyle|CTpaint;
-		if(st.cvis == 2 && st.cisauto && (rem := d.attr(n, "\0rem")) != nil) {
+		if(st.cvis == 1)
+			st.cisauto = sawcisauto = 3;	# (said of it: Contain 2 4)
+		if(st.cvis == 1 && d.hasattr(n, "\0cvs"))	# (far from the view, as dom.js's cvauto has it: of the size skipped contents leave it, though they are still there to be read, found and painted)
+			st.cvis = 3;
+		if(st.cvis >= 2 && st.cisauto && (rem := d.attr(n, "\0rem")) != nil) {
+			remseen = 1;
 			# its last remembered size, inline and block (Sizing 4 5.2; dom.js's remember)
 			(nil, sl) := sys->tokenize(rem, " ");
 			if(len sl == 2) {
@@ -18227,10 +18366,12 @@ fixup(st, parent, boxparent: ref St, d: ref Doc, n: int)
 					st.cish = rh;
 			}
 		}
-		if(st.cvis == 2)
+		if(st.cvis >= 2)
 			st.contain |= CTsize;
 	} else
 		st.cvis = 0;
+	if(remseen && d != nil && n > 0 && !st.cisauto && st.display != Dnone && boxparent != nil && boxparent.display != Dnone && d.nodes[n].kind == Dom->Element)
+		forgetrem(d, n);
 	if(st.contain != ct0)
 		st.contain |= CTsaid | ct0 << 17;
 	if(d != nil && isroot(d, n) && st.display == Dcontents)
@@ -18527,6 +18668,10 @@ transforms(x: array of ref Tok, ctx: ref Ctx): array of ref Tf
 				if(!ok)
 					return nil;
 			}
+			if(nm == "skewy")
+				f = array[] of {f[0], f[1], 1.0};	# (which it was: one of each does not mix)
+			else if(nm == "skewx")
+				f = array[] of {f[0], f[1], 0.0};
 			r[i] = ref Tf(TFskew, f, z, z, nil, nil);
 		"matrix" or "matrix3d" =>
 			want := 6;
@@ -19079,7 +19224,7 @@ basicshape(name: string, kids: array of ref Tok, ctx: ref Ctx): ref Bshape
 				(ok, v) := length(a[k:k+1], ctx);
 				if(ok && v.kind == Lpx && v.pct == 0.0 && v.px < 0.0 && a[k].kind == Kfunction)
 					v.px = 0.0;	# (a calculation's is held to its range)
-				if(!ok || v.kind == Lpx && (v.px < 0.0 || v.pct < 0.0))
+				if(!ok || v.kind == Lpx && (v.px < 0.0 || v.pct < 0.0) && a[k].kind != Kfunction)
 					return nil;
 				rk[n] = SRlen;
 				sh.l[n] = v;
@@ -19225,8 +19370,10 @@ cornerradii(x: array of ref Tok, ctx: ref Ctx): array of Len
 			continue;
 		}
 		(ok, l) := length(x[k:k+1], ctx);
-		if(!ok || n == 4 || l.kind == Lpx && (l.px < 0.0 || l.pct < 0.0))
+		if(!ok || n == 4 || l.kind == Lpx && (l.px < 0.0 || l.pct < 0.0) && x[k].kind != Kfunction)
 			return nil;
+		if(l.kind == Lpx && l.px <= 0.0 && l.pct <= 0.0)
+			l.px = l.pct = 0.0;	# (a calculation's, held to its range)
 		r[4*side + n++] = l;
 	}
 	if(side == 0)
@@ -20066,7 +20213,8 @@ anchorfn(t: ref Tok, args: list of array of ref Tok, ctx: ref Ctx): ref Expr
 	if(size)
 		op = 'Z';
 	e := ref Expr(op, 0.0, real side, kids, nil);
-	e.s = name;
+	if((e.s = name) != nil)
+		e.s += anctree();
 	return e;
 }
 
@@ -20555,6 +20703,47 @@ postry(prelude, blk: array of ref Tok): (string, array of ref Decl)
 
 # a comma list of dashed identifiers, or none (nil), or all ("*");
 # ok is 0 for anything else
+# the tree the declaration being applied is in, as the names of anchors
+# in it end: nothing for the document's own, as a name is another's in
+# another tree (Scoping 1 3.5; anchor-name-in-shadow)
+anctree(): string
+{
+	d := docsib;
+	if(d == nil || d.shadows == nil || sibnode <= 0)
+		return "";
+	t := shadowin(d, sibnode);
+	if(tlmark == "\u0003" && t != 0) {	# a ::part() rule's: the tree of its host
+		for(l := d.shadows; l != nil; l = tl l)
+			if((hd l).t1 == t) {
+				t = shadowin(d, (hd l).t0);
+				break;
+			}
+	} else if(tlmark == "\u0002") {
+		u := 0;
+		for(l := d.shadows; l != nil; l = tl l)
+			if((hd l).t0 == sibnode)
+				u = (hd l).t1;	# :host's
+		for(l = d.shadows; u == 0 && l != nil; l = tl l)
+			if((hd l).t0 == d.nodes[sibnode].parent)
+				u = (hd l).t1;	# ::slotted()'s
+		if(u != 0)
+			t = u;
+	}
+	if(t == 0)
+		return "";
+	return "\u0001" + string t;
+}
+
+# the root of the shadow tree n is in, 0 in the document's own
+shadowin(d: ref Doc, n: int): int
+{
+	while(d.nodes[n].parent != 0)
+		n = d.nodes[n].parent;
+	if(n == 1)
+		return 0;
+	return n;
+}
+
 dashedlist(v: array of ref Tok, all: int): (int, list of string)
 {
 	r: list of string;
@@ -20563,7 +20752,7 @@ dashedlist(v: array of ref Tok, all: int): (int, list of string)
 		if(len x != 1 || x[0].kind != Kident)
 			return (0, nil);
 		if(prefix(x[0].s, "--")) {
-			r = x[0].s :: r;
+			r = x[0].s + anctree() :: r;
 			continue;
 		}
 		if(tl l != nil || r != nil)
@@ -20572,7 +20761,7 @@ dashedlist(v: array of ref Tok, all: int): (int, list of string)
 		if(w == "none")
 			return (1, nil);
 		if(w == "all" && all)
-			return (1, "*" :: nil);
+			return (1, "*" + anctree() :: nil);
 		return (0, nil);
 	}
 	o: list of string;	# (as they were given)
@@ -20997,7 +21186,7 @@ filters(v: array of ref Tok, ctx: ref Ctx): array of Filt
 wholesof(nm: string, v: array of ref Tok): array of ref Tok
 {
 	case nm {
-	"z-index" or "order" or "orphans" or "widows" or "max-lines" or "line-clamp" or "-webkit-line-clamp" or "column-span" or "column-count" or "columns" or
+	"z-index" or "order" or "reading-order" or "orphans" or "widows" or "max-lines" or "line-clamp" or "-webkit-line-clamp" or "column-span" or "column-count" or "columns" or
 	"counter-increment" or "counter-reset" or "counter-set" or "font-feature-settings" or "text-combine-upright" or
 	"grid-row" or "grid-column" or "grid-area" or "grid-row-start" or "grid-row-end" or "grid-column-start" or "grid-column-end" or
 	"grid-template-rows" or "grid-template-columns" or "grid-template" or "grid" or "hyphenate-limit-chars" or "hyphenate-limit-lines" or
@@ -21028,8 +21217,24 @@ wholes(v: array of ref Tok): array of ref Tok
 			r[i] = ref Tok(Knumber, nil, math->floor(t.n + 0.5), 1, nil, nil);
 		else if(t.kind == Kfunction && t.kids != nil && lower(t.s) != "cubic-bezier" && lower(t.s) != "linear")
 			r[i] = ref Tok(t.kind, t.s, t.n, t.flag, wholes(t.kids), t.raw);
+		if(t.kind == Kfunction && lower(t.s) == "steps")
+			stepsleast(r[i].kids);
 	}
 	return r;
+}
+
+# a calculated number of steps held to the least there are
+stepsleast(k: array of ref Tok)
+{
+	least := 1.0;
+	for(i := 0; i < len k; i++)
+		if(k[i].kind == Kident && lower(k[i].s) == "jump-none")
+			least = 2.0;
+	for(i = 0; i < len k; i++)
+		if(k[i].kind == Knumber && k[i].n < least) {
+			k[i] = ref Tok(Knumber, nil, least, 1, nil, nil);
+			break;
+		}
 }
 
 number(v: array of ref Tok, ctx: ref Ctx): (int, real)
@@ -21199,7 +21404,7 @@ calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 	"fit-content" or "contain" => k = Lfit;
 	"stretch" or "-webkit-fill-available" => k = Lstretch;
 	"content" => k = Lcontent;	# (flex-basis's)
-	"any" => return length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, e, nil)}, ctx);
+	"any" => return nopct(length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, e, nil)}, ctx));
 	* => return (0, kw(Lauto));
 	}
 	if(haspct(e)) {
@@ -21207,7 +21412,7 @@ calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 		(ok0, l0) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizesub(e, 0.0), nil)}, ctx);
 		(ok1, l1) := length(array[] of {ref Tok(Kfunction, "calc", 0.0, 0, sizesub(e, 1000.0), nil)}, ctx);
 		if(ok0 && ok1 && l0.kind == Lpx && l1.kind == Lpx && l0.px == l1.px && l0.pct == l1.pct)
-			return (1, l0);
+			return nopct((1, l0));
 	}
 	pct := 0.0;
 	vals := array[3] of real;
@@ -21246,6 +21451,16 @@ calcsize(v: array of ref Tok, ctx: ref Ctx): (int, Len)
 		return (1, Len(k, 0.0, 0.0, ref Expr('z', vals[0], a, array[] of {ce}, nil)));
 	}
 	return (1, Len(k, 0.0, 0.0, ref Expr('z', vals[0], a, nil, ps)));
+}
+
+# a percentage in calc-size()'s calculation where there is nothing for it
+# to be of is 0, and does not make the size auto (Values 5 8.4): an e says so
+nopct(v: (int, Len)): (int, Len)
+{
+	(ok, l) := v;
+	if(ok && l.kind == Lpx && l.pct != 0.0)
+		l.e = ref Expr('n', l.px, 0.0, nil, nil);
+	return (ok, l);
 }
 
 # notes that size nm of st was given as calc-size() v, where l does not say so
@@ -22645,7 +22860,7 @@ oklab2rgb(l, a, b: real, al: int): int
 	r := 4.0767416621*l3 - 3.3077115913*m3 + 0.2309699292*s3;
 	g := -1.2684380046*l3 + 2.6097574011*m3 - 0.3413193965*s3;
 	bb := -0.0041960863*l3 - 0.7034186147*m3 + 1.7076147010*s3;
-	return topixel(r, g, bb, al);
+	return labpixel(r, g, bb, al);
 }
 
 oklab2lin(l, a, b: real): (real, real, real)
@@ -24725,7 +24940,10 @@ mixlists(a, b: array of array of ref Tok, q: real): array of array of ref Tok
 		n += len a;
 	r := array[n] of array of ref Tok;
 	for(i := 0; i < n; i++)
-		r[i] = interpolate(a[i % len a], b[i % len b], q);
+		if(q != Tracksum)
+			r[i] = interpolate(a[i % len a], b[i % len b], q);
+		else if((r[i] = addlist(a[i % len a], b[i % len b])) == nil)
+			r[i] = b[i % len b];
 	return r;
 }
 
@@ -24852,6 +25070,11 @@ background(v: array of ref Tok): list of (string, array of ref Tok)
 				"border-box" or "padding-box" or "content-box" or "text" or "border-area" =>
 					boxes = t :: boxes;
 					continue;
+				"fill-box" or "stroke-box" or "view-box" =>
+					if(!maskboxes)
+						return nil;
+					boxes = t :: boxes;
+					continue;
 				"left" or "right" or "top" or "bottom" or "center" =>
 					lpos = t :: lpos;
 					continue;
@@ -24903,6 +25126,15 @@ background(v: array of ref Tok): list of (string, array of ref Tok)
 		if(bl == nil) {
 			org = ref Tok(Kident, "padding-box", 0.0, 0, nil, nil) :: org;
 			clip = ref Tok(Kident, "border-box", 0.0, 0, nil, nil) :: clip;
+		} else if((ba := onlyof(bl, "border-area")) != nil) {
+			# (border-area with text is one value: background-computed)
+			if((bx := neither(bl, "border-area", "text")) != nil)
+				org = bx :: org;
+			else
+				org = ref Tok(Kident, "border-box", 0.0, 0, nil, nil) :: org;
+			clip = ba :: clip;
+			if((bx = onlyof(bl, "text")) != nil)
+				clip = bx :: ref Tok(Kws, " ", 0.0, 0, nil, nil) :: clip;
 		} else {
 			org = hd bl :: org;
 			if(tl bl != nil)
@@ -24917,6 +25149,23 @@ background(v: array of ref Tok): list of (string, array of ref Tok)
 		("background-repeat", toarray(rep)) :: ("background-position", toarray(pos)) ::
 		("background-size", toarray(size)) :: ("background-attachment", toarray(att)) ::
 		("background-origin", toarray(org)) :: ("background-clip", toarray(clip)) :: nil;
+}
+
+# the word w of l, or the first that is neither a nor b
+onlyof(l: list of ref Tok, w: string): ref Tok
+{
+	for(; l != nil; l = tl l)
+		if(lower((hd l).s) == w)
+			return hd l;
+	return nil;
+}
+
+neither(l: list of ref Tok, a, b: string): ref Tok
+{
+	for(; l != nil; l = tl l)
+		if((w := lower((hd l).s)) != a && w != b)
+			return hd l;
+	return nil;
 }
 
 rev(l: list of ref Tok): list of ref Tok
@@ -26543,6 +26792,8 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 			(ok, l[k]) = length(x[k:k+1], ctx);
 			if(!ok || k == 2 && (l[k].kind != Lpx || l[k].pct != 0.0))
 				return 0;
+			if(k < 2)
+				l[k] = zeropct(x[k:k+1], l[k]);	# (said as 0%)
 		}
 		st.itrans = ref Tf(TFtranslate, nil, l[0], l[1], nil, nil);
 		if(l[2].px != 0.0)
@@ -28452,7 +28703,9 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		"auto" =>
 			st.cvis = 1;
 			sawcvauto = 1;
-		"hidden" => st.cvis = 2;
+		"hidden" =>
+			st.cvis = 2;
+			sawcvhidden = 1;
 		* => return 0;
 		}
 	"scroll-snap-type" =>
@@ -28541,7 +28794,7 @@ apply(st: ref St, nm: string, v: array of ref Tok, parent: ref St, ctx: ref Ctx)
 		if(len x != 1 || x[0].kind != Kident)
 			return 0;
 		if(prefix(x[0].s, "--"))
-			st.posanchor = x[0].s;
+			st.posanchor = x[0].s + anctree();
 		else case id {
 		"normal" => st.posanchor = nil;
 		"auto" or "none" or "match-parent" => st.posanchor = id;
@@ -29332,6 +29585,7 @@ imageset(t: ref Tok, ctx: ref Ctx): (int, ref Tok)
 
 # mask-image and the rest: the background longhands' grammar, on the
 # mask layers, whose origin is the border box (Masking 1 §6.6)
+maskboxes := 0;
 masking := 0;
 
 masklonghand(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
@@ -29380,10 +29634,6 @@ mask(v: array of ref Tok): list of (string, array of ref Tok)
 					noclip = 1;
 					continue;
 				"border-box" or "padding-box" or "content-box" or "fill-box" or "stroke-box" or "view-box" =>
-					if(k == "fill-box")
-						k = "content-box";
-					else if(k != "padding-box" && k != "content-box")
-						k = "border-box";
 					boxes = k :: boxes;
 					continue;
 				}
@@ -29408,7 +29658,9 @@ mask(v: array of ref Tok): list of (string, array of ref Tok)
 		comps = ref Tok(Kident, comp, 0.0, 0, nil, nil) :: comps;
 		clips = ref Tok(Kident, cb, 0.0, 0, nil, nil) :: clips;
 	}
+	maskboxes = 1;	# (SVG's boxes too)
 	r := background(toarray(all));
+	maskboxes = 0;
 	if(r == nil)
 		return nil;
 	out := ("mask-mode", toarray(modes)) :: ("mask-composite", toarray(comps)) :: ("mask-clip", toarray(clips)) :: nil;
@@ -29442,8 +29694,8 @@ bgcopy(d, s: array of ref Bg, nm: string): array of ref Bg
 		if(d != nil)
 			r[k] = ref *d[k % len d];
 		else
-			r[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0, 0, 0);
-		f := ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0, 0, 0);
+			r[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0, 0, 0, 0);
+		f := ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0, 0, 0, 0);
 		if(s != nil)
 			f = s[k % len s];
 		b := r[k];
@@ -29455,8 +29707,12 @@ bgcopy(d, s: array of ref Bg, nm: string): array of ref Bg
 		"background-position-y" => b.posy = f.posy;
 		"background-size" => b.sizex = f.sizex; b.sizey = f.sizey;
 		"background-attachment" => b.attfixed = f.attfixed; b.attlocal = f.attlocal;
-		"background-origin" => b.origin = f.origin;
-		"background-clip" => b.clip = f.clip;
+		"background-origin" =>
+			b.origin = f.origin;
+			b.boxsaid = b.boxsaid & ~15 | f.boxsaid & 15;
+		"background-clip" =>
+			b.clip = f.clip;
+			b.boxsaid = b.boxsaid & 15 | f.boxsaid & ~15;
 		"background-blend-mode" => b.blend = f.blend;
 		"background-mode" => b.mode = f.mode;	# (a mask's)
 		"background-composite" => b.comp = f.comp;
@@ -29514,7 +29770,7 @@ bglonghand0(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 		if(st.bg != nil)
 			nb[k] = ref *st.bg[k % len st.bg];	# the lists set so far repeat
 		else
-			nb[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0, 0, 0);
+			nb[k] = ref Bg(nil, Rrepeat, Rrepeat, px(0.0), px(0.0), kw(Lauto), kw(Lauto), BOXborder, deforigin(), 0, 0, 0, 0, 0, 0);
 	}
 	st.bg = nb;
 	layers := array[n] of array of ref Tok;
@@ -29631,16 +29887,17 @@ bglonghand0(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 			b.attfixed = lower(x[0].s) == "fixed";
 			b.attlocal = lower(x[0].s) == "local";
 		"background-origin" or "background-clip" =>
-			bx: int;
+			bx, bs: int;
+			bs = 0;
 			case lower(x[0].s) {
 			"no-clip" or "fill-box" or "stroke-box" or "view-box" =>
 				if(!masking || lower(x[0].s) == "no-clip" && nm != "background-clip")
 					return 0;
 				case lower(x[0].s) {
 				"no-clip" =>	bx = BOXnone;
-				"fill-box" =>	bx = BOXcontent;	# (as SVG's boxes are CSS's: Masking 1 §6.5)
-				"view-box" =>	bx = BOXview;
-				* =>	bx = BOXborder;
+				"fill-box" =>	(bx, bs) = (BOXcontent, 1);	# (as SVG's boxes are CSS's: Masking 1 §6.5)
+				"view-box" =>	(bx, bs) = (BOXview, 3);
+				* =>	(bx, bs) = (BOXborder, 2);
 				}
 			"border-box" => bx = BOXborder;
 			"padding-box" => bx = BOXpadding;
@@ -29655,10 +29912,13 @@ bglonghand0(st: ref St, nm: string, v: array of ref Tok, ctx: ref Ctx): int
 				return 0;
 			if(nm == "background-origin" && (bx == BOXtext || bx == BOXborderarea))
 				return 0;
-			if(nm == "background-origin")
+			if(nm == "background-origin") {
 				b.origin = bx;
-			else
+				b.boxsaid = b.boxsaid & ~15 | bs;
+			} else {
 				b.clip = bx;
+				b.boxsaid = b.boxsaid & 15 | bs<<4;
+			}
 		}
 	}
 	return 1;

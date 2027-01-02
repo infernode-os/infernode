@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html><head><title>loading</title>
+<style>
+body { margin: 0; width: 600px; font: 16px/20px monospace }
+.r { position: relative; height: 200px; overflow: hidden }
+#bf { display: flex; width: auto; padding: 0; border: 0; font: inherit }
+#bt { display: table; padding: 0; border: 0; font: inherit; width: 120px }
+ul { margin: 0; padding: 0 } #l1 { margin-top: 30px } #l1 > div { margin-top: 20px; display: flow-root }
+#l2 > div { display: flex; height: 10px; margin-top: 20px }
+#cols { columns: 3; column-gap: 0; width: 300px } #cols > div { height: 10px; break-inside: avoid }
+#trim { margin-trim: block-end; background: red } #trim > div > p { margin: 0 0 25px; height: 10px }
+#scr { width: 100px; height: 100px; overflow: auto } #scr > div { width: 50px; height: 50px; margin: 0 80px 90px 0; padding: 0 }
+#scr > i { position: absolute; left: 400px; top: 10px; width: 10px; height: 10px } #scr { position: relative }
+#aspect { columns: 2; column-gap: 0; width: 200px } #aspect > div { aspect-ratio: 1; width: 40px }
+#nest { color: red; & .in { color: rgb(1, 2, 3) } @media all { width: 77px } > b { display: block } }
+#mem { contain-intrinsic-size: auto 30px; width: 50px }
+.ul { text-decoration: none }
+#sky { scroll-timeline: --t }
+</style></head><body>
+<!-- where boxes are and what their values are written as, each Chromium's (or, of what it has lately, web-platform-tests'): js_dom_test.sh -->
+<button id="bf"><span>fit</span></button><button id="bt">t</button>
+<div style="overflow: hidden"><ul><li id="l1"><div>a</div></li></ul></div>
+<div style="overflow: hidden"><ul><li id="l2"><div>a</div></li></ul></div>
+<div id="cols"><div></div><div></div><div></div><div></div><div></div></div>
+<div id="aspect"><div></div><div></div></div>
+<div id="trim"><div><p></p></div></div>
+<div id="scr"><div></div><i></i></div>
+<div style="width: 300px"><a id="card" href="#x">one<div id="blk" style="height: 50px">two</div>three</a></div>
+<div id="nest"><span class="in" id="in">n</span><b id="nb">b</b></div>
+<div id="mem"><div style="height: 44px"></div></div>
+<div style="display: flex; flex-direction: column; min-height: 100px"><div style="flex: 1"><div id="inh" style="height: 100%"></div></div></div>
+<div style="display: flex; flex-direction: column; min-height: 100px"><div style="flex: 1; display: flex; flex-direction: column"><div id="inf" style="flex: 1"></div></div></div>
+<div style="display: flex; flex-wrap: wrap; align-content: space-around; height: 30px"><i id="wr" style="flex: 0 0 100%; height: 20px"></i><i style="flex: 0 0 100%; height: 20px"></i></div>
+<div style="display: flow-root; width: 90px"><div style="float: right; width: 20px; height: 9px"></div><div id="mar" style="display: flow-root; margin: auto; width: 40px"></div></div>
+<div id="v" style="background: none; background-position-x: right 10px"></div>
+<svg id="svg" width="200" height="100" style="display: block"><clipPath id="cp"><circle cx="50" cy="50" r="20"/></clipPath><rect id="cut" width="100" height="100" clip-path="url(#cp)"/>
+<rect id="box" x="110" y="10" width="40" height="20" style="transform-box: fill-box; transform-origin: 50% 50%; transform: translate(50%, 100%)"/><rect id="view" width="5" height="5" style="transform-origin: 50% 50%"/></svg>
+<iframe id="vert" width="200" height="100" srcdoc="<!DOCTYPE html><style>html { writing-mode: vertical-rl } body { margin: 0; width: 900px } #f { position: fixed; top: 5px; right: 7px; width: 10px; height: 10px }</style><div id=f></div>"></iframe>
+<iframe id="quirk" width="200" height="100"></iframe>
+<iframe id="dark" style="color-scheme: light" srcdoc="<p>x"></iframe>
+<div style="height: 2000px"></div>
+<script>
+const results = []; let fails = 0;
+const show = (v) => JSON.stringify(v);
+function check(name, got, want) {
+	const ok = show(got) === show(want);
+	results.push(ok);
+	if (!ok) { fails++; console.log('FAIL ' + name + ': ' + show(got) + ', not ' + show(want)); }
+}
+const $ = (i) => document.getElementById(i), cs = (e, p) => getComputedStyle(e).getPropertyValue(p);
+const said = (p, v) => { const d = document.createElement('div'); d.style.setProperty(p, v); document.body.append(d); const r = [d.style.getPropertyValue(p), cs(d, p)]; d.remove(); return r; };
+const top0 = (e) => e.getBoundingClientRect().top - e.parentNode.parentNode.getBoundingClientRect().top;
+addEventListener('load', async () => {
+	// a button is as wide as what it holds whatever its display, and no table
+	check('a flex button', $('bf').offsetWidth < 100 && $('bf').offsetWidth === $('bf').firstChild.offsetWidth, true);
+	check('a table button', [$('bt').offsetWidth, $('bt').offsetHeight], [120, 20]);
+	// a list item's marker keeps no margin from collapsing through
+	check('a list item', [top0($('l1')), top0($('l2'))], [30, 20]);
+	check('balanced', [$('cols').offsetHeight, $('aspect').offsetHeight], [20, 40]);
+	check('margin-trim', $('trim').offsetHeight, CSS.supports('margin-trim', 'block-end') ? 10 : $('trim').offsetHeight);
+	// a column a min-height makes tall: what a percentage is of is not known, and a column in it is as tall
+	check('a tall column', [$('inh').offsetHeight, $('inf').offsetHeight], [0, 100]);
+	check('too many lines', $('wr').getBoundingClientRect().top - $('wr').parentNode.getBoundingClientRect().top, 0);
+	check('auto beside a float', [cs($('mar'), 'margin-left'), cs($('mar'), 'margin-right')], ['15px', '35px']);
+	// a scroller goes as far as its boxes' margins and what is placed in it
+	check('scrolls as far', [$('scr').scrollWidth, $('scr').scrollHeight], [410, 140]);
+	// an inline round a block is where the block is too
+	const r = $('card').getBoundingClientRect();
+	check('a split inline', [r.width, Math.abs(r.height - 90) < 2, $('card').getClientRects().length, Math.abs($('card').offsetHeight - 90) < 2], [300, true, 3, true]);
+	const seen = await new Promise((f) => new IntersectionObserver((e) => f(e[0]), {}).observe($('card')));
+	check('observed', [seen.boundingClientRect.height > 80, seen.isIntersecting], [true, true]);
+	check('nested rules', [cs($('in'), 'color'), $('nest').offsetWidth, cs($('nb'), 'display')], ['rgb(1, 2, 3)', 77, 'block']);
+	// remembered while it is shown, and not once it says nothing of auto
+	await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(f, 0))));
+	$('mem').style.contentVisibility = 'hidden';
+	check('remembered', $('mem').offsetHeight, 44);
+	// values as written
+	check('background', $('v').style.background !== '', true);
+	check('mask', [said('mask', 'border-box content-box')[1], said('mask', 'url("http://a.test/") fill-box')[1]], ['border-box content-box', 'url("http://a.test/") fill-box']);
+	check('rotate', said('rotate', '-1 0 0 400grad')[0], 'x -400grad');
+	check('translate', said('translate', '100px 0%')[1], '100px 0%');
+	check('steps', said('transition-timing-function', 'steps(calc(2 * sign(1em - 1000px)), jump-none)')[1], 'steps(2, jump-none)');
+	check('corner', said('corner-inline-start-shape', 'round scoop')[1], 'superellipse(1) superellipse(-1)');
+	check('inset', said('clip-path', 'inset(0px round calc(1px - 4px))')[1], 'inset(0px)');
+	check('no such shadow', said('box-shadow', '1px 1px -1px red')[0], '');
+	const sheet = new CSSStyleSheet();
+	sheet.insertRule(':nth-child(99999999999999999999n) { color: red }');
+	sheet.insertRule('@page :first { margin: 1in; size: a4 }');
+	check('a large an+b', sheet.cssRules[1].selectorText, ':nth-child(2147483647n)');
+	check('@page', [sheet.cssRules[0].constructor.name, sheet.cssRules[0].selectorText, sheet.cssRules[0].style.marginTop], ['CSSPageRule', ':first', '1in']);
+	// animations by logical names, and a list added to another
+	const d = document.createElement('div');
+	document.body.append(d);
+	let a = d.animate({marginInlineStart: ['0px', '100px']}, {duration: 1000});
+	a.pause(); a.currentTime = 500;
+	check('a logical keyframe', [cs(d, 'margin-left'), Object.keys(a.effect.getKeyframes()[0]).includes('marginInlineStart')], ['50px', true]);
+	a.cancel();
+	if (CSS.supports('column-rule-width', 'repeat(auto, 1px)')) {
+		d.style.cssText = 'columns: 2; column-rule: 10px solid; column-rule-width: repeat(auto, 10px, 20px)';
+		a = d.animate({columnRuleWidth: ['repeat(auto, 30px)', 'repeat(auto, 50px)']}, {duration: 1000, composite: 'add'});
+		a.pause(); a.currentTime = 500;
+		check('rules in gaps', cs(d, 'column-rule-width'), 'repeat(auto, 50px, 60px)');
+	} else
+		check('rules in gaps', 1, 1);
+	d.remove();
+	// an svg's shapes: a click goes by the clip path; what a percentage is of
+	const s = $('svg').getBoundingClientRect();
+	scrollTo(0, s.top + scrollY - 20);
+	const at = (x, y) => document.elementFromPoint(x, $('svg').getBoundingClientRect().top + y).id;
+	check('clipped', [at(50, 50), at(5, 5), at(80, 80)], ['cut', 'view' === at(5, 5) ? 'view' : 'svg', 'svg']);
+	check('of its box', [cs($('box'), 'transform-origin'), cs($('box'), 'transform'), cs($('view'), 'transform-origin')], ['20px 10px', 'matrix(1, 0, 0, 1, 20, 20)', '100px 50px']);
+	// a page of vertical lines: what is fixed stays as it scrolls left
+	const w = $('vert').contentWindow, f = w.document.getElementById('f');
+	const x0 = f.getBoundingClientRect().left;
+	w.scrollTo(-300, 0);
+	check('scrolled left', [w.scrollX, x0, f.getBoundingClientRect().left], [-300, 183, 183]);
+	// with no doctype the body is the scroller, and a timeline of it ends
+	const q = $('quirk').contentDocument;
+	q.open(); q.write('<div style="height: 400px"></div>'); q.close();
+	const t = new ScrollTimeline({source: q.scrollingElement});
+	check('quirks', [q.scrollingElement === q.body, t.source === q.body], [true, true]);
+	// a frame told of its element's color-scheme
+	const m = $('dark').contentWindow.matchMedia('(prefers-color-scheme: dark)'), before = m.matches;
+	$('dark').style.colorScheme = 'dark';
+	await new Promise((g) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(g, 50))));
+	check('a frame made dark', [before, m.matches], [false, true]);
+	// automatic margins where there is no room for the box (CSS 2.2 10.3.7)
+	const ab = document.createElement('div');
+	ab.style.cssText = 'position: relative; width: 400px; height: 400px';
+	ab.innerHTML = '<div style="position: absolute; width: 300px; height: 300px; inset: 100px; margin: auto"></div>';
+	document.body.append(ab);
+	const am = getComputedStyle(ab.firstChild);
+	check('no room for automatic margins', [am.marginLeft, am.marginRight, am.marginTop, am.marginBottom], ['0px', '-100px', '-50px', '-50px']);
+	ab.remove();
+	// an @page rule's style is read a property at a time without being parsed again for each
+	const ps = document.createElement('style'), all = getComputedStyle(document.body), names = [...all];
+	ps.textContent = '@page { ' + names.map((n) => n + ': ' + all.getPropertyValue(n)).join('; ') + ' }';
+	document.head.append(ps);
+	const ds = ps.sheet.cssRules[0].style, t0 = performance.now();
+	ds.length;
+	const t1 = performance.now();
+	names.forEach((n) => ds.getPropertyValue(n));
+	check('@page read', performance.now() - t1 < 20 * (t1 - t0) + 100, true);
+	ps.remove();
+	scrollTo(0, 0);
+	document.title = (fails ? 'FAIL ' + fails : 'PASS') + ' ' + results.length;
+	console.log(document.title);
+});
+</script></body></html>

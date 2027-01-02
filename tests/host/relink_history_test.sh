@@ -150,7 +150,11 @@ for c in 1 0; do
 		if ! grep -aq 'went on$' "$f" || grep -aq 'panic\|Segmentation\|SIGSEGV\|signal:' "$f"; then
 			echo "FAIL:$w: it did not go on"; tail -20 "$f"; rc=1
 		fi
-		grep -a 'not replaced: ' "$f" | tee -a "$W/refused" | sed "s#^.*/n$ROOT/\(dis/[^:]*\): not replaced: #\1 #" | LC_ALL=C sort -u > "$W/no"
+		# (one that waited for another is refused, and then replaced)
+		grep -a ': replaced [1-9]' "$f" | sed 's/: replaced .*//' > "$W/in"
+		grep -a 'not replaced: ' "$f" | awk -v f="$W/in" 'BEGIN { while((getline l < f) > 0) was[l] = 1 } { p = $0; sub(/: not replaced: .*/, "", p) } !(p in was)' > "$W/out"
+		cat "$W/out" >> "$W/refused"
+		sed -e "s#^.*/n$ROOT/\(dis/[^:]*\): not replaced: #\1 #" -e "s#/n$ROOT/##g" "$W/out" | LC_ALL=C sort -u > "$W/no"
 		y=$(grep -ac ': replaced [1-9]' "$f"); x=$(wc -l < "$W/no" | tr -d ' ')
 		echo "$w: $y replaced, $x refused"
 		LC_ALL=C comm -23 "$W/no" "$W/known" > "$W/new"
@@ -182,7 +186,7 @@ done
 if [ -n "$write" ] && [ $rc = 0 ]; then
 	{	sed -n '/^#/p' tests/relink/restarts
 		echo "# release $rel"
-		sed "s#^.*/n$ROOT/\(dis/[^:]*\): not replaced: #\1 #" "$W/refused" | LC_ALL=C sort -u
+		sed -e "s#^.*/n$ROOT/\(dis/[^:]*\): not replaced: #\1 #" -e "s#/n$ROOT/##g" "$W/refused" | LC_ALL=C sort -u
 	} | awk '/^# release/ { r = $0; next } r != "" && !/^#/ && !d { print r; d = 1 } { print } END { if(!d) print r }' > "$W/r" && cp "$W/r" tests/relink/restarts
 fi
 [ $rc = 0 ] && echo "relink_history_test: PASS" || echo "relink_history_test: FAIL"

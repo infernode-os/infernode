@@ -282,7 +282,7 @@ All notable changes to InferNode are documented in this file.
   left in the old version and the new code have one set of variables, lists
   of imports are made one, and a module may say how to set what is new
   (`Relinked`, `module/relink.m`). What is still refused, mostly a variable
-  of another type (of 545 modules changed since 0.12.1, 151 are), is named
+  of another type (of 545 modules changed since 0.12.1, 146 are), is named
   by the console and `dist status`, which say that InferNode has to be
   restarted to have all of the release. A release is tested by replacing the
   last one's modules as they run (`relink_history_test.sh`). The first

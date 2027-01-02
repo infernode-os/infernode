@@ -1,7 +1,8 @@
 implement Relinkmod;
 
 # tests/host/relink_test.sh makes versions of this by sed: VERSION is the
-# version's name, and EXTRA, SPARE and CHECK what it has that others have not.
+# version's name, and EXTRA, EXTRASET, SPARE and CHECK what it has that others
+# have not.
 
 include "sys.m"; sys: Sys;
 include "draw.m";
@@ -41,6 +42,7 @@ init()
 	helper = twice;
 	names = "first" :: nil;
 	SPARESET
+	EXTRASET
 }
 
 version(): string

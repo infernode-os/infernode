@@ -297,7 +297,7 @@ modcom(entry: ref Decl)
 			hints |= HASLDT;
 		if(excs != nil)
 			hints |= HASEXCEPT;
-		hints |= HASSIGS|HASVARS;
+		hints |= HASSIGS|HASVARS|HASFNS;
 		discon(hints);		# runtime hints
 		discon(maxstack);	# minimum stack extent size
 		discon(ninst);
@@ -319,6 +319,7 @@ modcom(entry: ref Decl)
 		else
 			dissigs(impdecl, nil);
 		disvars(globals, fns, nfns);
+		disfns(fns, nfns, ldts, firstinst);
 	}else{
 		asminst(firstinst);
 		asmentry(entry);

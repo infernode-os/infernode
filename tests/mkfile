@@ -8,6 +8,7 @@ DIRS=\
 TARG=\
 	authnode.dis\
 	diswrite_test.dis\
+	limbo_implements_test.dis\
 	font_hostile_test.dis\
 	gefs_hash_test.dis\
 	inflate_test.dis\
@@ -809,6 +810,7 @@ SYSMODULES=\
 	dialog.m\
 	tkclient.m\
 	web/csp.m\
+	relink.m\
 
 DISBIN=$ROOT/dis/tests
 

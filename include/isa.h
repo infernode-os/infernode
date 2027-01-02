@@ -240,7 +240,9 @@ enum
 	HASEXCEPT	= (1<<5),
 	HASLDT	= (1<<6),
 	HASSIGS	= (1<<7),	/* a digest of each link's and import's type, after the source path */
-	HASVARS	= (1<<8),	/* a name, place and type for each of the module's variables, and a name and pc for each function, after the digests */
+	/* 1<<8 and 1<<9 were the next two before there was a release with them, in another form */
+	HASVARS	= (1<<10),	/* a name, place and type for each of the module's variables, and a name and pc for each function, after the digests */
+	HASFNS	= (1<<11),	/* and then, for each of those functions, its type and what it keeps in its frame, and the adts there are in those */
 };
 
 #define SIGDLEN		32	/* SHA-256 of a signature's text */

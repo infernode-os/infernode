@@ -596,7 +596,11 @@ fn status_ {
 	next=on; if {has unsigned} {next=off}
 	if {! has $r/signers} {echo strict $now $next unsigned} {echo strict $now $next}
 	# programs with a module of the release before: they have the new one when started again
-	if {has left} {sed 's/^/old /' left}
+	if {has left} {
+		sed 's/^/old /' left
+		n=`{grep -v '^[^ ]* calls it was in: [0-9]*$' left | wc -l}
+		if {! ~ $n 0} {echo restart InferNode to have all of this release: $n of its modules could not be put in running programs}
+	}
 	watcher 'cat ctl' | awk 'NR == 1 {print "watcher", $0} NR > 1 {l = $0} END {if(NR > 1) print "said", l}'
 	# when each key last signed anything that reached the watcher (distwatch)
 	for k in `{ls seen >[2] /dev/null | sed 's,.*/,,'} {

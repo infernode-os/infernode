@@ -641,7 +641,7 @@ genaddr(Node *n)
 			a = genaddr(n->left);
 		break;
 	case Rdesc:
-		a.decl = n->ty->decl;
+		a.decl = n->decl;	/* its type's, or what a ref to that is to */
 		break;
 	case Roff:
 	case Rnoff:

@@ -153,25 +153,30 @@ What an installed release reaches:
 - **Commands** load modules when they run, so their next run uses the
   release.
 - **A running program** has the modules it loaded replaced in it by those of
-  the release (relink(1), `/dev/relink`). The VM puts the new module where
-  the old one was in every program that has it, keeps the module's data by a
-  list of the variables both have, which the compiler writes into each
-  module, and moves a call that waits in a function the release did not
-  change into the new code: a server blocked on its next message handles that
-  message with the new module. Nothing is restarted and no connection drops.
+  the release (relink(1), `/dev/relink`; [RELINK.md](RELINK.md) has the rules,
+  and how). Every call begun after that is of the new module, whoever makes
+  it; a call that waits in a function the release did not change goes on in
+  the new code, so a server blocked on its next message handles that message
+  with the new module; one in a function that changed finishes in the old.
+  Both have the same variables. Nothing is restarted and no connection drops.
   - *Who can*: the control file opens for writing once in the life of the
     system. The login has the watcher open it before anything of the user's
     is started, or opens it and closes it where there is no watcher. What the
     watcher gives it are the modules of a release that as many keys as the
     machine asks for have signed, each named by its SHA-384.
   - *What stays in the old code*: a call in progress in a function that
-    changed, until it returns; a module with a variable that is new or of
-    another type; one with a call in changed code that may still set a
-    variable and does not end within a second, as a server's own main loop
-    (what it set would be lost); one that keeps a module it loaded in more
-    than a variable while the list of what it calls of it changes (a call
-    would be of another function); a second emulator's programs. Each is
-    said to need a restart. `dist status` names them.
+    changed, until it returns, which for a server's own main loop is until it
+    is restarted; a module with a variable of another type (an adt with new
+    fields at its end is not one: what the program holds is made longer), one
+    that other modules know by a type that changed, or one with a new variable that only
+    its start sets and no `relinked`; a second emulator's programs. A module
+    refused because another is still old is tried again once that one is in.
+    `dist status` names what is left, and the console and `dist status` say
+    that InferNode has to be restarted to have all of the release.
+  - *What holds a release to it*: `relink_history_test.sh` starts the last
+    release and replaces every module that differs by this one's. One that is
+    refused and not listed in `tests/relink/restarts` fails the release. The
+    first release with this needs one restart: what is older cannot be replaced.
   - *What it is not*: a cure for a machine already broken into. The data is
     carried over, whoever wrote it.
   - `distwatch_test.sh` H is the claim, tested: a video stream, every frame

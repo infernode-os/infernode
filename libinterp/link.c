@@ -95,6 +95,11 @@ linkm(Module *m, Modlink *ml, int i, Import *ldt)
 	ml->links[i].frame = l->frame;
 	return 0;
 bad:
+	if(ldt->opt){
+		ml->links[i].u.pc = (Inst*)(uintptr)-1;
+		ml->links[i].frame = nil;	/* so calling it is a fault of the caller's */
+		return 0;
+	}
 	/* the error reaches the caller via errstr; a console print here
 	 * turns every intentional load-typecheck probe (e.g. Matrix's
 	 * optional-interface discovery) into alarming noise */
@@ -123,7 +128,6 @@ mklinkmodok(Module *m, int n)
 	ml->MP = H;
 	ml->data = nil;
 	ml->by = 0;
-	ml->list = 0;
 
 	return ml;
 }
@@ -194,4 +198,39 @@ destroylinks(Module *m)
 	for(l = m->ext; l->name; l++)
 		free(l->name);
 	free(m->ext);
+}
+
+/*
+ * A handle with the first keep of ml's links and then the rest of l's n, for relink.  H if
+ * the module has not one of those, or there is no memory.  self: it is
+ * the module's own, about to be replaced, and has in its place a mark.
+ */
+Modlink*
+longerlink(Modlink *ml, Import *l, int n, int keep, int self)
+{
+	Modlink *new;
+	int i;
+
+	new = mklinkmodok(ml->m, n);
+	if(new == H)
+		return H;
+	ml->m->ref++;
+	new->MP = ml->MP;
+	if(new->MP != H){
+		D2H(new->MP)->ref++;
+		Setmark(D2H(new->MP));
+	}
+	new->data = ml->data;
+	new->by = ml->by;
+	memmove(new->links, ml->links, keep*sizeof(ml->links[0]));
+	for(i = keep; i < n; i++)
+		if(linkm(ml->m, new, i, &l[i]) < 0){
+			if(!self){
+				destroy(new);
+				return H;
+			}
+			new->links[i].u.pc = (Inst*)(uintptr)-1;
+			new->links[i].frame = nil;
+		}
+	return new;
 }

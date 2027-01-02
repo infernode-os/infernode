@@ -752,14 +752,8 @@ addiface(m: ref Decl, d: ref Decl)
 	if(d == nil || !local(d))
 		return;
 	modrefable(d.ty);
-	if(m == nil){
-		if(impdecls.next != nil)
-			for(dl := impdecls; dl != nil; dl = dl.next)
-				if(dl.d.ty.tof != impdecl.ty.tof)	# impdecl last
-					addiface(dl.d, d);
-		addiface(impdecl, d);
-		return;
-	}
+	if(m == nil)	# of several implemented, impdecl is the union: the one $self is of
+		m = impdecl;
 	t = m.ty.tof;
 	last = nil;
 	lastorig = nil;
@@ -784,6 +778,20 @@ addiface(m: ref Decl, d: ref Decl)
 		t.ids = namesort(t.ids);
 	else
 		lastorig.next = namesort(lastorig.next);
+}
+
+#
+# the declaration whose iface is d's entry in the list $self is called by:
+# of several modules implemented, d has the entry of its own, and the union
+# another, with another offset
+#
+ofself(d: ref Decl): ref Decl
+{
+	if(impdecls != nil && impdecls.next != nil && d.sym.decl == d)
+		for(id := impdecl.ty.ids; id != nil; id = id.next)
+			if(id.store == Dfn && id.sym == d.sym)
+				return id;
+	return d;
 }
 
 #
@@ -2119,7 +2127,7 @@ enterdesc(map: array of byte, size, nmap: int): ref Desc
 	for(d := descriptors; d != nil; d = d.next){
 		if(d.size > size || d.size == size && d.nmap > nmap)
 			break;
-		if(d.size == size && d.nmap == nmap){
+		if(d.size == size && d.nmap == nmap && !d.own){
 			c := mapcmp(d.map, map, nmap);
 			if(c == 0)
 				return d;
@@ -2129,7 +2137,7 @@ enterdesc(map: array of byte, size, nmap: int): ref Desc
 		last = d;
 	}
 
-	d = ref Desc(-1, 0, map, size, nmap, nil);
+	d = ref Desc(-1, 0, map, size, nmap, 0, nil);
 	if(last == nil){
 		d.next = descriptors;
 		descriptors = d;
@@ -2146,6 +2154,25 @@ mapcmp(a, b: array of byte, n: int): int
 		if(a[i] != b[i])
 			return int a[i] - int b[i];
 	return 0;
+}
+
+#
+# What a ref to the adt t is to has a descriptor that nothing else has,
+# whatever has the same shape: relink(1) finds all there are by it.
+#
+mkrefdesc(t: ref Type): ref Desc
+{
+	r := t.decl.refto;
+	if(r != nil)
+		return r.desc;
+	d := mktdesc(t);
+	o := ref Desc(-1, 0, d.map, d.size, d.nmap, 1, d.next);
+	d.next = o;
+	r = mkdecl(t.decl.src, Dtype, t);
+	r.sym = t.decl.sym;
+	r.desc = o;
+	t.decl.refto = r;
+	return o;
 }
 
 usedesc(d: ref Desc): ref Desc

@@ -920,6 +920,13 @@ jobs:
         python3 tools/relinkfuzz/relinkfuzz -n 4 -s 41 -j 2 -t 10
         python3 tools/relinkfuzz/relinkfuzz -n 2 -s 2303 -j 2 -t 3 -P=-pheap=12m
 
+    - name: Replace the last release's modules as they run
+      run: |
+        # What the change does to a system that runs the last release. Only
+        # said here, except a crash or a module not answered for: a release
+        # fails if one is refused that tests/relink/restarts does not have.
+        ROOT=. bash tests/host/relink_history_test.sh -r
+
     - name: Run yacc fuzzing (kept cases, fixed seeds)
       run: |
         # Both yaccs (tools/yaccfuzz): the faults mended, then random and
@@ -1092,7 +1099,7 @@ jobs:
           # shard 4 past its 40
           - shard: 5
             tests: >-
-              hotpatch_test venti_roundtrip_test venti_copy_test snapd_test ventisrv_clients_test vacfs_gone_test dist_parts_test distwatch_test enrol_test sha1sum_test charon_live_test
+              hotpatch_test venti_roundtrip_test venti_copy_test snapd_test ventisrv_clients_test vacfs_gone_test dist_parts_test distwatch_test relink_test relink_grow_test enrol_test sha1sum_test charon_live_test
           # a machine's copies of the system, booted again and again under
           # both modes: over 20 minutes by itself
           - shard: 6

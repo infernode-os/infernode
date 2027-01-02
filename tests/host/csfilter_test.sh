@@ -43,6 +43,7 @@ NAME="csfilter.$$"
 W="$ROOT/tmp/$NAME"
 T=/tmp/$NAME
 mkdir -p "$W" || exit 1
+mkdir -p "$ROOT/mnt/audit"	# a fresh clone has no such mount point
 epid= spid=
 cleanup() {
 	[ -n "$epid" ] && { kill -9 "$epid" 2>/dev/null; wait "$epid" 2>/dev/null; }

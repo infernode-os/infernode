@@ -459,11 +459,38 @@ is one of the old, and its own
 .TP
 .BI f " new \fB0 0\fP"
 a handle that goes by such a list is nowhere but in a variable and in references to functions
+.TP
+.BI y " old new n"
+the types of what a
+.B ref
+to an adt is to, by number: the same, or with
+.I n
+not zero longer in the new, the first
+.I n
+bytes what it was
+.TP
+.BI h " old at \fB0\fP"
+where the new has the variable, an array, for those there are of type
+.IR old ,
+which is longer
+.TP
+.BI x " old type n"
+in
+.I n
+instructions of the old, a function, one of that type may be made
 .RE
 .IP
 With a fifth word on the first line,
 .BR loaded ,
 it is only asked how many have the old one.
+If it is
+.BR longer ,
+the first is the name of a copy of the new one loaded for its
+.B relinked
+to be called in, and those there are that are to be longer are made so for it.
+The request that follows fails with
+.B again
+if more were made since.
 What was done, or how many, is then read from the file; why it was not is the write's error.
 Nothing is done unless all of it can be.
 What is not true in the list but could be is believed:

@@ -166,8 +166,9 @@ What an installed release reaches:
     machine asks for have signed, each named by its SHA-384.
   - *What stays in the old code*: a call in progress in a function that
     changed, until it returns, which for a server's own main loop is until it
-    is restarted; a module with a variable of another type, one that other
-    modules know by a type that changed, or one with a new variable that only
+    is restarted; a module with a variable of another type (an adt with new
+    fields at its end is not one: what the program holds is made longer), one
+    that other modules know by a type that changed, or one with a new variable that only
     its start sets and no `relinked`; a second emulator's programs. A module
     refused because another is still old is tried again once that one is in.
     `dist status` names what is left, and the console and `dist status` say

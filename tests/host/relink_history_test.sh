@@ -164,6 +164,13 @@ for c in 1 0; do
 		else
 			echo "PASS:$w: each that is refused is known to need a restart"
 		fi
+		# What InferNode runs by itself is not restarted without it: from the
+		# first release that was made by the rules (docs/RELINK.md) none of it
+		# may be refused, known or not.
+		if [ $k = sys ] && [ -s "$W/no" ] && git cat-file -e "$rel:module/relink.m" 2>/dev/null; then
+			echo "$([ -n "$report" ] && echo note || echo FAIL):$w: InferNode would have to be restarted for these:"; cat "$W/no"
+			[ -n "$report" ] || rc=1
+		fi
 		[ $k = sys ] && { [ "$y" -gt 0 ] || { echo "FAIL:$w: nothing was replaced"; rc=1; }; continue; }
 		if grep -q . <(grep '^cannot load' "$W/held.$c"); then
 			grep '^cannot load' "$W/held.$c" | head; echo "FAIL:$w: not all were loaded"; rc=1

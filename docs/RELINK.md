@@ -22,9 +22,14 @@ everything the loop calls already new. It is named as having some of the old lef
 
 | Refused | Why | What to do |
 |---|---|---|
-| A variable of another type | What it holds was made by the old code, in the old shape | Restart the program |
+| A variable of another type | What it holds was made by the old code, in the old shape | An adt that only has more fields is not this: see below. Otherwise restart the program |
+| An adt with a field added elsewhere than at the end, removed, or of another type; a pick changed | The old code still running finds the fields where they were | Put new fields last; leave the old ones |
+| An adt with new fields, and nothing says what they are in those there are | They would be zero and nil in what programs hold, which the new code does not expect | Declare `oldX`, below |
+| An adt with new fields that is held inside another thing and not by a `ref` | There is no room after it | Hold it by a `ref`, or restart the program |
+| A call under way that will make an adt without its new fields | The new code would find it short | Tried again; one that never returns keeps the old version |
+| What `relinked` puts in an adt's new fields leads to its own module's functions or data, and several programs have the module | It would be one program's | Keep it in a variable |
 | A function in use, by another module or by a reference held, gone or of another type | Its callers were compiled to call the old one | Restart the programs |
-| A module type that modules are given by, or got by, from others, changed | Such a module is called by its place in the whole type, and the others' code has the old places | Restart the programs |
+| A module type that modules are given by, or got by, from others, changed | Such a module is called by its place in the whole type, and the others' code has the old places | Leave that type as it is and add another beside it, or restart the programs |
 | A new variable that only the module's start sets, without `relinked` | The start is over: it would stay unset | Write `relinked`, below |
 | A call of a function that a module it has loaded does not have | That module is an old version | Tried again once that one is replaced |
 | `relinked` leaves a module inside something (a list, an adt), and its imports are in another order | It would be called by the wrong places | Keep it in a variable, or restart the program |
@@ -69,6 +74,55 @@ The look is at the code, not at what runs. A variable set by the start through a
 address, or by another module's call at the start, is not seen to be: where that
 matters, write `relinked`.
 
+## Adts with new fields
+
+A program holds what its modules made: sessions, requests, open files. When the
+new version's adt has more fields than the old one's, each of those there are is
+made as long, where programs hold it, and the new version says what is in the
+new fields. It declares a variable `oldX`, an array of `ref X`, for the adt `X`,
+and `relinked` goes through it:
+
+    Session: adt {
+        id:     int;
+        name:   string;
+        next:   cyclic ref Session;
+        hits:   int;            # new, and after all there were
+    };
+
+    oldSession: array of ref Session;
+
+    relinked()
+    {
+        for(i := 0; i < len oldSession; i++)
+            oldSession[i].hits = 0;
+    }
+
+- **New fields go last.** The old code may still be running, and finds the
+  others where they were.
+- In `relinked` the numbers and strings of each are as the program has them, to
+  be read. A field that is a reference to anything else is nil there. What is
+  set in a field there was is not kept.
+- `oldX` is nil at every other time.
+- **An adt another module makes** needs nothing of those that only have
+  references to it. The module that makes it is replaced first, whatever the
+  order they come in.
+- If one more is made while `relinked` runs, it is all done again, so
+  `relinked` changes nothing but what it is given and its own variables.
+
+## What to write, so that an update goes in
+
+1. New fields at the end of an adt, and `oldX` for it.
+2. `relinked` for a variable only the start sets.
+3. A function other modules call keeps its name and type. A new one is added.
+4. A module type whose modules are handed from one module to another is not
+   changed. Another is added.
+
+`relink_history_test.sh` fails a release if a module of what InferNode runs by
+itself, once it is logged in to, is refused: that would need InferNode
+restarted. Of other programs, which their user closes and opens again, each
+that is refused has to be in `tests/relink/restarts`. CI says the same of every
+pull request, so it is known when the change is made.
+
 ## How
 
 **Two ways, the plain one first.** With no call to finish in the old version the
@@ -96,6 +150,15 @@ one's order and then what is new, and the calls of both versions are changed to
 go by it. A handle there is has the new places added, wherever it is held. What
 only another version calls may be missing from a module loaded later.
 
+**What is made longer** is made so in a copy, which `relinked` fills, while the
+programs go on. Then, with the VM held, what the old one has now is put in the
+copy, and every reference to the old one, in a variable, a frame, another adt,
+an array, a list or a channel, is made one to the copy, as are the addresses in
+it that a waiting call has. The file says which descriptor each adt is made by
+and the type of each field. Every object is found by its descriptor, so each
+`ref` adt has one of its own. The collector does not know of references the
+kernel has, so the copies are among its roots until they are used.
+
 **An address in a frame** is made by one instruction, `lea`. `relink` lists where
 each function puts one. Any other word that looks like one was on the stack
 before the call, and is not looked at. Where a call's result goes is followed
@@ -122,6 +185,9 @@ in the life of the system, at boot.
 
 - `tests/host/relink_test.sh`: each rule and refusal, compiled and not, a video
   stream through the change, and the updater's own way of doing it.
+- `tests/host/relink_grow_test.sh`: adts given new fields of each kind, twice,
+  under a program that holds them in every way there is and calls that wait; an
+  adt one module makes and another holds; what must be refused.
 - `tests/relinkfuzz.b`, `tools/relinkfuzz`: programs made at random, replaced by
   changed ones thousands of times while they run, wait, and are killed, in every
   way a call can wait, and their results compared with what each version should

@@ -288,6 +288,14 @@ All notable changes to InferNode are documented in this file.
   last one's modules as they run (`relink_history_test.sh`). The first
   release with this needs one restart: what older ones run cannot be
   replaced (docs/RELINK.md).
+- **An update that gives an adt new fields goes into running programs.**
+  relink(1) refused it: what a program held was of the old shape. Each that
+  a program holds is now made as long, where it is, and the new version's
+  `relinked` says what is in the new fields, which go after the others. An
+  adt another module makes is made longer by that one's update, which goes
+  first. `docs/RELINK.md` has the rules, `tests/host/relink_grow_test.sh`
+  and `tools/relinkfuzz` hold them. The compiler writes each adt's fields
+  and types in the file (dis(6)).
 - **The sites an agent's browser may reach can be changed while it runs.**
   `csfilter -s`, mounted, serves the filtered connection server beside a
   `ctl` that takes `allow` and `remove`; the browser's name space is given

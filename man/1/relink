@@ -53,6 +53,12 @@ makes it, in the name space it was started in, and serves it: a line
 written to it is done when the write returns, which fails if the module
 was not replaced, and what was done is then read from it.
 The control file is its standard input.
+A line
+.BI note " path old"
+written first for each module says what is to be replaced, so that one
+that holds what another makes is not replaced before it;
+.B note
+alone forgets what was said.
 .PP
 In a machine that takes releases,
 .I distwatch
@@ -78,9 +84,24 @@ It is called in a copy of the new module loaded for that, one for each program t
 has the old, in which nothing else has been set;
 it loads the modules it needs itself, and starts no process.
 .PP
+An adt may have more fields in the new version, after those it had.
+Each that a program has a reference to is then made as long, where it is.
+For an adt
+.I X
+the new version declares a variable
+.BI old X \fR,
+an array of
+.B ref
+.IR X ,
+and its
+.B relinked
+sets the new fields of each in it.
+The numbers and strings of each are there to be read; its other fields are nil.
+If only other modules make such an adt, nothing need be declared: those are replaced first.
+.PP
 A module is not replaced, and
 .I relink
-says why, when a variable is of another type; when a function that is in use is
+says why, when a variable is of another type, other than by new fields at the end of an adt; when a function that is in use is
 gone or is of another type; when a module type by which it is given modules, or gives
 them, is another; when only its start sets a new variable, and it has no
 .BR relinked ;

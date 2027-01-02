@@ -196,6 +196,14 @@ parse(const uint8_t *data, size_t size, char *path)
 	return m;
 }
 
+/* relink.c's, which is not here: nothing is being replaced */
+int
+relinkold(void *a)
+{
+	USED(a);
+	return 0;
+}
+
 int
 LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {

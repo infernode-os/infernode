@@ -479,6 +479,16 @@ a name that changes what it resolves to between check and connect
 cannot slip past. Private addresses are refused unless `-p`. Nothing
 in webfs or Charon changed.
 
+*Later* (#1810): the sites changed while the browser runs. A `ctl` beside
+`cs` in the filter's `#s` instance would have been in the browser's own
+`/net`. So with `-s` the filter is a directory, `cs` and `ctl`, mounted
+from a pipe in the operator's name space, and the browser's is given `cs`
+by a bind and the directory unmounted:
+
+    mount {ndb/csfilter -s example.org} /mnt/csfilter
+    @{ pctl forkns; bind /mnt/csfilter/cs /net/cs; unmount /mnt/csfilter; webfs; ... }
+    echo 'allow cdn.example.net!443' > /mnt/csfilter/ctl
+
 *What it trusts:* the connection server behind it, and each allowed
 name with whatever it resolves to.
 

@@ -2758,6 +2758,8 @@ privilegedGrantPathsWorker(result: chan of string)
 		"/mnt/ui/activity/0/presentation",
 		"/mnt/factotum",
 		"/mnt/factotum/ctl",
+		"/mnt/csfilter",
+		"/mnt/csfilter/ctl",
 		"/mnt/cal",
 		"/mnt/cal/ctl",
 		"/mnt/cal/accounts",

@@ -29,6 +29,7 @@ SYSMODULES=\
 	srv.m\
 	string.m\
 	publicnet.m\
+	audit.m\
 
 MODULES=\
 

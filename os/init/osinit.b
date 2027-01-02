@@ -3556,13 +3556,18 @@ gefsrun(dev, pw: string): int
 }
 
 # In file descriptors of its own (the name space is still everyone's),
-# so that a password's pipe can be its standard input.
+# so that a password's pipe can be its standard input: the console's and
+# the pipe alone, not a copy of the table the drivers share, as gefs runs
+# for as long as the machine does and would keep open what one of them
+# has open now.
 gefsproc(gefs: Command, argv: list of string, in: ref Sys->FD, done: chan of string)
 {
-	sys->pctl(Sys->FORKFD, nil);
-	if(in != nil)
+	if(in != nil){
+		sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: in.fd :: nil);
 		sys->dup(in.fd, 0);
-	in = nil;
+		in = nil;
+	}
+	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: nil);
 	{
 		gefs->init(nil, argv);
 	} exception e {

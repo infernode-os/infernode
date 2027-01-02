@@ -147,6 +147,7 @@ State: adt {
 	
 	reg: int;		# 24-bit shift register
 	nbits: int;		# number of valid bits in reg
+	pad: int;		# of those, bits past the input's end: zeros, for a table's look ahead
 	svreg: int;		# save reg for efficient ungets
 	svn: int;		# number of bits gotten in last call to getn()
 	# reg bits are consumed from right to left
@@ -229,6 +230,7 @@ start(params: string): chan of ref Rq
 	s.usehist = 0;
 	s.reg = 0;
 	s.nbits = 0;
+	s.pad = 0;
 	s.crc = 0;
 	s.tot = 0;
 	s.sum = big 1;
@@ -287,10 +289,22 @@ inflate(s: ref State)
 			}
 			flushbits(s);
 			footer(s);
-			s.c <-= ref Rq.Finished(s.ibuf[s.in - s.nbits/8:s.ein]);
+			s.c <-= ref Rq.Finished(rest(s));
 			exit;
 		}
 	}
+}
+
+# what was read and is not the stream's: whole bytes still in reg (they
+# may be of an earlier buffer), then those of the last
+rest(s: ref State): array of byte
+{
+	n := (s.nbits - s.pad)/8;
+	d := array[n + s.ein-s.in] of byte;
+	for(i := 0; i < n; i++)
+		d[i] = byte (s.reg >> 8*i);
+	d[n:] = s.ibuf[s.in:s.ein];
+	return d;
 }
 
 headergzip(s: ref State)
@@ -472,7 +486,11 @@ decodeblock(s: ref State, litlendec, offdec: ref DeHuff)
 }
 
 #
-# decode next symbol in input stream using given huffman decoding table
+# decode next symbol in input stream using given huffman decoding table.
+# The tables are looked up by more bits than a short code has, and a
+# stream with nothing after it (deflate with no gzip or zlib trailer)
+# can end before they are all there: need() pads with zeros, and a code
+# that took any of those was cut short.
 #
 decodesym(s: ref State, dec: ref DeHuff): int
 {
@@ -487,27 +505,38 @@ decodesym(s: ref State, dec: ref DeHuff): int
 	if(l2 == nil) {		# first level table has answer
 		bits = l1[code].bits;
 		if(bits == 0)
-			fatal(s, "corrupt data");
+			badcode(s);
 		if(nb1 > bits) {
 			# inline ungetn(nb1 - bits);
 			n = nb1 - bits;
 			s.reg = s.svreg >> (s.svn - n);
 			s.nbits += n;
 		}
+		if(s.nbits < s.pad)
+			short(s);
 		return l1[code].decode;
 	}
 	# must advance to second-level table
 	code = getn(s, nb2, 1);
 	bits = l2[code].bits;
 	if(bits == 0)
-		fatal(s, "corrupt data");
+		badcode(s);
 	if(nb1 + nb2 > bits) {
 		# inline ungetn(nb1 + nb2 - bits);
 		n = nb1 + nb2 - bits;
 		s.reg = s.svreg >> (s.svn - n);
 		s.nbits += n;
 	}
+	if(s.nbits < s.pad)
+		short(s);
 	return l2[code].decode;
+}
+
+badcode(s: ref State)
+{
+	if(s.pad > 0)
+		short(s);
+	fatal(s, "corrupt data");
 }
 
 #
@@ -691,20 +720,23 @@ decodeinit(tab: array of Huff, n, nb1, nb2: int): ref DeHuff
 getb(s: ref State): int
 {
 	if(s.nbits < 8)
-		need(s, 8);
+		need(s, 8, 0);
 	b := byte s.reg;
 	s.reg >>= 8;
 	s.nbits -= 8;
+	if(s.nbits < s.pad)
+		short(s);
 	return int b;
 }
 
 #
-# get next n bits from reg; if r != 0, reverse the bits
+# get next n bits from reg; if r != 0, reverse the bits: they are a
+# code's, and may run past the input's end (see decodesym)
 #
 getn(s: ref State, n, r: int): int
 {
 	if(s.nbits < n)
-		need(s, n);
+		need(s, n, r);
 	s.svreg = s.reg;
 	s.svn = n;
 	i := s.reg & mask[n];
@@ -719,32 +751,43 @@ getn(s: ref State, n, r: int): int
 				| (int revtab[i >> 8]);
 			i >>= 16 - n;
 		}
-	}
+	} else if(s.nbits < s.pad)
+		short(s);
 	return i;
 }
 
 #
-# ensure that at least n bits are available in reg
+# ensure that at least n bits are available in reg; once the input has
+# ended, with zeros if pad is set
 #
-need(s: ref State, n: int)
+need(s: ref State, n, pad: int)
 {
 	while(s.nbits < n) {
-		if(s.in >= s.ein) {
+		if(s.in >= s.ein && s.pad == 0) {
 			s.c <-= ref Rq.Fill(s.ibuf, s.rc);
 			s.ein = <- s.rc;
 			if (s.ein < 0)
 				exit;
-			if (s.ein == 0) {
-				# what came of it before it was cut short, first
-				if(s.out > 0)
-					flushout(s);
-				fatal(s, "premature end of stream");
-			}
 			s.in = 0;
+		}
+		if(s.in >= s.ein) {
+			if(!pad)
+				short(s);
+			s.nbits += 8;
+			s.pad += 8;
+			continue;
 		}
 		s.reg = ((int s.ibuf[s.in++]) << s.nbits) | s.reg;
 		s.nbits += 8;
 	}
+}
+
+# the input ended inside the stream: what came of it before, first
+short(s: ref State)
+{
+	if(s.out > 0)
+		flushout(s);
+	fatal(s, "premature end of stream");
 }
 
 #

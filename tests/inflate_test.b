@@ -222,6 +222,99 @@ testRoundTrip(t: ref T)
 	}
 }
 
+# data through inflate raw, at most k bytes a Fill; (output, what was
+# left over, error)
+raw(data: array of byte, k: int): (array of byte, array of byte, string)
+{
+	rq := inflate->start("");
+	out := array[0] of byte;
+	off := 0;
+	for(;;) pick m := <-rq {
+	Fill =>
+		n := len data - off;
+		if(n > k)
+			n = k;
+		if(n > len m.buf)
+			n = len m.buf;
+		m.buf[0:] = data[off:off+n];
+		off += n;
+		m.reply <-= n;
+	Result =>
+		o := array[len out + len m.buf] of byte;
+		o[0:] = out;
+		o[len out:] = m.buf;
+		out = o;
+		m.reply <-= 0;
+	Finished =>
+		rest := array[len m.buf + len data - off] of byte;
+		rest[0:] = m.buf;
+		rest[len m.buf:] = data[off:];
+		return (out, rest, nil);
+	Error =>
+		return (out, nil, m.e);
+	Info =>
+		;
+	}
+}
+
+# A raw stream (no zlib or gzip trailer) that ends with its end of block
+# code, on a byte's last bit: the code is 7 bits and the table is looked
+# up by 9, and the two that are not there were "premature end of
+# stream".  About one group of blocks in a hundred of a compressing
+# ventisrv's ends so, and could not be read back.  The stream is
+# Python's zlib's, fixed codes, of the bytes 144 to 149
+testRawEnd(t: ref T)
+{
+	z := array[] of {byte 16r9b, byte 16r30, byte 16r71, byte 16rd2,
+		byte 16re4, byte 16r29, byte 16r53, byte 16r01};
+	(out, rest, err) := raw(z, 8192);
+	t.assertnil(err, "the whole stream");
+	t.asserteq(len out, 6, "its length");
+	for(i := 0; i < len out; i++)
+		t.asserteq(int out[i], 144+i, "a byte");
+	t.asserteq(len rest, 0, "nothing left over");
+	for(i = 0; i < len z; i++) {
+		(nil, nil, err) = raw(z[0:i], 8192);
+		t.assertsne(err, nil, sys->sprint("cut to %d bytes", i));
+	}
+}
+
+# Small raw streams, over a hundred kinds: each read back whole, given in
+# any pieces, with what follows it given back; and cut short anywhere,
+# refused
+testRawMany(t: ref T)
+{
+	seed := 7;
+	for(i := 0; i < 400; i += 3) {
+		d := array[1 + i*3] of byte;
+		kinds := 1 + i%61;
+		for(j := 0; j < len d; j++) {
+			seed = seed * 1103515245 + 12345;
+			d[j] = byte (((seed >> 16) & 16r7fff) % kinds * 3);
+		}
+		(z, err) := filter(deflate, "", d);
+		if(err != nil)
+			t.fatal("deflate: " + err);
+		for(k := 1; k <= 8192; k *= 20) {
+			(out, rest, e) := raw(z, k);
+			if(e != nil || !same(out, d) || len rest != 0)
+				t.error(sys->sprint("stream %d, %d bytes at a time: %d of %d bytes, %d left over, %s", i, k, len out, len d, len rest, e));
+			more := array[len z + 3] of byte;
+			more[0:] = z;
+			more[len z:] = array of byte "end";
+			(out, rest, e) = raw(more, k);
+			if(e != nil || !same(out, d) || string rest != "end")
+				t.error(sys->sprint("stream %d, %d bytes at a time, with more after: %d of %d bytes, %d left over, %s", i, k, len out, len d, len rest, e));
+		}
+		if(i%24 == 0)
+			for(j = 0; j < len z; j++) {
+				(nil, nil, err) = raw(z[0:j], 8192);
+				if(err == nil)
+					t.error(sys->sprint("stream %d taken, cut to %d of %d bytes", i, j, len z));
+			}
+	}
+}
+
 init(nil: ref Draw->Context, args: list of string)
 {
 	sys = load Sys Sys->PATH;
@@ -246,6 +339,8 @@ init(nil: ref Draw->Context, args: list of string)
 	run("ZlibStream", testZlibStream);
 	run("ZlibBadSum", testZlibBadSum);
 	run("RoundTrip", testRoundTrip);
+	run("RawEnd", testRawEnd);
+	run("RawMany", testRawMany);
 
 	if(testing->summary(passed, failed, skipped) > 0)
 		raise "fail:tests failed";

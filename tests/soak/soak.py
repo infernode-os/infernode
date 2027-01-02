@@ -1141,7 +1141,10 @@ class Run:
         m = re.search(r'= [\d.]+/([\d.]+)/([\d.]+)', r.stdout); l = re.search(r'(\d+)% packet loss', r.stdout)
         if m:
             self.lat.append((float(m.group(1)), float(m.group(2)), int(l.group(1)) if l else 0))
-        return (m is not None and (not l or l.group(1) != '100')), ''
+        # ping's own summary, so a failed round says what it saw (it said nothing:
+        # the Zero 2 W's 21:12 round on 01-02, all five lost, left an empty record)
+        summ = ' '.join(x.strip() for x in r.stdout.splitlines() if 'packet loss' in x or x.startswith('rtt ')) or (r.stdout + r.stderr).strip()[-160:]
+        return (m is not None and (not l or l.group(1) != '100')), summ
 
     VMSTRESS = re.compile(r'vmstress: (\d+)s starts (\d+) startfail (\d+) done (\d+) bursts (\d+) burstfail (\d+) '
                           r'kills (\d+) killfail (\d+) traffic ok (-?\d+) bad (-?\d+)')

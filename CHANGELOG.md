@@ -395,6 +395,13 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **Some compressed venti blocks could not be read back.** `inflate`
+  refused a raw stream whose last code ended with its last byte, as about
+  one group of blocks in a hundred of a store served with `ventisrv -c`
+  does: the block was an error to read, and a server whose index was made
+  again from such a store did not start. The blocks were stored whole, and
+  are read now. Stores served without `-c`, as the login profile's are,
+  had none.
 - **A password typed at a board's serial console was shown.** The UART
   drivers echoed what was typed even while a program had turned echo off,
   for `login`, `getauthinfo` and anything else that read a secret there.

@@ -138,6 +138,9 @@ A signature digest section follows the source path.
 .BR  HASVARS " (1<<8)"
 The names and places of the module's variables and functions follow the
 digests.
+.TP
+.BR  HASFNS " (1<<9)"
+The types of those functions, and what the module calls of others, follow them.
 .RE
 .PP
 .IR Stack-extent ,
@@ -592,6 +595,41 @@ The
 is the first 16 bytes of the SHA-256 of a text that describes the
 variable's type.
 Loaders do not read this.
+.PP
+When
+.B HASFNS
+is set too, this follows, for the same purpose:
+.IP
+.EX
+.ft I
+functions-section:
+	count types ...
+types:
+	type-digest frame-digest frame-type
+calls-section:
+	count name ...
+	count whole ...
+	count call ...
+whole:
+	name digest
+call:
+	pc list
+.ft R
+.EE
+.PP
+There are
+.I types
+for each function of the
+.IR function-section ,
+in its order:
+the digest of the function's type, that of the names' places and types in its frame,
+and the number of its frame's type descriptor, -1 if it has none.
+Then the name of the module type each table of the import section is for;
+the module types whose modules are given to or had from other modules, which are called by
+their place in the whole type, and the digest of that;
+and each instruction that calls by a module that is not in a variable, and
+its import table, counted from 1, or 0 if it goes by the whole type.
+Digests are made as above.
 .PP
 The digests make the type check between modules a check of the types.
 They do not make a module file safe to load: Dis has no verifier, and

@@ -82,13 +82,15 @@ A module that running programs have loaded is replaced in them too
 .RI ( relink (1)),
 once the release is in and by the watcher alone: their next call into it is
 the release's code, with the data the module had, and nothing is restarted.
-What could not be, as the new version has another set of variables, say, or a
+What could not be, as a variable is of another type, say, or a
 program is still in a function that changed, goes on in the old code until the
 program is started again.
 .B "Dist status"
 has a line
 .B old
-for each such module, with the reason, and the console and the audit log
+for each such module, with the reason, and a line
+.B restart
+if any could not be put in, which the console says too; the console and the audit log
 .RB ( dist
 .BR patched )
 one for each replaced.

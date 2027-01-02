@@ -115,7 +115,7 @@ else:
     open(R+D+'/go','w'); time.sleep(4)
 live or log.flush()
 new=said('styx.dis: replaced')[before:]
-ck(len(new)==1 and 'left in the old 0;' in new[0] and (board or 'replaced 1,' in new[0] and 'of another version 0' in new[0]), 'the module replaced under the servers: %s'%new)
+ck(len(new)==1 and 'left in the old 0;' in new[0] and (live or 'replaced 1,' in new[0] and 'of another version 0' in new[0]), 'the module replaced under the servers: %s'%new)
 a2=attack(held); time.sleep(.5); live or log.flush()
 ck(len(said('Broken'))==b0, 'the same attack on a server that was waiting since before: nothing broken (%s)'%a2)
 n1=stats['frames']; time.sleep(2); stop=True; t.join()

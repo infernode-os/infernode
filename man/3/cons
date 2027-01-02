@@ -404,23 +404,69 @@ a request written to it is what
 .IR relink (1)
 makes, and says.
 It names the module's file, the SHA-384 of the file the programs loaded
-and of the file there now, and then which variables of the module's data
-are the same in both and where
-.RB ( v
-.I "old new n"
-in bytes) and which functions are
-.RB ( c
-.I "old new n"
-in instructions).
-.B s
-.I "old \fB0\fP n"
-says that from any of
+and of the file there now, and a copy of the first, and then, a line each,
+what the two have in common: a letter and three numbers.
+.RS
+.TP
+.BI v " old new n"
 .I n
-instructions of the old, what is left of the call sets no variable.
-The module's exported functions must have the types they had; its data
-is carried over by the list; a call in progress in the old module
-finishes there, or goes on in the new one where the list says its
-function is the same in both.
+bytes of the module's data, a variable, are at
+.I old
+in the one and
+.I new
+in the other
+.TP
+.BI n " new \fB0\fP n"
+a variable only the new has, that its
+.B relinked
+has set
+.TP
+.BI k " old new n"
+a constant a call may be waiting to send
+.TP
+.BI c " old new n"
+.I n
+instructions, a function, are the same in both
+.TP
+.BI r " old new type"
+a function both have, of one type, and the type of its frame in the new
+.TP
+.BI b " frame call r"
+a call the old makes of the
+.IR r th
+of those, and where its frame is made
+.TP
+.BI g " old \fB0 0\fP"
+a function the new has not, to which there is no reference
+.TP
+.BI t " type \fB0 0\fP"
+a type of the old, of the frame of a function whose frame is another in the new
+.TP
+.BI a " old off n"
+in
+.I n
+instructions of the old the word at
+.I off
+in the frame is an address of the data
+.TP
+.BI l " old new \fB0\fP"
+the lists of what is called of a module, by number
+.TP
+.BI i " at new \fB0\fP"
+an instruction of the new that goes by such a list;
+.B j
+is one of the old, and its own
+.RE
+.IP
+With a fifth word on the first line,
+.BR loaded ,
+it is only asked how many have the old one.
+What was done, or how many, is then read from the file; why it was not is the write's error.
+Nothing is done unless all of it can be.
+What is not true in the list but could be is believed:
+the file is for
+.I relink
+alone, and opens for writing once in the life of the system.
 Every module loaded from the old file is replaced, by whatever name it was
 loaded; one loaded from another file of the name is left alone.
 A first line that ends in

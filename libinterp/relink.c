@@ -934,8 +934,13 @@ grow(Relinking *k, Union *u)
 	for(i = 0; i < k->ngrow; i++){
 		/* one of the old version's own has what is new when that is replaced */
 		g[i].to = longerlink(g[i].from, u->l, u->n, g[i].from->nlinks, g[i].from->m == om);
-		if(g[i].to == H)
-			return "a module it has loaded has not what the new one calls";
+		if(g[i].to == H){
+			char why[ERRMAX];
+
+			kgerrstr(why, sizeof why);
+			snprint(k->err, sizeof k->err, "a module it has loaded has not what the new one calls: %s", why);
+			return k->err;
+		}
 	}
 	w.doit = 0;
 	allrefs(&w);
@@ -986,7 +991,11 @@ samedig(uchar *a, uchar *b)
 	return a != nil && b != nil && memcmp(a, b, SIGDLEN) == 0;
 }
 
-/* the old's list x of what is called of a module, and the new's y, in one */
+/*
+ * the old's list x of what is called of a module, and the new's y, in one.
+ * A function that they call as of two types is two: the one is missing in a
+ * module that has the other, which is a refusal only if one is loaded now.
+ */
 static char*
 together(Union *u, Import *x, Import *y)
 {
@@ -1009,14 +1018,10 @@ together(Union *u, Import *x, Import *y)
 		t[i].opt = 1;	/* until it is seen that the new calls it */
 	for(j = 0; j < ny; j++){
 		for(i = 0; i < u->n; i++)
-			if(strcmp(t[i].name, y[j].name) == 0)
+			if(strcmp(t[i].name, y[j].name) == 0 && t[i].sig == y[j].sig && samedig(t[i].dig, y[j].dig))
 				break;
 		if(i == u->n)
 			t[u->n++] = y[j];
-		else if(t[i].sig != y[j].sig || !samedig(t[i].dig, y[j].dig)){
-			free(t);
-			return "a module it has loaded is called as another type";
-		}
 		u->at[j] = i;
 		t[i].opt = y[j].opt;
 	}
@@ -2102,22 +2107,6 @@ parse(Relinking *k, char *path, int i)
 	free(code);
 	free(d);
 	return m;
-}
-
-/* the name of link j, if it is one $self had no function for yet (longerlink) */
-static char*
-linkname(Modlink *ml, int j)
-{
-	Module *m;
-	int i;
-
-	if(ml->links[j].u.pc != (Inst*)-1)
-		return nil;
-	for(m = modules; m != nil; m = m->link)
-		for(i = 0; m->ldt != nil && m->ldt[i] != nil; i++)
-			if(m->lid[i] == ml->by)
-				return m->ldt[i][j].name;
-	return "";
 }
 
 /* whose of the Modlinks in v, or its copy, the code of r goes on by: a built-in runs with its caller's data.  -1 if none's */

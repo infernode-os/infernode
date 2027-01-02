@@ -31,6 +31,8 @@ works out which of the module's variables are in both versions with the
 same type, and where each is, and which functions are the same in both,
 from what the compiler puts in the files
 .RB ( HASVARS
+and
+.B HASFNS
 in
 .IR dis (6)),
 and writes that to
@@ -41,6 +43,8 @@ which replaces the module; it prints what was done:
 how many loaded modules were replaced, how many calls were left to finish
 in the old one, and how many loaded modules of the name were another
 version and left alone.
+One that is refused is tried again at the end of the input if another
+was replaced, as it may have waited for that one.
 .PP
 Given a
 .IR file ,
@@ -57,32 +61,38 @@ In a machine that takes releases,
 does this for each module of a release that it has installed: what the
 machine's keys have signed is put in place with nobody asked.
 .PP
+A call begun after that is of the new version, whoever makes it.
+One under way in a function the new version did not change goes on in
+the new version; one in a function it did change finishes in the old, and
+what that calls is the new.
+Both have the same variables: what one sets the other sees.
+.PP
+A variable only the new version has begins as the file begins it.
+If only the start of the program sets it, the module must also implement
+.B Relinked
+.RB ( /module/relink.m ),
+whose one function,
+.BR relinked ,
+sets what is new.
+It is called in a copy of the new module loaded for that, one for each program that
+has the old, in which nothing else has been set;
+it loads the modules it needs itself, and starts no process.
+.PP
 A module is not replaced, and
 .I relink
-says why, when the new version has a variable the old has not (nothing
-would set it), a variable of another type, or exported functions of
-other types.
-.PP
-A call under way in a function the new version did not change goes on in
-the new version; one in a function it did change finishes in the old.
-What that sets of the module's variables would be lost, so while it may still
-set one the module is not replaced:
+says why, when a variable is of another type; when a function that is in use is
+gone or is of another type; when a module type by which it is given modules, or gives
+them, is another; when only its start sets a new variable, and it has no
+.BR relinked ;
+or when a module it has loaded has not what the new version calls.
+Nothing is then changed.
+A reason that begins
+.B busy
+is of a moment:
 .I relink
-tries again for a second, and then says that the program needs a restart.
+tries again for a second.
 .PP
-The compiler numbers the functions a module calls of each other module it loads,
-and the new version's numbers may be others.
-A module loaded into a variable is then linked again by the new ones.
-If it is held anywhere else, in an array, a list, an adt, a channel, a call's local
-variable or another module's data, or a call that will finish in the
-old version could still put it there, the new version is refused.
-One given to the module by its caller, as
-.IR styxservers (2)
-is given its
-.IR styx ,
-is called by the whole of its type and is no obstacle.
-.PP
-A variable only the old version has is dropped.
+A variable only the old version has is dropped once no call is left in it.
 Constants and the text of strings are the new version's.
 .PP
 .B /dev/relink
@@ -101,11 +111,11 @@ it prints each request and opens nothing.
 .IR dis (6),
 .IR dist (8)
 .SH BUGS
-A program that always has a call in code the new version changed, or that
-keeps a module it loaded in more than a variable while the list of what
-is called of it changes, has to be restarted to have the new one.
-What relink cannot tell apart it refuses: a reference to another module's function
-counts as such a module kept, though a call by it would be the right one.
+A server whose loop the new version changed goes round the old one until it is
+started again, though all it calls is the new.
+.PP
+Whether a new variable needs setting is judged from the code.
+One set at the start through an address is not seen.
 .PP
 A program whose own main module changed is
 restarted to have the new one.

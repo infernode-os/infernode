@@ -1,0 +1,157 @@
+# The modules of this release that cannot be put in the programs that run the
+# last one's, and why: those need InferNode, or the program, restarted.
+# tests/host/relink_history_test.sh -w writes this; docs/RELINK.md says what
+# each reason is, and what can be done about it.
+# release v0.12.1
+dis/9660srv.dis fids is of another type
+dis/acme.dis module type .m.Editcmd, had from others or given to them, is another
+dis/acme/buff.dis nullbuffer is of another type
+dis/acme/col.dis module type .m.Utils, had from others or given to them, is another
+dis/acme/dat.dis activecol is of another type
+dis/acme/disk.dis module type .m.Utils, had from others or given to them, is another
+dis/acme/ecmd.dis addr is of another type
+dis/acme/edit.dis curtext is of another type
+dis/acme/elog.dis module type .m.Utils, had from others or given to them, is another
+dis/acme/exec.dis snarfbuf is of another type
+dis/acme/file.dis nullfile is of another type
+dis/acme/frame.dis module type .m.Editcmd, had from others or given to them, is another
+dis/acme/fsys.dis fids is of another type
+dis/acme/graph.dis module type .m.Editcmd, had from others or given to them, is another
+dis/acme/gui.dis module type .m.Editcmd, had from others or given to them, is another
+dis/acme/look.dis module type .m.Utils, had from others or given to them, is another
+dis/acme/regx.dis module type .m.Utils, had from others or given to them, is another
+dis/acme/row.dis module type .m.Utils, had from others or given to them, is another
+dis/acme/scrl.dis module type .m.Editcmd, had from others or given to them, is another
+dis/acme/text.dis clicktext is of another type
+dis/acme/time.dis module type .m.Utils, had from others or given to them, is another
+dis/acme/util.dis mousew is of another type
+dis/acme/wind.dis nullwin is of another type
+dis/acme/xfid.dis nullxfid is of another type
+dis/auth/factotum.dis module type .m.Authio, had from others or given to them, is another
+dis/auth/proto/btlink.dis module type .m.Authio, had from others or given to them, is another
+dis/auth/proto/btltk.dis module type .m.Authio, had from others or given to them, is another
+dis/auth/proto/btpin.dis module type .m.Authio, had from others or given to them, is another
+dis/auth/proto/dp9ik.dis module type .m.Authio, had from others or given to them, is another
+dis/auth/proto/p9any.dis module type .m.Authio, had from others or given to them, is another
+dis/auth/proto/pass.dis module type .m.Authio, had from others or given to them, is another
+dis/auth/proto/sign.dis module type .m.Authio, had from others or given to them, is another
+dis/auth/proto/wpapsk.dis module type .m.Authio, had from others or given to them, is another
+dis/awk.dis fields is of another type
+dis/bt9p.dis convs is of another type
+dis/calendar9p.dis accounts is of another type
+dis/cmd/git/fs.dis cache is of another type
+dis/dbfs.dis database is of another type
+dis/dcr.dis sys is a new variable, which only the start of the program sets
+dis/dd.dis count is of another type
+dis/disk/fdisk.dis dosparts is of another type
+dis/disk/gefs.dis fs is of another type
+dis/dossrv.dis xfiles is of another type
+dis/ed.dis globp is of another type
+dis/esort.dis forward is a new variable, which only the start of the program sets
+dis/fcp.dis fdc is of another type
+dis/install/inst.dis sel is a new variable, which only the start of the program sets
+dis/install/install.dis sh is a new variable, which only the start of the program sets
+dis/install/wdiff.dis str is a new variable, which only the start of the program sets
+dis/install/wfind.dis str is a new variable, which only the start of the program sets
+dis/install/wrap2list.dis str is a new variable, which only the start of the program sets
+dis/lib/auditprov.dis session is of another type
+dis/lib/bidi.dis ksecond is a new variable, which only the start of the program sets
+dis/lib/btmock.dis module type .m.Keyring, had from others or given to them, is another
+dis/lib/crypt/tls.dis nosuitewhy is a new variable, which only the start of the program sets
+dis/lib/crypt/x509.dis trust_store is of another type
+dis/lib/debdata.dis var is of another type
+dis/lib/debsrc.dis module type .m.Debug, had from others or given to them, is another
+dis/lib/debug.dis mods is of another type
+dis/lib/git/git.dis workdir is a new variable, which only the start of the program sets
+dis/lib/imap.dis conn is of another type
+dis/lib/js/js.dis code is of another type
+dis/lib/js/jslex.dis ntab is of another type
+dis/lib/js/jsparse.dis lasttab is of another type
+dis/lib/llmclient.dis idleconns is of another type
+dis/lib/login.dis cnsamode, in use, is gone, or is of another type
+dis/lib/mermaid.dis cyeltext is a new variable, which only the start of the program sets
+dis/lib/outlinefont.dis facetab is of another type
+dis/lib/pop3.dis c is of another type
+dis/lib/readsvg.dis math is a new variable, which only the start of the program sets
+dis/lib/sheetview.dis module type .m.Docengine, had from others or given to them, is another
+dis/lib/smp.dis module type .m.Keyring, had from others or given to them, is another
+dis/lib/smtp.dis c is of another type
+dis/lib/web/browser.dis realms is of another type
+dis/lib/web/charonfs.dis evqs is of another type
+dis/lib/web/css.dis shared is of another type
+dis/lib/web/fonts.dis cache is of another type
+dis/lib/web/layout.dis asauto is of another type
+dis/lib/web/originfs.dis reqs is of another type
+dis/lib/web/page.dis bgpage is of another type
+dis/lib/web/style.dis cqcomp is of another type
+dis/lib/webclient.dis pool is of another type
+dis/lib/wmclient.dis windowborderdimcol is a new variable, which only the start of the program sets
+dis/lib/wmsrv.dis zops is a new variable, which only the start of the program sets
+dis/limbo.dis adts is of another type
+dis/llmsrv.dis sessions is of another type
+dis/localcron.dis me is of another type
+dis/lockfs.dis authslots is a new variable, which only the start of the program sets
+dis/lucibridge.dis owed is a new variable, which only the start of the program sets
+dis/luciconv.dis progtextcol is a new variable, which only the start of the program sets
+dis/lucifer.dis nslock is a new variable, which only the start of the program sets
+dis/lucipres.dis renderdonech is of another type
+dis/mdb.dis m is of another type
+dis/pipefs.dis srvfd is a new variable, which only the start of the program sets
+dis/plumber.dis newrules is a new variable, which only the start of the program sets
+dis/rcpu.dis wmclient is a new variable, which only the start of the program sets
+dis/sh/mload.dis namespaces is of another type
+dis/vacfs.dis elems is of another type
+dis/vacget.dis session is of another type
+dis/vacput.dis session is of another type
+dis/veltro/agentlib.dis readcache is of another type
+dis/veltro/ninepsrc.dis toollib is a new variable, which only the start of the program sets
+dis/veltro/speech9p.dis wakec is a new variable, which only the start of the program sets
+dis/veltro/tools/wallet.dis toollib is a new variable, which only the start of the program sets
+dis/veltro/tools9p.dis answerc is of another type
+dis/veltro/veltrosrv.dis brokerc is of another type
+dis/veltro/wallet9p.dis pendingpays is of another type
+dis/veltro/wiki9p.dis toollib is a new variable, which only the start of the program sets
+dis/webfs.dis conns is of another type
+dis/wm/charon.dis editing is of another type
+dis/wm/deb.dis kid is of another type
+dis/wm/edit.dis answer is a new variable, which only the start of the program sets
+dis/wm/editor.dis doc is of another type
+dis/wm/ftree.dis nodes is of another type
+dis/wm/logon.dis biochan is a new variable, which only the start of the program sets
+dis/wm/man.dis plumbmsg is a new variable, which only the start of the program sets
+dis/wm/matrix.dis comp is of another type
+dis/wm/memory.dis a is of another type
+dis/wm/osk.dis theme is of another type
+dis/wm/page.dis evc is of another type
+dis/wm/presrender.dis renderdonech is of another type
+dis/wm/rt.dis m is of another type
+dis/wm/settings.dis updch is a new variable, which only the start of the program sets
+dis/wm/wallet.dis balancech is of another type
+dis/wmexport.dis conns is of another type
+dis/xenith.dis docevc is of another type
+dis/xenith/asyncio.dis module type .m.Docview, had from others or given to them, is another
+dis/xenith/buff.dis module type .m.Docview, had from others or given to them, is another
+dis/xenith/col.dis module type .m.Utils, had from others or given to them, is another
+dis/xenith/dat.dis activecol is of another type
+dis/xenith/disk.dis module type .m.Utils, had from others or given to them, is another
+dis/xenith/docreg.dis module type .m.Docengine, had from others or given to them, is another
+dis/xenith/docview.dis evc is of another type
+dis/xenith/ecmd.dis addr is of another type
+dis/xenith/edit.dis curtext is of another type
+dis/xenith/elog.dis module type .m.Utils, had from others or given to them, is another
+dis/xenith/exec.dis module type .m.Docview, had from others or given to them, is another
+dis/xenith/file.dis nullfile is of another type
+dis/xenith/frame.dis module type .m.Docview, had from others or given to them, is another
+dis/xenith/fsys.dis fids is of another type
+dis/xenith/graph.dis module type .m.Docview, had from others or given to them, is another
+dis/xenith/gui.dis module type .m.Docview, had from others or given to them, is another
+dis/xenith/look.dis module type .m.Utils, had from others or given to them, is another
+dis/xenith/regx.dis module type .m.Utils, had from others or given to them, is another
+dis/xenith/render/htmldoc.dis pages is of another type
+dis/xenith/row.dis module type .m.Utils, had from others or given to them, is another
+dis/xenith/scrl.dis module type .m.Docview, had from others or given to them, is another
+dis/xenith/text.dis clicktext is of another type
+dis/xenith/time.dis module type .m.Utils, had from others or given to them, is another
+dis/xenith/util.dis mousew is of another type
+dis/xenith/wind.dis nullwin is of another type
+dis/xenith/xfid.dis nullxfid is of another type

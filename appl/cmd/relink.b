@@ -10,10 +10,10 @@ implement Relink;
 # the compiler puts in the files (dis(6)), and has the kernel put the
 # new module in the old one's place (cons(3)).  docs/RELINK.md has the
 # rules, and why.  It answers each line with one; what could not be
-# replaced before a module after it was is tried again.  Given a file, it serves it, in the name space it was started
-# in: such a line written to it is done when the write is answered, and
-# what became of it is read from the file.  The control file is then
-# its standard input.
+# replaced before a module after it was is tried again.  Given a file,
+# it serves it, in the name space it was started in: such a line written
+# to it is done when the write is answered, and what became of it is read
+# from the file.  The control file is then its standard input.
 #
 # The control file is opened once in the life of the system, so there
 # is one relink, started by the boot (lib/sh/distwatch).  -n prints the

@@ -275,6 +275,19 @@ All notable changes to InferNode are documented in this file.
 
 ### Added
 
+- **A release's modules go into running programs whatever changed in
+  them.** relink(1) refused a module with a new variable, one whose old
+  version had yet to set a variable, and one that called something new of
+  a module it had loaded: 68 of 315 in one week's changes, a theme and the
+  speech server among them. Now a call left in the old version and the new
+  code have one set of variables, lists of imports are made one, and a
+  module may say how to set what is new (`Relinked`, `module/relink.m`).
+  What is still refused, such as a variable of another type, is named by
+  the console and `dist status`, which say that InferNode has to be
+  restarted to have all of the release. A release is tested by replacing
+  the last one's modules as they run (`relink_history_test.sh`). The first
+  release with this needs one restart: what older ones run cannot be
+  replaced (docs/RELINK.md).
 - **The sites an agent's browser may reach can be changed while it runs.**
   `csfilter -s`, mounted, serves the filtered connection server beside a
   `ctl` that takes `allow` and `remove`; the browser's name space is given
@@ -338,6 +351,10 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **A module of two interfaces crashed when it called its own functions by
+  reference.** Both compilers put such a function in each interface's list
+  and its frame in neither: "invalid mframe" at the call.
+  `tests/limbo_implements_test.b`.
 - **A Pi's Wi-Fi interface is not held for good by a frame its radio
   would not take.** After a failed write the driver waited, without limit
   and with the interface locked, for the radio's count to reach nothing;

@@ -113,6 +113,12 @@ jobs:
           exit 1
         fi
 
+    - name: Replace the last release's modules as they run
+      run: |
+        # What is not in tests/relink/restarts has to go into the programs
+        # that run the last release; -w writes that list (docs/RELINK.md).
+        ROOT=. bash tests/host/relink_history_test.sh
+
     - name: Run wallet and secstore integration tests
       run: |
         echo "Running host-side integration tests..."

@@ -338,6 +338,7 @@ TARG=\
 	webfs_fuzz.dis\
 	wm_frozen.dis\
 	jit_unload_test.dis\
+	mod_samefile_test.dis\
 	jit_retslice_test.dis\
 	kill_escape_test.dis\
 	jit_small_test.dis\

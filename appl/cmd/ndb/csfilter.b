@@ -106,6 +106,12 @@ init(nil: ref Draw->Context, args: list of string)
 		raise "fail:file2chan";
 	}
 	fioc <-= fio;
+	# A server already mounted dials through the /net/cs of the name
+	# space it was started in; Charon uses the webfs it finds.
+	# (stderr is serve's descriptor by now, and no use here.)
+	(ok, d) := sys->stat("/mnt/web/clone");
+	if(ok >= 0 && d.dtype == 'M')
+		sys->fprint(sys->fildes(2), "csfilter: warning: the webfs at /mnt/web was started before this filter and is not confined by it: start another\n");
 }
 
 pattern(s: string): ref Pat

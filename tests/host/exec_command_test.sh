@@ -10,6 +10,11 @@
 # Then a line of several: a pipeline's commands are run and each must be
 # granted, eight pipelines at once each give their answer, and one that runs
 # past its time leaves no process.
+# Then redirection: output to a file the call may write, added to it, with
+# the errors, from a pipeline and read back with <, each command's status
+# kept; one to a folder granted to be read is refused and nothing made.
+# Every one failed: the process sh starts to redirect in opened a wait
+# file of its own, and /prog is not in the call's name space.
 #
 set -e
 . "$(dirname "$0")/common.sh"
@@ -24,12 +29,16 @@ SCRIPT="$ROOT/tests/inferno/.exec-command-test.$$.sh"
 VICTIM="$ROOT/dis/execcmdvictim.$$.dis"
 cleanup() {
 	rm -f "$SCRIPT" "$VICTIM"
-	rm -rf "$WORK"
+	rm -rf "$WORK" "$RO" "$RW"
 }
 trap cleanup EXIT HUP INT TERM
 cp "$ROOT/dis/cat.dis" "$VICTIM"
 chmod 666 "$VICTIM"
 V=/dis/$(basename "$VICTIM")
+RO="$ROOT/usr/execcmdro.$$"
+RW="$ROOT/tmp/veltro/execcmdrw.$$"
+mkdir -p "$RO" "$RW"
+echo kept > "$RO/old"
 SUM=$(cksum < "$VICTIM")
 
 cat > "$SCRIPT" <<EOF
@@ -78,6 +87,29 @@ call '-t 2 sleep 60 | sleep 61 | sleep 62'
 sleep 1
 echo '@@ left'
 ps | grep 'Sleep'
+echo bindpath /usr/execcmdro.$$ ro > /mnt/toolctl/ctl
+echo bindpath /tmp/veltro/execcmdrw.$$ rw > /mnt/toolctl/ctl
+W=/tmp/veltro/execcmdrw.$$
+echo bindpath /dis/echo.dis ro > /mnt/toolctl/ctl
+echo '@@ redirect'
+call 'echo hi > '\$W'/a'
+call 'cat '\$W'/a'
+call 'sed 1q /lib/veltro/limits > '\$W'/b; echo more >> '\$W'/b; cat '\$W'/b'
+echo '@@ redirect pipe'
+call 'cat < /lib/veltro/limits | sort | sed -n ''/^hops/p'' > '\$W'/c'
+call 'cat '\$W'/c'
+echo '@@ redirect error'
+call 'cat /nosuchfile > '\$W'/d >[2=1]'
+call 'cat '\$W'/d'
+echo '@@ redirect block'
+call '{echo one} > '\$W'/e; cat '\$W'/e'
+echo '@@ redirect scope'
+call 'x=outer; {x=inner; echo in} > '\$W'/g; echo after \$x \$#*'
+echo '@@ redirect blocks'
+call '{echo one; echo two} > '\$W'/f'
+echo '@@ redirect ro'
+call 'echo hi > /usr/execcmdro.$$/new'
+call 'echo hi > /usr/execcmdro.$$/old'
 echo '@@ end'
 echo DRIVER_DONE
 EOF
@@ -110,6 +142,15 @@ n=$(section 'at once' | grep -c '^hops [0-9]') || true
 [ "$n" = 8 ] && ! section 'at once' | grep -q 'still running' && ok "eight pipelines at once" || bad "eight pipelines at once ($n answered)"
 section time | grep -q 'process tree terminated' && ok "a pipeline past its time is ended" || bad "a pipeline past its time is ended"
 section left | grep -q . && bad "with every command of it" || ok "with every command of it"
+section redirect | grep -q '^hi$' && ok "> to a file it may write" || bad "> to a file it may write"
+[ "$(section redirect | grep -c '^# The limits\|^more$')" = 2 ] && ok "a command's > and then >>" || bad "a command's > and then >>"
+section 'redirect pipe' | grep -q '^hops [0-9]' && ok "a pipeline from < and to >" || bad "a pipeline from < and to >"
+[ "$(section 'redirect error' | grep -c 'nosuchfile')" = 1 ] && section 'redirect error' | grep -q '^error:\|exit:' && ok "errors by >[2=1], and the status kept" || bad "errors by >[2=1], and the status kept"
+section 'redirect block' | grep -q '^one$' && ok "a command in {} to a file" || bad "a command in {} to a file"
+section 'redirect scope' | grep -q '^after inner 0$' && ok "and its variables as they are in any shell after it" || bad "and its variables as they are in any shell after it"
+section 'redirect blocks' | grep -q '^error: cannot open wait file' && ok "several in {} with one > refused, as documented" || bad "several in {} with one > refused, as documented"
+[ "$(section 'redirect ro' | grep -c 'cannot open .*execcmdro')" = 2 ] && [ ! -e "$RO/new" ] && [ "$(cat "$RO/old")" = kept ] && ok "> to a folder granted to be read refused, the folder as it was" || bad "> to a folder granted to be read refused, the folder as it was"
+[ "$(grep -c 'wait file' "$WORK/log")" = 1 ] && ok "and nothing else asked for a wait file" || bad "and nothing else asked for a wait file"
 if [ "$FAILED" -ne 0 ]; then
 	cat "$WORK/log"
 	echo "exec_command_test: $FAILED failed"

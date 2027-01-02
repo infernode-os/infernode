@@ -489,7 +489,7 @@ tcpstate(Conv *c, char *state, int n)
 	s = (Tcpctl*)(c->ptcl);
 
 	return snprint(state, n,
-		"%s qin %d qout %d srtt %d mdev %d cwin %lud swin %lud>>%d rwin %lud>>%d timer.start %d timer.count %d rerecv %d katimer.start %d katimer.count %d\n",
+		"%s qin %d qout %d srtt %d mdev %d cwin %ud swin %ud>>%d rwin %ud>>%d timer.start %d timer.count %d rerecv %d katimer.start %d katimer.count %d\n",
 		tcpstates[s->state],
 		c->rq ? qlen(c->rq) : 0,
 		c->wq ? qlen(c->wq) : 0,
@@ -1891,6 +1891,13 @@ tcpincoming(Conv *s, Tcp *segp, uchar *src, uchar *dst, uchar version)
 
 	tcb->iss = lp->iss;
 	tcb->rttseq = tcb->iss;
+	/*
+	 *  The window we were last told of was told by the SYN.  Left at the
+	 *  listener's 0, every later one looked older than it when irs was in
+	 *  the upper half of the sequence space: one caller in two was sent
+	 *  data with its window closed, and never more at once than its first.
+	 */
+	tcb->snd.wl1 = tcb->irs;
 	tcb->snd.wl2 = tcb->iss;
 	tcb->snd.una = tcb->iss+1;
 	tcb->snd.sackhigh = tcb->snd.una;	/* in this sequence space: 0 is half of them "after" una */

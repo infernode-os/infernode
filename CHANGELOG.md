@@ -332,6 +332,58 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **On the native kernel, a USB Ethernet adapter sometimes got no address
+  at boot.** The shell kept a copy of whatever file a driver had open at
+  the moment it started: the adapter's control endpoint, so that its
+  driver could not open it, or the DHCP port, so that the adapter waited
+  for it. The shell and the Wi-Fi supplicant are now given the console's
+  descriptors alone.
+- **On the native kernel, half of the TCP connections made to it ignored
+  the other end's window.** Where the caller's first sequence number was in
+  the upper half of its range, every window it told of after its first was
+  taken for an old one: data was sent when it had said to stop, and never
+  more at once than its first window.
+- **The native kernel reset some of the connections made to it when many
+  came at once.** One whose first data was lost in the crowd was answered
+  with a reset as its next data came (#1238).
+- **On the native kernel, a machine can connect to its own address.** A
+  packet to an address of its own, other than the loopback one, went out on
+  the wire and was answered by nobody (#736). Calls to `::1`, and to and
+  from a private IPv6 network's addresses (`fd00::/8`), had no source
+  address and never completed; the loopback now has `::1` from boot. And `/net/arp` gave out a few
+  bytes of the kernel's stack at the end of each line.
+- **An agent's `exec` can send a command's output to a file.** `cmd > file`
+  failed with "cannot open wait file", wherever the file was: the process
+  the shell starts for a redirection has no wait file in a confined name
+  space. It now runs its command itself. `>`, `>>`, `<` and `>[2=1]` work
+  on what the call may write or read, and elsewhere are refused as before.
+  Several commands in one redirected `{}` still are not run (#1806).
+- **On the native kernel a UDP connect could wait for ever.** Closing a UDP
+  conversation let go of its lock before the close was done, so another
+  process could be given it, and then be set back to idle as it connected
+  (#1808).
+- **A POST could fail because an earlier connection had just closed.**
+  webclient keeps a connection for the next request to the same server. A
+  server that closes it as the next request is sent loses that request, and
+  one that is not a GET or HEAD may not be sent again, so the caller got
+  `write failed`. Only a GET or HEAD is now sent on a kept connection; a
+  POST costs a handshake of its own.
+- **Replacing a connection server whose name space has csfilter(8) in it
+  ended both.** `ndb/cs` looked for its replacement at `/net/cs`, where the
+  filter's file was. It now looks at its own service, `#scs`. And csfilter
+  warns of a webfs(4) started before it, which it does not confine.
+- **An agent's tool calls are quicker.** Every module a call loads was
+  parsed and compiled again, as a confined name space has `/dis` by another
+  way: a module is now known by its contents too. And a thread of the
+  hosted emulator that waited for a lock held a moment slept 10 ms, then 20,
+  and on to a second; it now begins at 1 and stops at 10. Together some 5 ms
+  of 50 a call on one Linux machine, and more of the slowest.
+- **MCP servers keep the order they are given in.** They were reversed, so
+  when their tools did not all fit it was the first server's that were left
+  out.
+- **`mk` inside InferNode keeps a variable set to nothing** after a
+  backquote or a recipe has run. Its value was wiped, and a later
+  `${A:x%=y%}` ended `mk` with "array bounds error".
 - **Upgrading from 0.12.1 is tested, and three things that went wrong are
   mended.** The keys, settings and audit log of a 0.12.1 home open as they
   are, and go back to 0.12.1 (`docs/UPGRADING.md`).

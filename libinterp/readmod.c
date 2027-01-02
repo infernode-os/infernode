@@ -8,6 +8,17 @@
 /* the kernel's (discall.c): parsemod under an error label */
 extern	Module*	libparsemod(char*, uchar*, ulong, Dir*);
 
+/*
+ * m is the module already loaded from path (lookmod), if any: it is
+ * given back if the file is the one it was made from.  That is so if
+ * the file is the same by its device, qid and time, and is then not
+ * read; or if its bytes are the same, by their SHA-384.  One file is
+ * reached by several ways at once (a confined name space has /dis from
+ * an export, with a device and qids of its own), and by the first test
+ * alone each load by another way than the last was parsed and compiled
+ * again: every module of every tool call an agent makes, and then again
+ * for the next program outside.  m keeps the device and qid it has.
+ */
 Module*
 readmod(char *path, Module *m, int sync)
 {
@@ -16,6 +27,7 @@ readmod(char *path, Module *m, int sync)
 	uchar *code;
 	Module *ans;
 	ulong length;
+	uchar hash[SHA384dlen];
 
 	if(path[0] == '$') {
 		if(m == nil)
@@ -60,6 +72,13 @@ readmod(char *path, Module *m, int sync)
 	if(n != length) {
 		free(code);
 		code = nil;
+	} else {
+		sha384(code, length, hash, nil);
+		if(m != nil && memcmp(hash, m->hash, SHA384dlen) == 0) {
+			ans = m;
+			free(code);
+			code = nil;
+		}
 	}
 done:
 	if(fd >= 0)
@@ -73,7 +92,7 @@ done1:
 		/* (if it raises, code and d are freed there) */
 		ans = libparsemod(path, code, length, d);
 		if(ans != nil)
-			sha384(code, length, ans->hash, nil);
+			memmove(ans->hash, hash, SHA384dlen);
 		free(code);
 	}
 	free(d);

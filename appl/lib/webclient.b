@@ -1118,7 +1118,8 @@ buildrequest(method: string, u: ref ParsedUrl, host: string,
 # style sheets and images come from a few hosts, and a new connection
 # for each costs a TCP and a TLS handshake.  One request at a time on
 # each; a kept connection the server has since closed answers nothing,
-# and a GET is sent again on a new one.
+# and a GET is sent again on a new one.  A POST may not be (the server
+# may have acted on the first), so it is never sent on a kept one.
 
 Link: adt {
 	key:	string;	# where it goes: the address, and the TLS server name
@@ -1373,9 +1374,14 @@ linkrequest(rq: ref Req, method: string, u: ref ParsedUrl, host, addr: string, i
 	key := addr;
 	if(ishttps)
 		key = "tls!" + addr + "!" + host;
+	# Whether it may be sent twice.  One that may not goes on a new
+	# connection: whether a kept one has been closed at the other end
+	# is known only by using it, and a POST on one that had been
+	# failed though the server was up.
+	safe := method == "GET" || method == "HEAD";
 	for(try := 0; ; try++) {
 		l: ref Link;
-		if(try == 0)
+		if(try == 0 && safe)
 			l = takelink(key);
 		if(l != nil) {
 			l.reused = 1;
@@ -1389,7 +1395,7 @@ linkrequest(rq: ref Req, method: string, u: ref ParsedUrl, host, addr: string, i
 			if(l == nil)
 				return (nil, err);
 		}
-		again := l.reused && try == 0 && (method == "GET" || method == "HEAD");
+		again := l.reused && try == 0;
 		if(l.write(req) != len req || body != nil && l.write(body) != len body) {
 			rq.detach();
 			l.close();

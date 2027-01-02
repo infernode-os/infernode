@@ -273,8 +273,11 @@ init()
 				sys->print("init: bind loopback failed: %r\n");
 			else if(sys->fprint(ifc, "add 127.0.0.1 255.0.0.0") < 0)
 				sys->print("init: add 127.0.0.1 failed: %r\n");
-			else
+			else {
 				sys->print("init: 127.0.0.1/8 configured on ipifc %s\n", ifcno);
+				if(sys->fprint(ifc, "add ::1 /128") < 0)
+					sys->print("init: add ::1 failed: %r\n");
+			}
 		}
 	}
 
@@ -475,6 +478,16 @@ init()
 	# in the shell itself, so "for(i in 1 2 3)" fails looking for
 	# ./for.
 	#
+	#
+	# With the console's descriptors and no others. The drivers started
+	# above share this process's table, and sh begins with a copy of its
+	# own (FORKFD): whatever one of them had open at that moment stayed
+	# open in the copy for as long as the shell ran. It was a device's
+	# control endpoint, and its driver could not open it ("already in
+	# use"), or UDP port 68, and the next interface waited for it: a
+	# USB Ethernet adapter with no address, one boot in several.
+	#
+	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: nil);
 	sh->init(nil, "sh" :: "-l" :: nil);
 
 	sys->print("init: the shell returned\n");
@@ -2601,7 +2614,8 @@ Wpalog: con "/tmp/wpa.log";
 wparun(wpa: Command, essid: string, pids: chan of int)
 {
 	pids <-= sys->pctl(0, nil);
-	sys->pctl(Sys->FORKFD, nil);
+	# not FORKFD: a copy would keep open what a driver has open now
+	sys->pctl(Sys->NEWFD, 0 :: 1 :: 2 :: nil);
 	fd := sys->create(Wpalog, Sys->OWRITE, 8r600);
 	if(fd != nil)
 		sys->dup(fd.fd, 2);

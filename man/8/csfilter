@@ -77,6 +77,25 @@ dial through the filter; the agent driving the browser through
 .B #scharon/fs
 cannot change it, and a person's own browser, in another name space,
 is not confined by it.
+.PP
+The order matters.
+A file server dials in the name space it was started in, whoever
+asks it to, so one mounted before
+.I csfilter
+started is not confined by it, nor is what a program in the filtered
+name space has it fetch.
+.I Charon
+uses the
+.I webfs
+it finds at
+.BR /mnt/web :
+start one after the filter, as above, or unmount the one there and
+.I charon
+starts its own.
+.I Csfilter
+warns on standard error when it finds a
+.I webfs
+already mounted there; it does not look for other servers.
 .SH SOURCE
 .B /appl/cmd/ndb/csfilter.b
 .SH SEE ALSO

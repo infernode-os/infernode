@@ -528,7 +528,7 @@ enum
 	Alinelen=	90,
 };
 
-char *aformat = "%-6.6s %-8.8s %-40.40I %-32.32s\n";
+char *aformat = "%-6.6s %-8.8s %-40.40s %-32.32s\n";
 
 static void
 convmac(char *p, uchar *mac, int n)
@@ -572,6 +572,7 @@ arpread(Arp *arp, char *p, ulong offset, int len)
 	int n;
 	char line[Alinelen+1];
 	char mac[2*MAClen+1];
+	char ip[41];
 
 	if(offset % Alinelen)
 		return 0;
@@ -590,8 +591,14 @@ arpread(Arp *arp, char *p, ulong offset, int len)
 		}
 		len--;
 		convmac(mac, a->mac, a->type->maclen);
+		/*
+		 * A line is Alinelen bytes, and all of them are given out.
+		 * %I takes no width for an IPv4 address: the line was short
+		 * and its end was whatever the kernel's stack held.
+		 */
+		snprint(ip, sizeof ip, "%I", a->ip);
 		snprint(line, sizeof line, aformat, a->type->name,
-			arpstate[a->state], a->ip, mac);
+			arpstate[a->state], ip, mac);
 		memmove(p+n, line, Alinelen);
 		n += Alinelen;
 	}

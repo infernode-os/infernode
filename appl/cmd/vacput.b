@@ -132,7 +132,7 @@ init(nil: ref Draw->Context, args: list of string)
 	s := Sink.new(session, blocksize);
 	ms := MSink.new(session, blocksize);
 	for(; args != nil; args = tl args)
-		writepath(hd args, s, ms);
+		writepath(hd args, s, ms, 1);
 	say("tree written");
 
 	if(vflag && bout.flush() == bufio->ERROR)
@@ -203,7 +203,7 @@ usepath(p: string): int
 	return 1;
 }
 
-writepath(path: string, s: ref Sink, ms: ref MSink)
+writepath(path: string, s: ref Sink, ms: ref MSink, named: int)
 {
 	if(!usepath(path))
 		return;
@@ -212,8 +212,14 @@ writepath(path: string, s: ref Sink, ms: ref MSink)
 		fail(sprint("write stdout: %r"));
 
 	fd := sys->open(path, sys->OREAD);
-	if(fd == nil)
-		fail(sprint("opening %s: %r", path));
+	if(fd == nil) {
+		e := sprint("%r");
+		# removed since its directory was read, or a host's link to
+		# nothing: the rest of the tree is archived
+		if(!named && absent(e))
+			return warn(path+": listed but not there, skipping");
+		fail(sprint("opening %s: %s", path, e));
+	}
 	(ok, dir) := sys->fstat(fd);
 	if(ok < 0)
 		fail(sprint("fstat %s: %r", path));
@@ -237,7 +243,7 @@ writepath(path: string, s: ref Sink, ms: ref MSink)
 			for(i := 0; i < len dirs; i++) {
 				d := dirs[i];
 				npath := path+"/"+d.name;
-				writepath(npath, ns, nms);
+				writepath(npath, ns, nms, 0);
 			}
 		}
 		e = ns.finish();
@@ -276,6 +282,19 @@ writepath(path: string, s: ref Sink, ms: ref MSink)
 	i = ms.add(de);
 	if(i < 0)
 		fail(sprint("adding direntry to msink: %r"));
+}
+
+# The error of an open of what is not there.  Any other, of a server that
+# went away say, is no reason to leave the rest out.
+absent(e: string): int
+{
+	return contains(e, "not exist") || contains(e, "o such file") || contains(e, "not found");
+}
+
+contains(s, t: string): int
+{
+	(nil, r) := str->splitstrl(s, t);
+	return r != nil;
 }
 
 writefile(path: string, fd: ref Sys->FD): ref Entry

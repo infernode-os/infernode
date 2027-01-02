@@ -103,6 +103,11 @@ Only for vacput.
 .SH BUGS
 These tools need more testing.
 .PP
+A file or directory that was listed and is not there to open, removed
+meanwhile or a host's symbolic link to nothing, is left out, with a warning;
+one that is there and cannot be read ends it, as does a missing
+.IR path .
+.PP
 .I Vacput
 of releases up to 0.12.1 kept only the last block of some files of over 1.3
 megabytes (a file of

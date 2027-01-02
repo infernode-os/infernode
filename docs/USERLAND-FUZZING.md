@@ -84,8 +84,8 @@ says so.
 | `lockfs` | `lockfs_test`, `listen_exhausted_test.sh` |
 | `fs` (its verbs, composed), `alphabet`'s `/fs` | fuzzed: 2,000 random expressions of walks, filters, gates, merges and new roots against a model of them; `fs_verbs_test.sh` |
 | `git/*`, the agent's `git` tool | fuzzed: whole and damaged repositories; random work against a model, given to the host's `git fsck`; `git_remote_test.sh`, against a real server |
-| `pipefs` `mload` `ramfile` `styxmon` `styxchat` `snapd` | fuzzed or read, their faults kept in `cases/` |
-| `snapd` | `snapd_test.sh`, a store that goes before it has kept a snapshot |
+| `pipefs` `mload` `ramfile` `styxmon` `styxchat` | fuzzed or read, their faults kept in `cases/` |
+| `lib/sh/snapshot` | `snapshot_test.sh`, a store that goes before it has kept a snapshot |
 | `mount` `unmount` `bind` | `mounts_test`; `nsmodel_test`, random binds against a model of the name space |
 | `trfs` `mntgen` | `trfs_test`; `/n/local` and `/n`, random changes above and beneath compared |
 | `calendar9p` `ics` | `ics_test.b`, `calendar_today_test.sh`; 15,000 random rules against Python's dateutil |
@@ -227,7 +227,7 @@ says what was wrong. A kind with no file there yet still has open faults.
 | `mount -P` (`styxpersist`) | a file being written when the connection went lost what it had, with success reported; a file just made could not be written again; replies went to the wrong requests; the mount hung for good |
 | `cp` | `-r` of a directory into itself went on for ever; one reached by two names was taken for a loop and left out; a directory that could not be read was copied as an empty one with no error |
 | `fcp` | no read or write that failed was noticed: a copy to a full disk succeeded; what has no length (a device) was copied as an empty file; `cp -r`'s faults |
-| `snapd` `vacput` | a snapshot the store did not put on its disk recorded as good, and its score printed; the warning of a full store replaced at once by `ok`; `vacput` crashed when the store filled up as it wrote the last of a backup |
+| `snapd` (now `lib/sh/snapshot`) `vacput` | a snapshot the store did not put on its disk recorded as good, and its score printed; the warning of a full store replaced at once by `ok`; `vacput` crashed when the store filled up as it wrote the last of a backup |
 | `chmod` `touch` `du` `mkdir` | `chmod` and `du` succeeded whatever failed; `chmod 1000` took every permission away; `touch -t abc` was 1970; `du a a/b` counted too little for `a/b`; `mkdir -p` failed when another made the directory first |
 | `read` | a count or offset that is no number, a seek or a write that failed: success, and `read -o` of a pipe gave its first bytes |
 | `dd` | a conversion there is none of was looked for for ever; a failed read or write ended in success; `-count 0` copied all; numbers wrapped at 32 bits; `swab` with other conversions or block sizes ended it; a last short record was not made one |

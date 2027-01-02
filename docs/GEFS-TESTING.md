@@ -39,6 +39,8 @@ Commits are on `fix/gefs-hdd-flushes` (`a7a02af4d`, `502576c88`), `test/gefs-ful
 
 **9front loses files the same way** (11952, stock, in qemu, 2027-01-02). A C program makes and removes runs of 20000 to 50000 files in two directories, and a few in a third between them, and looks that those are there: of four runs, three lost some: seed 2 after 363926 operations (two of the three files), seed 3 after 498086 and seed 4 after 506699; with no error, and after seed 2's `gefs -c` said ok. Built with 4 KB blocks (`Lgblk` 12, nothing else changed) its server died instead, after about 110000 to 130000, at "missing insert". It is rare with plain file operations: about one in a million here, on our code before T, with runs that long, and not seen in 1.8 million with runs under 20000.
 
+The same fix in 9front's C cures it there: 1313047 and 1266746 operations with 4 KB blocks (seeds 1 and 2), and 1187995 as shipped (seed 2), stopped with nothing lost. These were stopped by the clock, so the check was not run after them; it was ok after a short run. The program, the patch and a report to 9front are in `tests/interop/9front-gefs-lost`. **The report had not been sent on 2027-01-02.**
+
 The check now looks for directories whose name, or way up, is lost (`gefs_tree_test` holds it to that): it says not ok of the soak's disk, which it had passed. A plain file's name leaves nothing to miss it by.
 
 

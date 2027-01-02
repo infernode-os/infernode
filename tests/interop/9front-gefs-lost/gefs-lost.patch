@@ -1,0 +1,128 @@
+--- a/sys/src/cmd/gefs/tree.c
++++ b/sys/src/cmd/gefs/tree.c
+@@ -591,6 +591,96 @@
+ }
+ 
+ /*
++ * A pivot whose only child was emptied by deletes
++ * may still have messages coming: its own, which the
++ * child did not take, and the newer ones its parent
++ * has for it. With no child, it can't hold them, and
++ * setb would drop them along with it. Apply them to
++ * nothing, and make what comes of them its new child:
++ * a leaf, under as many pivots as keep the leaves at
++ * the same depth.
++ */
++static void
++regrow(Tree *t, Path *up, Path *p, Path *pp, Blk *n, int down)
++{
++	char buf[Msgmax];
++	int i, j, ok, have, ours;
++	Blk *b, *c, *q;
++	Msg m, u;
++	Kvp v;
++	Path x;
++
++	b = p->b;
++	q = newblk(t, Tleaf);
++	i = 0;
++	j = up->lo;
++	ok = 0;
++	have = 0;
++	while(1){
++		if(i == p->lo)
++			i += pp->npull;
++		/* in key order; for the same key, ours are older */
++		ours = i < b->nbuf;
++		if(ours)
++			getmsg(b, i, &m);
++		if(j < up->hi){
++			if(up->ins != nil)
++				u = up->ins[j];
++			else
++				getmsg(up->b, j, &u);
++			if(!ours || keycmp(&u, &m) < 0){
++				m = u;
++				ours = 0;
++			}
++		}else if(!ours)
++			break;
++		if(ours)
++			i++;
++		else{
++			j++;
++			p->pullsz += msgsz(&m);
++		}
++		if(have && keycmp(&v, &m) == 0){
++			if(ok && v.nk > 0 && v.k[0] == Kdat)
++			if(m.op == Oclearb
++			|| m.op == Oinsert
++			|| m.op == Odelete)
++				freebp(t, unpackbp(v.v, v.nv));
++			ok = apply(&v, &m, buf, sizeof(buf));
++			continue;
++		}
++		if(ok)
++			setval(q, &v);
++		cpkvp(&v, &m, buf, sizeof(buf));
++		have = 1;
++		ok = (m.op == Oinsert);
++		if(!ok && m.op != Oclearb && m.op != Oclobber)
++			broke("%s: broken entry: %M\n", Efs, &m);
++	}
++	if(ok)
++		setval(q, &v);
++	memset(&x, 0, sizeof(x));
++	c = nil;
++	setb(&c, t, q);
++	for(; c != nil && down > 1; down--){
++		q = newblk(t, Tpivot);
++		x.nl = c;
++		copyup(q, &x, nil);
++		enqueue(q);
++		dropblk(c);
++		c = q;
++	}
++	if(c != nil){
++		x.nl = c;
++		copyup(n, &x, nil);
++		dropblk(c);
++	}
++	p->npull = (j - up->lo);
++	p->op = POmod;
++	setb(&p->nl, t, n);
++}
++
++/*
+  * Creates a new block with the contents of the old
+  * block. When copying the contents, it repacks them
+  * to minimize the space uses, and applies the changes
+@@ -599,7 +689,7 @@
+  * When pidx != -1, 
+  */
+ static void
+-updatepiv(Tree *t, Path *up, Path *p, Path *pp)
++updatepiv(Tree *t, Path *up, Path *p, Path *pp, int down)
+ {
+ 	char buf[Msgmax];
+ 	int i, j, r, sz, full, spc;
+@@ -618,6 +708,10 @@
+ 			setval(n, &m);
+ 		}
+ 	}
++	if(n->nval == 0){
++		regrow(t, up, p, pp, n, down);
++		return;
++	}
+ 	i = 0;
+ 	j = up->lo;
+ 	sz = 0;
+@@ -1131,7 +1225,7 @@
+ 					goto Out;
+ 				}
+ 			}
+-			updatepiv(t, up, p, pp);
++			updatepiv(t, up, p, pp, &path[npath-1] - p);
+ 			rp = p;
+ 		}else{
+ 			splitpiv(t, up, p, pp);

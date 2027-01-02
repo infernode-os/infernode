@@ -1,0 +1,74 @@
+Subject: gefs: files created while many others are removed can be lost
+
+gefs can lose files that were just created, with no error, and gefs -c
+then says ok. I see it on an unmodified 11952 (amd64, in qemu).
+
+To reproduce
+
+lost.c (attached) uses plain file operations. It creates runs of 20000
+to 50000 files in a/ or z/ and removes them in order; meanwhile it
+creates, removes and wstats three files in m/, and checks that those
+that should exist do.
+
+	gefs -r glenda -f /dev/sdC1/data
+	gefs -A -f /dev/sdC1/data
+	mount -c /srv/gefs /n/g main
+	6c lost.c; 6l -o lost lost.6
+	lost /n/g 2 400 50000
+
+Four runs, on a 1 GB disk:
+
+	seed 2	lost 2 of the 3 files after 363926 operations
+	seed 3	lost 2 after 498086
+	seed 4	lost 2 after 506699
+	seed 1	nothing lost in 625418, when I stopped it
+
+After each loss gefs -c said ok. It depends on timing, so the same seed
+may not fail at the same place. It is rare: runs under 20000 files lost
+nothing in about a million operations.
+
+It is much quicker with Lgblk set to 12 in dat.h and nothing else
+changed, as the tree gets deeper. Then gefs dies instead, after about
+110000 to 130000 operations (two runs of two):
+
+	lookup Key(ent dir:4, name:"c0") << Msg(Odelete, ent dir:4,
+	name:"c0") => (delete) missing insert
+
+Cause
+
+In tree.c, when deletes empty the only child of a pivot:
+
+- updateleaf gives an empty leaf, and setb makes p->nl nil.
+- trybalance does nothing, as pp->nl is nil.
+- updatepiv builds the new pivot. copyup has nothing to copy, so it has
+  no children; but it still pulls the messages waiting for it in the
+  parent into its buffer, and counts them in npull.
+- setb sees nval == 0, and frees the pivot with those messages in it.
+  The parent drops them too, as they were pulled.
+
+Those are the newest messages for that key range, so what goes is what
+was just created. What is left is a good tree, so check passes.
+
+Fix
+
+The attached patch handles a pivot left with no children: it applies the
+pending messages to nothing, and makes the result its new child, a leaf
+under as many pivots as keep the leaves at one depth. The disk format
+does not change.
+
+With it, the same workloads had lost nothing when I stopped them:
+
+	Lgblk 12, seed 1	1313047 operations (failed near 128000)
+	Lgblk 12, seed 2	1266746 (failed near 108000)
+	Lgblk 14, seed 2	1187995 (failed at 363926)
+
+It does not free its new blocks if it errors half way, which someone who
+knows the code better may want to change. There may be a neater fix.
+
+I found this in a port of gefs to Limbo, for InferNode, which had the
+same bug: a soak test lost three directories. A fuzzer comparing the
+tree with a model then lost keys within a minute in 6 of 10 runs, and
+none since the same fix.
+
+The source I have is that of the 11952 iso; I have not seen a newer tree,
+so this may be fixed already.

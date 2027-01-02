@@ -8,6 +8,7 @@
 # the last one all, must be as the model has them.
 #
 #	gefs_tree disk seed nops
+#	gefs_tree disk names	the check sees a directory's name lost
 #
 init(nil: ref Draw->Context, argv: list of string)
 {
@@ -16,6 +17,10 @@ init(nil: ref Draw->Context, argv: list of string)
 	styx = load Styx Styx->PATH;
 	styx->init();
 	argv = tl argv;
+	if(hd tl argv == "names"){
+		names(hd argv);
+		return;
+	}
 	fuzz(hd argv, int hd tl argv, int hd tl tl argv);
 }
 
@@ -95,4 +100,30 @@ fuzz(dev: string, sd, nops: int)
 	fs.snap.dirty = 1;
 	runamsg(a);
 	sys->print("FUZZOK seed %d ops %d cycles %d height %d\n", sd, nops, cycles, maxht);
+}
+
+names(dev: string)
+{
+	initfs(8, 0, dev);
+	reamfs(dev);
+	initfs(8, 0, dev);
+	loadfs(dev);
+	flushinit();
+	mnt := getmount("main");
+	mnt.cron = nil;
+	x := dir2kv(big Qmainroot, fillxdir(big 1000, "d", Sys->QTDIR, Sys->DMDIR|8r775, big 0));
+	k := array[Upksz] of byte;
+	packsuper(k, 0, big 1000);
+	upsert(mnt, array[] of {Msg(Oinsert, x.k, x.v), Msg(Oinsert, k, x.k)});
+	quiesce();
+	fs.snap.dirty = 1;
+	syncfs();
+	whole := checkfs();
+	# its name alone, as the tree once lost it
+	upsert(mnt, array[] of {Msg(Odelete, x.k, array[0] of byte)});
+	quiesce();
+	fs.snap.dirty = 1;
+	syncfs();
+	lost := checkfs();
+	sys->print("NAMES whole %d lost %d\n", whole, lost);
 }

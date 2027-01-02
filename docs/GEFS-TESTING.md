@@ -35,7 +35,12 @@ Commits are on `fix/gefs-hdd-flushes` (`a7a02af4d`, `502576c88`), `test/gefs-ful
 
 ### Lost files: found by the soak, 2027-01-02
 
-**Before T, gefs could lose files with no error, and a check said ok.** When removes emptied the only child of a pivot, the pivot was dropped as empty, along with the newer messages it had just taken from its parent: files and directories made at about the same time as many others were removed. 9front's `updatepiv` and `setb` (11952) do the same, by reading; it has not been tried there.
+**Before T, gefs could lose files with no error, and a check said ok.** When removes emptied the only child of a pivot, the pivot was dropped as empty, along with the newer messages it had just taken from its parent: files and directories made at about the same time as many others were removed.
+
+**9front loses files the same way** (11952, stock, in qemu, 2027-01-02). A C program makes and removes runs of 20000 to 50000 files in two directories, and a few in a third between them, and looks that those are there: of four runs, three lost some: seed 2 after 363926 operations (two of the three files), seed 3 after 498086 and seed 4 after 506699; with no error, and after seed 2's `gefs -c` said ok. Built with 4 KB blocks (`Lgblk` 12, nothing else changed) its server died instead, after about 110000 to 130000, at "missing insert". It is rare with plain file operations: about one in a million here, on our code before T, with runs that long, and not seen in 1.8 million with runs under 20000.
+
+The check now looks for directories whose name, or way up, is lost (`gefs_tree_test` holds it to that): it says not ok of the soak's disk, which it had passed. A plain file's name leaves nothing to miss it by.
+
 
 The soak's three clients each lost a directory they had just made, 1.7 h in. On that disk the directories' parent records and files were there, and their names were not. `gefs_tree.b` then lost a key in 6 of 10 runs of a minute, and seeds 4 and 7 do within 30000 operations. Since T: those seeds, 10 runs of about 190000 operations, and seeds 101-107 at 170000 with both block sizes, lose nothing. A fuzzer of small scattered changes alone had not found it in 1.4 million.
 

@@ -298,5 +298,8 @@ in parallel with the writer: a long read holds up the rest.
 .br
 There is no authentication.
 .br
+A check finds a directory whose name has been lost from the tree, or what was in it,
+but a plain file's name leaves nothing to miss it by.
+.br
 The firmware reads only FAT, so the kernel and its configuration stay on
 the card's boot partition; the rest of the system can live here.

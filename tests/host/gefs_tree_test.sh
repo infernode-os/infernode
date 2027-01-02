@@ -11,6 +11,8 @@
 # gefs_tree.b, put with gefs's own source, compares it with a model: with
 # its 16 KB blocks, and with 4 KB ones, for a tree of more levels.
 #
+# And the check says so when a directory's name is lost.
+#
 # GEFS_OPS operations (default 32000) for each of GEFS_SEEDS.
 
 . "$(dirname "$0")/common.sh"
@@ -36,6 +38,14 @@ for lg in 14 12; do
 		with_timeout 300 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "$n/$lg/t.dis $n/$lg/$s.img $s ${GEFS_OPS:-32000}; echo halt > /dev/sysctl" > "$dir/$lg/$s.out" 2>&1 < /dev/null &
 	done
 done
+truncate -s 256M "$dir/names.img" 2>/dev/null || dd if=/dev/zero of="$dir/names.img" bs=1048576 count=0 seek=256 2>/dev/null
+with_timeout 300 "$EMU" -c1 -r"$ROOT" /dis/sh.dis -c "$n/14/t.dis $n/names.img names; echo halt > /dev/sysctl" > "$dir/names.out" 2>&1 < /dev/null
+if grep -qx 'NAMES whole 1 lost 0' "$dir/names.out" && grep -q '^lost name: directory 1000, d in' "$dir/names.out"; then
+	echo "PASS: gefs_tree: the check sees a lost name"
+else
+	echo "FAIL: gefs_tree: the check sees a lost name: $(tail -5 "$dir/names.out")"
+	fail=1
+fi
 wait
 for lg in 14 12; do
 	for s in ${GEFS_SEEDS:-4 7 21}; do

@@ -232,6 +232,58 @@ checkdata(t: ref Tree, pred: big): int
 	return 0;
 }
 
+#
+# A directory has two entries: its name, in its parent, and the way up,
+# by its qid. They are made and removed together, and a directory is
+# empty when it goes; so one without the other, or a name in a directory
+# that is not there, is an entry lost from the tree, which is a good tree
+# still. A plain file has only its name: its loss does not show here.
+#
+checknames(t: ref Tree): int
+{
+	fail := 0;
+	s := btnewscan(array[] of {byte Kup});
+	btenter(t, s);
+	while((kv := btnext(s)) != nil){
+		if(len kv.k != Upksz)
+			continue;
+		qid := g64(kv.k, 1);
+		e := btlookup(t, kv.v);
+		if(e == nil || kv2dir(*e).qpath != qid){
+			ckprint(sys->sprint("lost name: directory %bd, %q in %bd\n", qid, string kv.v[11:], g64(kv.v, 1)));
+			fail++;
+		}
+	}
+	btexit(s);
+	s = btnewscan(array[] of {byte Kent});
+	btenter(t, s);
+	last := big -1;
+	while((kv = btnext(s)) != nil){
+		up := g64(kv.k, 1);
+		if(up != last && up != big -1){
+			last = up;
+			if(!hasup(t, up)){
+				ckprint(sys->sprint("lost directory: %bd, which has %q\n", up, string kv.k[11:]));
+				fail++;
+			}
+		}
+		d := kv2dir(*kv);
+		if((d.qtype & Sys->QTDIR) && !hasup(t, d.qpath)){
+			ckprint(sys->sprint("lost way up: directory %bd, %q in %bd\n", d.qpath, d.name, up));
+			fail++;
+		}
+	}
+	btexit(s);
+	return fail;
+}
+
+hasup(t: ref Tree, qid: big): int
+{
+	k := array[Upksz] of byte;
+	packsuper(k, 0, qid);
+	return btlookup(t, k) != nil;
+}
+
 countlbl(id: big): int
 {
 	nref := 0;
@@ -302,6 +354,8 @@ checkfs(): int
 				if(checktree(r, h-1, t.pred, nil, nil))
 					ok = 0;
 				if(checkdata(t, t.pred))
+					ok = 0;
+				if(checknames(t))
 					ok = 0;
 			} exception e {
 			"gefs:*" =>

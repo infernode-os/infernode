@@ -103,8 +103,16 @@ if h > 0:
     # their colour: the commonest drawn there that the empty field did
     # not have (the caret, in the border's colour, blinks, and was the
     # commonest change in some screens: counted as a dot it gave 1, the
-    # border one long run)
-    old = set(im['shown'].px(x, y) for x, y in ch)
+    # border one long run).  The caret can be out in the empty field's
+    # screen and in the other, and its 36 points are as many as the
+    # dots': so the colours looked for are those anywhere in what
+    # changed and a few points round it, which has the field's border
+    old = set()
+    if ch:
+        xs, ys = [x for x, y in ch], [y for x, y in ch]
+        old = set(im['shown'].px(x, y)
+                  for y in range(max(0, min(ys) - 4), min(top, max(ys) + 5))
+                  for x in range(max(0, min(xs) - 4), min(W, max(xs) + 5)))
     dc = Counter(im['typed'].px(x, y) for x, y in ch)
     for c in old:
         del dc[c]

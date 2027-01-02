@@ -82,7 +82,12 @@ def k_ref(t):	return "\th = help%d;\n\ts = string h(x);\n" % (t % 3), str([11, 2
 KINDS = [k_imm, k_word, k_str, k_real, k_big, k_case, k_cases, k_casel, k_exc, k_array, k_len, k_index,
 	k_callee, k_dep, k_fmt, k_field, k_slice, k_op, k_loop, k_pick, k_tuple, k_neg, k_ref]
 
-# how a function waits
+# how a function waits.  One that is killed must leave no call behind it
+# for good: spawn's child answers into a buffer, as with no one to take
+# the answer it waited for ever in the old version, and where a word its
+# frame does not use had been left by the stack's last user looking like
+# the address of a variable, relink rightly refused every version after
+# ("may still set its variables"), one run in five with this wait alone.
 WAITS = {
 	"recv":	"\t\tn = <-w.c;\n",
 	"recvg":	"\t\tgot = <-w.c;\n",
@@ -99,7 +104,7 @@ WAITS = {
 	"depg":	"\t\tgot = gdep->block(w.c);\n",
 	"back":	"\t\tn = gdep->call(waiter, w);\n",
 	"exc":	"\t\t{\n\t\t\tn = <-w.c;\n\t\t\traise \"w:1\";\n\t\t} exception {\n\t\t\"w:*\" =>\n\t\t\t;\n\t\t}\n",
-	"spawn":	"\t\td := chan of int;\n\t\tspawn child(w, d);\n\t\tn = <-d;\n",
+	"spawn":	"\t\td := chan[1] of int;\n\t\tspawn child(w, d);\n\t\tn = <-d;\n",
 	"deep":	"\t\tn = deep(60, w);\n",
 	"local":	"\t\tld := gdep;\n\t\tlf := ld->da;\n\t\tn = <-w.c;\n\t\tif(ld->db(1) != 2001 || lf(1) != 1001)\n\t\t\treturn \"bad local handle\";\n",
 }

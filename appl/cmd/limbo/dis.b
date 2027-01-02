@@ -131,8 +131,9 @@ dissigs(m: ref Decl, ds: ref Decl)
 # loaded module is used for is in the import tables.
 #
 vbuf: list of string;
-vadts: list of ref Decl;	# the last first
-vbrief := 0;	# an adt is put by its digest
+vadts: array of ref Decl;
+nvadts := 0;
+vment: list of int;	# the adts the text put is of: 2*place in the table, and 1 if it has one in it, not a ref to one
 
 vput(s: string)
 {
@@ -199,7 +200,13 @@ vtype(t: ref Type)
 		vtype(t.tof);
 	Tref =>
 		vput("R");
-		vtype(t.tof);
+		t = t.tof;
+		if(t != nil && t.kind == Tadtpick && t.decl != nil && t.decl.dot != nil)
+			t = t.decl.dot.ty;
+		if(t != nil && t.kind == Tadt)
+			vadt(t.decl, 1);
+		else
+			vtype(t);
 	Ttuple or
 	Texception =>
 		vput("t");
@@ -209,27 +216,7 @@ vtype(t: ref Type)
 		if(d != nil)
 			vput(d.sym.name);
 	Tadt =>
-		if(vbrief){
-			vput(vadtdig(d));
-			return;
-		}
-		n := len vadts;
-		for(l := vadts; l != nil; l = tl l){
-			n--;
-			if(hd l == d){
-				vput("@" + string n);
-				return;
-			}
-		}
-		vadts = d :: vadts;
-		vput("a");
-		vput(d.sym.name);
-		vfields(t.ids, Dfield);
-		for(tg := t.tags; tg != nil; tg = tg.next){
-			vput("|");
-			vput(tg.sym.name);
-			vfields(tg.ty.ids, Dfield);
-		}
+		vadt(d, 0);
 	}
 }
 
@@ -249,25 +236,120 @@ vsum(): array of byte
 	return dig[0:VDIGLEN];
 }
 
-# an adt's type's digest, in hex: worked out once, as a function's type and
-# its frame's are of the same few adts, each with all it leads to
-vadtdig(d: ref Decl): string
+# an adt is put by its name, and is in the table of them: what it is now is said there
+vadt(d: ref Decl, isref: int)
 {
-	if(d.vdig != nil)
-		return d.vdig;
-	sv := vbuf;
+	if(d.vnum == 0){
+		if(nvadts == len vadts)
+			vadts = (array[2*nvadts+16] of ref Decl)[0:] = vadts;
+		vadts[nvadts++] = d;
+		d.vnum = nvadts;
+	}
+	n := 2*(d.vnum-1);
+	if(!isref)
+		n++;
+	i := len vment;
+	for(l := vment; l != nil; l = tl l){
+		i--;
+		if(hd l == n)
+			break;
+	}
+	if(l == nil){
+		i = len vment;
+		vment = n :: vment;
+	}
+	# two of a name in one text are told apart
+	vput("a" + d.sym.name + "@" + string i);
+}
+
+vbegin()
+{
 	vbuf = nil;
+	vment = nil;
+}
+
+# what has been put, or its digest, and the adts that is of
+vend(brief: int)
+{
+	if(brief)
+		bout.write(vsum(), VDIGLEN);
+	else{
+		s: list of string;
+		for(; vbuf != nil; vbuf = tl vbuf)
+			s = hd vbuf :: s;
+		for(; s != nil; s = tl s){
+			b := array of byte hd s;
+			bout.write(b, len b);
+		}
+		bout.putb(byte 0);
+	}
+	discon(len vment);
+	fwd: list of int;
+	for(; vment != nil; vment = tl vment)
+		fwd = hd vment :: fwd;
+	for(; fwd != nil; fwd = tl fwd)
+		discon(hd fwd);
+}
+
+# the fields of an adt, or of one of its tags: where each is and its type
+vadtfields(ids: ref Decl)
+{
+	n := 0;
+	for(id := ids; id != nil; id = id.next)
+		if(id.store == Dfield)
+			n++;
+	discon(n);
+	for(id = ids; id != nil; id = id.next){
+		if(id.store != Dfield)
+			continue;
+		s := "";
+		if(id.sym != nil)
+			s = id.sym.name;
+		vname(s);
+		discon(id.offset);
+		discon(id.ty.size);
+		vbegin();
+		vtype(id.ty);
+		vend(0);
+	}
+}
+
+vadtone(d: ref Decl, t: ref Type)
+{
+	vname(d.sym.name);
+	n := -1;
+	if(t.decl.refto != nil && t.decl.refto.desc.used)
+		n = t.decl.refto.desc.id;
+	discon(n);
+	discon(t.size);
+	vadtfields(t.ids);
+}
+
+#
+# Every adt there was in those texts, and in these: its name, the
+# descriptor of what a ref to it is to, its size, its fields, and the
+# same of each of its tags.  There are more as they are put: a zero byte
+# is after the last, and a one before each.
+#
+disadts()
+{
+	for(i := 0; i < nvadts; i++){
+		d := vadts[i];
+		discon(1);
+		vadtone(d, d.ty);
+		n := 0;
+		for(tg := d.ty.tags; tg != nil; tg = tg.next)
+			n++;
+		discon(n);
+		for(tg = d.ty.tags; tg != nil; tg = tg.next)
+			if(tg.ty.kind == Tref)
+				vadtone(tg, tg.ty.tof);
+			else
+				vadtone(tg, tg.ty);
+	}
+	discon(0);
 	vadts = nil;
-	vbrief = 0;
-	vtype(d.ty);
-	vbrief = 1;
-	dig := vsum();
-	vbuf = sv;
-	s := "";
-	for(i := 0; i < len dig; i++)
-		s += sprint("%.2ux", int dig[i]);
-	d.vdig = s;
-	return s;
+	nvadts = 0;
 }
 
 vname(s: string)
@@ -279,7 +361,7 @@ vname(s: string)
 
 #
 # The module's variables, each a name, its offset and size in the data
-# and the start of the SHA-256 of its type's text; and its functions,
+# and its type's text; and its functions,
 # each a name and where it begins.  A count goes before each.
 #
 disvars(ids: ref Decl, fns: array of ref Decl, nfns: int)
@@ -292,14 +374,12 @@ disvars(ids: ref Decl, fns: array of ref Decl, nfns: int)
 	for(id = ids; id != nil; id = id.next){
 		if(id.store != Dglobal || !isvis(id))
 			continue;
-		vbuf = nil;
-		vadts = nil;
-		vtype(id.ty);
-		dig := vsum();
 		vname(id.sym.name);
 		discon(id.offset);
 		discon(id.ty.size);
-		bout.write(dig, VDIGLEN);
+		vbegin();
+		vtype(id.ty);
+		vend(0);
 	}
 	discon(nfns);
 	for(i := 0; i < nfns; i++){
@@ -334,11 +414,11 @@ unsaid(in: ref Inst): int
 disfns(fns: array of ref Decl, nfns: int, ldts: ref Decl, inst: ref Inst)
 {
 	discon(nfns);
-	vbrief = 1;
 	for(i := 0; i < nfns; i++){
-		vbuf = nil;
+		vbegin();
 		vtype(fns[i].ty);
-		bout.write(vsum(), VDIGLEN);
+		vend(1);
+		vbegin();
 		ids := fns[i].ty.ids;
 		for(j := 0; j < 2; j++){
 			for(id := ids; id != nil; id = id.next){
@@ -348,7 +428,7 @@ disfns(fns: array of ref Decl, nfns: int, ldts: ref Decl, inst: ref Inst)
 			}
 			ids = fns[i].locals;
 		}
-		bout.write(vsum(), VDIGLEN);
+		vend(1);
 		d := -1;	# the type of that
 		if(fns[i].desc != nil)
 			d = fns[i].desc.id;
@@ -380,16 +460,15 @@ disfns(fns: array of ref Decl, nfns: int, ldts: ref Decl, inst: ref Inst)
 		if(eq.ty.tof.linkall == byte 0)
 			continue;
 		vname(eq.ty.tof.decl.sym.name);
-		vbuf = nil;
+		vbegin();
 		for(m := eq.ty.tof.ids; m != nil; m = m.next){
 			vput(m.sym.name);
 			vput(":");
 			vtype(m.ty);
 			vput(",");
 		}
-		bout.write(vsum(), VDIGLEN);
+		vend(1);
 	}
-	vbrief = 0;
 
 	# and each instruction of a call by a module that is not in a
 	# variable, which says: where it is, and its import list, counted
@@ -415,6 +494,8 @@ disfns(fns: array of ref Decl, nfns: int, ldts: ref Decl, inst: ref Inst)
 			k = 0;
 		discon(k);
 	}
+
+	disadts();
 }
 
 disentry(e: ref Decl)

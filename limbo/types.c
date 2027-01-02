@@ -2479,7 +2479,7 @@ enterdesc(uchar *map, long size, long nmap)
 	for(d = descriptors; d != nil; d = d->next){
 		if(d->size > size || d->size == size && d->nmap > nmap)
 			break;
-		if(d->size == size && d->nmap == nmap){
+		if(d->size == size && d->nmap == nmap && !d->own){
 			c = memcmp(d->map, map, nmap);
 			if(c == 0){
 				free(map);
@@ -2504,6 +2504,33 @@ enterdesc(uchar *map, long size, long nmap)
 		last->next = d;
 	}
 	return d;
+}
+
+/*
+ * What a ref to the adt t is to has a descriptor that nothing else has,
+ * whatever has the same shape: relink(1) finds all there are by it.
+ */
+Desc*
+mkrefdesc(Type *t)
+{
+	Desc *d, *o;
+	Decl *r;
+
+	r = t->decl->refto;
+	if(r != nil)
+		return r->desc;
+	d = mktdesc(t);
+	o = allocmem(sizeof *o);
+	*o = *d;
+	o->id = -1;
+	o->used = 0;
+	o->own = 1;
+	d->next = o;
+	r = mkdecl(&t->decl->src, Dtype, t);
+	r->sym = t->decl->sym;
+	r->desc = o;
+	t->decl->refto = r;
+	return o;
 }
 
 Desc*

@@ -105,9 +105,10 @@ struct Turn	/* a handle in references relinked made, by the file's list, and by 
 typedef struct Grow Grow;
 struct Grow
 {
-	Modlink*	from;
+	Modlink*	from;	/* (or any Heap's) */
 	Modlink*	to;
 	int	nref;
+	ulong	end;		/* how much of an adt it was */
 };
 
 static int
@@ -750,6 +751,40 @@ struct Walk
 	uchar*	mp;
 };
 
+/* in the order of from, to be found by it */
+static void
+bymade(Grow *g, int n)
+{
+	Grow t;
+	int i, j, gap;
+
+	for(gap = n/2; gap > 0; gap /= 2)
+		for(i = gap; i < n; i++){
+			t = g[i];
+			for(j = i; j >= gap && g[j-gap].from > t.from; j -= gap)
+				g[j] = g[j-gap];
+			g[j] = t;
+		}
+}
+
+/* the last from that is not after v; -1 if none */
+static int
+grown(Relinking *k, void *v)
+{
+	int lo, hi, m;
+
+	lo = -1;
+	hi = k->ngrow;
+	while(hi-lo > 1){
+		m = (lo+hi)/2;
+		if((void*)k->grow[m].from <= v)
+			lo = m;
+		else
+			hi = m;
+	}
+	return lo;
+}
+
 static void
 ref(Walk *w, void **v)
 {
@@ -759,16 +794,15 @@ ref(Walk *w, void **v)
 	if(*v == H || *v == nil)
 		return;
 	g = w->k->grow;
-	for(i = 0; i < w->k->ngrow; i++)
-		if(g[i].from == *v){
-			if(w->doit){
-				*v = g[i].to;
-				D2H(g[i].to)->ref++;
-				D2H(g[i].from)->ref--;
-			}else
-				g[i].nref++;
-			break;
-		}
+	i = grown(w->k, *v);
+	if(i < 0 || (void*)g[i].from != *v)
+		return;
+	if(w->doit){
+		*v = g[i].to;
+		D2H(g[i].to)->ref++;
+		D2H(g[i].from)->ref--;
+	}else
+		g[i].nref++;
 }
 
 static void
@@ -940,6 +974,7 @@ grow(Relinking *k, Union *u)
 	eachheap(tooshort, &w);
 	k->ngrow = w.n;
 	g = k->grow;
+	bymade(g, w.n);
 	for(i = 0; i < k->ngrow; i++)
 		g[i].to = H;
 	for(i = 0; i < k->ngrow; i++){
@@ -1928,7 +1963,7 @@ started(Relinking *k)
 	int i, n, x;
 
 	nm = k->nm;
-	for(i = 0; i < k->ncarry && k->carry[i].code != 'n'; i++)
+	for(i = 0; i < k->ncarry && k->carry[i].code != 'n' && k->carry[i].code != 'h'; i++)
 		;
 	if(i == k->ncarry)
 		return nil;
@@ -2081,6 +2116,352 @@ taken(Relinking *k)
 				relabel(k, m->lid[x], k->nm->lid[x]);
 		eachheap(adopt, &w);
 		m->taken = 1;
+	}
+}
+
+static void counttype(Heap*, void*);
+
+/* whether v, had by one that programs have from the relinked of another, can be: it is that one's alone, and leads nowhere */
+static int
+alone(void *v)
+{
+	Heap *h;
+
+	if(v == H)
+		return 1;
+	h = D2H(v);
+	if(h->t == &Tstring)
+		return 1;
+	if(h->ref != 1)
+		return 0;
+	if(h->t == &Tchannel)
+		return 1;
+	return h->t == &Tarray && H2D(Array*, h)->root == H && H2D(Array*, h)->t->np == 0;
+}
+
+/* whether t is a type of om's that is to be longer */
+static int
+islonger(Relinking *k, Type *t)
+{
+	Carry *c;
+
+	for(c = k->carry; c < k->carry+k->ncarry; c++)
+		if(c->code == 'y' && c->n != 0 && k->om->type[c->o] == t)
+			return 1;
+	return 0;
+}
+
+/* whether a call that goes on in a function of an older version may yet make one as they were */
+static int
+makesold(Relinking *k)
+{
+	Prog *p;
+	REG *r;
+	Frame *f;
+	Modlink *ml;
+	Module *m;
+	Inst *pc;
+	Carry *c;
+	long j;
+	int i, n;
+
+	for(i = 0; (p = progn(i)) != nil; i++){
+		r = p == currun() ? &R : &p->reg;
+		ml = r->M;
+		pc = r->PC;
+		for(f = (Frame*)r->FP; f != nil; pc = f->lr, f = (Frame*)f->fp){
+			m = ml->m;
+			if(f->mr != nil)
+				ml = f->mr;
+			if(m->prog == nil || (m == k->om && same(k, pc)))
+				continue;
+			c = m == k->om ? k->carry : m->addrs;
+			n = m == k->om ? k->ncarry : m->naddrs;
+			if(c == nil)
+				continue;
+			j = dispc(m, pc);
+			for(; n > 0; n--, c++)
+				if(c->code == 'x' && (j < 0 || ((ulong)j >= c->o && (ulong)j < c->o+c->n))
+				&& c->w < m->ntype && islonger(k, m->type[c->w]))
+					return 1;
+		}
+	}
+	return 0;
+}
+
+/*
+ * What there is a ref to that has more fields in the new: each was made
+ * again, as long, for relinked to set those (makelonger).  Any made since
+ * was not, and there may be none next time.  Nothing is changed yet.
+ */
+static char*
+longer(Relinking *k)
+{
+	Module *m, *md;
+	Carry *c;
+	Walk w;
+	Grow *g;
+	Type *t, *nt;
+	ulong o;
+	int i, n, nprog;
+
+	for(c = k->carry; c < k->carry+k->ncarry; c++){
+		if(c->code == 'x' && (c->w == 0 || c->w >= k->om->ntype || c->n == 0 || c->o+c->n > k->om->nprog))
+			return "bad list of types";
+		if(c->code != 'y')
+			continue;
+		if(c->o == 0 || c->o >= k->om->ntype || c->w == 0 || c->w >= k->nm->ntype)
+			return "bad list of types";
+		t = k->om->type[c->o];
+		nt = k->nm->type[c->w];
+		if(c->n > t->size || c->n > nt->size || t->np > nt->np
+		|| (c->n == 0 && (t->size != nt->size || t->np != nt->np || memcmp(t->map, nt->map, t->np) != 0)))
+			return "bad list of types";
+		for(o = 0; o+IBY2WD <= c->n; o += IBY2WD)
+			if(isptr(t, o) != isptr(nt, o))
+				return "bad list of types";
+	}
+	n = 0;
+	for(c = k->carry; c < k->carry+k->ncarry; c++)
+		n += c->code == 'y';
+	k->types = mallocz((n*k->nold+1)*sizeof(Grow), 1);
+	if(k->types == nil)
+		return "no memory";
+	for(c = k->carry; c < k->carry+k->ncarry; c++)
+		if(c->code == 'h')
+			break;
+	if(c == k->carry+k->ncarry)
+		return nil;
+	md = nil;
+	for(m = modules; m != nil; m = m->link)
+		if(m->made != nil && !m->taken && memcmp(m->hash, k->hash[0], SHA384dlen) == 0)
+			md = m;
+	if(md == nil)
+		return "what there is was not made longer";
+	k->grow = mallocz((md->nmade+1)*sizeof(Grow), 1);
+	if(k->grow == nil)
+		return "no memory";
+	g = k->grow;
+	memset(&w, 0, sizeof w);
+	w.k = k;
+	n = 0;
+	for(c = k->carry; c < k->carry+k->ncarry; c++){
+		if(c->code != 'y' || c->n == 0)
+			continue;
+		t = k->om->type[c->o];
+		w.n = 0;
+		w.mp = (uchar*)t;
+		eachheap(counttype, &w);
+		for(i = 0; i < md->nmade; i++)
+			if(D2H(md->made[i].from)->t == t){
+				g[n].from = md->made[i].from;
+				g[n].to = md->made[i].to;
+				g[n].end = c->n;
+				D2H(g[n].to)->ref++;
+				k->ngrow = ++n;
+				w.n--;
+			}
+		if(w.n != 0)
+			return "again";	/* one made since */
+	}
+	bymade(g, n);
+	allrefs(&w);
+	nprog = 0;
+	for(i = 0; i < k->nold; i++)
+		nprog += k->old[i].first == i;
+	for(i = 0; i < n; i++){
+		if(g[i].nref != D2H(g[i].from)->ref-1)
+			return "busy: what is to be longer is held where that cannot be seen";
+		nt = D2H(g[i].to)->t;
+		for(o = (g[i].end+IBY2WD-1)&~(ulong)(IBY2WD-1); nprog > 1 && o+IBY2WD <= nt->size; o += IBY2WD)
+			if(isptr(nt, o) && !alone(*(void**)((uchar*)g[i].to+o)))
+				return "what relinked sets in what there is is one program's, and several have it";
+	}
+	if(makesold(k))
+		return "busy: a call it is in makes what is longer in the new";
+	for(i = 0; i < k->nold; i++)
+		if(k->old[i].gone)
+			return "busy: a call it is in is of what is gone in the new";
+	return nil;
+}
+
+/* an address in one of those, in the one that takes its place */
+static void
+inlonger(Relinking *k, uchar **w)
+{
+	int i;
+
+	i = grown(k, *w);
+	if(i >= 0 && *w < (uchar*)k->grow[i].from+D2H(k->grow[i].from)->t->size)
+		*w = (uchar*)k->grow[i].to+(*w-(uchar*)k->grow[i].from);
+}
+
+/* and they take the place of what there is */
+static void
+lengthen(Relinking *k)
+{
+	Walk w;
+	Grow *g;
+	Prog *p;
+	REG *r;
+	Frame *f, *top;
+	Modlink *ml;
+	Module *m;
+	Type **ty, *t;
+	Inst *pc;
+	uchar *a, *b, x[IBY2WD];
+	void *v;
+	ulong o, l;
+	int i, j;
+
+	if(k->ngrow == 0)
+		return;
+	for(g = k->grow; g < k->grow+k->ngrow; g++){
+		a = (uchar*)g->from;
+		b = (uchar*)g->to;
+		t = D2H(a)->t;
+		for(o = 0; o < g->end; o += l){
+			l = g->end-o;
+			if(l > IBY2WD)
+				l = IBY2WD;
+			memmove(x, a+o, l);
+			memmove(a+o, b+o, l);
+			memmove(b+o, x, l);
+			if(isptr(t, o) && (v = *(void**)(b+o)) != H)
+				Setmark(D2H(v));
+		}
+	}
+	memset(&w, 0, sizeof w);
+	w.k = k;
+	w.doit = 1;
+	allrefs(&w);
+	for(g = k->grow; g < k->grow+k->ngrow; g++)
+		Setmark(D2H(g->to));
+
+	/* where what is received goes, and results; and what a function has the address of */
+	for(i = 0; (p = progn(i)) != nil; i++){
+		r = p == currun() ? &R : &p->reg;
+		if(p->state == Psend || p->state == Precv)
+			inlonger(k, (uchar**)&p->ptr);
+		if(p->state == Palt){
+			inlonger(k, (uchar**)&r->s);
+			inlonger(k, (uchar**)&r->d);
+		}
+		ty = uncalled(r, &top);
+		if(ty != nil && *ty != nil)
+			inlonger(k, &((uchar**)top)[REGRET]);
+		ml = r->M;
+		pc = r->PC;
+		for(f = (Frame*)r->FP; f != nil; pc = f->lr, f = (Frame*)f->fp){
+			inlonger(k, &((uchar**)f)[REGRET]);
+			m = ml->m;
+			if(f->mr != nil)
+				ml = f->mr;
+			if(m->prog == nil || (m != k->om && m->addrs == nil) || (ty = frametype(r, f)) == nil)
+				continue;
+			for(j = NREG; j < (*ty)->size/IBY2WD; j++)
+				if(!isptr(*ty, j*IBY2WD) && holds(m, pc, j*IBY2WD, m == k->om ? k->carry : m->addrs, m == k->om ? k->ncarry : m->naddrs))
+					inlonger(k, &((uchar**)f)[j]);
+		}
+	}
+}
+
+static void
+retype1(Heap *h, void *a)
+{
+	Walk *w;
+	Grow *g;
+	Type *t;
+	int i;
+
+	w = a;
+	if(h->t == nil)
+		return;
+	i = grown(w->k, h->t);
+	g = w->k->grow+i;
+	if(i < 0 || (void*)g->from != h->t)
+		return;
+	t = h->t;
+	h->t = (Type*)g->to;
+	h->t->ref++;
+	t->ref--;		/* (its module has it) */
+}
+
+static void
+settype(Type **t, Type *n)
+{
+	Type *o;
+
+	o = *t;
+	if(o == n)
+		return;
+	n->ref++;
+	*t = n;
+	freetype(o);
+}
+
+/*
+ * What a ref to an adt is to has one type in every version that runs, and
+ * is found by it: that it had, or the new one's, if it is longer.
+ */
+static void
+retype(Relinking *k)
+{
+	Module *m;
+	Carry *c;
+	Walk w;
+	Type *t, *n;
+	Grow *g, *was;
+	int i, nwas, max;
+
+	was = k->grow;
+	nwas = k->ngrow;
+	max = 0;
+	for(c = k->carry; c < k->carry+k->ncarry; c++)
+		max += c->code == 'y';
+	if(max == 0)
+		return;
+	/* what the copies relinked was called in made of them, by their types */
+	g = k->types;
+	k->grow = g;
+	k->ngrow = 0;
+	for(i = 0; i < k->nold; i++){
+		if(k->old[i].start == nil)
+			continue;
+		m = k->old[i].start->m;
+		for(c = k->carry; c < k->carry+k->ncarry; c++)
+			if(c->code == 'y'){
+				g[k->ngrow].from = (Modlink*)m->type[c->w];
+				g[k->ngrow++].to = (Modlink*)(c->n != 0 ? k->nm->type[c->w] : k->om->type[c->o]);
+			}
+	}
+	if(k->ngrow > 0){
+		bymade(g, k->ngrow);
+		memset(&w, 0, sizeof w);
+		w.k = k;
+		eachheap(retype1, &w);
+	}
+	k->grow = was;
+	k->ngrow = nwas;
+	for(c = k->carry; c < k->carry+k->ncarry; c++){
+		if(c->code != 'y')
+			continue;
+		t = k->om->type[c->o];
+		n = k->nm->type[c->w];
+		if(c->n == 0){
+			settype(&k->nm->type[c->w], t);
+			if(k->br != nil)
+				settype(&k->br->type[c->o], t);
+			continue;
+		}
+		if(k->br != nil)
+			settype(&k->br->type[c->o], n);
+		t->ref++;
+		for(m = modules; m != nil; m = m->link)
+			for(i = 1; i < m->ntype; i++)
+				if(m->type[i] == t)
+					settype(&m->type[i], n);
+		freetype(t);
 	}
 }
 
@@ -2279,6 +2660,8 @@ unmade(Relinking *k)
 	free(k->grow);
 	k->grow = nil;
 	k->ngrow = 0;
+	free(k->types);
+	k->types = nil;
 	free(k->seg);
 	k->seg = nil;
 	free(k->start);
@@ -2415,14 +2798,14 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 		k->br = br;
 		memmove(br->hash, k->hash[1], SHA384dlen);
 		for(n = i = 0; i < k->ncarry; i++)
-			n += k->carry[i].code == 'a';
+			n += k->carry[i].code == 'a' || k->carry[i].code == 'x';
 		br->addrs = c = malloc((n+1)*sizeof(Carry));
 		if(c == nil){
 			unmade(k);
 			return "no memory";
 		}
 		for(i = 0; i < k->ncarry; i++)
-			if(k->carry[i].code == 'a')
+			if(k->carry[i].code == 'a' || k->carry[i].code == 'x')
 				c[br->naddrs++] = k->carry[i];
 	}
 	br = k->br;
@@ -2615,7 +2998,9 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 		}
 	}
 
-	e = started(k);
+	e = longer(k);
+	if(e == nil)
+		e = started(k);
 	if(e != nil){
 		unmade(k);
 		return e;
@@ -2628,6 +3013,8 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 
 	/* and from here nothing fails */
 	taken(k);
+	lengthen(k);
+	retype(k);
 	for(i = 0; i < n; i++){
 		if(v[i].first != i || v[i].nmp == H)
 			continue;
@@ -2800,12 +3187,179 @@ isold(Module *m, uchar *oh)
  *	t old 0 0		a type of the old, by number, of the frame of a function whose frame
  *				is another in the new
  *	n new 0 n		a variable only the new has, n bytes, that relinked sets
+ *	f new 0 0		a list: a handle by it is nowhere but in a variable and in references to functions
+ *	y old new n		the types, by number, of what a ref to an adt both have is to: the same,
+ *				or n not 0, longer in the new, the first n bytes what it was
+ *	h 0 0 0			some are
+ *	x old t n		n instructions of the old, a function: a call left in it may make one of type t
+ * With a fifth word, longer, path is the name of the copy of the new that
+ * relinked is to be called in, and the lines are those y that are longer and
+ *	h old at 0		where it has the variable, an array, for those there are of type old
+ * and they are made, with what is a number or a string as it is now.
  * With a fifth word, loaded, and nothing more, it is only asked whether
  * anything has the old one loaded, and for how many sets of variables.
  * The VM is held by the caller.  nil, or why not; said is what was done.
  * It may raise, with the heap full: k, zero to begin with, has what is
  * then to be given back (relinkfail).
  */
+static void
+counttype(Heap *h, void *a)
+{
+	Walk *w;
+
+	w = a;
+	if(h->t != (Type*)w->mp)
+		return;
+	if(w->doit)
+		w->k->grow[w->n].from = H2D(void*, h);
+	w->n++;
+}
+
+/* the handle relink(1) has on the copy w->m */
+static void
+handleof(Heap *h, void *a)
+{
+	Walk *w;
+
+	w = a;
+	if(h->t == &Tmodlink && H2D(Modlink*, h)->m == w->m){
+		w->mp = H2D(Modlink*, h)->MP;
+		w->n++;
+	}
+}
+
+static char*
+makelonger(Relinking *k, char *path, uchar *oh, uchar *nh)
+{
+	Module *m, *o;
+	Walk w;
+	Carry *c, *e;
+	Heap *h;
+	Type *t, *nt;
+	Array *ar;
+	Made *md;
+	Grow *g;
+	uchar *mp, *to, *from;
+	void *v;
+	ulong i, l;
+	int j, n, n0;
+
+	for(m = modules; m != nil; m = m->link)
+		if(m->path != nil && m->prog != nil && strcmp(m->path, path) == 0 && memcmp(m->hash, nh, SHA384dlen) == 0)
+			break;
+	if(m == nil || m->made != nil)
+		return "relink: no such copy";
+	if(!gcruns())
+		return "busy";
+	memset(&w, 0, sizeof w);
+	w.k = k;
+	w.m = m;
+	eachheap(handleof, &w);
+	if(w.n != 1 || w.mp == H)
+		return "relink: no such copy";
+	mp = w.mp;
+	e = k->carry+k->ncarry;
+	w.n = 0;
+	for(j = 0; j < 2; j++){
+		if(j == 1){
+			k->grow = mallocz((w.n+1)*sizeof(Grow), 1);
+			if(k->grow == nil)
+				return "no memory";
+			w.n = 0;
+			w.doit = 1;
+		}
+		for(c = k->carry; c < e; c++){
+			if(c->code != 'y')
+				continue;
+			for(o = modules; o != nil; o = o->link){
+				if(!isold(o, oh))
+					continue;
+				if(c->o == 0 || c->o >= o->ntype || c->w == 0 || c->w >= m->ntype
+				|| c->n == 0 || c->n > o->type[c->o]->size || c->n > m->type[c->w]->size)
+					return "relink: bad types";
+				w.mp = (uchar*)o->type[c->o];
+				n0 = w.n;
+				eachheap(counttype, &w);
+				for(; j == 1 && n0 < w.n; n0++)
+					k->grow[n0].nref = c-k->carry;
+			}
+		}
+	}
+	n = w.n;
+	g = k->grow;
+	for(j = 0; j < n; j++)
+		g[j].to = H;
+	k->ngrow = n;
+	md = mallocz((n+1)*sizeof(Made), 1);
+	if(md == nil)
+		return "no memory";
+	m->made = md;
+	for(j = 0; j < n; j++){
+		c = &k->carry[g[j].nref];
+		from = (uchar*)g[j].from;
+		t = D2H(from)->t;
+		nt = m->type[c->w];
+		h = nheapok(nt->size);
+		if(h == nil)
+			return "no memory";
+		h->t = nt;
+		nt->ref++;
+		to = H2D(uchar*, h);
+		memset(to, 0, nt->size);
+		initmem(nt, to);
+		for(i = 0; i < c->n; i += l){
+			l = c->n-i;
+			if(l > IBY2WD)
+				l = IBY2WD;
+			if(!isptr(t, i)){
+				memmove(to+i, from+i, l);
+				continue;
+			}
+			/* what refers to others may refer to one of these, as it was */
+			v = *(void**)(from+i);
+			if(v != H && D2H(v)->t == &Tstring){
+				D2H(v)->ref++;
+				Setmark(D2H(v));
+				*(void**)(to+i) = v;
+			}
+		}
+		md[j].from = from;
+		D2H(from)->ref++;
+		md[j].to = to;		/* the one reference it was made with */
+		m->nmade = j+1;
+	}
+	for(c = k->carry; c < e; c++){
+		if(c->code != 'h')
+			continue;
+		if(!isptr(m->type[0], c->w))
+			return "relink: bad types";
+		n0 = 0;
+		for(j = 0; j < n; j++)
+			n0 += k->carry[g[j].nref].o == c->o;
+		h = nheapok(sizeof(Array)+n0*IBY2WD);
+		if(h == nil)
+			return "no memory";
+		h->t = &Tarray;
+		Tarray.ref++;
+		ar = H2D(Array*, h);
+		ar->t = &Tptr;
+		Tptr.ref++;
+		ar->len = n0;
+		ar->root = H;
+		ar->data = (uchar*)ar+sizeof(Array);
+		n0 = 0;
+		for(j = 0; j < n; j++)
+			if(k->carry[g[j].nref].o == c->o){
+				D2H(md[j].to)->ref++;
+				((void**)ar->data)[n0++] = md[j].to;
+			}
+		v = *(void**)(mp+c->w);
+		*(void**)(mp+c->w) = ar;
+		destroy(v);
+	}
+	return nil;
+}
+
 char*
 relink(Relinking *k, char *b, char *said, int nsaid)
 {
@@ -2813,7 +3367,7 @@ relink(Relinking *k, char *b, char *said, int nsaid)
 	uchar oh[SHA384dlen], nh[SHA384dlen];
 	Carry *c;
 	Module *m, *mm;
-	int i, n, nc, max, nrel, nact, nmods, nother, ask;
+	int i, n, nc, max, nrel, nact, nmods, nother, ask, longer;
 	Walk w;
 
 	next = strchr(b, '\n');
@@ -2821,10 +3375,11 @@ relink(Relinking *k, char *b, char *said, int nsaid)
 		*next++ = 0;
 	nc = tokenize(b, f, 6);
 	if(nc < 4 || nc > 5 || hexhash(f[1], oh) < 0 || hexhash(f[2], nh) < 0
-	|| (nc == 5 && strcmp(f[4], "loaded") != 0))
+	|| (nc == 5 && strcmp(f[4], "loaded") != 0 && strcmp(f[4], "longer") != 0))
 		return "relink: path oldhash newhash oldpath";
 	oldpath = f[3];
-	if(nc == 5){
+	longer = nc == 5 && f[4][1] == 'o' && f[4][2] == 'n';
+	if(nc == 5 && !longer){
 		nmods = nother = 0;
 		memset(&w, 0, sizeof w);
 		for(m = modules; m != nil; m = m->link){
@@ -2853,7 +3408,7 @@ relink(Relinking *k, char *b, char *said, int nsaid)
 		next = strchr(l, '\n');
 		if(next != nil)
 			*next++ = 0;
-		if(tokenize(l, f+1, 5) != 4 || f[1][0] == 0 || strchr("vckarblijtngf", f[1][0]) == nil || f[1][1] != 0){
+		if(tokenize(l, f+1, 5) != 4 || f[1][0] == 0 || strchr("vckarblijtngfyhx", f[1][0]) == nil || f[1][1] != 0){
 			relinkfail(k);
 			return "relink: bad list";
 		}
@@ -2870,6 +3425,13 @@ relink(Relinking *k, char *b, char *said, int nsaid)
 		nc++;
 	}
 	k->ncarry = nc;
+	if(longer){
+		e = makelonger(k, f[0], oh, nh);
+		relinkfail(k);
+		if(e == nil)
+			snprint(said, nsaid, "%s: made\n", f[0]);
+		return e;
+	}
 	nrel = nact = nmods = nother = 0;
 	e = nil;
 	for(i = 0; i < 2 && e == nil; i++){

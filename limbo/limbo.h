@@ -222,7 +222,8 @@ struct Decl
 	Decl	*iface;			/* used external declarations in a module */
 
 	Decl	*locals;		/* locals for a function */
-	char	*vdig;		/* of an adt: its type's text's digest (dis.c) */
+	int	vnum;		/* of an adt: its place, from 1, in the module's table of them (dis.c) */
+	Decl	*refto;		/* of an adt: as it, but desc is that of what a ref is to */
 	Decl *link;			/* pointer to parent function or function argument or local share or parent type dec */
 	Inst	*pc;			/* start of function */
 	/* Inst	*endpc; */			/* limit of function - unused */
@@ -237,6 +238,7 @@ struct Desc
 	uchar	*map;			/* byte map of pointers */
 	long	size;			/* length of the object */
 	long	nmap;			/* length of good bytes in map */
+	uchar	own;			/* what a ref to one adt is to, and nothing else */
 	Desc	*next;
 };
 

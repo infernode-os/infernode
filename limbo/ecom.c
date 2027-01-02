@@ -776,6 +776,20 @@ mktn(Type *t)
 	return n;
 }
 
+/* that of what a ref to t is to */
+Node*
+mktnref(Type *t)
+{
+	Node *n;
+
+	n = mktn(t);
+	if(t->kind == Tadt || t->kind == Tadtpick){
+		usedesc(mkrefdesc(t));
+		n->decl = t->decl->refto;
+	}
+	return n;
+}
+
 /* does a tuple of the form (a, b, ...) form a contiguous block
  * of memory on the stack when offsets are assigned later
  * - only when (a, b, ...) := rhs and none of the names nil
@@ -1384,7 +1398,7 @@ ecom(Src *src, Node *nto, Node *n)
 			 * them.  INEW only sets the pointer slots to H and leaves
 			 * the scalars holding whatever the recycled block held.
 			 */
-			genrawop(src, INEWZ, mktn(t), nil, nto);
+			genrawop(src, INEWZ, mktnref(t), nil, nto);
 			break;
 		}
 		if(t->kind == Tadt && t->tags != nil){
@@ -1400,7 +1414,7 @@ ecom(Src *src, Node *nto, Node *n)
 		 * in tuple initializer
 		 */
 		talloc(&tto, n->ty, nto);
-		genrawop(src, INEW, mktn(t), nil, &tto);
+		genrawop(src, INEW, mktnref(t), nil, &tto);
 		tr.op = Oind;
 		tr.left = &tto;
 		tr.right = nil;
@@ -2605,7 +2619,7 @@ pickdupcom(Src *src, Node *nto, Node *n)
 		labs[i].node = node;
 		labs[i++].inst = nextinst();
 
-		genrawop(src, INEW, mktn(tg->ty->tof), nil, nto);
+		genrawop(src, INEW, mktnref(tg->ty->tof), nil, nto);
 		genmove(src, Mas, tg->ty->tof, orig, dest);
 
 		j = genrawop(src, IJMP, nil, nil, nil);

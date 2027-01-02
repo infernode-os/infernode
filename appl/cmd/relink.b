@@ -78,17 +78,26 @@ Mv: adt {
 	at:	array of string;	# what the file puts in each word of the data
 	ends:	array of int;	# where each function ends
 	names:	array of string;	# of its lists of imports
-	ldigs:	array of array of byte;	# the digest of a variable's type of each (limbo's vtype)
+	ltyps:	array of string;	# the type of a variable of each (limbo's vtype)
+	own:	array of string;	# of its types: the adt that what it is of is one of, by a ref to it
+};
+
+# a version and the next: their adts
+Pair: adt {
+	o, n:	ref Mv;
+	next:	array of int;		# for each of the old's: the new's that is the same, or as it and longer; -1 none
+	grown:	array of int;		# whether that is longer
 };
 
 Req: adt {
 	text:	string;
-	start:	string;		# a new variable only the start of the program sets, if there is one
+	start:	string;		# why relinked is to be called, or nil
+	longer:	string;		# the types of what there is that is to be longer, or nil
 };
 
 mkmv(m: ref Dis->Mod): ref Mv
 {
-	v := ref Mv(m, array[m.dsize/8+1] of string, array[len m.funcs] of int, array[len m.imports] of string, array[len m.imports] of array of byte);
+	v := ref Mv(m, array[m.dsize/8+1] of string, array[len m.funcs] of int, array[len m.imports] of string, array[len m.imports] of string, array[len m.types] of string);
 	in := -1;	# the word whose array is being filled
 	deep := 0;
 	for(l := m.data; l != nil; l = tl l){
@@ -140,12 +149,216 @@ mkmv(m: ref Dis->Mod): ref Mv
 		name := m.ilists[i];
 		if(len name > 3 && name[:3] == ".m.")
 			name = name[3:];
-		b := array of byte ("m" + name);
-		d := array[Keyring->SHA256dlen] of byte;
-		kr->sha256(b, len b, d, nil);
-		v.ldigs[i] = d[:Dis->VDIGLEN];
+		v.ltyps[i] = "m" + name;
+	}
+	for(i = 0; i < len m.adts; i++){
+		a := m.adts[i];
+		k := 0;
+		for(j := 0; j < i; j++)
+			if(m.adts[j].name == a.name)
+				k++;
+		name := a.name + " " + string k;
+		setown(v, a, name);
+		for(j = 0; j < len a.tags; j++)
+			setown(v, a.tags[j], name + "." + a.tags[j].name);
 	}
 	return v;
+}
+
+setown(v: ref Mv, a: ref Dis->Adt, name: string)
+{
+	if(a.desc >= 0 && a.desc < len v.own)
+		v.own[a.desc] = name;
+}
+
+#
+# Which adts of the old are in the new: with the same fields in the same
+# places, or with those and more after them.  A ref to one is a ref to
+# the other, once what there are have been made as long.  One is not if
+# what it has fields of is not: all are taken to be, until none is found
+# that is not.
+#
+mkpair(o, n: ref Mv): ref Pair
+{
+	p := ref Pair(o, n, array[len o.mod.adts] of {* => -1}, array[len o.mod.adts] of {* => 0});
+	for(i := 0; i < len p.next; i++){
+		# two of a name are told apart by their order
+		k := 0;
+		for(j := 0; j < i; j++)
+			if(o.mod.adts[j].name == o.mod.adts[i].name)
+				k++;
+		for(j = 0; j < len n.mod.adts; j++)
+			if(n.mod.adts[j].name == o.mod.adts[i].name && k-- == 0){
+				p.next[i] = j;
+				p.grown[i] = len n.mod.adts[j].fields > len o.mod.adts[i].fields;
+				break;
+			}
+	}
+	for(more := 1; more;){
+		more = 0;
+		for(i = 0; i < len p.next; i++)
+			if(p.next[i] >= 0 && !sameadt(p, i)){
+				p.next[i] = -1;
+				more = 1;
+			}
+	}
+	return p;
+}
+
+sameadt(p: ref Pair, i: int): int
+{
+	a := p.o.mod.adts[i];
+	b := p.n.mod.adts[p.next[i]];
+	if(!samefields(p, a, b) || len a.tags != len b.tags)
+		return 0;
+	# what there are is found by the type they were made by: in each version, or it is lost
+	if(a.desc >= 0 && b.desc < 0)
+		return 0;
+	if(p.grown[i])
+		return len a.tags == 0 && a.desc >= 0;
+	if(a.size != b.size)
+		return 0;
+	for(j := 0; j < len a.tags; j++)
+		if(a.tags[j].name != b.tags[j].name || a.tags[j].size != b.tags[j].size
+		|| len a.tags[j].fields != len b.tags[j].fields || !samefields(p, a.tags[j], b.tags[j]))
+			return 0;
+	return 1;
+}
+
+# whether b begins with the fields a has
+samefields(p: ref Pair, a, b: ref Dis->Adt): int
+{
+	if(len a.fields > len b.fields)
+		return 0;
+	for(i := 0; i < len a.fields; i++){
+		f := a.fields[i];
+		g := b.fields[i];
+		if(f.name != g.name || f.off != g.off || !samevar(p, f, g))
+			return 0;
+	}
+	return 1;
+}
+
+samevar(p: ref Pair, v, w: ref Dis->Var): int
+{
+	return v.size == w.size && v.typ == w.typ && sameadts(p, v.adts, w.adts);
+}
+
+# a type's text, or digest, is the same: and what adts it has are
+sameadts(p: ref Pair, a, b: array of int): int
+{
+	if(len a != len b)
+		return 0;
+	for(i := 0; i < len a; i++){
+		x := a[i]>>1;
+		if(x < 0 || x >= len p.next || p.next[x] < 0 || p.next[x] != b[i]>>1 || (a[i]&1) != (b[i]&1))
+			return 0;
+		if((a[i]&1) && p.grown[x])	# one is in it
+			return 0;
+	}
+	return 1;
+}
+
+sametype(p: ref Pair, f, g: ref Dis->Func): int
+{
+	return eq(f.dig, g.dig) && sameadts(p, f.adts, g.adts);
+}
+
+#
+# The types of what there is a ref to: those of the old that are of the
+# new, and are to be as long.  What the fields added are in those there
+# are is for the new one's relinked to say: it finds them in the array
+# oldX, for an adt X, with what is a number or a string as it was.
+#
+shapes(p: ref Pair): (string, string)
+{
+	r := "";
+	longer: string;
+	for(i := 0; i < len p.next; i++){
+		if(p.next[i] < 0)
+			continue;
+		a := p.o.mod.adts[i];
+		b := p.n.mod.adts[p.next[i]];
+		for(j := 0; j < len a.tags; j++)
+			if(a.tags[j].desc >= 0 && b.tags[j].desc >= 0)
+				r += sys->sprint("y %d %d 0\n", a.tags[j].desc, b.tags[j].desc);
+		if(a.desc < 0 || b.desc < 0)
+			continue;
+		end := 0;
+		if(p.grown[i]){
+			at := 0;
+			for(k := 0; k < len p.n.mod.vars; k++){
+				v := p.n.mod.vars[k];
+				if(isoldof(p.n, v) && v.adts[0] == 2*p.next[i])
+					at = v.off;
+			}
+			if(at == 0)
+				raise "relink:" + b.name + "." + b.fields[len a.fields].name + " is new, and nothing says what it is in those there are";
+			if(len a.fields == 0)
+				raise "relink:" + a.name + " had nothing in it";
+			f := a.fields[len a.fields-1];
+			end = f.off+f.size;
+			longer += sys->sprint("y %d %d %d\nh %d %d 0\n", a.desc, b.desc, end, a.desc, at);
+		}
+		r += sys->sprint("y %d %d %d\n", a.desc, b.desc, end);
+	}
+	return (r, longer);
+}
+
+# whether v is an array oldX of ref X
+isoldof(m: ref Mv, v: ref Dis->Var): int
+{
+	if(len v.name < 4 || v.name[:3] != "old" || len v.adts != 1 || (v.adts[0]&1))
+		return 0;
+	a := m.mod.adts[v.adts[0]>>1].name;
+	return v.name[3:] == a && v.typ == "ARa" + a + "@0";
+}
+
+#
+# Which of the old's functions make what, by their types: a call left in
+# one goes on making them as they were, itself or in what it calls of its
+# own version (link says which are not).
+#
+makes(m: ref Mv, link: array of int): string
+{
+	nf := len m.mod.funcs;
+	l := array[nf] of list of int;
+	for(more := 1; more;){
+		more = 0;
+		for(f := 0; f < nf; f++)
+			for(pc := m.mod.funcs[f].pc; pc < m.ends[f]; pc++){
+				i := m.mod.inst[pc];
+				case i.op {
+				INEW or INEWZ =>
+					if(i.src >= 0 && i.src < len m.own && m.own[i.src] != nil && !isin(i.src, l[f])){
+						l[f] = i.src :: l[f];
+						more = 1;
+					}
+				ICALL or ISPAWN =>
+					g := fnat1(m, i.dst);
+					if(g < 0 || link[g] >= 0)
+						break;
+					for(t := l[g]; t != nil; t = tl t)
+						if(!isin(hd t, l[f])){
+							l[f] = hd t :: l[f];
+							more = 1;
+						}
+				}
+			}
+	}
+	r := "";
+	for(f := 0; f < nf; f++)
+		for(t := l[f]; t != nil; t = tl t)
+			r += sys->sprint("x %d %d %d\n", m.mod.funcs[f].pc, hd t, m.ends[f]-m.mod.funcs[f].pc);
+	return r;
+}
+
+isin(v: int, l: list of int): int
+{
+	for(; l != nil; l = tl l)
+		if(hd l == v)
+			return 1;
+	return 0;
 }
 
 put(v: ref Mv, in, off: int, s: string)
@@ -315,8 +528,8 @@ listofmp(m: ref Mv, o: int): int
 	if((d := varat(m, o)) != nil){
 		if(d.off != o)
 			return Unknown;		# in something else
-		for(i := 0; i < len m.ldigs; i++)
-			if(eq(d.dig, m.ldigs[i]))
+		for(i := 0; i < len m.ltyps; i++)
+			if(d.typ == m.ltyps[i])
 				return i;
 		return Given;
 	}
@@ -470,7 +683,11 @@ inst(m: ref Mv, pc: int): string
 		return s + "," + table(m, i.op, i.dst);
 	IMOVPC =>
 		return s + fnat(m, i.src) + "," + operand(m, i.addr&7, i.dst);
-	IFRAME or INEW or INEWZ or INEWCM or INEWCMP =>
+	INEW or INEWZ =>
+		if(i.src >= 0 && i.src < len m.own && m.own[i.src] != nil)
+			return s + m.own[i.src] + "," + operand(m, i.addr&7, i.dst);
+		return s + tydesc(m.mod, i.src) + operand(m, i.addr&7, i.dst);
+	IFRAME or INEWCM or INEWCMP =>
 		s += tydesc(m.mod, i.src) + operand(m, i.addr&7, i.dst);
 		return s;
 	INEWA or INEWAZ =>
@@ -537,12 +754,14 @@ isvar(m: ref Mv, o: int): int
 }
 
 # functions i of the old and j of the new, to the last instruction, and what they keep in a frame
-samefn(o, n: ref Mv, i, j: int): int
+samefn(pr: ref Pair, i, j: int): int
 {
+	o := pr.o;
+	n := pr.n;
 	f := o.mod.funcs[i];
 	g := n.mod.funcs[j];
 	k := o.ends[i] - f.pc;
-	if(k != n.ends[j] - g.pc || !eq(f.dig, g.dig) || !eq(f.fdig, g.fdig))
+	if(k != n.ends[j] - g.pc || !sametype(pr, f, g) || !eq(f.fdig, g.fdig) || !sameadts(pr, f.fadts, g.fadts))
 		return 0;
 	for(p := 0; p < k; p++){
 		if(inst(o, f.pc+p) != inst(n, g.pc+p))
@@ -579,8 +798,10 @@ referred(m: ref Mv, name: string): int
 }
 
 # what the two have in common: functions, constants, and calls
-code(o, n: ref Mv): string
+code(pr: ref Pair): string
 {
+	o := pr.o;
+	n := pr.n;
 	r := "";
 	nr := 0;
 	link := array[len o.mod.funcs] of {* => -1};
@@ -594,7 +815,7 @@ code(o, n: ref Mv): string
 			continue;
 		}
 		g := n.mod.funcs[j];
-		if(samefn(o, n, i, j)){
+		if(samefn(pr, i, j)){
 			k := o.ends[i] - f.pc;
 			r += sys->sprint("c %d %d %d\n", f.pc, g.pc, k);
 			for(p := 0; p < k; p++){		# a constant it may be waiting to send
@@ -603,7 +824,7 @@ code(o, n: ref Mv): string
 					r += sys->sprint("k %d %d 1\n", a.src, n.mod.inst[g.pc+p].src);
 			}
 		}
-		if(!eq(f.dig, g.dig))
+		if(!sametype(pr, f, g))
 			continue;
 		a := f.desc;
 		b := g.desc;
@@ -622,7 +843,7 @@ code(o, n: ref Mv): string
 		if(i >= 0 && o.mod.funcs[i].pc == o.mod.inst[p].dst && link[i] >= 0)
 			r += sys->sprint("b %d %d %d\n", q, p, link[i]);
 	}
-	return r;
+	return r + makes(o, link);
 }
 
 fnat1(m: ref Mv, pc: int): int
@@ -639,13 +860,15 @@ fnat1(m: ref Mv, pc: int): int
 # new, and the new one's calls have to go by that where its own order is
 # another (libinterp/relink.c).
 #
-imports(o, n: ref Mv): string
+imports(pr: ref Pair): string
 {
+	o := pr.o;
+	n := pr.n;
 	# one given to another module is called by its place in the type
 	for(i := 0; i < len n.mod.mtypes; i++){
 		t := n.mod.mtypes[i];
 		for(j := 0; j < len o.mod.mtypes; j++)
-			if(o.mod.mtypes[j].name == t.name && !eq(o.mod.mtypes[j].dig, t.dig) && !isown(n, t.name))
+			if(o.mod.mtypes[j].name == t.name && (!eq(o.mod.mtypes[j].dig, t.dig) || !sameadts(pr, o.mod.mtypes[j].adts, t.adts)) && !isown(n, t.name))
 				raise "relink:module type " + t.name + ", had from others or given to them, is another";
 	}
 	r := "";
@@ -893,7 +1116,8 @@ addrs(m: ref Mv): string
 		l: list of int;
 		for(pc := m.mod.funcs[f].pc; pc < m.ends[f]; pc++){
 			i := m.mod.inst[pc];
-			if(i.op != ILEA || (((i.addr>>3)&7) != Dis->AMP && ((i.addr>>3)&7) != Dis->AIMM))
+			# (and of what is in something there is a ref to)
+			if(i.op != ILEA || ((i.addr>>3)&7) == Dis->AFP)
 				continue;
 			o: int;
 			case i.addr&7 {
@@ -950,6 +1174,9 @@ request(path, old: string): ref Req
 		if(o.funcs[i].dig == nil)
 			raise "relink:compiled without the types of its functions";
 	r := path + " " + hash(old) + " " + hash(path) + " " + old + "\n";
+	mo := mkmv(o);
+	mn := mkmv(n);
+	pr := mkpair(mo, mn);
 	new: list of ref Dis->Var;
 	fresh := "";
 	for(i = 0; i < len n.vars; i++){
@@ -957,17 +1184,18 @@ request(path, old: string): ref Req
 		for(j := 0; j < len o.vars; j++)
 			if(o.vars[j].name == v.name)
 				break;
+		# (what there is, to be made longer: the new one begins with none)
+		if(isoldof(mn, v))
+			continue;
 		if(j == len o.vars){
 			new = v :: new;
 			fresh += sys->sprint("n %d 0 %d\n", v.off, v.size);
 			continue;
 		}
-		if(o.vars[j].size != v.size || !eq(o.vars[j].dig, v.dig))
-			raise "relink:" + v.name + " is of another type";
+		if(!samevar(pr, o.vars[j], v))
+			raise "relink:" + v.name + " is of another type" + why(pr, o.vars[j], v);
 		r += sys->sprint("v %d %d %d\n", o.vars[j].off, v.off, v.size);
 	}
-	mo := mkmv(o);
-	mn := mkmv(n);
 	start: string;
 	if(new != nil)
 		start = unset(mn, new);
@@ -979,7 +1207,29 @@ request(path, old: string): ref Req
 			raise "relink:" + start + " is a new variable, which only the start of the program sets";
 		r += fresh;
 	}
-	return ref Req(r + code(mo, mn) + imports(mo, mn) + addrs(mo), start);
+	(sh, longer) := shapes(pr);
+	if(longer != nil){
+		if(start == nil)
+			start = "what there is, longer,";
+		for(i = 0; i < len n.links; i++)
+			if(n.links[i].name == "relinked")
+				break;
+		if(i == len n.links)
+			raise "relink:it has oldX for an adt X, and no relinked";
+		r += "h 0 0 0\n";
+	}
+	return ref Req(r + sh + code(pr) + imports(pr) + addrs(mo), start, longer);
+}
+
+# what it is that is not the same, if it is an adt it leads to
+why(p: ref Pair, v, w: ref Dis->Var): string
+{
+	if(v.typ != w.typ)
+		return "";
+	for(i := 0; i < len v.adts; i++)
+		if(p.next[v.adts[i]>>1] < 0 || (v.adts[i]&1) && p.grown[v.adts[i]>>1])
+			return ": " + p.o.mod.adts[v.adts[i]>>1].name;
+	return "";
 }
 
 ncopy := 0;
@@ -1016,29 +1266,41 @@ replace(ctl: ref Sys->FD, path, old: string): (int, string)
 			return (0, path + ": not replaced: what is loaded is of an older version\n");
 		}
 		r := request(path, old);
-		made: list of Relinked;
-		if(r.start != nil){
-			# one for each that runs: what it sets is that one's alone
-			for(; ndata > 0; ndata--){
-				# a name nothing has it by, nor had: a module of its own,
-				# not one left by a request refused
-				m := load Relinked aname(path, ++ncopy);
-				if(m == nil)
-					raise sys->sprint("relink:%r");
-				{
-					m->relinked();
-				} exception x {
-				"*" =>
-					raise "relink:relinked: " + x;
+		# one of what is to be longer may be made while relinked says what is in those there were
+		for(try := 0; try < 50; try++){
+			made: list of Relinked;
+			if(r.start != nil){
+				# one for each that runs: what it sets is that one's alone
+				for(i := 0; i < ndata; i++){
+					# a name nothing has it by, nor had: a module of its own,
+					# not one left by a request refused
+					m := load Relinked aname(path, ++ncopy);
+					if(m == nil)
+						raise sys->sprint("relink:%r");
+					# what there is is once: the first is given it
+					if(r.longer != nil && made == nil){
+						(e, nil) = ask(ctl, sys->sprint("%s %s %s %s longer\n%s", aname(path, ncopy), hash(old), hash(path), old, r.longer));
+						if(e != "")
+							return (0, sys->sprint("%s: not replaced: %s\n", path, e));
+					}
+					{
+						m->relinked();
+					} exception x {
+					"*" =>
+						raise "relink:relinked: " + x;
+					}
+					made = m :: made;
 				}
-				made = m :: made;
 			}
+			(e, said) = ask(ctl, r.text);
+			made = nil;
+			if(e == "again")
+				continue;
+			if(e != "")
+				return (0, sys->sprint("%s: not replaced: %s\n", path, e));
+			return (1, said);
 		}
-		(e, said) = ask(ctl, r.text);
-		made = nil;
-		if(e != "")
-			return (0, sys->sprint("%s: not replaced: %s\n", path, e));
-		return (1, said);
+		return (0, path + ": not replaced: what is to be longer is made too often\n");
 	} exception x {
 	"relink:*" =>
 		return (0, sys->sprint("%s: not replaced: %s\n", path, x[7:]));

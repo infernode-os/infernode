@@ -76,6 +76,7 @@ typedef struct Atidle	Atidle;
 typedef struct Altc	Altc;
 typedef struct Except Except;
 typedef struct Carry Carry;
+typedef struct Made Made;
 typedef struct Place Place;
 typedef struct Places Places;
 typedef struct Handler Handler;
@@ -444,6 +445,8 @@ struct Module
 	Module*	newer;		/* and the version that replaced it */
 	ulong	slot;		/* where in the data such has what it calls the newer by, or 0 */
 	uchar	taken;		/* what its relinked set is a program's (relink) */
+	Made*	made;	/* what there was, and the same longer, that its relinked was given (relink) */
+	int	nmade;
 	Handler*	htab;	/* Exception handler table */
 	ulong*	pctab;	/* dis pc to code pc when compiled */
 	ulong	jitsize;	/* bytes of executable memory at prog when compiled */
@@ -496,6 +499,13 @@ struct Carry
 
 /* what a relink under way holds, for relinkfail if it raises */
 typedef struct Relinking Relinking;
+/* one of what there is of an adt with more fields in a module's new version, and the same with those */
+struct Made
+{
+	void*	from;
+	void*	to;
+};
+
 struct Relinking
 {
 	Carry*	carry;		/* the list */
@@ -522,8 +532,9 @@ struct Relinking
 	int	trying;		/* all but the doing of it */
 	int	ntried;		/* of those, had by what was tried */
 	uchar*	live;		/* of each word of the old data, whether a running version has anything there */
-	struct Grow*	grow;	/* handles to be made longer */
+	struct Grow*	grow;	/* handles to be made longer; then what there is a ref to */
 	int	ngrow;
+	struct Grow*	types;	/* room for retype */
 	char	err[ERRMAX];	/* why not: relinkfail leaves it */
 };
 

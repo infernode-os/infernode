@@ -224,6 +224,8 @@ Node	*mkscope(Node *body);
 Type	*mktalt(Case*);
 Desc	*mktdesc(Type*);
 Node	*mktn(Type*);
+Node	*mktnref(Type*);
+Desc	*mkrefdesc(Type*);
 Type	*mktype(Line*, Line*, int, Type*, Decl*);
 Node	*mkunary(int, Node*);
 Type	*mkvarargs(Node*, Node*);

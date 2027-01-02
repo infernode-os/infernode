@@ -177,7 +177,11 @@ vput(char *s)
 }
 
 static	void	vtype(Type*);
-static	int	vbrief;		/* an adt is put by its digest */
+
+/* the adts the text put is of: 2*place in the table, and 1 if it has one in it, not a ref to one */
+static	int*	vment;
+static	int	nvment;
+static	int	avment;
 
 static void
 vfields(Decl *id, int store)
@@ -195,45 +199,130 @@ vfields(Decl *id, int store)
 	vput(")");
 }
 
-/*
- * an adt's type's digest, in hex: worked out once, as a function's type and
- * its frame's are of the same few adts, each with all it leads to
- */
-static char*
-vadtdig(Decl *d)
+/* an adt is put by its name, and is in the table of them: what it is now is said there */
+static void
+vadt(Decl *d, int isref)
+{
+	char buf[32];
+	int i, n;
+
+	if(d->vnum == 0){
+		if(nvadts == avadts){
+			avadts = 2*avadts+16;
+			vadts = reallocmem(vadts, avadts*sizeof(Decl*));
+		}
+		vadts[nvadts++] = d;
+		d->vnum = nvadts;
+	}
+	vput("a");
+	vput(d->sym->name);
+	n = 2*(d->vnum-1) + !isref;
+	for(i = 0; i < nvment; i++)
+		if(vment[i] == n)
+			break;
+	if(i == nvment){
+		if(nvment == avment){
+			avment = 2*avment+16;
+			vment = reallocmem(vment, avment*sizeof(int));
+		}
+		vment[nvment++] = n;
+	}
+	/* two of a name in one text are told apart */
+	seprint(buf, buf+sizeof(buf), "@%d", i);
+	vput(buf);
+}
+
+static void
+vbegin(void)
+{
+	nvbuf = 0;
+	nvment = 0;
+}
+
+/* what has been put, or its digest, and the adts that is of */
+static void
+vend(int brief)
 {
 	uchar dig[SHA256dlen];
-	char *sv;
-	int i, nsv, asv;
+	int i;
 
-	if(d->vdig != nil)
-		return d->vdig;
-	sv = vbuf;
-	nsv = nvbuf;
-	asv = avbuf;
-	vbuf = nil;
-	nvbuf = avbuf = 0;
+	if(brief){
+		sha256((uchar*)vbuf, nvbuf, dig, nil);
+		Bwrite(bout, dig, VDIGLEN);
+	}else
+		Bwrite(bout, vbuf, nvbuf+1);
+	discon(nvment);
+	for(i = 0; i < nvment; i++)
+		discon(vment[i]);
+}
+
+/* the fields of an adt, or of one of its tags: where each is and its type */
+static void
+vadtfields(Decl *ids)
+{
+	Decl *id;
+	int n;
+
+	n = 0;
+	for(id = ids; id != nil; id = id->next)
+		if(id->store == Dfield)
+			n++;
+	discon(n);
+	for(id = ids; id != nil; id = id->next){
+		if(id->store != Dfield)
+			continue;
+		if(id->sym != nil && id->sym->name != nil)
+			Bwrite(bout, id->sym->name, strlen(id->sym->name));
+		Bputc(bout, 0);
+		discon(id->offset);
+		discon(id->ty->size);
+		vbegin();
+		vtype(id->ty);
+		vend(0);
+	}
+}
+
+static void
+vadtone(Decl *d, Type *t)
+{
+	Bwrite(bout, d->sym->name, strlen(d->sym->name)+1);
+	discon(t->decl->refto != nil && t->decl->refto->desc->used? t->decl->refto->desc->id: -1);
+	discon(t->size);
+	vadtfields(t->ids);
+}
+
+/*
+ * Every adt there was in those texts, and in these: its name, the
+ * descriptor of what a ref to it is to, its size, its fields, and the
+ * same of each of its tags.  There are more as they are put: a zero byte
+ * is after the last, and a one before each.
+ */
+static void
+disadts(void)
+{
+	Decl *d, *tg;
+	int i, n;
+
+	for(i = 0; i < nvadts; i++){
+		d = vadts[i];
+		discon(1);
+		vadtone(d, d->ty);
+		n = 0;
+		for(tg = d->ty->tags; tg != nil; tg = tg->next)
+			n++;
+		discon(n);
+		for(tg = d->ty->tags; tg != nil; tg = tg->next)
+			vadtone(tg, tg->ty->kind == Tref? tg->ty->tof: tg->ty);
+	}
+	discon(0);
 	nvadts = 0;
-	vbrief = 0;
-	vtype(d->ty);
-	vbrief = 1;
-	sha256((uchar*)vbuf, nvbuf, dig, nil);
-	free(vbuf);
-	vbuf = sv;
-	nvbuf = nsv;
-	avbuf = asv;
-	d->vdig = allocmem(2*VDIGLEN+1);
-	for(i = 0; i < VDIGLEN; i++)
-		seprint(d->vdig+2*i, d->vdig+2*VDIGLEN+1, "%.2ux", dig[i]);
-	return d->vdig;
 }
 
 static void
 vtype(Type *t)
 {
 	char buf[32];
-	Decl *d, *tg;
-	int i;
+	Decl *d;
 
 	if(t == nil){
 		vput("0");
@@ -293,7 +382,13 @@ vtype(Type *t)
 		break;
 	case Tref:
 		vput("R");
-		vtype(t->tof);
+		t = t->tof;
+		if(t != nil && t->kind == Tadtpick && t->decl != nil && t->decl->dot != nil)
+			t = t->decl->dot->ty;
+		if(t != nil && t->kind == Tadt)
+			vadt(t->decl, 1);
+		else
+			vtype(t);
 		break;
 	case Ttuple:
 	case Texception:
@@ -306,42 +401,19 @@ vtype(Type *t)
 			vput(d->sym->name);
 		break;
 	case Tadt:
-		if(vbrief){
-			vput(vadtdig(d));
-			break;
-		}
-		for(i = 0; i < nvadts; i++)
-			if(vadts[i] == d){
-				seprint(buf, buf+sizeof(buf), "@%d", i);
-				vput(buf);
-				return;
-			}
-		if(nvadts == avadts){
-			avadts = 2*avadts+16;
-			vadts = reallocmem(vadts, avadts*sizeof(Decl*));
-		}
-		vadts[nvadts++] = d;
-		vput("a");
-		vput(d->sym->name);
-		vfields(t->ids, Dfield);
-		for(tg = t->tags; tg != nil; tg = tg->next){
-			vput("|");
-			vput(tg->sym->name);
-			vfields(tg->ty->ids, Dfield);
-		}
+		vadt(d, 0);
 		break;
 	}
 }
 
 /*
  * The module's variables, each a name, its offset and size in the data
- * and the start of the SHA-256 of its type's text; and its functions,
+ * and its type's text; and its functions,
  * each a name and where it begins.  A count goes before each.
  */
 void
 disvars(Decl *ids, Decl **fns, int nfns)
 {
-	uchar dig[SHA256dlen];
 	Decl *id;
 	int i, n;
 
@@ -353,14 +425,12 @@ disvars(Decl *ids, Decl **fns, int nfns)
 	for(id = ids; id != nil; id = id->next){
 		if(id->store != Dglobal || !isvis(id))
 			continue;
-		nvbuf = 0;
-		nvadts = 0;
-		vtype(id->ty);
-		sha256((uchar*)vbuf, nvbuf, dig, nil);
 		Bwrite(bout, id->sym->name, strlen(id->sym->name)+1);
 		discon(id->offset);
 		discon(id->ty->size);
-		Bwrite(bout, dig, VDIGLEN);
+		vbegin();
+		vtype(id->ty);
+		vend(0);
 	}
 	discon(nfns);
 	for(i = 0; i < nfns; i++){
@@ -397,7 +467,6 @@ unsaid(Inst *in)
 void
 disfns(Decl **fns, int nfns, Decl *ldts, Inst *inst)
 {
-	uchar dig[SHA256dlen];
 	char buf[32];
 	Decl *id, *ids;
 	Teq *eq;
@@ -405,13 +474,11 @@ disfns(Decl **fns, int nfns, Decl *ldts, Inst *inst)
 	int i, j, n;
 
 	discon(nfns);
-	vbrief = 1;
 	for(i = 0; i < nfns; i++){
-		nvbuf = 0;
+		vbegin();
 		vtype(fns[i]->ty);
-		sha256((uchar*)vbuf, nvbuf, dig, nil);
-		Bwrite(bout, dig, VDIGLEN);
-		nvbuf = 0;
+		vend(1);
+		vbegin();
 		ids = fns[i]->ty->ids;
 		for(j = 0; j < 2; j++){
 			for(id = ids; id != nil; id = id->next){
@@ -422,8 +489,7 @@ disfns(Decl **fns, int nfns, Decl *ldts, Inst *inst)
 			}
 			ids = fns[i]->locals;
 		}
-		sha256((uchar*)vbuf, nvbuf, dig, nil);
-		Bwrite(bout, dig, VDIGLEN);
+		vend(1);
 		discon(fns[i]->desc != nil ? fns[i]->desc->id : -1);	/* the type of that */
 	}
 
@@ -456,17 +522,15 @@ disfns(Decl **fns, int nfns, Decl *ldts, Inst *inst)
 			continue;
 		id = eq->ty->tof->decl;
 		Bwrite(bout, id->sym->name, strlen(id->sym->name)+1);
-		nvbuf = 0;
+		vbegin();
 		for(id = eq->ty->tof->ids; id != nil; id = id->next){
 			vput(id->sym->name);
 			vput(":");
 			vtype(id->ty);
 			vput(",");
 		}
-		sha256((uchar*)vbuf, nvbuf, dig, nil);
-		Bwrite(bout, dig, VDIGLEN);
+		vend(1);
 	}
-	vbrief = 0;
 
 	/*
 	 * and each instruction of a call by a module that is not in a
@@ -492,6 +556,8 @@ disfns(Decl **fns, int nfns, Decl *ldts, Inst *inst)
 		}
 		discon(id != nil ? i : 0);
 	}
+
+	disadts();
 }
 
 void

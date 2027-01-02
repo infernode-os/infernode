@@ -236,7 +236,7 @@ fewer(r: string): string
 # no request at all
 broken(r: string): string
 {
-	case rnd(11) {
+	case rnd(16) {
 	0 =>	return r + "v 0 0 1073741825\n";
 	1 =>	return r + "x 0 0 8\n";
 	2 =>	return r + "c 1000000 0 5\n";
@@ -247,6 +247,11 @@ broken(r: string): string
 	7 =>	return "";
 	8 =>	return r[0:len cur + 40];
 	9 =>	return r + "v 3 3 9\n";
+	10 =>	return r + "z 0 0 8\n";
+	11 =>	return r + "y 0 1 0\n";
+	12 =>	return r + "y 1 1000000 8\n";
+	13 =>	return r + "h 0 0 0\n";
+	14 =>	return r + "x 0 1 1000000\n";
 	* =>	return r + "v -8 0 8\n";
 	}
 }

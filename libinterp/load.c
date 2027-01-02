@@ -1115,6 +1115,13 @@ unload(Module *m)
 	}
 
 	destroy(m->origmp);
+	while(m->nmade > 0){
+		m->nmade--;
+		destroy(m->made[m->nmade].from);
+		destroy(m->made[m->nmade].to);
+	}
+	free(m->made);
+	m->made = nil;
 
 	destroylinks(m);
 

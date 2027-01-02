@@ -173,7 +173,8 @@ Decl: adt
 	iface:		cyclic ref Decl;	# used external declarations in a module
 
 	locals:		cyclic ref Decl;	# locals for a function
-	vdig:		string;		# of an adt: its type's text's digest (dis.b)
+	vnum:		int;		# of an adt: its place, from 1, in the module's table of them (dis.b)
+	refto:		cyclic ref Decl;	# of an adt: as it, but desc is that of what a ref is to
 	link:		cyclic ref Decl;			# pointer to parent function or function argument or local share or parent type dec
 	pc:		cyclic ref Inst;	# start of function
 	# endpc:		cyclic ref Inst;	# limit of function - unused
@@ -189,6 +190,7 @@ Desc: adt
 	map:		array of byte;		# byte map of pointers
 	size:		int;			# length of the object
 	nmap:		int;			# length of good bytes in map
+	own:		int;			# what a ref to one adt is to, and nothing else
 	next:		cyclic ref Desc;
 };
 

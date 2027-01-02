@@ -1,0 +1,69 @@
+#!/dis/sh
+#
+# snapshot: /usr, and the settings kept outside it, archived into a venti
+# store.  See snapshot(8).
+#
+#	sh /lib/sh/snapshot now [tree ...]	one, now
+#	sh /lib/sh/snapshot daily [tree ...]	one on each day there is none yet
+#
+# $snapventi is the store's address; $ventistore, its directory if it is a
+# local one, and $ventimax, its size, are for the warning that it fills up.
+# The profile sets them.
+#
+load std
+s=/usr/inferno/snapshots
+(op trees)=$*
+if {! ~ $"op now daily} {echo usage: snapshot 'now|daily' '[tree ...]' >[1=2]; raise fail:usage}
+# What the system can be given again is left out, and so are keys and
+# addresses (/lib/keyring, /lib/ndb): whoever has a score can read what it names.
+if {~ $#trees 0} {trees=(/usr /lib/lucifer/theme /lib/veltro)}
+if {~ $#snapventi 0} {snapventi=tcp!127.0.0.1!17034}
+mkdir -p $s
+chmod 700 $s
+
+subfn stamp {	# 2027-0102 15:04
+	result=`{date | awk '{printf "%04d-%02d%02d %s\n", $6, (index("JanFebMarAprMayJunJulAugSepOctNovDec", $2)+2)/3, $3, substr($4, 1, 5)}'}
+}
+fn keep {	# file: what comes in, for the owner alone
+	kf=$1
+	cat > $kf
+	chmod 600 $kf
+}
+fn seal {	# an audit record, where there is a log
+	rescue '*' {} {if {ftest -e /mnt/audit/log} {echo snapshot $* > /mnt/audit/log}}
+}
+subfn filling {
+	result=()
+	if {~ $#ventistore^$#ventimax 11} {
+		result=`{ls -l $ventistore/data | awk '{p = int($6*100/'$ventimax')} p >= 80 {print "store at " p "% of capacity (" $6 " of '$ventimax' bytes)"}'}
+	}
+}
+fn take {
+	full=${filling}
+	if {! ~ $#full 0} {seal capacity $full; full=('; warning:' $full)}
+	# a read of the theme's event file waits for the next change of theme
+	if {echo /lib/lucifer/theme/event | vacput -x -a $snapventi $trees >[2=1] | keep $s/said} {}
+	score=`{grep '^vac:' $s/said}
+	if {~ $#score 1} {
+		now=${stamp}
+		echo $now $score >> $s/log
+		chmod 600 $s/log
+		seal archive 'trees='^${join , $trees} 'score='^$score
+		echo ok $now $score^$"full | keep $s/status
+	} {
+		echo snapshot failed: `{cat $s/said} | keep $s/status
+		cat $s/status >[1=2]
+		raise fail:snapshot
+	}
+}
+fn today {	# there is one of today's
+	day=${hd ${stamp}}
+	if {ftest -f $s/log} {~ `{sed -n '$s/ .*//p' $s/log} $day} {~ no yes}
+}
+
+if {~ $op now} {take} {
+	while {} {
+		if {! today} {if {take} {}}	# one that failed is tried again
+		sleep 600
+	}
+}

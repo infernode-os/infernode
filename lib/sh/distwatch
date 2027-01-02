@@ -242,6 +242,9 @@ fn look {
 fn patch {
 	if {ftest -e /tmp/run/relink && ftest -s patch} {
 		cp patch /tmp/todo
+		# all of them, before any: one that has what another makes goes after it
+		echo note > /tmp/run/relink >[2] /dev/null
+		getlines {echo note $line > /tmp/run/relink >[2] /dev/null} < /tmp/todo
 		> /tmp/did
 		more=yes
 		while {~ $more yes} {

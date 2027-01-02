@@ -88,7 +88,17 @@ Pair: adt {
 	next:	array of int;		# for each of the old's: the new's that is the same, or as it and longer; -1 none
 	grown:	array of int;		# whether that is longer
 	old:	array of int;		# and where the new has oldX, for those there are; 0 it has not
+	others:	array of string;	# or, if only other modules make them: nil if they all have been made longer, or why not
 };
+
+# a module that is to be replaced, with others
+Noted: adt {
+	path, old:	string;
+	done:	int;
+	adts:	array of ref Dis->Adt;	# its old one's, and its new one's, once they are wanted
+	nadts:	array of ref Dis->Adt;
+};
+noted: list of ref Noted;
 
 Req: adt {
 	text:	string;
@@ -181,7 +191,7 @@ setown(v: ref Mv, a: ref Dis->Adt, name: string)
 #
 mkpair(o, n: ref Mv): ref Pair
 {
-	p := ref Pair(o, n, array[len o.mod.adts] of {* => -1}, array[len o.mod.adts] of {* => 0}, array[len o.mod.adts] of {* => 0});
+	p := ref Pair(o, n, array[len o.mod.adts] of {* => -1}, array[len o.mod.adts] of {* => 0}, array[len o.mod.adts] of {* => 0}, array[len o.mod.adts] of string);
 	for(i := 0; i < len p.next; i++){
 		# two of a name are told apart by their order
 		k := 0;
@@ -195,6 +205,8 @@ mkpair(o, n: ref Mv): ref Pair
 				for(k = 0; k < len n.mod.vars; k++)
 					if(isoldof(n, n.mod.vars[k]) && n.mod.vars[k].adts[0] == 2*j)
 						p.old[i] = n.mod.vars[k].off;
+				if(p.grown[i] && o.mod.adts[i].desc < 0)
+					p.others[i] = makers(o.mod.adts[i], n.mod.adts[j]);
 				break;
 			}
 	}
@@ -202,12 +214,80 @@ mkpair(o, n: ref Mv): ref Pair
 		more = 0;
 		for(i = 0; i < len p.next; i++)
 			# (one nothing is said of is another: a call may hold one, but no variable)
-			if(p.next[i] >= 0 && (p.grown[i] && p.old[i] == 0 || !sameadt(p, i))){
+			if(p.next[i] >= 0 && (p.grown[i] && !said(p, i) || !sameadt(p, i))){
 				p.next[i] = -1;
 				more = 1;
 			}
 	}
 	return p;
+}
+
+# what the fields added are in those there are has been said: here, or where they are made
+said(p: ref Pair, i: int): int
+{
+	if(p.o.mod.adts[i].desc < 0)
+		return p.others[i] == nil;
+	return p.old[i] != 0;
+}
+
+#
+# An adt other modules make, and this has refs to.  Those there are are as
+# long as in the new once each module that makes them has been replaced,
+# so those go first.  nil if they have, or why not.
+#
+makers(a, b: ref Dis->Adt): string
+{
+	n := 0;
+	for(l := noted; l != nil; l = tl l){
+		m := hd l;
+		if(m.adts == nil){
+			(o, nil) := dism->loadobj(m.old);
+			(w, nil) := dism->loadobj(m.path);
+			if(o == nil || w == nil)
+				continue;
+			m.adts = array[len o.adts] of ref Dis->Adt;
+			m.adts[0:] = o.adts;
+			m.nadts = array[len w.adts] of ref Dis->Adt;
+			m.nadts[0:] = w.adts;
+		}
+		if(!has(m.adts, a) || !has(m.nadts, b))
+			continue;
+		if(!m.done)
+			return "those there are are made by " + m.path + ", which has to be replaced first";
+		n++;
+	}
+	if(n == 0)
+		return "those there are are made by another module";
+	return nil;
+}
+
+# one that is made there, of that name and those fields
+has(l: array of ref Dis->Adt, a: ref Dis->Adt): int
+{
+	for(i := 0; i < len l; i++){
+		b := l[i];
+		if(b.name != a.name || b.desc < 0 || len b.fields != len a.fields)
+			continue;
+		for(j := 0; j < len a.fields; j++)
+			if(a.fields[j].name != b.fields[j].name || a.fields[j].off != b.fields[j].off || a.fields[j].typ != b.fields[j].typ)
+				break;
+		if(j == len a.fields)
+			return 1;
+	}
+	return 0;
+}
+
+# a line that says what is to be replaced, before any is
+note(path, old: string)
+{
+	noted = ref Noted(path, old, 0, nil, nil) :: noted;
+}
+
+noteddone(path: string, n: int)
+{
+	for(l := noted; l != nil; l = tl l)
+		if((hd l).path == path)
+			(hd l).done = n;
 }
 
 sameadt(p: ref Pair, i: int): int
@@ -220,7 +300,7 @@ sameadt(p: ref Pair, i: int): int
 	if(a.desc >= 0 && b.desc < 0)
 		return 0;
 	if(p.grown[i])
-		return len a.tags == 0 && a.desc >= 0;
+		return len a.tags == 0;
 	if(a.size != b.size)
 		return 0;
 	for(j := 0; j < len a.tags; j++)
@@ -1245,7 +1325,7 @@ unlike(p: ref Pair, i, within: int, seen: list of int): string
 		if(within)
 			return s + "one is within something, not by a ref to it";
 		if(a.desc < 0)
-			return s + "those there are are made by another module";
+			return s + p.others[i];
 		if(p.old[i] == 0)
 			return s + "nothing says what it is in those there are (old" + a.name + ", relink(1))";
 	}
@@ -1294,8 +1374,28 @@ aname(path: string, n: int): string
 	return s;
 }
 
-# one module: whether it is done, 2 if there was nothing to do, and what became of it, a line
+# one module, and that it is done, for those that have refs to what it makes
 replace(ctl: ref Sys->FD, path, old: string): (int, string)
+{
+	(ok, said) := replace1(ctl, path, old);
+	# (one of another version that is left has what it made as it was)
+	(n, f) := sys->tokenize(said, " ;\n");
+	if(ok == 2 || ok == 1 && n >= 16 && number(f, "version") == 0)
+		noteddone(path, 1);
+	return (ok, said);
+}
+
+# the number after that word
+number(f: list of string, w: string): int
+{
+	for(; f != nil && tl f != nil; f = tl f)
+		if(hd f == w)
+			return int hd tl f;
+	return -1;
+}
+
+# one module: whether it is done, 2 if there was nothing to do, and what became of it, a line
+replace1(ctl: ref Sys->FD, path, old: string): (int, string)
 {
 	{
 		# most of what a release changes nothing here has loaded
@@ -1410,6 +1510,16 @@ serve(ctl: ref Sys->FD, file: string)
 		if(wc == nil)
 			continue;
 		(nf, f) := sys->tokenize(string data, " \t\n");
+		if(nf >= 1 && hd f == "note" && nf != 2){
+			# what is to be replaced, before any is: note path old, and note alone to begin
+			if(nf == 1)
+				noted = nil;
+			else
+				note(hd tl f, hd tl tl f);
+			last = array[0] of byte;
+			wc <-= (len data, nil);
+			continue;
+		}
 		if(nf != 2){
 			wc <-= (0, "relink: path old");
 			continue;
@@ -1458,6 +1568,7 @@ init(nil: ref Draw->Context, args: list of string)
 	bad := 0;
 	again: list of (string, string);
 	done := 0;
+	all: list of (string, string);
 	while((l := in.gets('\n')) != nil){
 		(nf, f) := sys->tokenize(l, " \t\n");
 		if(nf == 0)
@@ -1467,20 +1578,28 @@ init(nil: ref Draw->Context, args: list of string)
 			bad = 1;
 			continue;
 		}
+		note(hd f, hd tl f);
+		all = (hd f, hd tl f) :: all;
+	}
+	todo: list of (string, string);
+	for(; all != nil; all = tl all)
+		todo = hd all :: todo;
+	for(; todo != nil; todo = tl todo){
+		(path, old) := hd todo;
 		if(dry){
 			{
-				sys->print("%s", request(hd f, hd tl f).text);
+				sys->print("%s", request(path, old).text);
 			} exception x {
 			"relink:*" =>
-				sys->fprint(stderr, "relink: %s: %s\n", hd f, x[7:]);
+				sys->fprint(stderr, "relink: %s: %s\n", path, x[7:]);
 				bad = 1;
 			}
 			continue;
 		}
-		(ok, said) := replace(ctl, hd f, hd tl f);
+		(ok, said) := replace(ctl, path, old);
 		sys->print("%s", said);
 		if(ok == 0)
-			again = (hd f, hd tl f) :: again;
+			again = hd todo :: again;
 		else if(ok == 1)
 			done = 1;
 	}

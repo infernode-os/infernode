@@ -16,6 +16,10 @@
 #     oldSession); with fields in another order; a call waiting that would
 #     make one as they were, which is let go, and then it is put in.
 #
+#  d. an adt one module makes and another has refs to: the one that has them
+#     is refused until the one that makes them is replaced, whichever comes
+#     first, and then has the new fields of those there were.
+#
 # An argument of 1 or 0 runs one mode.
 . "$(dirname "$0")/common.sh"
 cd "$ROOT"
@@ -37,6 +41,16 @@ one() {
 	ver silent 2 's/^.*oldSession: array.*$//; s/len oldSession/0/; s/s := oldSession\[i\]/s: ref Session/'
 	ver order 2 's/^	id:	int;$/	first: int; id: int;/; /^Other: adt/,/^}/s/first: int; //; s/ref Session(\([a-z5]\)/ref Session(0, \1/'
 	cp "$D/v1/grow.dis" "$D/cur/grow.dis"
+	for v in 1 2; do
+		impl=; [ $v = 2 ] && impl=', Relinked'
+		for f in gmake.m gmake.b guse.b; do
+			sed -e "s/^#$v	/	/" -e "s/^#$v //" -e '/^#2/d' -e "s/ IMPL;/$impl;/" tests/relink/$f > "$D/v$v/$f"
+		done
+		for f in gmake guse; do
+			(cd "$D/v$v" && "$LIMBO" -I"$ROOT/module" -gw -o $f.dis $f.b) || { echo "FAIL: $f $v does not compile"; rc=1; }
+			[ $v = 2 ] || cp "$D/v1/$f.dis" "$D/cur/$f.dis"
+		done
+	done
 	cat > "$D/drive.b" <<'M'
 implement Drive;
 include "sys.m";
@@ -51,14 +65,20 @@ Grow: module
 	make:	fn(c: chan of int): int;
 	loop:	fn(c: chan of int, r: chan of string);
 };
+Guse: module
+{
+	init:	fn(path: string): string;
+	add:	fn(id: int);
+	show:	fn(): string;
+};
 Drive: module { init: fn(nil: ref Draw->Context, args: list of string); };
 T: string;
 bad := 0;
 
-copy(from: string)
+copy(from, name: string)
 {
-	f := sys->open(T + "/" + from + "/grow.dis", Sys->OREAD);
-	t := sys->create(T + "/cur/grow.dis", Sys->OWRITE, 8r644);
+	f := sys->open(T + "/" + from + "/" + name + ".dis", Sys->OREAD);
+	t := sys->create(T + "/cur/" + name + ".dis", Sys->OWRITE, 8r644);
 	b := array[65536] of byte;
 	while((n := sys->read(f, b, len b)) > 0)
 		sys->write(t, b, n);
@@ -67,9 +87,14 @@ copy(from: string)
 put(new, old: string): string
 {
 	sys->sleep(1100);	# a file is another by its time, in seconds
-	copy(new);
+	copy(new, "grow");
+	return tell(sys->sprint("%s/cur/grow.dis %s/%s/grow.dis", T, T, old));
+}
+
+tell(l: string): string
+{
 	fd := sys->open("/tmp/q/run/relink", Sys->ORDWR);
-	sys->fprint(fd, "%s/cur/grow.dis %s/%s/grow.dis", T, T, old);
+	sys->fprint(fd, "%s", l);
 	b := array[1024] of byte;
 	n := sys->pread(fd, b, len b, big 0);
 	if(n < 0)
@@ -175,6 +200,28 @@ init(nil: ref Draw->Context, args: list of string)
 	for(i := 0; i < 200; i++)
 		g->add("x");
 	says("and many more", g->show(), "3,s3,43,255,1,5,new,5,s");
+
+	u := load Guse T + "/cur/guse.dis";
+	if((e := u->init(T + "/cur/gmake.dis")) != nil)
+		says("gmake", e, "loaded");
+	for(i = 1; i < 4; i++)
+		u->add(i);
+	is("one has what another makes", u->show(), "3 2 1 ");
+	sys->sleep(1100);
+	copy("v2", "gmake");
+	copy("v2", "guse");
+	pu := T + "/cur/guse.dis " + T + "/v1/guse.dis";
+	pm := T + "/cur/gmake.dis " + T + "/v1/gmake.dis";
+	says("it is refused, if nothing says who makes them", tell(pu), "made by another module");
+	tell("note");
+	tell("note " + pu);
+	tell("note " + pm);
+	says("and before that one", tell(pu), "gmake.dis, which has to be replaced first");
+	says("which is replaced", tell(pm), "replaced 1");
+	u->add(4);
+	is("with the old one going on", u->show(), "4 3 2 1 ");
+	says("and then it is", tell(pu), "replaced 1");
+	is("and has what is new in those there were", u->show(), "4,new,-4,new 3,was 3,30,was 3 2,was 2,20,was 2 1,was 1,10,was 1 ");
 	stop <-= 1;
 	<-r;
 	sys->print("done %d\n", bad);

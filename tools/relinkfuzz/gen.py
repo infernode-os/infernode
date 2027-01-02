@@ -233,10 +233,15 @@ class Family:
 			"zt: %s;\n" % ("string" if special == "type" else "int")]
 		zd, zz, zh = [r.random() < 0.6 for i in range(3)]
 		zh = zh and special != "new"	# relinked would be for zextra too
+		# relinked keeps a reference to a function of its own too (its own
+		# random numbers: those of a seed are as they were)
+		zf = zh and random.Random("zf %s %s" % (self.seed, name)).random() < 0.5
 		if zd:
 			decls.append("zd: int;\n")
 		if zh:
 			decls += ["zhc: chan of int;\n", "zhd: Relinkdep;\n"]
+		if zf:
+			decls.append("zhr: ref fn(): int;\n")
 		if special == "new":
 			decls.append("zextra: int;\n")
 		for i in range(r.randrange(5)):
@@ -266,8 +271,11 @@ class Family:
 		# of its version's, so that it is another function in each
 		fns["late"] = "late(k: int, c: chan of int)\n{\n\tt := <-c * %d;\n\tvlate += k;\n\tif(t < 0)\n\t\tvlate = 0;\n}\n" % r.randrange(1, 10**6)
 		fns["lated"] = "lated(): int\n{\n" + ("\tif(zhd->df(1) != 6001)\n\t\treturn -1;\n\tzhc <-= vlate;\n\treturn <-zhc;\n" if zh else "\treturn vlate;\n") + "}\n"
+		# called by a reference, it must have the program's vlate
+		fns["lated"] = fns["lated"].replace("{\n", "{\n\th := %s;\n\tif(h() != vlate)\n\t\treturn -2;\n" % ("zhr" if zf else "zhget"), 1)
+		fns["zhget"] = "zhget(): int\n{\n\treturn vlate;\n}\n"
 		if zh:
-			fns["relinked"] = 'relinked()\n{\n\tzhc = chan[1] of int;\n\tzhd = load Relinkdep "%s";\n}\n' % self.dep
+			fns["relinked"] = 'relinked()\n{\n\tzhc = chan[1] of int;\n\tzhd = load Relinkdep "%s";\n%s}\n' % (self.dep, "\tzhr = zhget;\n" if zf else "")
 		if special == "gone":
 			del fns["lated"]
 		fns["stash"] = "stash(c: chan of int)\n{\n\tx := vcell;\n\tx.n = <-c * %d;\n\tx.d = gdep;\n}\n" % r.randrange(1, 10**6)
@@ -283,6 +291,7 @@ class Family:
 		use = "\tvhelp = array[] of {help0, help1, help2};\n\tzt = %s;\n" % ('"z"' if special == "type" else "1")
 		use += "\tzextra = 1;\n" if special == "new" else ""
 		use += "\trelinked();\n" if zh else ""
+		use += "\tzgone := zhget;\n\tzgone();\n" if special == "gone" else ""	# lated alone is gone
 		fns["init"] = "init(dep: string): string\n{\n\tsys = load Sys Sys->PATH;\n\tgdep = load Relinkdep dep;\n\tif(gdep == nil)\n\t\treturn sys->sprint(\"%r\");\n\tnever = chan of int;\n\tvlate = 0;\n\tvcell = ref Hold(0, nil);\n" + \
 			"".join("\t%s\n" % v[2] for v in vs) + use + "\treturn nil;\n}\n"
 		fns["step"] = "step(k: int)\n{\n" + "".join("\t%s\n" % v[3] for v in vs) + "\tif(vpeek == -1)\n\t\tgot = nread%s%s;\n%s}\n" % (" + all(1)" if full else "", " + zextra" if special == "new" else "", "\tif(zd == 0)\n\t\tzd = 5;\n\tzd++;\n" if zd else "")

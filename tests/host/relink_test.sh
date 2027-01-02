@@ -26,6 +26,11 @@
 #     be is named, with a restart asked for.
 #  5. a module with no variables, its version with one, and back, each with a
 #     call waiting in the old.
+#  6. a program begun after the new file was there and before it was put in the
+#     others: two of one version, each with a module of its own, and the next
+#     version calls by reference a function neither has.
+#  7. relinked keeps a reference to a function of the module's own: it is the
+#     program's, with the program's variables, in that version and the next.
 #
 # An argument of 1 or 0 runs one mode.
 . "$(dirname "$0")/common.sh"
@@ -118,6 +123,95 @@ M
 	grep -q 'styxservers.dis: replaced 1, ' "$D/m.out" && grep -q '^value is 42' "$D/m.out" && echo "PASS: -c$c: styxservers, given its styx by its caller, replaced under a server that goes on serving" ||
 		{ echo "FAIL: -c$c: styxservers under a server"; tail -12 "$D/m.out"; rc=1; }
 
+	mkdir -p "$D/q"
+	ps() { printf 'implement S;\nS: module { val: fn(): int; };\nh: ref fn(): int;\none(): int { return %s; }\n%s\nval(): int { h = %s; return h(); }\n' "$1" "$2" "$3"; }
+	ps 1 '' one > "$D/q/s1.b"; ps 2 '' one > "$D/q/s2.b"; ps 2 'three(): int { return 3; }' 'one; h(); h = three' > "$D/q/s3.b"
+	cat > "$D/q/h.b" <<M
+implement H;
+include "sys.m"; sys: Sys;
+include "draw.m";
+H: module { init: fn(nil: ref Draw->Context, nil: list of string); };
+S: module { val: fn(): int; };
+init(nil: ref Draw->Context, nil: list of string)
+{
+	sys = load Sys Sys->PATH;
+	a := load S "$T/q/s.dis";
+	sys->print("first %d\n", a->val());
+	sys->create("$T/q/began", Sys->OWRITE, 8r666);
+	while(sys->stat("$T/q/there").t0 < 0)
+		sys->sleep(50);
+	b := load S "$T/q/s.dis";
+	sys->print("second %d\n", b->val());
+	sys->create("$T/q/both", Sys->OWRITE, 8r666);
+	while(sys->stat("$T/q/done").t0 < 0)
+		sys->sleep(50);
+	sys->print("then %d %d\n", a->val(), b->val());
+}
+M
+	for f in s1 s2 s3 h; do (cd "$D/q" && "$LIMBO" -I"$ROOT/module" -gw -o $f.dis $f.b) || rc=1; done
+	cp "$D/q/s1.dis" "$D/q/s.dis"
+	cat > "$D/m.sh" <<M
+load std
+$T/q/h.dis &
+while {! ftest -e $T/q/began} {sleep 1}
+sleep 2	# a file of another second: the VM tells a changed one by its time
+cp $T/q/s2.dis $T/q/s.dis; echo > $T/q/there
+while {! ftest -e $T/q/both} {sleep 1}
+{	echo $T/q/s.dis $T/q/s1.dis
+	while {! ftest -e $T/q/put} {sleep 1}
+	echo $T/q/s.dis $T/q/s2.dis} | relink | {
+	read; echo; cp $T/q/s3.dis $T/q/s.dis; echo > $T/q/put; cat}
+echo > $T/q/done
+sleep 1
+echo halt > /dev/sysctl
+M
+	with_timeout 60 "$EMU" -c$c -r"$ROOT" /dis/sh.dis $T/m.sh < /dev/null > "$D/m.out" 2>&1
+	grep -q '^second 2' "$D/m.out" && grep -q '^then 3 3' "$D/m.out" && echo "PASS: -c$c: two modules of one version, and the next calls by reference what neither has" ||
+		{ echo "FAIL: -c$c: two modules of one version"; tail -20 "$D/m.out"; rc=1; }
+	mkdir -p "$D/r"
+	printf 'implement V;\nV: module { init: fn(); val: fn(): int; };\nn: int;\ninit() { n = 10; }\nval(): int { return n; }\n' > "$D/r/v1.b"
+	pv() { printf 'implement V, Relinked;\ninclude "relink.m";\nV: module { init: fn(); val: fn(): int; };\nn: int;\nh: ref fn(): int;\nstart() { h = bump; }\ninit() { n = 10; start(); }\nrelinked() { start(); }\nbump(): int { for(i := 0; i < 1; i++) n += %s; return n; }\nval(): int { return h(); }\n' $1; }
+	pv 1 > "$D/r/v2.b"; pv 100 > "$D/r/v3.b"
+	cat > "$D/r/h.b" <<M
+implement H;
+include "sys.m"; sys: Sys;
+include "draw.m";
+H: module { init: fn(nil: ref Draw->Context, nil: list of string); };
+V: module { init: fn(); val: fn(): int; };
+init(nil: ref Draw->Context, nil: list of string)
+{
+	sys = load Sys Sys->PATH;
+	v := load V "$T/r/v.dis";
+	v->init();
+	sys->print("first %d\n", v->val());
+	sys->create("$T/r/began", Sys->OWRITE, 8r666);
+	for(i := 2; i < 4; i++){
+		while(sys->stat("$T/r/is" + string i).t0 < 0)
+			sys->sleep(50);
+		sys->print("then %d", v->val());
+		sys->print(" %d\n", v->val());
+		sys->create("$T/r/had" + string i, Sys->OWRITE, 8r666);
+	}
+}
+M
+	for f in v1 v2 v3 h; do (cd "$D/r" && "$LIMBO" -I"$ROOT/module" -gw -o $f.dis $f.b) || rc=1; done
+	cp "$D/r/v1.dis" "$D/r/v.dis"
+	cat > "$D/m.sh" <<M
+load std
+$T/r/h.dis &
+while {! ftest -e $T/r/began} {sleep 1}
+cp $T/r/v2.dis $T/r/v.dis
+{	echo $T/r/v.dis $T/r/v1.dis
+	while {! ftest -e $T/r/had2} {sleep 1}
+	cp $T/r/v3.dis $T/r/v.dis
+	echo $T/r/v.dis $T/r/v2.dis} | relink | {
+	read; echo; echo > $T/r/is2; cat; echo > $T/r/is3}
+while {! ftest -e $T/r/had3} {sleep 1}
+echo halt > /dev/sysctl
+M
+	with_timeout 60 "$EMU" -c$c -r"$ROOT" /dis/sh.dis $T/m.sh < /dev/null > "$D/m.out" 2>&1
+	grep -q '^then 11 12' "$D/m.out" && grep -q '^then 112 212' "$D/m.out" && [ "$(grep -c ': replaced 1,' "$D/m.out")" = 2 ] && echo "PASS: -c$c: a reference relinked keeps has the program's variables" ||
+		{ echo "FAIL: -c$c: a reference relinked keeps"; tail -20 "$D/m.out"; rc=1; }
 	mkdir -p "$D/p1" "$D/p2" "$D/p"
 	two='two: fn(): int;'
 	pb() { printf 'implement B;\nB: module { one: fn(): int; %s };\none(): int { return 1; }\n%s\n' "$1" "$2"; }

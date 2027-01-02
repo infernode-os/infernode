@@ -27,7 +27,8 @@ everything the loop calls already new. It is named as having some of the old lef
 | A module type that modules are given by, or got by, from others, changed | Such a module is called by its place in the whole type, and the others' code has the old places | Restart the programs |
 | A new variable that only the module's start sets, without `relinked` | The start is over: it would stay unset | Write `relinked`, below |
 | A call of a function that a module it has loaded does not have | That module is an old version | Tried again once that one is replaced |
-| `relinked` leaves a module inside something (a list, an adt), and its imports are in another order | It would be called by the wrong places | Keep it in a variable |
+| `relinked` leaves a module inside something (a list, an adt, a reference to a function), and its imports are in another order | It would be called by the wrong places | Keep it in a variable, or restart the program |
+| `relinked` has left a process | It would go on in a copy no program has | Start none there |
 | The data and the constants of all the versions still running pass 64K | An instruction has 16 bits for some places | Restart the program |
 | A file compiled before the compiler wrote what this needs | Nothing says what is the same | Restart the program |
 | A call part way through one instruction | It is over in a moment | Tried again |
@@ -58,7 +59,9 @@ then has to say how, by implementing one interface more
 
 `relink` loads the new file once for each program that runs the old, calls
 `relinked` in that copy, and the variables that are new are taken from it when
-the program gets the new version. Nothing else has been set in the copy, so
+the program gets the new version. A reference to one of the module's own
+functions that `relinked` sets is then the program's, with its variables.
+Nothing else has been set in the copy, so
 `relinked` loads what it needs itself; it starts no process. `init` may call it
 too. Without one, such a module is refused.
 
@@ -99,7 +102,10 @@ before the call, and is not looked at. Where a call's result goes is followed
 through every call it is handed on to, in other modules too, called or only
 about to be.
 
-**Nothing is changed until all that can fail has been done.** What is to be made
+**Nothing is changed until all that can fail has been done.** With several
+modules of the old file running (a program that began just as the new file came
+has one of its own) each is tried before any is replaced; only want of memory
+can then leave one behind. What is to be made
 is made first, and given back if something after it cannot be. (A handle given
 more places keeps them: nothing calls by those yet.)
 

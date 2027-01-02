@@ -958,6 +958,18 @@ request(path, old: string): ref Req
 	return ref Req(r + code(mo, mn) + imports(mo, mn) + addrs(mo), start);
 }
 
+# the nth other name of a file: n's bits as / and /. before it
+aname(path: string, n: int): string
+{
+	s := path;
+	for(; n > 0; n /= 2)
+		if(n & 1)
+			s = "/." + s;
+		else
+			s = "/" + s;
+	return s;
+}
+
 # one module: whether it is done, 2 if there was nothing to do, and what became of it, a line
 replace(ctl: ref Sys->FD, path, old: string): (int, string)
 {
@@ -981,10 +993,9 @@ replace(ctl: ref Sys->FD, path, old: string): (int, string)
 		made: list of Relinked;
 		if(r.start != nil){
 			# one for each that runs: what it sets is that one's alone
-			name := path;
 			for(; ndata > 0; ndata--){
-				name = "/." + name;	# a name nothing has it by: a module of its own
-				m := load Relinked name;
+				# a name nothing has it by: a module of its own
+				m := load Relinked aname(path, ndata);
 				if(m == nil)
 					raise sys->sprint("relink:%r");
 				{

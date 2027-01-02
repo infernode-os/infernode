@@ -188,7 +188,7 @@ parse(const uint8_t *data, size_t size, char *path)
 	building = nil;
 	parsing = 1;
 	if(setjmp(parseerror) == 0)
-		m = parsemod(path, copy, size, &dir, &building);
+		m = parsemod(path, copy, size, &dir, &building, nil, nil);
 	else if(building != nil)
 		parsefail(building);
 	parsing = 0;

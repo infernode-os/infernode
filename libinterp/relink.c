@@ -61,6 +61,7 @@ struct Old
 	uchar*	mp;		/* its data now */
 	uchar*	nmp;		/* and to be */
 	Modlink*	self;	/* what br calls the new by, in nmp */
+	Modlink*	start;	/* the copy of the new that relinked was called in for it, or nil */
 	int	first;		/* of those with this data */
 	int	gone;		/* what a version before calls by has not all it has: that stays with the old one */
 };
@@ -1742,6 +1743,26 @@ inorder(Relinking *k, int x)
 	return k->un[x].l == nil || k->un[x].same;
 }
 
+/* whether any process is in m, or has a call in it to go back to */
+static int
+isrunning(Module *m)
+{
+	Prog *p;
+	REG *r;
+	Frame *f;
+	int i;
+
+	for(i = 0; (p = progn(i)) != nil; i++){
+		r = p == currun() ? &R : &p->reg;
+		if(r->M != H && r->M != nil && r->M->m == m)
+			return 1;
+		for(f = (Frame*)r->FP; f != nil; f = (Frame*)f->fp)
+			if(f->mr != nil && f->mr->m == m)
+				return 1;
+	}
+	return 0;
+}
+
 static char*
 started(Relinking *k)
 {
@@ -1769,14 +1790,18 @@ started(Relinking *k)
 	w.n = 0;
 	w.doit = 1;
 	eachheap(starters, &w);
-	n = 0;
+	n = k->trying ? k->ntried : 0;	/* (each of several modules tried has its own) */
 	for(v = k->old; v < k->old+k->nold; v++){
 		if(&k->old[v->first] != v)
 			continue;
 		if(n == w.n)
 			return "busy: relinked was not called for each program that has it";
+		k->ntried += k->trying;
 		ml = k->start[n++];
 		m = ml->m;
+		v->start = ml;
+		if(isrunning(m))
+			return "relinked has left a process";
 		for(c = k->carry; c < k->carry+k->ncarry; c++){
 			if(c->code != 'n')
 				continue;
@@ -1830,20 +1855,72 @@ started(Relinking *k)
 	return nil;
 }
 
-/* and when it is sure to be done: those are the programs' now */
+/*
+ * A handle on the copy relinked was called in, other than the one relink
+ * called it by, is in what it set: a reference to a function of the module's
+ * own has one.  It is the program's from here, with the program's data.
+ */
+static void
+adopt(Heap *h, void *a)
+{
+	Walk *w;
+	Old *v;
+	Module *m, *nm;
+	Modlink *ml;
+	Link *b;
+	int i, j;
+
+	w = a;
+	if(h->t != &Tmodlink)
+		return;
+	ml = H2D(Modlink*, h);
+	v = w->k->old+w->n;
+	m = v->start->m;
+	if(ml->m != m || ml == v->start)
+		return;
+	nm = w->k->nm;	/* of the same file: its functions are in the same order */
+	for(j = 0; j < ml->nlinks; j++){
+		if(ml->links[j].u.pc == NOPC)
+			continue;
+		for(i = 0; m->ext[i].name != nil; i++)
+			if(m->ext[i].u.pc == ml->links[j].u.pc){
+				b = &nm->ext[i];
+				ml->links[j].u = b->u;
+				ml->links[j].frame = b->frame;
+				break;
+			}
+	}
+	ml->m = nm;
+	nm->ref++;
+	m->ref--;	/* (v->start has it, and the data) */
+	ml->prog = nm->prog;
+	ml->type = nm->type;
+	ml->compiled = nm->compiled;
+	D2H(ml->MP)->ref--;
+	ml->MP = v->nmp;
+	D2H(ml->MP)->ref++;
+	Setmark(D2H(ml->MP));
+}
+
+/* and when it is sure to be done: what those have is the programs' now */
 static void
 taken(Relinking *k)
 {
-	Modlink **s;
+	Module *m;
+	Walk w;
 	int x;
 
-	if(k->start == nil)
-		return;
-	for(s = k->start; *s != nil; s++){
+	memset(&w, 0, sizeof w);
+	w.k = k;
+	for(w.n = 0; w.n < k->nold; w.n++){
+		if(k->old[w.n].start == nil)
+			continue;
+		m = k->old[w.n].start->m;
 		for(x = 0; x < k->nun; x++)
 			if(inorder(k, x))
-				relabel(k, (*s)->m->lid[x], k->nm->lid[x]);
-		(*s)->m->taken = 1;
+				relabel(k, m->lid[x], k->nm->lid[x]);
+		eachheap(adopt, &w);
+		m->taken = 1;
 	}
 }
 
@@ -2377,6 +2454,11 @@ relink1(Relinking *k, char *path, int shared, int *ask, int *nrel, int *nact)
 		return e;
 	}
 
+	if(k->trying){
+		unmade(k);
+		return nil;
+	}
+
 	/* and from here nothing fails */
 	taken(k);
 	for(i = 0; i < n; i++){
@@ -2523,6 +2605,13 @@ readfile(Relinking *k, char *path, int i)
 	return nil;
 }
 
+/* whether m is what is to be replaced: the same file, by whatever name a program loaded it */
+static int
+isold(Module *m, uchar *oh)
+{
+	return m->path != nil && m->prog != nil && m->newer == nil && !m->taken && memcmp(m->hash, oh, SHA384dlen) == 0;
+}
+
 /*
  * A request: a line
  *	path oldhash newhash oldpath
@@ -2557,7 +2646,7 @@ relink(Relinking *k, char *b, char *said, int nsaid)
 	uchar oh[SHA384dlen], nh[SHA384dlen];
 	Carry *c;
 	Module *m, *mm;
-	int i, nc, max, nrel, nact, nmods, nother, ask;
+	int i, n, nc, max, nrel, nact, nmods, nother, ask;
 	Walk w;
 
 	next = strchr(b, '\n');
@@ -2572,7 +2661,7 @@ relink(Relinking *k, char *b, char *said, int nsaid)
 		nmods = nother = 0;
 		memset(&w, 0, sizeof w);
 		for(m = modules; m != nil; m = m->link){
-			if(m->path == nil || m->prog == nil || m->newer != nil || memcmp(m->hash, nh, SHA384dlen) == 0)
+			if(m->path == nil || m->prog == nil || m->newer != nil || m->taken || memcmp(m->hash, nh, SHA384dlen) == 0)
 				continue;
 			if(memcmp(m->hash, oh, SHA384dlen) == 0)
 			{
@@ -2622,27 +2711,39 @@ relink(Relinking *k, char *b, char *said, int nsaid)
 			e = i == 0 ? "the file is not the new module the list was made for" :
 				"the copy is not the old module the list was made for";
 	}
-	for(m = modules; m != nil && e == nil; m = mm){
-		mm = m->link;
-		if(m->path == nil || m->prog == nil || m->newer != nil)
-			continue;
-		/* the same file, by whatever name a program loaded it */
-		if(memcmp(m->hash, oh, SHA384dlen) != 0){
-			if(strcmp(m->path, f[0]) == 0 && memcmp(m->hash, nh, SHA384dlen) != 0)
-				nother++;
-			continue;
+	/*
+	 * A program that began between the file's coming and this has a module
+	 * of its own of the same file.  One may be refused and another not, so
+	 * each is tried before any is replaced: then only want of memory can
+	 * leave some of them as they were.
+	 */
+	n = 0;
+	for(m = modules; m != nil; m = m->link)
+		n += isold(m, oh);
+	for(k->trying = n > 1; e == nil; k->trying = 0){
+		for(m = modules; m != nil && e == nil; m = mm){
+			mm = m->link;
+			if(!isold(m, oh))
+				continue;
+			m->ref++;
+			k->om = m;
+			e = relink1(k, f[0], 0, &ask, &nrel, &nact);
+			if(e != nil && ask)
+				e = relink1(k, f[0], 1, &ask, &nrel, &nact);
+			if(e == nil)
+				nmods += !k->trying;
+			mm = m->link;
+			k->om = nil;
+			unload(m);
 		}
-		m->ref++;
-		k->om = m;
-		e = relink1(k, f[0], 0, &ask, &nrel, &nact);
-		if(e != nil && ask)
-			e = relink1(k, f[0], 1, &ask, &nrel, &nact);
-		if(e == nil)
-			nmods++;
-		mm = m->link;
-		k->om = nil;
-		unload(m);
+		if(!k->trying)
+			break;
 	}
+	k->trying = 0;
+	for(m = modules; m != nil; m = m->link)
+		if(m->path != nil && m->prog != nil && m->newer == nil && !m->taken && strcmp(m->path, f[0]) == 0
+		&& memcmp(m->hash, oh, SHA384dlen) != 0 && memcmp(m->hash, nh, SHA384dlen) != 0)
+			nother++;
 	relinkfail(k);
 	snprint(said, nsaid, "%s: replaced %d, by %d links; calls left in the old %d; of another version %d%s%s\n",
 		f[0], nmods, nrel, nact, nother, e? ": ": "", e? e: "");

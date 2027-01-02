@@ -1177,3 +1177,20 @@ widebytes(wchar_t *ws)
 	}
 	return n+1;
 }
+
+/*
+ * access(2) of a path in UTF-8, as every path in the emulator is: the
+ * C runtime's own takes the host's code page (devspeech.c looks for its
+ * model with it).
+ */
+int
+utfaccess(char *path, int mode)
+{
+	wchar_t *w;
+	int r;
+
+	w = widen(path);
+	r = _waccess(w, mode);
+	free(w);
+	return r;
+}

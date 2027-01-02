@@ -185,6 +185,9 @@ sudo apt install flite1-dev                 # Linux; whisper.cpp from source:
 # (or set PKG_CONFIG_PATH to its lib/pkgconfig)
 ```
 
+On Windows, `build-speech-windows.ps1` builds both, before the emulator
+([docs/WINDOWS-BUILD.md](docs/WINDOWS-BUILD.md#speech-optional)).
+
 Without both, the desktop speaks and listens through the host's programs
 instead (speech(4)'s `speechcmd`: `say` or `espeak-ng`, and
 `whisper-cli`). No model is shipped: fetch one in Settings, Speech, or

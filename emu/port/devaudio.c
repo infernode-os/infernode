@@ -141,7 +141,7 @@ static int	audiogen(Chan*, char*, Dirtab*, int, int, Dir*);
 static int	ctlsummary(char*, int, Audio_t*);
 static int	str2val(svp_t*, char*, ulong*);
 static char*	val2str(svp_t*, ulong);
-static int	sval(char*, unsigned long*, ulong, ulong);
+static int	sval(char*, ulong*, ulong, ulong);
 
 /*
  * Formats

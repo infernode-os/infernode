@@ -338,6 +338,10 @@ All notable changes to InferNode are documented in this file.
 
 ### Fixed
 
+- **A Pi's Wi-Fi interface is not held for good by a frame its radio
+  would not take.** After a failed write the driver waited, without limit
+  and with the interface locked, for the radio's count to reach nothing;
+  it now gives up after a few tens of milliseconds (#1120, in part).
 - **On the native kernel, a USB Ethernet adapter sometimes got no address
   at boot.** The shell kept a copy of whatever file a driver had open at
   the moment it started: the adapter's control endpoint, so that its

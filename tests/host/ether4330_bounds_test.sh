@@ -135,6 +135,16 @@ else
 	fail "wlreadpkt spins without bound after a bad header"
 fi
 
+# nor the drain after a frame that could not be written, which the writer
+# does with its interface locked (#1120)
+awk '/^txstart\(/,/^}/' "$SRCFILE" > "$BUILD/txstart.c"
+if ! grep -q 'while(cfgr(' "$BUILD/txstart.c" &&
+   [ "$(grep -c 'i < Wfpolls && cfgr(Wfrmcnt' "$BUILD/txstart.c")" -eq 2 ]; then
+	pass "txstart's drains after a failed write are bounded"
+else
+	fail "txstart spins without bound after a failed write, its interface locked"
+fi
+
 # a join made over a live association that fails tells the supplicant
 # the association is gone; one that succeeds does not (its handshake
 # goes on): else a failed join leaves the supplicant reading a queue
